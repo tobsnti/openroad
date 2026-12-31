@@ -14,7 +14,6 @@
 //! from the parties and the open questions ([`crate::question`]), so it cannot
 //! go stale.
 
-pub(crate) mod api;
 mod apply;
 mod board;
 mod codes;

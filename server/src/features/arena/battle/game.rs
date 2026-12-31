@@ -1,10 +1,10 @@
 //! The matches: in each two teams fight for points in an arena of their own [F OpenVSRO,
 //! e404152d5].
 //!
-//! Idea: the fight itself is a match like others ([`crate::features::matches`]). In it a member
-//! gets its team points for each foe and each monster it kills, and for a monster that fell
-//! another comes. The fight begins a while after the teams came in, and ends a while before the
-//! round does.
+//! Idea: the fight itself is a match like others ([`crate::features::arena::matches`]). In it a
+//! member gets its team points for each foe and each monster it kills, and for a monster that
+//! fell another comes. The fight begins a while after the teams came in, and ends a while before
+//! the round does.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, HashMap};
@@ -17,7 +17,7 @@ use packets::Packet;
 use super::teams::Teams;
 use super::{notify, reward};
 use crate::arena::ArenaMonsters;
-use crate::features::matches::api::{self as matches, Rules};
+use crate::features::arena::matches::{self, Rules};
 use crate::features::travel::api::arrival;
 use crate::layer::Layer;
 use crate::registrar::Registrar;
