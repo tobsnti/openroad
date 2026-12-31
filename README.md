@@ -3,35 +3,11 @@
 Rust-based, cross-platform **clone** of the Silkroad Online client, built with Bevy,
 and a server of its own to play on.
 
-<p align="center">
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a><br>
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><b>Watch the newest film</b></a>: ten minutes from the first login to the war for a fortress, with sound and music
-</p>
-<p align="center">
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/settings.webp" alt="Every setting, side by side" width="560"></a><br>
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><b>Every setting, side by side</b></a>: 17 comparisons in four minutes, from the grass and the water to names, bars and brightness
-</p>
-<p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme">Every scene by itself</a> ·
-  <a href="https://github.com/tobsnti/openroad/releases/tag/tour">The whole tour in a row</a> ·
-  <a href="CHANGELOG.md">What is new</a>
-</p>
+[What is new](CHANGELOG.md) · [How it is built](docs/README.md) · [Why it is built that way](docs/adrs/)
 
-| | | |
-|---|---|---|
-| ![Red against blue, 150 on each side](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/battle.jpg) | ![Three hundred players in the palace court](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/crowd.jpg) | ![A hundred thieves raid a caravan](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/raid.jpg) |
-| ![A caravan of a hundred camels](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/caravan.jpg) | ![Market day at the golden dragon](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/market.jpg) | ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) |
-| ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A costume with wings](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/wings.jpg) | ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) |
-| ![Robbers fall upon a transport](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/robbers.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
-
-Everything in the film is this client on this server, recorded in play with its own sound, up
-to a battle of three hundred. The players of a crowd are bots: they log in over the network,
-like a client. The art and the music come out of the player's own PK2 files; none of it is in
-the source. Films and pictures are renewed with every merge to `main`:
-[the `media` branch](https://github.com/tobsnti/openroad/tree/media) has the pictures and names the
-commit they show, the films are the files of two releases,
-[`scenes`](https://github.com/tobsnti/openroad/releases/tag/scenes) and
-[`tour`](https://github.com/tobsnti/openroad/releases/tag/tour).
+There are no pictures and no films of the game here. They would show the art and play the music of
+the original, and those belong to their owners. Openroad reads both out of the player's own files,
+see [Assets and Legal](#assets-and-legal).
 
 ## What works today
 
@@ -40,18 +16,18 @@ commit they show, the films are the files of two releases,
 | **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow that stays on the ground and the roofs, shadows of the sun, feasts at Christmas, New Year and Halloween, the name of every area as you walk in, minimap and world map |
 | **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
 | **Characters** | Login, Chinese and Europeans, chosen at the map table, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
-| **Combat** | Weapons and nearly all Chinese skills, taunts that draw monsters off others, rogues that hide and skills that uncover them, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, sounds when a skill starts and when it lands, for hits and for blocks, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
+| **Combat** | Weapons and nearly all Chinese skills, taunts that draw monsters off others, spells that make them forget you, sleep, fear, blindness and disease, traps on the ground, rogues that hide and skills that uncover them, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, sounds when a skill starts and when it lands, for hits and for blocks, steps that sound like the ground, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters that call helpers and change their shape, monsters that strengthen each other, hit several at once, drink blood, or turn players into zombies or to stone, loot from the drop tables |
 | **Quests** | 602 of them, with log, counters, rewards, small films that tell them, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
 | **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, other looks, a bigger storage, a mall for silk with a basket, sets of armour and jewels, a spirit that makes a demon of you, and a clock on whatever has to wait before you use it again |
 | **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, crests, wars, elections and mercenaries, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
-| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress, takes the taxes of its town, upgrades and repairs it on a plan, and has a smith and a trainer for the next war |
+| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress, takes the taxes of its town, upgrades and repairs it on a plan, has a smith and a trainer for the next war, posts guards, raises flags, calls monsters with tablets and opens a cave to train in |
 | **Arenas** | The Battle Arena and the flag war, from the registration with an NPC to the reward |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars, safe trips and special goods for traders, a war for the shrines, errands of the job guilds, and a list of the best |
 | **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
 | **Game masters** | Commands for travel, monsters and items, with a console in the client; the operator hands out the rights and can announce to everyone |
 
-**Not there yet:** the guards, the blessing and the cave of the fortresses. This is early development: expect rough edges.
+**Not there yet:** the blessing of the fortresses, the Forgotten World and 226 of the quests. This is early development: expect rough edges.
 
 The client is not tied to our server. Many of its packets are pinned to captures of a real
 vSRO server: login, character select, movement, combat and a good part of the windows.
@@ -376,9 +352,8 @@ SCREENSHOT=/tmp/world.png SCREENSHOT_AFTER=25 SCENE=game cargo run -p client
   writable, `4` no frame came back within 30 s, `101` the client panicked.
 - **Do not commit the output to the source.** A screenshot of this client is the
   user's own PK2 art. A bare filename lands in the gitignored `screenshots/`
-  directory for that reason. The pictures at the top of this page are on the
-  `media` branch, the films in the releases `scenes` and `tour`. None of them has a
-  history, and all can be deleted at any time.
+  directory for that reason. The same holds for films, for releases and for other
+  branches of this repository.
 
 ## Assets and Legal
 Required PK2 files are expected under `SRO_PATH` or, if unset, `assets/`:
