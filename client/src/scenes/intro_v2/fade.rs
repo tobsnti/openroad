@@ -93,6 +93,22 @@ pub fn on_fade_to_black(
     commands.entity(fade_entity).insert(TweenAnim::new(tween));
 }
 
+/// The lineup comes out of half the dark, in half a second
+/// [F OpenVSRO, e404152d5].
+pub fn brighten(query: Query<Entity, With<FadeScreenV2>>, mut commands: Commands) {
+    let tween = Tween::new::<BackgroundColor, _>(
+        EaseMethod::EaseFunction(EaseFunction::Linear),
+        Duration::from_millis(500),
+        BackgroundColorLens {
+            start: Vec4::new(0.0, 0.0, 0.0, 128.0 / 255.0),
+            end: Vec4::ZERO,
+        },
+    );
+    if let Ok(screen) = query.single() {
+        commands.entity(screen).insert(TweenAnim::new(tween));
+    }
+}
+
 /// Makes the screen root marked with `M` visible and fades all of its
 /// image/text descendants in (250ms delay so a simultaneous
 /// [`hide_screen`] of the previous screen finishes first, then 250ms fade,
