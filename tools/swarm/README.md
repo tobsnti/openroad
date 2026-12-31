@@ -64,18 +64,23 @@ Once the program prints `bereit`, write `arena random` to the server's admin soc
 - The server walks a character straight on only, so `src/ways.toml` has for each of the seven maps the points between which the way is free. Who does not get on goes around by another point.
 
 ## Jobs
-Traders take goods from one market to the other and back, over and over (`szenen/karawane.toml`):
+Traders take goods from one market to the other and back, over and over, thieves lie in wait for them, and hunters go with them (`szenen/karawane.toml`):
 ```
 swarm welt --scene szenen/karawane.toml > world.json
 swarm run --welt world.json --scene szenen/karawane.toml --admin <BENCH_ADMIN of the server> --hold 1800
 ```
-How many bots there are, what their accounts are called and what they wear and carry stands in the scene alone; `run` takes `--bots` and `--prefix` from it unless they are given.
-- `[jobs]`: `markets`, two NPCs who sell goods, by their rows in the character data; `way`, the points `[region, x, y, z]` from the first to the second, with a free straight way between each two and 30 units beside it; `load`, how many pieces a trader takes along; `each`, how many seconds after the one before it a trader sets out.
+How many bots there are, what their accounts are called and what they wear and carry stands in the scene alone; `run` takes `--bots` and `--prefix` from it unless they are given. `--prefix haendler --bots 60` is the caravan without thieves and hunters.
+- `[jobs]`: `markets`, two NPCs who sell goods, by their rows in the character data; `fence`, the one who buys what thieves took; `way`, the points `[region, x, y, z]` from the first market to the second, with a free straight way between each two and 30 units beside it; `load`, how many pieces a trader takes along; `each`, how many seconds after the one before it a bot of a side begins.
 - `ferry`: `{ from = 27, men = [a, b], lands = [c, d] }` takes them from point 27 to point 28 and back. `men` are the ferrymen on this side and on the other one, `lands` the rows of the teleport data where one comes ashore on either.
-- `[[jobs.side]]`: `prefix` of the account names, `bots`, `at` (where they stand at first, in rows) and any number of `[[jobs.side.figure]]`, what the world file says of a character, in turn for one after the other. A trader needs the suit of the traders and, in the first slot of its bag, scrolls that call an animal.
-- A trader calls its animal, buys, rides from point to point, takes the ferry, sells and buys again. It takes its next step once the server's answer came; after a refusal it waits 6 seconds, and without an answer it tries again after 10. Who gets no farther goes a little aside first. Who loses its goods calls another animal and begins again at the nearer market.
-- The program asks the admin socket every second where the characters are.
-- At the end one line per step: `jobs <Step>: done <n> (ms p50 … p99 …) not done {…}`, with the refusals by their code. `Deliver` is a whole load, from the one market until the last piece is sold at the other; `its animal is gone` counts the loads that got lost.
+- `[[jobs.side]]`: `job` (`trader` if none is named, `thief`, `hunter`), `prefix` of the account names, `bots`, `at` (where they stand at first, in rows) and any number of `[[jobs.side.figure]]`, what the world file says of a character, in turn for one after the other. Each needs the suit of its job. The first slots of the bag hold scrolls: that which calls an animal for traders and thieves, and for thieves behind it that to the den and the one back.
+- A trader calls its animal, buys, rides from point to point, takes the ferry, sells and buys again. Who loses its goods calls another animal and begins again at the nearer market.
+- A thief calls its animal where it stood at first, gets off and waits. It strikes laden traders, hunters and who struck it, up to 320 units away. When goods from the animal of a bot lie on the ground, its own animal takes one stack; then it reads the scroll to the den, sells to the fence, sends its animal away and reads the scroll back.
+- Hunter number n goes with trader number n, over the ferry too, and strikes thieves and who struck the two of them.
+- Thieves and hunters strike with what `[fight]` gives them: a `[[fight.side]]` with their `prefix` and nothing else, and `[[fight.skills]]`. Whom the server does not let one strike it leaves alone for 6 seconds.
+- Who falls gets up in town and goes back by the way.
+- A bot takes its next step once the server's answer came; after a refusal it waits 6 seconds, and without an answer it tries again after 10. Who gets no farther goes a little aside first.
+- The program asks the admin socket every second where the characters are and what lies on the ground.
+- At the end one line per job and step: `jobs <Job> <Step>: done <n> (ms p50 … p99 …) not done {…}`, with the refusals by their code. `Deliver` is a whole load, from where its first piece came until its last one is sold; `its animal is gone` counts the loads that got lost.
 
 ## Probe
 A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:
