@@ -1,7 +1,8 @@
 //! GM commands (typed in chat as `/…`) and their visible effects.
 //!
-//! Idea: a `/`-prefixed chat line is a command, not a message — the chat input
-//! routes it here as a [`SlashCommand`] instead of sending it. `/invisible`
+//! Idea: a `/`-prefixed chat line is a command, not a message. The GM words are
+//! chat commands of this feature ([`GM_WORDS`], `core::chat`), and their use
+//! arrives as a `ChatCommandUsed` instead of being sent. `/invisible`
 //! (and `/invincible`) map to the 0x7010 GM command; the server only honours
 //! them for privileged accounts. Invisibility is authoritative from the
 //! server: it arrives as a 0x30BF body-state update (and at login in the
@@ -22,6 +23,7 @@ use packets::agent::prelude::{body_state_is_invisible, EntityStateUpdate, GmComm
 
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
+use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -39,10 +41,32 @@ use crate::scenes::SceneState;
 /// original client where GMs see their own invisible body translucent).
 const GHOST_ALPHA: f32 = 0.3;
 
-/// A `/`-prefixed chat line, forwarded from the chat input (leading `/`
-/// stripped, trimmed).
-#[derive(Message)]
-pub struct SlashCommand(pub String);
+/// The words of the GM console, in any case: the original's console registers
+/// and looks names up lower-cased [F OpenVSRO, e404152d5]. Its `Ban` is not among them: in the chat,
+/// `/ban` is the original's block list (`UIIT_STT_CHAT_COMMAND_BLOCK`), and the
+/// original types its GM words in a console of their own, not in the chat
+/// [F OpenVSRO, e404152d5].
+pub(crate) const GM_COMMAND: ChatCommand = ChatCommand {
+    words: GM_WORDS,
+    case: Case::Any,
+};
+const GM_WORDS: &[&str] = &[
+    "/invisible",
+    "/invincible",
+    "/makeitem",
+    "/loadmonster",
+    "/zoe",
+    "/zoe2",
+    "/finduser",
+    "/gotown",
+    "/totown",
+    "/worldstatus",
+    "/stat",
+    "/movetouser",
+    "/posto",
+    "/recalluser",
+    "/mobkill",
+];
 
 /// The local player's GM-visible state.
 #[derive(Resource, Default)]
@@ -71,7 +95,7 @@ pub struct GmPlugin;
 impl Plugin for GmPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GmState>()
-            .add_message::<SlashCommand>()
+            .add_chat_command(GM_COMMAND)
             .add_systems(
                 Update,
                 (
@@ -88,9 +112,9 @@ impl Plugin for GmPlugin {
     }
 }
 
-/// Route a slash command to its GM packet, or tell the player why not.
+/// Route a GM word to its GM packet, or tell the player why not.
 fn dispatch_slash_commands(
-    mut reader: MessageReader<SlashCommand>,
+    mut reader: MessageReader<ChatCommandUsed>,
     out: NetOut,
     tables: Option<Res<Tables>>,
     mut gm: ResMut<GmState>,
@@ -102,17 +126,18 @@ fn dispatch_slash_commands(
     let char_index = tables.as_deref().map(|t| &t.character_index);
     let item_data = tables.as_deref().map(|t| &t.item_data);
     let item_index = tables.as_deref().map(|t| &t.item_index);
-    for SlashCommand(line) in reader.read() {
-        // The original's command registry lowercases the typed name before
-        // looking it up (`0x0053fd40`), so `/Makeitem` and `/makeitem` are the
-        // same command. Arguments keep their case — codenames are matched
-        // exactly against the textdata tables.
-        let mut tokens = line.split_whitespace();
-        let command = tokens.next().unwrap_or("").to_lowercase();
-        let args: Vec<&str> = tokens.collect();
+    let ours = reader
+        .read()
+        .filter(|used| GM_WORDS.iter().any(|word| used.is(word)));
+    for used in ours {
+        // The word comes as registered, lower-cased, so `/Makeitem` and
+        // `/makeitem` are the same command ([`GM_WORDS`]). Arguments keep their
+        // case — codenames are matched exactly against the textdata tables.
+        let command = used.word.trim_start_matches('/');
+        let args: Vec<&str> = used.args.iter().map(String::as_str).collect();
         // A command can be more than one packet: `/zoe2` batches (see
         // `zoe2_commands`), so the whole dispatch works in terms of a list.
-        let requests = match command.as_str() {
+        let requests = match command {
             "invisible" => Ok(vec![GmCommand::Invisible]),
             "invincible" => Ok(vec![GmCommand::Invincible]),
             "makeitem" => parse_make_item(&args, item_index.as_deref(), item_data.as_deref())

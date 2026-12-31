@@ -374,3 +374,18 @@ grenze = 4
 ziel = 1
 herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }
+
+# The chat input carries a command to its owner through `core::chat`, not by
+# naming the owner's module: each line here is a feature the chat knows. Not
+# counted: unheard.rs, which reads the rosters to say who can hear a line.
+[[ratsche]]
+name = "chat_kennt_fremde"
+gruppe = "ui"
+glob = "client/src/plugins/hud/chat/**/*.rs"
+regex = 'use crate::plugins::(?:gm|hud::(?:chat::blocked|cos_command|stall|target_menu)|net::(?:guild|party))\b'
+ohne = ["client/src/plugins/hud/chat/unheard.rs"]
+bis_testmodul = true
+grenze = 0
+ziel = 0
+herkunft = "PLAN M3.3b (Chat-Befehle); KONZEPT/06 6.4.6; 7 at 233e1d2d1, 6 after GM"
+pflanze = { datei = "client/src/plugins/hud/chat/x.rs", zeile = "use crate::plugins::gm::GmState;" }

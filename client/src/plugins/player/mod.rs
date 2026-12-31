@@ -15,6 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::core::chat::ChatAppExt;
 use crate::plugins::camera::shake::DelayedShake;
 use crate::plugins::combat::{Blow, DamagePopup, EntityDied, Fallen, HitcountSet, KnockdownHit};
 use crate::plugins::cos::CosEntity;
@@ -490,8 +491,10 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                (sit::on_motion_update, sit::get_up_to_go).run_if(in_state(SceneState::GameWorld)),
+                (sit::on_motion_update, sit::get_up_to_go, sit::sit_by_chat)
+                    .run_if(in_state(SceneState::GameWorld)),
             )
+            .add_chat_command(sit::SIT_COMMAND)
             .add_systems(
                 Update,
                 steer::steer
