@@ -336,7 +336,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         liveness: Liveness::Live,
         note: "background_sound::follow_focus reads in_background from \
                Res<ClientConfig> on every frame, audio_events reads call_sounds \
-               when a call comes, animation_sounds pitch_spread when a sound starts",
+               when a call comes, animation_sounds pitch_spread when a sound starts, \
+               zone_ambience ambience_fades on every frame, cues own_cues when \
+               one is due",
     },
     SettingsGroup {
         field: "input",

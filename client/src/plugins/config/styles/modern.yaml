@@ -56,6 +56,9 @@ audio:
   call_sounds: true
   # steps and hits differ a little in pitch
   pitch_spread: 0.04
+  ambience_fades: true
+  # our own sounds where the original has none
+  own_cues: true
 scenes:
   soft_transitions: true
 fonts:

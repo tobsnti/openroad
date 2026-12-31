@@ -42,6 +42,7 @@ use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::plugins::background_sound::HeardInBackground;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cues::{play_cues, Cue};
 use crate::plugins::hud::chat::blocked::Unheard;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::message_box::MessageBoxRoot;
@@ -124,9 +125,10 @@ const BROKEN: (&str, &str) = ("UI", "SND_EQBREAK");
 const NEARLY_BROKEN: (&str, &str) = ("UI", "SND_EQDANGER");
 /// `UI / SND_QUEST_END` -> `ui\ItQuest.wav` (80).
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
-/// `UI / SND_QUEST` -> `ui\QuestOpen.wav` (80): a whisper. The original has no
-/// sound for one [F OpenVSRO, e404152d5] and the table no handle. This is the one
-/// it plays when a mark at the edge of the screen asks the player to look.
+/// `UI / SND_QUEST` -> `ui\QuestOpen.wav` (80): a whisper without our own cue
+/// (`audio.own_cues`). The original has no sound for one [F OpenVSRO, e404152d5]
+/// and the table no handle. This is the one it plays when a mark at the edge of
+/// the screen asks the player to look.
 const WHISPER: (&str, &str) = ("UI", "SND_QUEST");
 /// `UI / SND_POTION` -> `ui\itpotiondrink.wav` (80).
 const POTION: (&str, &str) = ("UI", "SND_POTION");
@@ -153,35 +155,39 @@ pub struct AudioEventsPlugin;
 
 impl Plugin for AudioEventsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (
-                // Every hook below reads a `Messages<T>` that only exists once
-                // the plugin owning it is in the app. The headless netcheck
-                // harness builds `MinimalPlugins + NetworkCorePlugin` and has
-                // neither the HUD nor combat, and Bevy panics the schedule on
-                // a missing system parameter instead of skipping the system,
-                // so each one is gated on its own message store.
-                play_window_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
-                // The boxes are the HUD's, as the windows are.
-                play_box_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
-                play_whisper_sound.run_if(resource_exists::<Messages<ChatUpdate>>),
-                play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
-                play_durability_sounds.run_if(resource_exists::<Messages<DurabilityChanged>>),
-                play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
-                play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
-                play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
-                // The warning reads the HUD's vitals instead, gated the same way.
-                play_caution_sound.run_if(resource_exists::<PlayerVitals>),
-            ),
-        )
-        .add_systems(
-            PreUpdate,
-            follow_sound_pane.run_if(
-                crate::plugins::settings::live::options_changed
-                    .or_else(resource_changed::<GlobalVolume>),
-            ),
-        );
+        app.add_message::<Cue>()
+            .add_systems(
+                Update,
+                (
+                    play_cues,
+                    // Every hook below reads a `Messages<T>` that only exists once
+                    // the plugin owning it is in the app. The headless netcheck
+                    // harness builds `MinimalPlugins + NetworkCorePlugin` and has
+                    // neither the HUD nor combat, and Bevy panics the schedule on
+                    // a missing system parameter instead of skipping the system,
+                    // so each one is gated on its own message store.
+                    play_window_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
+                    // The boxes are the HUD's, as the windows are.
+                    play_box_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
+                    play_whisper_sound.run_if(resource_exists::<Messages<ChatUpdate>>),
+                    play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
+                    play_durability_sounds.run_if(resource_exists::<Messages<DurabilityChanged>>),
+                    play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
+                    play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
+                    play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
+                    // The warning reads the HUD's vitals instead, gated the same way.
+                    play_caution_sound.run_if(resource_exists::<PlayerVitals>),
+                ),
+            )
+            .add_systems(
+                PreUpdate,
+                follow_sound_pane.run_if(
+                    crate::plugins::settings::live::options_changed
+                        .or_else(resource_changed::<GlobalVolume>)
+                        // a bed of the ambience that fades
+                        .or_else(any_match_filter::<Changed<Looping>>),
+                ),
+            );
     }
 }
 
@@ -471,7 +477,7 @@ fn play_box_sounds(
     }
 }
 
-/// [`WHISPER`] when somebody whispers whose lines are shown, unless
+/// [`Cue::Whisper`] or [`WHISPER`] when somebody whispers whose lines are shown, unless
 /// `audio.call_sounds` is off. Several at once are one sound.
 fn play_whisper_sound(
     mut reader: MessageReader<ChatUpdate>,
@@ -486,16 +492,23 @@ fn play_whisper_sound(
         .read()
         .filter(|line| matches!(line, ChatUpdate::Pm { .. }) && !unheard.says(line))
         .count();
-    let Some(tables) = tables.filter(|_| whispers > 0 && config.audio.call_sounds) else {
+    if whispers == 0 || !config.audio.call_sounds {
         return;
+    }
+    let started = if config.audio.own_cues {
+        let cue = Cue::Whisper.sound(&asset_server);
+        spawn_sound(&mut commands, &options.audio, cue)
+    } else if let Some(tables) = &tables {
+        start(
+            &mut commands,
+            &asset_server,
+            &tables.effect_sounds,
+            &options.audio,
+            &address(WHISPER),
+        )
+    } else {
+        None
     };
-    let started = start(
-        &mut commands,
-        &asset_server,
-        &tables.effect_sounds,
-        &options.audio,
-        &address(WHISPER),
-    );
     if let Some(mut started) = started {
         started.insert(HeardInBackground);
     }

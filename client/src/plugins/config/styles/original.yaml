@@ -58,6 +58,9 @@ audio:
   call_sounds: false
   # every sound at the pitch of its file [F OpenVSRO, e404152d5]
   pitch_spread: 0.0
+  # the ambience of a zone stops as the next one starts [F OpenVSRO, e404152d5]
+  ambience_fades: false
+  own_cues: false
 scenes:
   # the loading screen goes, and names appear, in one frame [F OpenVSRO, e404152d5]
   soft_transitions: false

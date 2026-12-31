@@ -25,7 +25,7 @@ use crate::plugins::audio_events::{playback, Channel};
 use crate::plugins::settings::options::GameOptions;
 
 /// Ten steps of a quarter second.
-const FADE_SECS: f32 = 2.5;
+pub const FADE_SECS: f32 = 2.5;
 /// Where the fade ends and the track stops.
 const FLOOR_DB: f32 = -30.0;
 

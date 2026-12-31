@@ -17,6 +17,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageResult};
 use sro_formats::pk2::CONFIG_FILE;
 
+use crate::plugins::cues::Cue;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::packet_dump::utc_millis;
 use crate::plugins::screenshot::SCREENSHOT_DIR;
@@ -31,6 +32,7 @@ impl Plugin for PrintScreenPlugin {
         // Fixed at the start, when the working directory is the one of config.yaml.
         let config = std::path::absolute(CONFIG_FILE).unwrap_or_else(|_| CONFIG_FILE.into());
         app.insert_resource(PictureFolder(config.with_file_name(SCREENSHOT_DIR)))
+            .add_message::<Cue>()
             .add_systems(Update, (take_picture, tell_the_player));
     }
 }
@@ -58,8 +60,10 @@ fn take_picture(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
 fn keep_picture(
     captured: On<ScreenshotCaptured>,
     folder: Res<PictureFolder>,
+    mut cues: MessageWriter<Cue>,
     mut commands: Commands,
 ) {
+    cues.write(Cue::Picture);
     let path = folder.0.join(picture_name(SystemTime::now()));
     let frame = captured.image.clone();
     let writing = IoTaskPool::get().spawn(async move {

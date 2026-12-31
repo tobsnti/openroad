@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 use super::ring::{lay_ring, spawn_ring, Ring};
 use crate::core::hands::hands_are_free;
+use crate::plugins::cues::Cue;
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
 use crate::plugins::hud::death::player_is_dead;
@@ -29,6 +30,7 @@ impl Plugin for NavMeshDecalPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::NavObjectGrid>()
             .init_resource::<Ring>()
+            .add_message::<Cue>()
             // PostUpdate: needs this frame's propagated GlobalTransforms.
             .add_systems(
                 PostUpdate,
@@ -70,7 +72,7 @@ pub struct NavMeshDecal {
 }
 
 /// On left click, sends the player to the cursor's nav mesh contact point, and the ring with
-/// it. A click where nobody can stand does nothing. One into the sky, or where no land is
+/// it. A click where nobody can stand only has a sound. One into the sky, or where no land is
 /// loaded, sends the player that way, and the ring is gone.
 fn place_decal_on_click(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -82,6 +84,7 @@ fn place_decal_on_click(
     mut move_orders: MoveOrders,
     players: Query<&Transform, With<Player>>,
     mut ring: ResMut<Ring>,
+    mut cues: MessageWriter<Cue>,
     mut began_taken: Local<bool>,
 ) {
     // The window it came from may have put it down before this system ran.
@@ -103,6 +106,7 @@ fn place_decal_on_click(
         return;
     };
     if !hit.is_walkable() {
+        cues.write(Cue::NoWay);
         return;
     }
 
@@ -241,6 +245,7 @@ mod tests {
     fn click(ray: Ray3d, on_window: bool) -> Vec<Vec3> {
         let (mut app, _) = app_with_deck(0.0, 0.0, false);
         app.add_message::<PlayerMoveOrder>()
+            .add_message::<Cue>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<HoverMap>()
             .init_resource::<HoveredEntity>()
