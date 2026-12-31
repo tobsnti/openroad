@@ -60,7 +60,7 @@ impl SiegeSides<'_, '_> {
     }
 
     /// Whether the player is in a fortress while the war is on.
-    fn is_in_war(&self) -> bool {
+    pub fn is_in_war(&self) -> bool {
         let place = self.place.get().filter(|_| self.war.on);
         let fortresses = &self.tables.fortress_places;
         place.is_some_and(|place| fortresses.fortress_at(place.region).is_some())

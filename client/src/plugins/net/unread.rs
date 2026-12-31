@@ -24,9 +24,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     // The original shows nothing of a refusal, and its server never says yes: that the scroll
     // stops is told by the state of its user (0x30BF) [F OpenVSRO, e404152d5].
     (0xB05B, "TransitionCastingCancelResponse"),
-    // Nothing that a player sees follows from it in the original: who is an enemy
-    // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
-    (0x30EF, "GuildRelationUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
     // The mark of a caught monster, on a body that goes in the same moment. The companion that
