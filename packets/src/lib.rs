@@ -501,9 +501,13 @@ packets! {
     0x751D => WorldExitRequest { c2s, rate: Action },
     0xB51D => WorldExitResponse { s2c },
 
-    // Who of a party can come into it (agent/party_call.rs).
+    // A party is called into it (agent/party_call.rs). The call of a member, 0x751A, travels
+    // both ways and is in the sections below.
     0x7519 => PartyCallListRequest { c2s, rate: Action },
     0xB519 => PartyCallListResponse { s2c },
+    0xB51A => PartyCallFailure { s2c },
+    0x751C => PartyCallAnswer { c2s, rate: Action },
+    0xB51C => PartyCallAnswerAck { s2c },
 
     // Teleport recall point (0x7059 verified from the original's builder,
     // 0xB059 from the original's reader).
@@ -994,6 +998,8 @@ packets! {
     // that question, for the one that is asked.
     // 0x747E is for the matching board of the academies what 0x706D is for
     // that of the parties.
+    // 0x751A is the leader's call of a member of its party, and the question to
+    // that member.
     ;
     inbound {
         0x3080 => InvitePetition { s2c },
@@ -1002,6 +1008,7 @@ packets! {
         0x706D => PartyMatchJoinNotify { s2c, evidence: "read by the original client" },
         0x7302 => FriendQuestion { s2c, evidence: "read by the original client" },
         0x747E => AcademyMatchJoinNotify { s2c, evidence: "read by the original client" },
+        0x751A => PartyCallQuestion { s2c, evidence: "read by the original client" },
     }
     outbound {
         0x3080 => InviteResponse { c2s, evidence: "built by the original client", rate: Action },
@@ -1010,6 +1017,7 @@ packets! {
         0x706D => PartyMatchJoinRequest { c2s, rate: Action },
         0x7302 => FriendAddRequest { c2s, rate: Rare },
         0x747E => AcademyMatchJoinRequest { c2s, rate: Action },
+        0x751A => PartyCallRequest { c2s, rate: Action },
     }
 }
 

@@ -1,5 +1,6 @@
-//! The leader of a party asks the NPC for it who can come into its part of the Forgotten World.
-//! No capture has one: what stands here is the original's [F OpenVSRO, e404152d5].
+//! The leader of a party calls its members into its part of the Forgotten World, one at a time,
+//! at the NPC for it. No capture has one of these: what stands here is the original's
+//! [F OpenVSRO, e404152d5].
 
 use crate::Message;
 
@@ -30,7 +31,7 @@ pub enum PartyCallListResponse {
 /// A member of the party other than its leader.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct CallableMember {
-    /// Its account.
+    /// Its account, by which a [`PartyCallRequest`] names it.
     pub member_id: u32,
     pub state: Callable,
     pub level: u8,
@@ -46,6 +47,51 @@ pub enum Callable {
     Yes,
     #[sro_packet(value = 3)]
     No,
+}
+
+/// 0x751A — client → server: the leader calls a member.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PartyCallRequest {
+    pub member_id: u32,
+}
+
+/// 0x751A — server → client: the leader of the party calls the player.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PartyCallQuestion {
+    /// Goes back with the [`PartyCallAnswer`].
+    pub call_id: u32,
+    /// The account of the leader.
+    pub caller_id: u32,
+    /// From a yes to the teleport.
+    pub seconds: u32,
+    pub caller_name: String,
+}
+
+/// 0xB51A — server → client: why the member is not called. A call that goes out has no answer.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PartyCallFailure {
+    pub result: u8,
+    #[sro_packet(when = "result == 2")]
+    pub error_code: Option<u16>,
+}
+
+/// 0x751C — client → server: the answer to a [`PartyCallQuestion`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct PartyCallAnswer {
+    pub call_id: u32,
+    /// The account of who answers.
+    pub member_id: u32,
+    /// 1 yes, 0 no.
+    pub accept: u8,
+}
+
+/// 0xB51C — server → client: the answer to a yes. A no has none.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum PartyCallAnswerAck {
+    #[sro_packet(value = 1)]
+    Goes,
+    #[sro_packet(value = 2)]
+    Refused { code: u16 },
 }
 
 #[cfg(test)]
@@ -68,5 +114,25 @@ mod tests {
         assert_eq!(decode_exact_as(&wire), Ok(list));
         let refused = PartyCallListResponse::Refused { code: 0x1C34 };
         assert_eq!(decode_exact_as(&[2, 0x34, 0x1C]), Ok(refused));
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn who_is_called_hears_the_name_of_the_leader() {
+        let question = PartyCallQuestion {
+            call_id: 7,
+            caller_id: 21,
+            seconds: 5,
+            caller_name: "Ada".into(),
+        };
+        let wire = [7, 0, 0, 0, 21, 0, 0, 0, 5, 0, 0, 0, 3, 0, b'A', b'd', b'a'];
+        assert_eq!(decode_exact_as(&wire), Ok(question));
+        let yes = PartyCallAnswer {
+            call_id: 7,
+            member_id: 22,
+            accept: 1,
+        };
+        assert_eq!(decode_exact_as(&[7, 0, 0, 0, 22, 0, 0, 0, 1]), Ok(yes));
+        assert_eq!(decode_exact_as(&[1]), Ok(PartyCallAnswerAck::Goes));
     }
 }

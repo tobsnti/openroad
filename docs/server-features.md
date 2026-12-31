@@ -1080,8 +1080,8 @@ client is told how long at every arrival (0x320C). The wait is stored, the copy 
 restart of the server nobody can go back into its old one.
 
 Two NPCs are for those in a copy. One shows the way out, back to where the character came in from
-(`server/src/features/travel/exit.rs`). The other shows the leader of a party who of it can be
-called there (`server/src/features/travel/party_call.rs`). `options` in `server/src/placed.rs`
+(`server/src/features/travel/exit.rs`). At the other the leader of a party calls its members in,
+one at a time (`server/src/features/travel/party_call.rs`). `options` in `server/src/placed.rs`
 knows both by their code names, so a world whose data has one of them needs nothing more.
 
 ### A gate that a character opens

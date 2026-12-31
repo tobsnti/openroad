@@ -359,6 +359,11 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0xB031` | RecallAnswerAck | S→C | experimental | `01` for a yes and a no alike, or `02` + u16 code |
 | `0x7519` | PartyCallListRequest | C→S | experimental | the leader of a party asks an NPC of the Forgotten World who of it can come: the NPC |
 | `0xB519` | PartyCallListResponse | S→C | experimental | `01`, a count and each member: its account, `1` is here, `2` can come or `3` cannot, its level, and for how many minutes it is still kept out of the other copies; or `02` + u16 code |
+| `0x751A` | PartyCallRequest | C→S | experimental | the leader calls the member with this account |
+| `0x751A` | PartyCallQuestion | S→C | experimental | that member is asked: the number of the call, the account of the leader, seconds from a yes to the teleport, the leader's name. S→C in the 0x7xxx range, from the original client's handler |
+| `0xB51A` | PartyCallFailure | S→C | experimental | `02` + u16 code: why the member is not called |
+| `0x751C` | PartyCallAnswer | C→S | experimental | the number of the call, the account of who answers, and `1` yes or `0` no |
+| `0xB51C` | PartyCallAnswerAck | S→C | experimental | `01` for a yes, or `02` + u16 code; a no has no answer |
 | `0x751D` | WorldExitRequest | C→S | experimental | the way out of a part of the Forgotten World, at its NPC |
 | `0xB51D` | WorldExitResponse | S→C | experimental | `01`, or `02` + u16 code |
 | `0x703C` | StorageDataRequest | C→S | wired | NPC storage open |
