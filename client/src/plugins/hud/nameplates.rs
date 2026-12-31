@@ -1182,8 +1182,9 @@ mod tests {
         assert!(0.0 < out && out < full, "fades out: {out}");
         assert!(alpha(&app, shown["second"]) < full, "fades in");
 
-        // NAME_FADE_SECS is three frames of 50 ms
-        for _ in 0..3 {
+        // NAME_FADE_SECS is three frames of 50 ms, with the rounding four; then the slot is
+        // free, one frame later
+        for _ in 0..4 {
             app.update();
         }
         assert!(names(&mut app).into_keys().eq(["second"]));
