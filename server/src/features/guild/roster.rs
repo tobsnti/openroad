@@ -40,7 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0013_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
-    r.guilds(number_of, shown, set_post, history::spend);
+    r.guilds(number_of, shown, set_post, history::spend, history::spent);
 }
 
 /// The guilds by their number.

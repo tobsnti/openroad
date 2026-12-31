@@ -40,6 +40,7 @@ use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::inventory::ui::wear_request;
 use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::siege::guards::{FLAG, GUARD, TABLET};
+use crate::plugins::hud::siege::tools::{BOMB, REPAIR_TOOL};
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
@@ -270,6 +271,8 @@ pub fn dispatch_item_use(
                     | TABLET
                     | GUARD
                     | FLAG
+                    | REPAIR_TOOL
+                    | BOMB
             )
         {
             continue;

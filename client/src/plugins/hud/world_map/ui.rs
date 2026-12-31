@@ -717,6 +717,9 @@ fn fortress_tip(tables: &Tables, holders: &FortressHolders, name_key: &str) -> O
         lines.push(format!("{holds} : {}", holder.guild));
         let master = text("UIIT_STT_MAP_FORTRESS_GUILD_MASTER", "Guild Master: %s");
         lines.push(master.replacen("%s", &holder.master, 1));
+        if !holder.greeting.is_empty() {
+            lines.push(holder.greeting.clone());
+        }
     }
     Some(Tooltip::plain(lines.join("\n")))
 }
@@ -1055,6 +1058,9 @@ mod test {
         let reds = tip(FortressHolders::with(6, "Reds", "Hero"), "SN_A");
         let says = "FORTRESS_A(Small)\nOccupying guild : Reds\nGuild Master: Hero";
         assert_eq!(reds, Some(Tooltip::plain(says)));
+        let greets = FortressHolders::with(6, "Reds", "Hero").greeting(6, "Ours!");
+        let says = format!("{says}\nOurs!");
+        assert_eq!(tip(greets, "SN_A"), Some(Tooltip::plain(says)));
         assert_eq!(tip(default(), "SN_CITY"), None);
     }
 

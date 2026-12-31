@@ -64,6 +64,7 @@ use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::shrine_war::{self, GateUsers};
+use crate::plugins::hud::siege::{greeting, schedule};
 use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
@@ -507,6 +508,16 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Helpers { fortress_id });
                             let holds = holders.post(fortress_id, &roster, &vitals.name);
                             lines.push((ui(key, fallback), action, holds.is_some()));
+                            for ((key, fallback), ask) in [
+                                (schedule::LINE, SiegeAsk::Schedule { fortress_id }),
+                                (greeting::TITLE, SiegeAsk::Greeting { fortress_id }),
+                                (
+                                    GuildLine::History.label(),
+                                    SiegeAsk::PointHistory { fortress_id },
+                                ),
+                            ] {
+                                lines.push((ui(key, fallback), DialogAction::Siege(ask), true));
+                            }
                             if cave::of(&tables, fortress_id).is_some() {
                                 let (key, fallback) = cave::CAVE;
                                 let action = DialogAction::Siege(SiegeAsk::Cave { fortress_id });
@@ -1387,20 +1398,23 @@ mod test {
     }
 
     /// The guild that holds the fortress in which the manager stands gets to its taxes, to who
-    /// works there and to its cave.
+    /// works there, to its greeting, to its points and to its cave.
     ///
-    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0, 3 or
-    /// 29 and the fortress.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0, 3, 5,
+    /// 25, 27 or 29 and the fortress.
     #[test]
     fn the_manager_of_a_fortress_is_asked_for_what_he_does() {
-        for (line, kind) in [(0, 0), (1, 3), (2, 29)] {
+        for (line, kind) in [(0, 0), (1, 3), (2, 5), (3, 25), (4, 27), (5, 29)] {
             let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER, line);
             assert_eq!(to_others, ["1. End conversation."]);
             let own = [
                 "1. Tax management",
                 "2. Employing fortress NPC",
-                "3. Cave of Discipline (Fortress Instance Dungeon)",
-                "4. End conversation.",
+                "3. Jobs for Fortress War",
+                "4. About Guild",
+                "5. GP Usage History",
+                "6. Cave of Discipline (Fortress Instance Dungeon)",
+                "7. End conversation.",
             ];
             assert_eq!(to_own, own);
             assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
