@@ -43,11 +43,12 @@ fn refdata() -> RefData {
 }
 
 /// Hero, the master of the Reds, who hold the fortress, Kiro, one of them without a post, and Zoe,
-/// who is in no guild. Hero has 100 gold and his guild 40 points.
+/// the master of the Blues. Hero has 100 gold and his guild 40 points.
 fn reds() -> (World, [(SessionId, u32); 3]) {
     let (mut world, cast) = crowd_in(refdata());
     let [hero, kiro, zoe] = [cast[0], cast[1], cast[2]];
     founds(&mut world, hero.0, "Reds");
+    founds(&mut world, zoe.0, "Blues");
     joins(&mut world, hero.0, kiro);
     assert!(give(&mut world, 1, hero.1));
     all_hired(&mut world);
@@ -152,23 +153,25 @@ fn an_order_is_paid_made_and_taken_in_parts() {
 fn an_order_is_refused_in_the_order_of_the_original() {
     let (mut world, [hero, kiro, zoe]) = reds();
     let mut why = |who: (SessionId, u32), ask| asks(&mut world, who.0, SMITH, ask);
-    assert_eq!(why(zoe, orders(BARS, 1)), refused(14, 0x2806));
+    let of_fortress = |fortress_id| SiegeAsk::ForgeOrder {
+        fortress_id,
+        item: FLAG,
+        count: 1,
+    };
+    // He works for the Reds alone, and nobody holds the fortress 6.
+    assert_eq!(why(zoe, orders(BARS, 1)), refused(14, 3));
+    assert_eq!(why(hero, of_fortress(9)), refused(14, 3));
+    assert_eq!(why(hero, of_fortress(6)), refused(14, 0x2806));
     assert_eq!(why(kiro, orders(BARS, 1)), refused(14, 0x2817));
     assert_eq!(why(hero, orders(LIZARD, 1)), refused(14, 3));
     assert_eq!(why(hero, orders(FLAG, 21)), refused(14, 0x2816));
     assert_eq!(why(hero, orders(FLAG, 0)), refused(14, 0x2816));
     assert_eq!(why(hero, orders(FLAG, 11)), refused(14, 0x280F));
-    let elsewhere = SiegeAsk::ForgeOrder {
-        fortress_id: 9,
-        item: FLAG,
-        count: 1,
-    };
-    assert_eq!(why(hero, elsewhere), refused(14, 3));
     assert_eq!(why(hero, takes(FLAG, 1)), refused(16, 0x2819));
 
     asks(&mut world, hero.0, SMITH, orders(FLAG, 2));
     let mut why = |who: (SessionId, u32), ask| asks(&mut world, who.0, SMITH, ask);
-    assert_eq!(why(zoe, orders(BARS, 1)), refused(14, 0x280A));
+    assert_eq!(why(kiro, orders(BARS, 1)), refused(14, 0x280A));
     assert_eq!(why(hero, takes(BARS, 1)), refused(16, 3));
     assert_eq!(why(hero, takes(FLAG, 1)), refused(16, 0x281A));
 
@@ -187,6 +190,7 @@ fn a_post_in_the_guild_makes_it_cheaper() {
         world.guild_of(kiro.1),
     );
     world.set_siege_post(guild.unwrap(), char_id, 0x08);
+    world.player_mut(kiro.1).unwrap().character.gold = 0;
     drop_frames(&mut world, &[hero, kiro]);
 
     let told = asks(&mut world, kiro.0, SMITH, orders(FLAG, 1));
@@ -231,7 +235,8 @@ fn a_new_holder_finds_no_order() {
     let has_order = |world: &World| world.state::<Orders>().0.get((1, Maker::Smith)).is_some();
     assert!(has_order(&world));
 
-    founds(&mut world, zoe.0, "Blues");
-    assert!(give(&mut world, 1, zoe.1));
+    // The end of the war has taken her to the town.
+    let zoe = arrive(&mut world, zoe.0);
+    assert!(give(&mut world, 1, zoe));
     assert!(!has_order(&world));
 }

@@ -41,12 +41,13 @@ fn hired(world: &World) -> Option<u8> {
     hired.map(|hired| hired.0)
 }
 
-/// Hero, Kiro, one of the Reds, and Zoe, who is in no guild. Hero has the gold for two helpers, and
-/// the Reds have the points.
+/// Hero, Kiro, one of the Reds, and Zoe, the master of the Blues. Hero has the gold for two
+/// helpers, and the Reds have the points.
 fn reds() -> (World, [(SessionId, u32); 3]) {
     let (mut world, cast) = crowd_in(refdata());
     let [hero, kiro, zoe] = [cast[0], cast[1], cast[2]];
     founds(&mut world, hero.0, "Reds");
+    founds(&mut world, zoe.0, "Blues");
     joins(&mut world, hero.0, kiro);
     assert!(give(&mut world, 1, hero.1));
     let cast = [hero, kiro, zoe].map(|who| (who.0, goes_in(&mut world, who)));
@@ -146,8 +147,9 @@ fn helpers_stay_through_a_war_that_the_guild_wins() {
     let its = SiegeDone::Helpers { hired: 4 };
     assert_eq!(told, [answered(SiegeResponse::Done(its))]);
 
-    founds(&mut world, zoe.0, "Blues");
-    assert!(give(&mut world, 1, zoe.1));
+    // The end of the war has taken her to the town.
+    let zoe = arrive(&mut world, zoe.0);
+    assert!(give(&mut world, 1, zoe));
     assert_eq!(hired(&world), None);
 }
 
