@@ -139,7 +139,10 @@ pub(super) fn sync_window(
     let Some((window, mut parts)) = opened else {
         return;
     };
-    add_lit_plates(&mut parts, PLATE);
+    // In the window itself the arrow to the team has the number of a plate.
+    for part in &mut parts {
+        add_lit_plates(&mut part.children, PLATE);
+    }
     let is_bar = |id: i32| PLACES.iter().any(|place| place.bar == id);
     for part in &parts {
         if part.children.is_empty() && !is_bar(part.id) {
