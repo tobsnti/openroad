@@ -40,7 +40,7 @@ use ablauf::{Board, Runner};
 use accounts::Account;
 use bot::{Bot, Timings};
 use fight::{Field, Fighter, Rules};
-use jobs::{Jobs, Trader};
+use jobs::{Jobs, Worker};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
@@ -199,7 +199,7 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     let board = options.board.as_ref();
     bot.ablauf = board.map(|board| Runner::new(scene, board, number, &bot.name));
     let jobs = options.jobs.as_ref();
-    bot.trader = jobs.and_then(|jobs| Trader::new(jobs, number, account));
+    bot.worker = jobs.and_then(|jobs| Worker::new(jobs, number, account));
     if let Err(why) = bot.start(scene) {
         fail(stats, &bot.name, why);
     }

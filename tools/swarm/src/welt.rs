@@ -44,7 +44,11 @@ pub fn options(args: &[String]) -> Result<Options, String> {
             "--vorlage" => template = Some(value.clone()),
             "--scene" => {
                 let text = std::fs::read_to_string(value).map_err(|e| format!("{value}: {e}"))?;
-                jobs = Some(Scene::parse(&text)?.jobs.ok_or(format!("{value} has no jobs"))?);
+                jobs = Some(
+                    Scene::parse(&text)?
+                        .jobs
+                        .ok_or(format!("{value} has no jobs"))?,
+                );
             }
             _ => return Err(format!("unknown flag {flag}")),
         }
