@@ -375,7 +375,11 @@ pub fn log_item_use_response(
                     "item use rejected: code {code:#06x} for item {:?} (0xB04C)",
                     gate.in_flight.take(),
                 );
-                let refusal = Refusal::ItemOperation(*code);
+                // Whoever drinks an essence is refused for what its skill is refused for.
+                let refusal = match code {
+                    0x3000..=0x30FF => Refusal::SkillUse(*code),
+                    _ => Refusal::ItemOperation(*code),
+                };
                 refusals.write(refusal);
                 // The original says nothing for a code without a text. A press
                 // that does nothing looks like a broken client, so the player
@@ -574,10 +578,17 @@ mod tests {
     }
 
     /// The original has a text for a second horse and none for a scroll during
-    /// a teleport: there the player reads the code. A quest has its own words.
+    /// a teleport: there the player reads the code. A quest has its own words, and
+    /// an essence those of its skill.
     #[test]
     fn an_item_that_is_refused_says_why() {
-        let codes = [0x185C, 0x1869, ITEM_USE_ERROR_QUEST];
+        let told = [
+            Refusal::ItemOperation(0x185C),
+            Refusal::ItemOperation(0x1869),
+            Refusal::ItemOperation(ITEM_USE_ERROR_QUEST),
+            Refusal::SkillUse(0x3031),
+        ];
+        let codes = [0x185C, 0x1869, ITEM_USE_ERROR_QUEST, 0x3031];
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ItemUseGate>()
@@ -591,7 +602,7 @@ mod tests {
         }
         app.update();
 
-        assert_eq!(refusals_told(&mut app), codes.map(Refusal::ItemOperation));
+        assert_eq!(refusals_told(&mut app), told);
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(lines, ["The server refused this item (code 0x1869)."]);

@@ -1646,6 +1646,18 @@ fn rebuild_stance_on_weapon_change(
     }
 }
 
+/// The clips of this body start anew, as those of one that just came: who died meanwhile lies
+/// there ([`lay_out_fallen_bodies`]).
+pub(crate) fn start_clips_anew(body: &mut EntityWorldMut) {
+    body.remove::<(
+        MovementAnims,
+        OneShotAttack,
+        ChargingCast,
+        KnockedDown,
+        DeadWrapper,
+    )>();
+}
+
 /// The group of the weapon and the set of the costume.
 type Stance<'a> = (Option<&'a str>, Option<&'a CostumeClips>);
 
