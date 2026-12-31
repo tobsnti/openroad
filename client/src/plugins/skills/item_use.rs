@@ -87,7 +87,9 @@ pub(super) fn show_used_items(
         };
         if matches!(item.type_ids(), Some((3, 3, 6, _))) {
             if let Ok(place) = places.get(who) {
-                firework::light(item, place, &bodies.asset_server, &mut bodies.commands);
+                let commands = &mut bodies.commands;
+                let carrier = firework::light(item.code_name(), place, commands);
+                firework::show_model(item, carrier, &bodies.asset_server, commands);
             }
         } else if let Some(rows) = rows(&tables, item) {
             bodies.show(rows, who);

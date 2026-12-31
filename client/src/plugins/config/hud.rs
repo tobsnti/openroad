@@ -94,10 +94,10 @@ pub struct HudSettings {
     /// Seconds the name of a part of the world stays up when the player comes
     /// into it, 3 in the original [F OpenVSRO, e404152d5]; `0` disables it.
     pub region_banner_seconds: f32,
-    /// Seconds a `CIFNotify` toast stays up. The corpus has no timer field of
-    /// any kind (`docs/re/ui/notify-toast-widgets.md` §3.2), so the dwell is
-    /// code-side in the original too; `0` disables toasts. 4s reads roughly a
-    /// 12-word line at 200 wpm.
+    /// Seconds a `CIFNotify` toast stays up, the last two of them fading out:
+    /// 7 in the original [F OpenVSRO, e404152d5: CIFNotify::ShowNotification,
+    /// CIFNotify::UpdateChildrenAndOrder]. The resinfo has no timer field
+    /// (`docs/re/ui/notify-toast-widgets.md` §3.2); `0` disables toasts.
     pub toast_seconds: f32,
     /// The uniform multiplier applied to every HUD surface's transcribed
     /// geometry. **Not** a value from the original: vanilla authors its rects
@@ -141,20 +141,19 @@ pub struct HudSettings {
     /// Seconds the quickslot arm indicator (`ub_slot_arrow.ddj`) stays at full
     /// opacity after a slot is used, before it fades out and the slot disarms.
     ///
-    /// Ours, not the original's: the ring is real vanilla art
-    /// (`GDR_QS_INIDCTION`) but nothing in resinfo carries a dwell, so the
-    /// original's timing is code-side and unrecovered. It used to be infinite
-    /// here, which left the last-used slot framed for the rest of the session.
-    /// `0` disarms as soon as the fade completes; a negative value is refused
-    /// in favour of the default.
+    /// The original shows the ring (`GDR_QS_INIDCTION`) when a key uses a slot
+    /// and fades it out from that moment, linearly over 4 s, with no hold
+    /// [F OpenVSRO, e404152d5: CIFUnderBar::ShowQuickSlotHighlight,
+    /// CTextBoard::SetFadeElapsed]. `0` disarms as soon as the fade completes;
+    /// a negative value is refused in favour of the default.
     ///
     /// Note this is not purely cosmetic: arming is also what a second mouse
     /// press casts from, so once it expires a click on that slot arms again
     /// rather than firing. Ring and behaviour deliberately expire together.
     pub quickslot_arm_hold_seconds: f32,
     /// Seconds the arm indicator takes to fade out once
-    /// [`Self::quickslot_arm_hold_seconds`] has elapsed. `0` makes it vanish
-    /// instantly at the end of the hold.
+    /// [`Self::quickslot_arm_hold_seconds`] has elapsed: 4 in the original (see
+    /// there). `0` makes it vanish instantly at the end of the hold.
     pub quickslot_arm_fade_seconds: f32,
     /// Windows fade in when they open and out when they close
     /// (`sro_ui::windows::WindowFades`). The original's appear and vanish at
@@ -171,13 +170,13 @@ impl Default for HudSettings {
             low_vitals_caution_percent: 0,
             low_vitals_caution_sound: true,
             region_banner_seconds: 3.0,
-            toast_seconds: 4.0,
+            toast_seconds: 7.0,
             hud_scale: crate::plugins::hud::scale::DEFAULT_HUD_SCALE,
             toast_original_warning_color: false,
             hide_statup_when_empty: true,
             icon_effect_frame_ms: None,
-            quickslot_arm_hold_seconds: 2.5,
-            quickslot_arm_fade_seconds: 0.5,
+            quickslot_arm_hold_seconds: 0.0,
+            quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
             party: PartySettings::default(),
         }

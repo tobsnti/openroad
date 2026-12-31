@@ -187,7 +187,7 @@ CIFStoreForPackage	ifstore.txt	Create	reimagined	2026-12-24
 CIFSupporterChatWnd	ifsupporterchatwnd.txt	Create	reimagined	2026-12-24		
 CIFSystemMessage	ifsystemmessage.txt	Create	reimagined	2026-12-24		
 CIFSystemWnd	ifsystemwnd.txt	Create	reimagined	2026-12-24	system	
-CIFTargetWindow	iftargetwindow.txt	Create	reimagined	2026-12-24		
+CIFTargetWindow	iftargetwindowex.txt	Create	reimagined	2026-12-30	standing	
 CIFTargetWindowCommonEnemy	iftw_commonenemy.txt	Create	reimagined	2026-12-24		
 CIFTargetWindowFortressStructure	iftw_fortressstructure.txt	Create	reimagined	2026-12-24		
 CIFTargetWindowJobPlayer	iftw_jobplayer_trijob2.txt	Create	reimagined	2026-12-24		

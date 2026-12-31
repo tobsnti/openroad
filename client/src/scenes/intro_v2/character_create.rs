@@ -164,7 +164,7 @@ pub(super) const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
 /// units. **Deviation / openroad choice:** `zoomin.ddj`/`zoomout.ddj` prove
 /// the control is a two-state toggle, but no distance ships. The create pose
 /// stands ~44 units off the podium (`assets/char_selects/*.selection`:
-/// `cam_offset.z 697.6` vs `char_*_offset.z 654/644`), so 15 units is a
+/// `create_camera_transforms` z 697.6 vs `char_*_offset.z 654/644`), so 15 units is a
 /// readable close-up that cannot pass through the body.
 const PREVIEW_ZOOM_DOLLY: f32 = 15.0;
 
@@ -565,10 +565,10 @@ fn create_camera_pose(
     scene: &ActiveCharSelectSceneV2,
     origin: &WorldOrigin,
 ) -> Option<(Vec3, Quat)> {
-    scene
-        .0
-        .create_camera_pose(origin.0)
-        .or_else(|| scene.0.init_camera_end_pose(origin.0))
+    scene.0.create_camera_pose(origin.0).or_else(|| {
+        let pose = scene.0.row_shot(origin.0)?.pose();
+        Some((pose.translation, pose.rotation))
+    })
 }
 
 /// Applies `Section = Rotate`'s state: the accumulated yaw turns the preview

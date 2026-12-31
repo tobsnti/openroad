@@ -2162,10 +2162,14 @@ pub struct DamageContent {
 
 /// What kind of action a 0xB070 update describes. On the wire that is a byte of bits, and what
 /// each of them brings follows in this order: 1 damage, 8 and 2 a place [F OpenVSRO, e404152d5].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ActionKind {
     /// Self-casts / buffs — no damage payload observed.
     None,
+    /// The cast of a skill with `'fitp'` begins: it goes the way its caster looks from now on, not
+    /// after its target. No bit says so, but that way follows them, as the angle in radians
+    /// from x to z [F OpenVSRO, e404152d5].
+    Ahead { angle: f32 },
     /// A swing/cast that dealt damage; `None` damage = swing without payload.
     Attack { damage: Option<DamageContent> },
     /// Who casts it comes to another place: it `runs` there (8), faster than anyone walks, or is
@@ -2182,7 +2186,7 @@ impl ActionKind {
     pub fn damage(&self) -> Option<&DamageContent> {
         match self {
             Self::Attack { damage } | Self::Leap { damage, .. } => damage.as_ref(),
-            Self::None => None,
+            Self::None | Self::Ahead { .. } => None,
         }
     }
 
@@ -2252,7 +2256,12 @@ impl ObjectActionUpdate {
         let source = r.u32().ok()?;
         let instance = r.u32().ok()?;
         let target = r.u32().ok()?;
-        let kind = ActionKind::parse(&mut r, value.len())?;
+        let kind = match ActionKind::parse(&mut r, value.len())? {
+            ActionKind::None if r.pos < value.len() => ActionKind::Ahead {
+                angle: r.f32().ok()?,
+            },
+            kind => kind,
+        };
         (r.pos == value.len()).then_some(ObjectActionUpdate::Success {
             unknown,
             skill_id,
@@ -2372,6 +2381,10 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
 fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
     match kind {
         ActionKind::None => buf.put_u8(0),
+        ActionKind::Ahead { angle } => {
+            buf.put_u8(0);
+            buf.put_f32_le(*angle);
+        }
         ActionKind::Leap { to, runs, damage } => {
             let place = if *runs { 8 } else { 2 };
             buf.put_u8(place | u8::from(damage.is_some()));
@@ -5635,6 +5648,31 @@ mod test {
             ];
             assert_eq!(wire[..], [&head[..], bits, &place].concat());
             assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        }
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_cast_that_goes_ahead_says_which_way() {
+        let begins = |kind| ObjectActionUpdate::Success {
+            unknown: 0x3000,
+            skill_id: 32843,
+            source: 1,
+            instance: 7,
+            target: 5,
+            kind,
+        };
+        let head = [
+            1, 0, 0x30, 0x4b, 0x80, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 0, 0,
+        ];
+        for (kind, way) in [
+            (ActionKind::None, &[][..]),
+            (ActionKind::Ahead { angle: -1.5 }, &[0, 0, 0xc0, 0xbf]),
+        ] {
+            let begins = begins(kind);
+            let wire: Bytes = begins.clone().into();
+            assert_eq!(wire[..], [&head, way].concat());
+            assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), begins);
         }
     }
 

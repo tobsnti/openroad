@@ -44,6 +44,7 @@ use crate::plugins::skills::cast::{
 };
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::Tables;
+use crate::scenes::game_scene::facing;
 use crate::scenes::SceneState;
 
 /// Order to start auto-attacking a world entity (double-click / re-click on
@@ -846,7 +847,9 @@ fn on_object_action_update(
         );
         // Pin the attacker's facing on its victim (both directions: the
         // player attacking a strafing monster AND monsters circling us).
-        if let (Some(owner), Some(victim)) = (net.get(*source), net.get(*target)) {
+        if let (ActionKind::Ahead { angle }, Some(owner)) = (kind, net.get(*source)) {
+            look(&mut commands, owner, *angle);
+        } else if let (Some(owner), Some(victim)) = (net.get(*source), net.get(*target)) {
             if owner != victim {
                 commands.entity(owner).insert(FaceTarget(victim));
             }
@@ -964,7 +967,7 @@ fn on_object_action_update(
             // bakes the wind-up in (its length is the sum of its
             // segments' preparing+casting+action), so those keep
             // no charge.
-            if !matches!(kind, ActionKind::None) {
+            if !matches!(kind, ActionKind::None | ActionKind::Ahead { .. }) {
                 swing.charge_secs = 0.0;
                 swing.preparing_secs = 0.0;
             }
@@ -1165,6 +1168,15 @@ fn on_character_died(
         attack.target = None;
         attack.stop_range = None;
     }
+}
+
+/// `body` looks along `angle` at once and turns after nobody: its blow goes that way, whoever
+/// steps out of it, as in the original client [F OpenVSRO, e404152d5].
+fn look(commands: &mut Commands, body: Entity, angle: f32) {
+    let mut body = commands.entity(body);
+    body.try_remove::<FaceTarget>();
+    body.entry::<Transform>()
+        .and_modify(move |mut at| at.rotation = facing(angle));
 }
 
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
@@ -2095,6 +2107,28 @@ mod tests {
                 "a hit on a known monster waited for a later frame"
             );
         }
+    }
+
+    /// A monster whose blow goes ahead looks the way the server says, and no longer after whom it
+    /// was after.
+    #[test]
+    fn a_blow_that_goes_ahead_holds_the_look() {
+        let mut app = damage_app(true);
+        app.world_mut().write_message(Appears(MONSTER));
+        app.update();
+        let mut begins = swing_on(MONSTER, 0);
+        if let ObjectActionUpdate::Success { source, kind, .. } = &mut begins {
+            (*source, *kind) = (MONSTER, ActionKind::Ahead { angle: 1.0 });
+        }
+        let body = app.world().resource::<NetworkEntities>().get(MONSTER);
+        let body = body.expect("it has appeared");
+        let after = (FaceTarget(body), Transform::default());
+        app.world_mut().entity_mut(body).insert(after);
+        app.world_mut().write_message(begins);
+        app.update();
+        let body = app.world().entity(body);
+        assert!(!body.contains::<FaceTarget>());
+        assert_eq!(body.get::<Transform>().unwrap().rotation, facing(1.0));
     }
 
     /// `residual_delay` should hand back the wait still remaining until the

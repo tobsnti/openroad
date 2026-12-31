@@ -24,7 +24,7 @@
 //! * There is no timer field anywhere in the corpus — the dwell time is
 //!   code-side in the original too (7 s, the last two fading
 //!   [F OpenVSRO, e404152d5]), so it is a config knob (`hud.toast_seconds`),
-//!   not a baked constant. Ours does not fade.
+//!   not a baked constant. The fade is `FADE_SECONDS`.
 //! * An instance shows one text at a time: the next takes its place, so refusals
 //!   in quick succession do not pile up [F OpenVSRO, e404152d5].
 //! * Lane fact 8 (resinfo stores `\n` as a literal two-character escape) does
@@ -66,6 +66,10 @@ const TOP: f32 = 208.0;
 
 /// From one instance down to the next [F OpenVSRO, e404152d5].
 const STEP: f32 = 30.0;
+
+/// The last seconds of a toast, in which it fades out linearly [F OpenVSRO, e404152d5:
+/// CIFNotify::UpdateChildrenAndOrder].
+const FADE_SECONDS: f32 = 2.0;
 
 /// Which of the three `CIFNotify` instances a toast is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,16 +228,27 @@ pub fn spawn_toasts(
     }
 }
 
-/// Tick the dwell timers and take finished toasts away.
+/// How opaque a toast is with `remaining` seconds left: in full until the last
+/// [`FADE_SECONDS`], then linearly down to nothing.
+fn opacity(remaining: f32) -> f32 {
+    (remaining / FADE_SECONDS).clamp(0.0, 1.0)
+}
+
+/// Tick the dwell timers, fade the last seconds and take finished toasts away.
 pub fn update_toasts(
     time: Res<Time>,
-    mut toasts: Query<(Entity, &mut Toast)>,
+    mut toasts: Query<(Entity, &mut Toast, &mut TextColor)>,
     mut commands: Commands,
 ) {
-    for (entity, mut toast) in &mut toasts {
+    for (entity, mut toast, mut color) in &mut toasts {
         toast.remaining -= time.delta_secs();
         if toast.remaining <= 0.0 {
             commands.entity(entity).despawn();
+            continue;
+        }
+        let alpha = opacity(toast.remaining);
+        if color.0.alpha() != alpha {
+            color.0.set_alpha(alpha);
         }
     }
 }
@@ -303,6 +318,13 @@ mod test {
     fn the_body_size_is_the_converted_slot_not_the_legends_point_value() {
         assert_eq!(FONT_SIZE, 12.0);
         assert_ne!(FONT_SIZE, 9.0, "9 is the point value of slot 0, not px");
+    }
+
+    /// In full until the last two seconds, then linearly out.
+    #[test]
+    fn a_toast_fades_out_over_its_last_two_seconds() {
+        let seen = [7.0, 2.0, 1.0, 0.5, 0.0].map(opacity);
+        assert_eq!(seen, [1.0, 1.0, 0.5, 0.25, 0.0]);
     }
 }
 

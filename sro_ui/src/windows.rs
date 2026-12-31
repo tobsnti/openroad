@@ -62,6 +62,23 @@ impl Default for WindowLook {
     }
 }
 
+/// On the root of a window whose class stands on the screen (layer `standing`
+/// in `class_layouts.tsv`): it shows what is going on, such as the selection,
+/// and the player does not open it, so it comes and goes at once, also with
+/// [`WindowFades`] on.
+#[derive(Component)]
+struct Standing;
+
+/// Whether the class's row puts it on the layer `standing`.
+fn stands(class: Option<&str>) -> bool {
+    let Some(class) = class else {
+        return false;
+    };
+    let rows = read_class_layouts(CLASS_LAYOUTS).unwrap_or_default();
+    rows.into_iter()
+        .any(|row| row.class == class && row.layer.as_deref() == Some("standing"))
+}
+
 /// What the service knows of a window: where its layout is, whose places it
 /// takes and which register block frames it.
 #[derive(Clone, Copy)]
@@ -339,16 +356,18 @@ fn scale_contained<W: WindowSpec>(
 fn close_windows(
     mut stack: ResMut<WindowStack>,
     fades: Res<WindowFades>,
-    roots: Query<(Option<&WindowClosing>, Has<OwnFade>)>,
+    roots: Query<(Option<&WindowClosing>, Has<OwnFade>, Has<Standing>)>,
     mut commands: Commands,
 ) {
     let WindowStack { wanted, built } = &mut *stack;
     built.retain(|id, root| {
-        let (closing, own_fade) = roots.get(*root).unwrap_or_default();
+        let (closing, own_fade, standing) = roots.get(*root).unwrap_or_default();
         match (wanted.contains(id), closing) {
             (true, Some(closing)) => fade::reopen(&mut commands, *root, *closing),
             (true, None) | (false, Some(_)) => {}
-            (false, None) if fades.0 || own_fade => fade::close(&mut commands, *root),
+            (false, None) if own_fade || (fades.0 && !standing) => {
+                fade::close(&mut commands, *root)
+            }
             (false, None) => {
                 commands.entity(*root).despawn();
                 return false;
@@ -460,10 +479,14 @@ fn build_windows<S: UiStringsSource>(
                 close_button: *close,
             });
         }
+        let standing = stands(class);
+        if standing {
+            commands.entity(root).insert(Standing);
+        }
         if let Some(secs) = spec.fade_secs {
             commands.entity(root).insert(OwnFade(secs));
         }
-        if fades.0 || spec.fade_secs.is_some() {
+        if spec.fade_secs.is_some() || (fades.0 && !standing) {
             fade::open(&mut commands, root);
         }
         stack.built.insert(id, root);
@@ -634,6 +657,32 @@ mod tests {
         app.update();
         assert!(app.world().get_entity(root).is_err());
         assert!(app.world().resource::<WindowStack>().built.is_empty());
+    }
+
+    /// A window on the layer `standing` goes at once, also with fades on;
+    /// another fades out first.
+    #[test]
+    fn a_standing_window_does_not_fade() {
+        assert!(stands(Some("CIFTargetWindow")));
+        assert!(!stands(Some("CCountBox")));
+        assert!(!stands(None));
+        let mut app = App::new();
+        app.init_resource::<WindowStack>()
+            .insert_resource(WindowFades(true))
+            .add_systems(Update, close_windows);
+        let standing = app
+            .world_mut()
+            .spawn((WindowRoot(Trade::ID), Standing))
+            .id();
+        let other = WindowId("other");
+        let fading = app.world_mut().spawn(WindowRoot(other)).id();
+        let mut stack = app.world_mut().resource_mut::<WindowStack>();
+        stack.built.insert(Trade::ID, standing);
+        stack.built.insert(other, fading);
+        drop(stack);
+        app.update();
+        assert!(app.world().get_entity(standing).is_err());
+        assert!(app.world().get::<WindowClosing>(fading).is_some());
     }
 
     /// The window's close button is found in the tree, also under a frame.

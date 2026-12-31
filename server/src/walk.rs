@@ -169,9 +169,14 @@ pub(crate) fn heading(from: Point, to: Point) -> u16 {
     (turn.rem_euclid(1.0) * 65_536.0) as u16
 }
 
+/// The direction `angle` ([`heading`]) in radians, half a circle to either side of x at most.
+pub(crate) fn radians(angle: u16) -> f32 {
+    f32::from(angle as i16) / 65_536.0 * TAU
+}
+
 /// The place `distance` units from `here` in the direction `angle` ([`heading`]).
 pub(crate) fn ahead(here: Point, angle: u16, distance: f32) -> Point {
-    let turn = f32::from(angle) / 65_536.0 * TAU;
+    let turn = radians(angle);
     Point {
         x: here.x + distance * turn.cos(),
         z: here.z + distance * turn.sin(),
