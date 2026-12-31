@@ -52,6 +52,7 @@ use packets::agent::spawn_reader::GuildTag;
 use self::crest::{worn, CrestPictures, Crests};
 use self::election::Election;
 use self::news::{ELECTION_RUNS, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
+pub use self::update::on_guild_update;
 use self::war::War;
 use self::war_mark::GuildAtWar;
 use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
