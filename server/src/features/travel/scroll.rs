@@ -5,9 +5,9 @@
 //! The vSRO server's one captured use, a high-speed scroll on 2026-08-17
 //! 14:57:51 [V capture, peer vSRO], set the user's state kind 11 to 1 before
 //! it answered the use (0x30BF, then 0xB04C and 0x305C). The teleport began
-//! 1.27 s later, for a `Param1` of 1000. Two points are
-//! [F aegiscore, 076c63663]: the cast gauge's 0x705B ends a working scroll
-//! with 0xB05B `01` and the state back at 0, and the scroll stays used [U].
+//! 1.27 s later, for a `Param1` of 1000. The cast gauge's 0x705B ends a working
+//! scroll with the state back at 0 and no answer [F OpenVSRO, e404152d5], and
+//! the scroll stays used [U].
 //!
 //! This state is the original's teleport state, and while it is 1 hardly any
 //! request passes. The scroll to the thieves' den (2128) alone sets 2, which
@@ -135,8 +135,8 @@ fn tend(world: &mut World) {
     }
 }
 
-/// 0x705B, the cast gauge's cancel, stops a working scroll. Its user is
-/// answered `01`, or 6 without one [F OpenVSRO, e404152d5].
+/// 0x705B, the cast gauge's cancel, stops a working scroll. Without one its user is answered 6
+/// [F OpenVSRO, e404152d5].
 fn cancel(
     world: &mut World,
     session: SessionId,
@@ -144,12 +144,13 @@ fn cancel(
 ) -> Result<(), Reason> {
     const NOT_WORKING: u16 = 6;
     let uid = world.uid(session)?;
-    let error = (!scroll_works(world, uid)).then_some(NOT_WORKING);
-    let answer = TransitionCastingCancelResponse {
-        result: if error.is_none() { 1 } else { 2 },
-        error,
-    };
-    world.send(session, Packet::TransitionCastingCancelResponse(answer));
+    if !scroll_works(world, uid) {
+        let answer = TransitionCastingCancelResponse {
+            result: 2,
+            error: Some(NOT_WORKING),
+        };
+        world.send(session, Packet::TransitionCastingCancelResponse(answer));
+    }
     stop(world, uid);
     Ok(())
 }

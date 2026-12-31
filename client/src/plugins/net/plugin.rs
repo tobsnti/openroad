@@ -89,6 +89,7 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::job::JobPlugin)
             .add_plugins(crate::plugins::net::name_flags::NameFlagsPlugin)
             .add_plugins(crate::plugins::net::own_ailments::OwnAilmentsPlugin)
+            .add_plugins(crate::plugins::net::penalty::PenaltyPlugin)
             .add_plugins(crate::plugins::net::quest::QuestMarkPlugin)
             .add_plugins(crate::plugins::net::server_clock::ServerClockPlugin)
             .add_plugins(crate::plugins::net::siege::SiegePlugin)
