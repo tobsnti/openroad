@@ -35,6 +35,8 @@ hud:
 audio:
   # the sound goes on without the focus
   in_background: full
+  # a whisper sounds, and calls are heard in the background
+  call_sounds: true
 scenes:
   soft_transitions: true
 fonts:

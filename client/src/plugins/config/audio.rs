@@ -3,11 +3,26 @@
 
 use serde::Deserialize;
 
-#[derive(Deserialize, Debug, Clone, Default)]
+#[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct AudioSettings {
     /// What is heard while the window does not have the focus.
     pub in_background: InBackground,
+    /// A whisper has a sound, and that sound and the one of a question from
+    /// another player (a party, a guild, a trade, a friend) are heard at full
+    /// level in the background too. In the original a whisper is silent, the
+    /// question's box sounds as every box does [F OpenVSRO, e404152d5], and
+    /// neither is heard without the focus. Who looks elsewhere misses both.
+    pub call_sounds: bool,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            in_background: InBackground::default(),
+            call_sounds: true,
+        }
+    }
 }
 
 /// The original is silent then: it asks DirectSound for none of its buffers to

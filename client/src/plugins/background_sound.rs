@@ -7,6 +7,9 @@
 //! sound himself multiplies with it: the loops
 //! (`audio_events::follow_sound_pane`), the sounds of the world
 //! (`animation_sounds`), the fade of the music (`music_fade`).
+//!
+//! A call ([`HeardInBackground`]) is what the player must not miss while he looks
+//! elsewhere, so it alone keeps its level (`audio.call_sounds`).
 
 use bevy::audio::{GlobalVolume, Volume};
 use bevy::prelude::*;
@@ -19,7 +22,7 @@ pub struct BackgroundSoundPlugin;
 
 impl Plugin for BackgroundSoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.add_observer(raise_calls).add_systems(
             PreUpdate,
             (
                 follow_focus,
@@ -28,6 +31,20 @@ impl Plugin for BackgroundSoundPlugin {
                 .chain()
                 .before(follow_sound_pane),
         );
+    }
+}
+
+/// A one-shot that the focus does not touch.
+#[derive(Component)]
+pub(crate) struct HeardInBackground;
+
+/// Bevy starts it at the share of the others, like every sound.
+fn raise_calls(
+    started: On<Add<AudioSink>>,
+    mut calls: Query<(&PlaybackSettings, &mut AudioSink), With<HeardInBackground>>,
+) {
+    if let Ok((settings, mut sink)) = calls.get_mut(started.entity) {
+        sink.set_volume(settings.volume);
     }
 }
 
@@ -49,9 +66,13 @@ fn follow_focus(
 }
 
 /// A one-shot keeps the level it started with, which is in its settings.
+#[allow(clippy::type_complexity)]
 fn level_one_shots(
     volume: Res<GlobalVolume>,
-    mut flat: Query<(&PlaybackSettings, &mut AudioSink), Without<Looping>>,
+    mut flat: Query<
+        (&PlaybackSettings, &mut AudioSink),
+        (Without<Looping>, Without<HeardInBackground>),
+    >,
     mut placed: Query<(&PlaybackSettings, &mut SpatialAudioSink), Without<Looping>>,
 ) {
     for (settings, mut sink) in &mut flat {
@@ -113,5 +134,38 @@ mod tests {
         );
         assert_eq!(heard(false, InBackground::Full), full);
         assert_eq!(heard(true, InBackground::Quiet), full);
+    }
+
+    /// A call that starts in a muted background is at its own level, and stays
+    /// there.
+    #[test]
+    fn a_call_is_heard_in_a_muted_background() {
+        let mut config = example_config();
+        config.audio.in_background = InBackground::Mute;
+        let mut app = App::new();
+        app.insert_resource(config)
+            .init_resource::<GlobalVolume>()
+            .add_plugins(BackgroundSoundPlugin);
+        let window = Window {
+            focused: false,
+            ..default()
+        };
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.update();
+
+        // as Bevy starts it
+        let mut sink = AudioSink::new(rodio::Player::new().0);
+        sink.set_volume(app.world().resource::<GlobalVolume>().volume);
+        let settings = PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.8));
+        let call = app.world_mut().spawn((settings, HeardInBackground)).id();
+        app.world_mut().entity_mut(call).insert(sink);
+        let level = |app: &App| {
+            let sink = app.world().get::<AudioSink>(call).unwrap();
+            sink.volume().to_linear()
+        };
+        assert_eq!(level(&app), 0.8);
+        app.world_mut().resource_mut::<GlobalVolume>().set_changed();
+        app.update();
+        assert_eq!(level(&app), 0.8);
     }
 }

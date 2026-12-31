@@ -54,10 +54,13 @@ pub enum Extra {
     FoliageSightRange,
     /// `audio.in_background`, kept as a number: 0 full, 1 quiet, 2 mute.
     SoundInBackground,
+    /// `audio.call_sounds`: the sound of a whisper, and calls heard in the
+    /// background. A switch.
+    CallSounds,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 9] = [
+    pub const ALL: [Extra; 10] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
@@ -67,6 +70,7 @@ impl Extra {
         Extra::FoliageDensity,
         Extra::FoliageSightRange,
         Extra::SoundInBackground,
+        Extra::CallSounds,
     ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
@@ -81,6 +85,7 @@ impl Extra {
             Extra::FoliageDensity => "graphics.foliage.density",
             Extra::FoliageSightRange => "graphics.foliage.view_distance",
             Extra::SoundInBackground => "audio.in_background",
+            Extra::CallSounds => "audio.call_sounds",
         }
     }
 
@@ -104,6 +109,7 @@ impl Extra {
             // before #366 and is kept reachable
             Extra::FoliageSightRange => &[0.0, 150.0, 300.0, 600.0],
             Extra::SoundInBackground => &[0.0, 1.0, 2.0],
+            Extra::CallSounds => &[0.0, 1.0],
         }
     }
 
@@ -119,14 +125,18 @@ impl Extra {
             | Extra::FoliageMode
             | Extra::FoliageDensity
             | Extra::FoliageSightRange
-            | Extra::SoundInBackground => "",
+            | Extra::SoundInBackground
+            | Extra::CallSounds => "",
         }
     }
 
     /// Whether the value is a yes or a no, which a row writes as On or Off
     /// rather than as a number.
     pub fn is_switch(self) -> bool {
-        matches!(self, Extra::CautionSound | Extra::DynamicResolution)
+        matches!(
+            self,
+            Extra::CautionSound | Extra::DynamicResolution | Extra::CallSounds
+        )
     }
 
     /// The value in effect.
@@ -156,6 +166,7 @@ impl Extra {
                 InBackground::Quiet => 1.0,
                 InBackground::Mute => 2.0,
             },
+            Extra::CallSounds => f32::from(u8::from(config.audio.call_sounds)),
         }
     }
 
@@ -183,6 +194,7 @@ impl Extra {
                     _ => InBackground::Mute,
                 }
             }
+            Extra::CallSounds => config.audio.call_sounds = value > 0.0,
         }
     }
 

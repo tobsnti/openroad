@@ -337,6 +337,11 @@ impl Question {
         }
     }
 
+    /// Whether another player asks, rather than the player itself.
+    pub fn is_a_call(&self) -> bool {
+        matches!(self, Question::Invite(_) | Question::Friend(_))
+    }
+
     /// Whether its box goes by itself. The one about a trade waits for 0x3088.
     fn runs_out(&self) -> bool {
         match self {

@@ -39,6 +39,8 @@ hud:
 audio:
   # silent without the focus [F OpenVSRO, e404152d5]
   in_background: mute
+  # a whisper is silent [F OpenVSRO, e404152d5]
+  call_sounds: false
 scenes:
   # the loading screen goes, and names appear, in one frame [F OpenVSRO, e404152d5]
   soft_transitions: false
