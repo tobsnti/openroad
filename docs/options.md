@@ -69,7 +69,7 @@ takes effect at once, so it shows, and a volume sounds, while the window is open
   `keymap` and `camera`. It leaves `windows`, `login` and `blocked_names` alone: other
   screens write them, also while the window is open. A new group that the window edits
   needs its line in `OptionsEditSession::revert` and `is_dirty`.
-- Esc and the X close the window without Cancel, so the changes stay.
+- Esc and the X do the same as Cancel.
 - Default on the Video tab keeps the window mode of the session.
 - The Beginner's Mark is no option. The character wears it, and the server keeps it. The
   row holds the player's pick until Confirm or Apply sends it to the server; Cancel, Esc
