@@ -69,7 +69,7 @@ use crate::plugins::nav::NavLocation;
 use crate::plugins::net::berserk::{BerserkLevel, United};
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
+    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Gate, Loot, MonsterRarity,
     NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
     UniqueMonster,
 };
@@ -1842,17 +1842,12 @@ fn spawn_remote_entity(
                 equipment.iter().chain(avatar).copied(),
             );
         }
-        SpawnKind::Structure { .. } => {
-            // Teleport gate buildings have no characterdata rows (their
-            // visuals are static map objects) but spawn as interactable
-            // entities: create an invisible click anchor so the stone opens
-            // the teleport dialog like an NPC. The dialog resolves speech via
-            // the building codename (`ClientTeleport::owner_codename`).
-            //
-            // No `MirroredResource` here on purpose: this anchor loads no
-            // resource of its own, so there is no mesh whose winding could
-            // need reversing — the gate's visible stone is a map object, and
-            // `map::objects` already mirrors that.
+        SpawnKind::Structure { pass, .. } => {
+            // Teleport gate buildings have no characterdata rows but spawn as
+            // interactable entities, and open the teleport dialog like an NPC.
+            // The dialog resolves speech via the building codename
+            // (`ClientTeleport::owner_codename`). What the player sees and
+            // clicks of one comes from `features::gates`.
             let display = teleport
                 .owner_name_key(entity.ref_id as i32)
                 .and_then(|key| names.name(key))
@@ -1864,7 +1859,7 @@ fn spawn_remote_entity(
                 RemoteEntity::Npc,
                 NetworkId(entity.unique_id),
                 CharacterRef(entity.ref_id),
-                crate::plugins::net::entities::GateVolumeNeeded,
+                Gate { pass: pass.clone() },
                 movement,
                 speed,
                 NeedsGroundSnap {

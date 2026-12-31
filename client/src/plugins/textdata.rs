@@ -971,6 +971,12 @@ impl ClientTeleport {
             .map(|building| building.codename.as_str())
     }
 
+    /// The model of a gate building that does not stand on the map.
+    pub fn owner_model(&self, owner_ref: i32) -> Option<&str> {
+        let buildings = &self.0.as_ref()?.buildings;
+        buildings.get(&owner_ref)?.model.as_deref()
+    }
+
     /// The fortress that the building belongs to, by its codename.
     pub fn owner_fortress(&self, owner_ref: i32) -> Option<&str> {
         let table = self.0.as_ref()?;

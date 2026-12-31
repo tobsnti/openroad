@@ -150,6 +150,7 @@ mod test {
             name_key: "SN_NPC_CH_GATE".to_owned(),
             kind: 0,
             place: None,
+            model: None,
             fortress: None,
         };
         let gates = HashMap::from([(2094, gate)]);
