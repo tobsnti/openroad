@@ -8,8 +8,11 @@
 //! original's file (see `settings::window_positions` for why).
 //!
 //! A window opts in by carrying [`PersistedWindow`] on its root. A window that
-//! carries a [`Stand`] has a place of its own until the player drags it. The rest
-//! is two systems and an observer:
+//! carries a [`Stand`] has a place of its own until the player drags it ([`Moved`]). The
+//! rest is three systems and an observer:
+//!
+//! * **reset** — forget every place the player gave a window ([`ResetWindowPlaces`]) and
+//!   put the windows back.
 //!
 //! * **stand** — put a new window where the original has it, and again when the
 //!   resolution changes or the minimap gets its place. The pages at the right
@@ -44,13 +47,19 @@ use crate::plugins::hud::minimap::MinimapRoot;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::ui::BAR_H;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::settings::window_positions::WndPosSlot;
+use crate::plugins::settings::window_positions::{ResetWindowPlaces, WindowPositions, WndPosSlot};
 
 /// Marks a window root whose position is remembered, and which slot it is.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PersistedWindow(pub WndPosSlot);
 
-/// Where the original puts a window, for as long as the player has not dragged it
+/// The player has given this window its place; `from` is the anchor it had before.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Moved {
+    pub from: (f32, f32),
+}
+
+/// Where the original puts a window, for as long as the player has not [`Moved`] it
 /// [F OpenVSRO, e404152d5: `CGInterface::ArrangeWindows`, `CIFMainPopup::SetPanel`].
 #[derive(Component, Debug, Clone, Copy)]
 pub enum Stand {
@@ -113,9 +122,14 @@ pub struct WindowPositionsPlugin;
 impl Plugin for WindowPositionsPlugin {
     fn build(&self, app: &mut App) {
         // before the layout, so that a window is never drawn anywhere else first
-        app.add_systems(
+        app.add_message::<ResetWindowPlaces>().add_systems(
             PostUpdate,
-            (stand_windows, restore_window_positions, keep_in_reach)
+            (
+                reset_window_places,
+                stand_windows,
+                restore_window_positions,
+                keep_in_reach,
+            )
                 .chain()
                 .before(UiSystems::Layout),
         );
@@ -217,10 +231,34 @@ fn bottom_of_minimap(minimap: &Query<&Node, (With<MinimapRoot>, Without<Stand>)>
     }
 }
 
+/// Forget where the player left the windows, and put back those that are there, the hidden
+/// ones too: most are spawned once and only shown and hidden.
+fn reset_window_places(
+    mut requests: MessageReader<ResetWindowPlaces>,
+    mut options: ResMut<GameOptions>,
+    mut windows: Query<(Entity, &Moved, &mut Node, Option<&mut Stand>)>,
+    mut commands: Commands,
+) {
+    if requests.read().count() == 0 {
+        return;
+    }
+    options.windows = WindowPositions::default();
+    for (root, moved, mut node, stand) in &mut windows {
+        node.right = Val::Px(moved.from.0);
+        node.top = Val::Px(moved.from.1);
+        // `stand_windows` puts it on the screen there is now
+        if let Some(mut stand) = stand {
+            stand.set_changed();
+        }
+        commands.entity(root).remove::<Moved>();
+    }
+}
+
 /// Put the windows nobody has dragged where they stand.
+#[allow(clippy::type_complexity)]
 fn stand_windows(
     screen: UiScreen,
-    mut windows: Query<(Ref<Stand>, &mut Node)>,
+    mut windows: Query<(Ref<Stand>, &mut Node), Without<Moved>>,
     minimap: Query<&Node, (With<MinimapRoot>, Without<Stand>)>,
     mut last: Local<(f32, f32)>,
     mut last_minimap_bottom: Local<f32>,
@@ -231,7 +269,7 @@ fn stand_windows(
     let minimap_moved =
         std::mem::replace(&mut *last_minimap_bottom, minimap_bottom) != minimap_bottom;
     for (stand, mut node) in windows.iter_mut() {
-        if !resized && !minimap_moved && !stand.is_added() {
+        if !resized && !minimap_moved && !stand.is_changed() {
             continue;
         }
         let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
@@ -253,9 +291,11 @@ fn restore_window_positions(
         let Some((right, top)) = options.windows.get(persisted.0) else {
             continue;
         };
+        if let Some(from) = anchor_of(&node) {
+            commands.entity(root).insert(Moved { from });
+        }
         node.right = Val::Px(right);
         node.top = Val::Px(top);
-        commands.entity(root).remove::<Stand>();
     }
 }
 
@@ -471,7 +511,10 @@ mod test {
         let anchor = |app: &App, root| anchor_of(app.world().get::<Node>(root).unwrap());
         app.update();
         let before = anchor(&app, dragged);
-        app.world_mut().entity_mut(dragged).remove::<Stand>();
+        let moved = Moved {
+            from: before.unwrap(),
+        };
+        app.world_mut().entity_mut(dragged).insert(moved);
         app.world_mut()
             .get_mut::<Window>(screen)
             .unwrap()
@@ -480,6 +523,49 @@ mod test {
         app.update();
         assert_eq!(anchor(&app, dragged), before);
         assert_ne!(anchor(&app, still), before);
+    }
+
+    /// The reset forgets the saved places and puts every window back: one with a place of
+    /// its own there on the screen of now, another where it was built.
+    #[test]
+    fn the_reset_puts_the_windows_back() {
+        let mut app = App::new();
+        app.init_resource::<UiScale>()
+            .init_resource::<WindowLook>()
+            .init_resource::<GameOptions>()
+            .add_plugins(WindowPositionsPlugin);
+        let screen = Window {
+            resolution: (1440, 900).into(),
+            ..default()
+        };
+        app.world_mut().spawn((screen, PrimaryWindow));
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .windows
+            .set(WndPosSlot::Store, (500.0, 20.0));
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .windows
+            .set(WndPosSlot::WorldMap, (600.0, 30.0));
+        let store = (
+            shell(0.0, 0.0),
+            PersistedWindow(WndPosSlot::Store),
+            Stand::Middle,
+        );
+        let store = app.world_mut().spawn(store).id();
+        let map = (shell(40.0, 50.0), PersistedWindow(WndPosSlot::WorldMap));
+        let map = app.world_mut().spawn(map).id();
+        let anchor = |app: &App, root| anchor_of(app.world().get::<Node>(root).unwrap());
+        app.update();
+        assert_eq!(anchor(&app, store), Some((500.0, 20.0)));
+        assert_eq!(anchor(&app, map), Some((600.0, 30.0)));
+
+        app.world_mut().write_message(ResetWindowPlaces);
+        app.update();
+        assert_eq!(anchor(&app, store), Some((520.0, 300.0)));
+        assert_eq!(anchor(&app, map), Some((40.0, 50.0)));
+        let options = app.world().resource::<GameOptions>();
+        assert_eq!(options.windows, WindowPositions::default());
     }
 
     /// A window in the middle stays in the middle at UiScale 1.5. Bevy draws

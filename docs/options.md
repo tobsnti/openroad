@@ -154,6 +154,11 @@ keeps every window where its title bar can be reached, also when the screen gets
 A window let go within 8 pixels of the edge of the screen or of another window goes onto
 it (`hud.window_snap`), unless Shift is held.
 
+Nine of the original's ten windows take part; the tenth, a second quickslot row, does not
+exist here. The button "Reset window places" on the Setting tab sends `ResetWindowPlaces`:
+the saved places are forgotten and every window goes back to where it stands without the
+player, at once. Cancel does not undo it, as it does not undo a drag.
+
 ## Importing the original's settings
 
 `persistence::import_sroptionset` reads an original `SROptionSet.dat` with our own parser

@@ -43,7 +43,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_order::raise_by_title_bar;
-use crate::plugins::hud::window_positions::{drop_window, InReach, Stand};
+use crate::plugins::hud::window_positions::{drop_window, InReach, Moved};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Art extents of the frame pieces.
@@ -351,7 +351,7 @@ struct ChromeDragStart {
 
 /// Build the framed-window shell. The root is anchored by its right/top
 /// corner (`anchor_right_top`, physical px) — the drag observers rely on
-/// that anchoring. A window that gets a [`Stand`] passes `default()`.
+/// that anchoring. A window that gets a `Stand` passes `default()`.
 #[allow(clippy::too_many_arguments)]
 #[track_caller]
 pub fn spawn_game_window(
@@ -719,7 +719,7 @@ pub fn anchor_of(root: &Node) -> Option<(f32, f32)> {
 }
 
 /// Start a window drag from the title bar: remember the root's anchor. From here on the
-/// window is where the player wants it, so it gives up its [`Stand`].
+/// window is where the player wants it ([`Moved`]).
 fn on_chrome_drag_start(
     drag: On<PointerDragStart>,
     targets: Query<&ChromeDragTarget>,
@@ -738,7 +738,8 @@ fn on_chrome_drag_start(
     commands
         .entity(drag.entity)
         .insert(ChromeDragStart { right, top });
-    commands.entity(target.0).remove::<Stand>();
+    let from = (right, top);
+    commands.entity(target.0).insert_if_new(Moved { from });
 }
 
 /// Move the window with the pointer (the root is right/top-anchored).

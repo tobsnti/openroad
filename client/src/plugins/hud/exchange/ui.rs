@@ -58,6 +58,8 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -73,17 +75,6 @@ const VANILLA_H: f32 = 361.0;
 const CONTENT_W: f32 = VANILLA_W - 2.0 * (game_window::FRAME_VIS_SIDE + game_window::CHROME_PAD);
 const CONTENT_H: f32 = VANILLA_H
     - (game_window::CONTENT_TOP + game_window::CHROME_PAD + game_window::FRAME_VIS_BOTTOM);
-
-/// Opening anchor, in physical px from the viewport's right/top edge, like
-/// every other HUD window (inventory 24, store 300, storage 560, character
-/// info 620). This is a **placement choice, not a transcribed constant**:
-/// `ginterface.txt:525`'s `Rect="200,200,…"` is a top-LEFT origin in the
-/// 1024x768 space the layout is authored for, and neither the anchor corner
-/// nor the resolution carries over to a right-anchored HUD at the configured
-/// 1920x1080. Picked to clear the windows above; the position is draggable and
-/// survives a rebuild either way.
-const WINDOW_RIGHT: f32 = 900.0;
-const WINDOW_TOP: f32 = 60.0;
 
 // --- element rects, all (x, y, w, h) in window space, ifexchange.txt --------
 
@@ -249,7 +240,7 @@ fn title_of((x, y, w, _): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
 /// Rebuild the window whenever the trade state changes.
 pub fn sync_exchange_window(
     state: Res<ExchangeState>,
-    existing: Query<(Entity, &Node), With<ExchangeWindowRoot>>,
+    existing: Query<Entity, With<ExchangeWindowRoot>>,
     (tables, fonts): (Res<Tables>, Res<FontAssets>),
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -259,12 +250,7 @@ pub fn sync_exchange_window(
     if !state.is_changed() {
         return;
     }
-    // a dragged position survives the rebuild, as in the storage window
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
-    for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+    for entity in &existing {
         commands.entity(entity).insert(ExchangeClosing);
     }
     let Some(session) = state.session.as_ref() else {
@@ -283,10 +269,16 @@ pub fn sync_exchange_window(
         camera,
         ui_strings.get_or("UIIT_STT_EXCHANGE", "Exchange"),
         (CONTENT_W, CONTENT_H),
-        anchor,
+        default(),
         s,
     );
-    commands.entity(window.root).insert(ExchangeWindowRoot);
+    // At the left like a shop, though the original has it in the middle (ADR-0009): what is
+    // offered is dragged out of the bag, which stands at the right.
+    commands.entity(window.root).insert((
+        ExchangeWindowRoot,
+        PersistedWindow(WndPosSlot::Exchange),
+        Stand::LeftMiddle,
+    ));
     // The X is a protocol act, not a hide: it sends 0x7084 like Cancel does.
     commands
         .entity(window.expect_close_button())

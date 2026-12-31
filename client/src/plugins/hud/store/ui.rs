@@ -379,7 +379,7 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
 pub fn sync_store_window(
     state: Res<StoreState>,
     dialog: Res<NpcDialogState>,
-    existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
+    existing: Query<Entity, With<StoreWindowRoot>>,
     tables: Res<Tables>,
     inventories: Query<&Inventory, With<Player>>,
     fonts: Res<FontAssets>,
@@ -395,10 +395,7 @@ pub fn sync_store_window(
     if !state.is_changed() {
         return;
     }
-    // tab/page switches rebuild the window — keep a dragged position
-    let mut anchor = None;
-    for (entity, node) in existing.iter() {
-        anchor = game_window::anchor_of(node);
+    for entity in &existing {
         commands.entity(entity).insert(StoreClosing);
     }
     let Some(session) = &state.session else {
@@ -417,15 +414,14 @@ pub fn sync_store_window(
         camera,
         &session.title,
         (CONTENT_W, CONTENT_H),
-        anchor.unwrap_or_default(),
+        default(),
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((StoreWindowRoot, PersistedWindow(WndPosSlot::Store)));
-    if anchor.is_none() {
-        commands.entity(window.root).insert(Stand::LeftMiddle);
-    }
+    commands.entity(window.root).insert((
+        StoreWindowRoot,
+        PersistedWindow(WndPosSlot::Store),
+        Stand::LeftMiddle,
+    ));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
