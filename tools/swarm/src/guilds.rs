@@ -13,10 +13,11 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use packets::agent::guild::{
-    GuildCreateRequest, GuildData, GuildDonateRequest, GuildKickRequest, GuildLeaveRequest,
-    GuildMember, GuildMemberChange, GuildNoticeEditRequest, GuildPermissionChange,
-    GuildPermissionUpdateRequest, GuildPromoteRequest, GuildUpdate,
+    GuildCreateRequest, GuildData, GuildDisbandRequest, GuildDonateRequest, GuildKickRequest,
+    GuildLeaveRequest, GuildMember, GuildMemberChange, GuildNoticeEditRequest,
+    GuildPermissionChange, GuildPermissionUpdateRequest, GuildPromoteRequest, GuildUpdate,
 };
+use packets::agent::guild_leadership::GuildMasterTransferRequest;
 use packets::agent::guild_union::{UnionData, UnionInviteRequest, UnionLeaveRequest, UnionLoss};
 use packets::agent::guild_war::{
     GuildWar, GuildWarEndRequest, GuildWarPrizeRequest, GuildWarRewardRequest,
@@ -68,6 +69,13 @@ pub enum GuildStep {
     Expel(isize),
     /// Leaves at this NPC.
     Leave(u32),
+    /// Makes that bot the master at this NPC.
+    HandOver {
+        to: isize,
+        at: u32,
+    },
+    /// Ends the guild at this NPC.
+    Disband(u32),
     /// Asks the guild of that bot into a union.
     Ally(isize),
     LeaveUnion,
@@ -119,7 +127,12 @@ impl GuildStep {
     pub fn needs_admin(&self) -> bool {
         matches!(
             self,
-            GuildStep::Found(_) | GuildStep::Rise(_) | GuildStep::Leave(_) | GuildStep::Prize(_)
+            GuildStep::Found(_)
+                | GuildStep::Rise(_)
+                | GuildStep::Leave(_)
+                | GuildStep::HandOver { .. }
+                | GuildStep::Disband(_)
+                | GuildStep::Prize(_)
         )
     }
 
@@ -246,6 +259,14 @@ impl Guild {
                 let npc_unique_id = self.board.admin.npc(*npc)?;
                 sends(GuildLeaveRequest { npc_unique_id })
             }
+            GuildStep::Disband(npc) => {
+                let npc_unique_id = self.board.admin.npc(*npc)?;
+                sends(GuildDisbandRequest { npc_unique_id })
+            }
+            GuildStep::HandOver { to, at } => sends(GuildMasterTransferRequest {
+                npc_unique_id: self.board.admin.npc(*at)?,
+                member_id: member_id(*to)?,
+            }),
             GuildStep::Invite(k) => sends(GuildInviteRequest { unique_id: id(*k)? }),
             GuildStep::Donate(amount) => sends(GuildDonateRequest { amount: *amount }),
             GuildStep::Notice(text) => sends(GuildNoticeEditRequest {
@@ -380,7 +401,8 @@ impl Guild {
                 member(*to).is_some_and(|its| its.fortress_position == *post)
             }
             GuildStep::Expel(k) => member(*k).is_none(),
-            GuildStep::Leave(_) => guild.is_none(),
+            GuildStep::HandOver { to, .. } => member(*to).is_some_and(GuildMember::is_master),
+            GuildStep::Leave(_) | GuildStep::Disband(_) => guild.is_none(),
             GuildStep::Ally(k) => {
                 let (name, union) = (self.name(*k), self.now.union.as_ref());
                 union.is_some_and(|its| its.guilds.iter().any(|guild| guild.name == name))
