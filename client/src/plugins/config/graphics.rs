@@ -659,8 +659,8 @@ impl EffectQuality {
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Fireworks {
-    /// From five minutes before to half an hour after New Year's midnight by
-    /// the server's clock. The default because the user asked for special
+    /// From five minutes before to half an hour after New Year's midnight at
+    /// the player's place. The default because the user asked for special
     /// events (2026-12-28).
     #[default]
     NewYear,

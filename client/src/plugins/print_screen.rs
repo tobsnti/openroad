@@ -1,13 +1,11 @@
 //! Print Screen keeps a picture of the game, as in the original [F OpenVSRO, e404152d5]: a JPEG
 //! with the time in its name, next to what the `SCREENSHOT` run writes. A system message says
 //! where it is, which the original leaves out: the player has no other way to know.
-//!
-//! The time is UTC's, for no crate here knows the zone of the player.
 
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -21,6 +19,7 @@ use crate::plugins::cues::Cue;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::packet_dump::utc_millis;
 use crate::plugins::screenshot::SCREENSHOT_DIR;
+use crate::util::date::local;
 
 /// [F OpenVSRO, e404152d5]
 const QUALITY: u8 = 80;
@@ -97,9 +96,13 @@ fn report(path: &Path, written: Result<(), String>) -> String {
     }
 }
 
-/// `SRO[2026-12-28 18-45-01.250].jpg`: a colon is no letter for a file name everywhere.
+/// `SRO[2026-12-28 18-45-01.250].jpg`, by the clocks at the player's place: a colon is no letter
+/// for a file name everywhere.
 fn picture_name(at: SystemTime) -> String {
-    let time = utc_millis(at).replace('T', " ").replace(':', "-");
+    let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let shown = Duration::new(local(since.as_secs()), since.subsec_nanos());
+    let time = utc_millis(UNIX_EPOCH + shown);
+    let time = time.replace('T', " ").replace(':', "-");
     format!("SRO[{}].jpg", time.trim_end_matches('Z'))
 }
 
@@ -114,8 +117,6 @@ fn write(path: &Path, frame: DynamicImage) -> ImageResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use bevy::tasks::TaskPool;
 
     use super::*;
@@ -123,7 +124,7 @@ mod tests {
     #[test]
     fn a_picture_is_named_after_its_time() {
         let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_794_499_509_250);
-        assert_eq!(picture_name(at), "SRO[2026-11-12 16-05-09.250].jpg");
+        assert_eq!(picture_name(at), "SRO[2026-11-12 17-05-09.250].jpg");
     }
 
     /// The folder is made for the first picture, and the line names the file once it is there.

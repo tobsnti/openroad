@@ -1,8 +1,7 @@
 //! What the points of the guild went for, as an NPC for guilds tells a member
 //! `[F OpenVSRO, e404152d5: CNIFGPHistoryWnd]`.
 //!
-//! The places are those of `guild_gp.2dt`. **Ours**: the frame is that of the boxes, and the times
-//! are in UTC, where the original's are those of the player's computer.
+//! The places are those of `guild_gp.2dt`. **Ours**: the frame is that of the boxes.
 
 use bevy::prelude::*;
 
@@ -18,7 +17,7 @@ use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::NetworkId;
-use crate::util::date::civil;
+use crate::util::date::{civil, local};
 
 const PLAN: BoxPlan = BoxPlan {
     size: (464.0, 311.0),
@@ -114,7 +113,7 @@ pub fn show_history(
 fn line(entry: &GuildGpHistoryEntry, boxes: &BoxBuilder) -> String {
     let reason = REASONS.get(usize::from(entry.reason));
     let reason = reason.map(|(key, english)| boxes.text(key, english));
-    let minutes = u64::from(entry.timestamp / 60);
+    let minutes = local(entry.timestamp.into()) / 60;
     let [year, month, day] = civil(minutes / 1440);
     let when = [year, month, day, minutes / 60 % 24, minutes % 60];
     let mut values = vec![
@@ -175,8 +174,8 @@ mod tests {
             let world = app.world_mut();
             let mut texts = world.query::<&Text>();
             let texts = Vec::from_iter(texts.iter(world).map(|text| text.0.clone()));
-            let expected = "[Ann] has spent [300] GP for [Guild Growth]. (2026/12/28 11:5)\n\n\
-                            [Bob] has spent [20] GP for [Guild Growth]. (2026/12/28 11:5)";
+            let expected = "[Ann] has spent [300] GP for [Guild Growth]. (2026/12/28 12:5)\n\n\
+                            [Bob] has spent [20] GP for [Guild Growth]. (2026/12/28 12:5)";
             assert!(texts.iter().any(|text| text == expected), "{texts:?}");
             press(world, true);
             let mut open = world.query::<&AtNpc>();

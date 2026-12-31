@@ -10,13 +10,14 @@
 //! (its `pokjuk01*.ban` lifts it 30 to 40 m in 1.3 s) and the burst, the rows
 //! give the sounds their times, so a show only decides when and where one
 //! starts: at the player's height around the player, while the player is in a
-//! town by `regioninfo.txt` ([`PlayerPlace::in_a_town`]) and the server's clock
-//! ([`ServerClock`]) says it is New Year. The server's clock and not the
-//! computer's, so that all players of a world see the show at the same time: no
-//! packet announces New Year, as 0x34BA does the winter event.
+//! town by `regioninfo.txt` ([`PlayerPlace::in_a_town`]) and the clocks at the
+//! player's place ([`local`]) say it is New Year. No packet announces it, as
+//! 0x34BA does the winter event, and the server's clock may be that of another
+//! place.
 
 use std::f32::consts::TAU;
 use std::ops::Range;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 use packets::date::unix_seconds;
@@ -25,13 +26,12 @@ use rand::Rng;
 use crate::plugins::animation_sounds::SoundDistanceFactor;
 use crate::plugins::config::graphics::Fireworks;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::net::server_clock::ServerClock;
 use crate::plugins::player::Player;
 use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::skills::light_firework;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
-use crate::util::date::civil;
+use crate::util::date::{civil, local};
 
 /// The firework items that burst high, by their rows in `skilleffect.txt`
 /// (`BOOMB` as the data spells it): the four coloured bombs, the cross star and
@@ -80,11 +80,13 @@ impl Plugin for FireworksPlugin {
     }
 }
 
-fn show_is_on(config: Res<ClientConfig>, clock: Res<ServerClock>, place: PlayerPlace) -> bool {
-    scheduled(config.graphics.fireworks, clock.now()) && place.in_a_town()
+fn show_is_on(config: Res<ClientConfig>, place: PlayerPlace) -> bool {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = local(since.unwrap_or_default().as_secs());
+    scheduled(config.graphics.fireworks, now) && place.in_a_town()
 }
 
-/// Whether the switch has the show on at `now`, the server's seconds since 1970.
+/// Whether the switch has the show on at `now`, in seconds since 1970 at the player's place.
 fn scheduled(mode: Fireworks, now: u64) -> bool {
     match mode {
         Fireworks::NewYear => around_midnight(now),
@@ -93,14 +95,12 @@ fn scheduled(mode: Fireworks, now: u64) -> bool {
     }
 }
 
-/// Whether `now` lies in the show around a New Year's midnight. A clock still in
-/// 1970 has not heard from the server, whose years start at 2000
-/// (`ServerTime::year`).
+/// Whether `now` lies in the show around a New Year's midnight.
 fn around_midnight(now: u64) -> bool {
     // Only the midnight that begins the year `BEFORE` from now can be near enough.
     let [year, ..] = civil((now + BEFORE as u64) / 86_400);
     let midnight = unix_seconds([year as i64, 1, 1, 0, 0, 0]);
-    year >= 2000 && (midnight - BEFORE..midnight + AFTER).contains(&(now as i64))
+    (midnight - BEFORE..midnight + AFTER).contains(&(now as i64))
 }
 
 /// Starts a rocket whenever `wait`, the seconds until the next one, runs out.
@@ -163,10 +163,13 @@ mod tests {
         }
     }
 
+    /// An hour ahead of UTC, as every place is in the tests.
     #[test]
-    fn a_clock_that_never_heard_from_the_server_starts_no_show() {
-        assert!(!around_midnight(0));
-        assert!(!around_midnight(10 * 60));
+    fn the_show_goes_by_the_midnight_at_the_players_place() {
+        let shown = |hour, minute| local(at([2026, 12, 31, hour, minute, 0]));
+        assert!(!around_midnight(shown(22, 54)));
+        assert!(around_midnight(shown(22, 55)));
+        assert!(!around_midnight(shown(23, 55)));
     }
 
     #[test]
