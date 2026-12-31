@@ -89,7 +89,7 @@ pub(super) fn shake(
             shaking.now = Some((shake, 0.0));
         }
         shaking.pass(time.delta_secs(), || {
-            share * rand::rng().random_range(-1.0..=1.0)
+            rand::rng().random_range(-share..=share)
         });
         if shaking.off != Vec3::ZERO {
             at.translation += shaking.off;

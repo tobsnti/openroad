@@ -118,7 +118,7 @@ fn direct(
     let mut off = Vec2::ZERO;
     if let Some(shake) = &mut director.shake {
         let share = config.input.camera_shake.share();
-        if shake.pass(secs, || share * rand::rng().random_range(-1.0..=1.0)) {
+        if shake.pass(secs, || rand::rng().random_range(-share..=share)) {
             off = shake.off;
         } else {
             director.shake = None;
