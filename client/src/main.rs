@@ -242,7 +242,7 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
             plugins::gm::GmPlugin,
             plugins::cos::CosPlugin,
             TextdataPlugin,
-            DynamicResourceLoaderPlugin,
+            (DynamicResourceLoaderPlugin, plugins::dropped::plugin),
             plugins::effects::EffectsPlugin,
             // Nested as one element (the tuple is at 14 of Bevy's 15):
             (

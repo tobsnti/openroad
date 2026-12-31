@@ -51,6 +51,7 @@ use crate::plugins::capes::{wear, CapeCut, OutfitChange};
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::GameCursorTarget;
+use crate::plugins::dropped::{self, JustDropped};
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
@@ -1546,7 +1547,7 @@ pub(crate) fn on_single_spawn(
             "network: single spawn uid={} ref={}",
             entity.unique_id, entity.ref_id
         );
-        let came_up = how == SingleTail::CAME_UP;
+        let came_up = matches!(how, SingleTail::CAME_UP | SingleTail::Item { .. });
         spawn_remote_entity(
             &mut commands,
             &asset_server,
@@ -1652,7 +1653,7 @@ fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec
 /// itemdata) at the server position, tagged with a [`RemoteEntity`] marker and a
 /// [`NetworkId`] so later per-entity packets resolve to it. Players also attach
 /// their equipment and get a [`RemoteMovement`] so `MovementResponse` can walk
-/// them. Whether it `came_up` there just now, a pet shows.
+/// them. Whether it `came_up` there just now, a pet and an item show.
 #[allow(clippy::too_many_arguments)]
 fn spawn_remote_entity(
     commands: &mut Commands,
@@ -2064,7 +2065,15 @@ fn spawn_remote_entity(
                 cmd.insert(MirroredResource);
             }
             if let Some(path) = resource {
-                cmd.insert(UnloadedResource(asset_server.load(path)));
+                let model = asset_server.load(path);
+                if came_up && row.is_some_and(|row| row.is_gold()) {
+                    cmd.insert(dropped::falling_gold(asset_server, model));
+                } else {
+                    cmd.insert(UnloadedResource(model));
+                }
+            }
+            if came_up {
+                cmd.insert(JustDropped);
             }
             let item_entity = cmd.id();
             drop(cmd);

@@ -32,6 +32,8 @@
 //! sound palette, the zone table, the weather) find their file themselves and
 //! hand it over with its [`Channel`].
 
+use std::collections::BTreeSet;
+
 use bevy::audio::{GlobalVolume, PlaybackMode, SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::Rng;
@@ -43,6 +45,7 @@ use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::plugins::background_sound::HeardInBackground;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cues::{play_cues, Cue};
+use crate::plugins::dropped::JustDropped;
 use crate::plugins::hud::chat::blocked::Unheard;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::message_box::MessageBoxRoot;
@@ -50,7 +53,7 @@ use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
-use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::entities::{DropRarity, Loot, NetworkEntities};
 use crate::plugins::net::inventory::{BAG_FIRST_SLOT, LOW_DURABILITY};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
@@ -140,6 +143,8 @@ const WARNING: (&str, &str) = ("UI", "SND_WARNING");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
 /// the class).
 const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
+/// An item falls to the ground.
+const DROP: (&str, &str) = ("ITEM", "SND_DROPITEM");
 
 /// `SND_LEVUP` is keyed by **race** in `event1`, not by the bare handle:
 /// the shipped table has three rows, `CHINESS` / `UROPIAN` / `ARABIAN`, all
@@ -175,6 +180,7 @@ impl Plugin for AudioEventsPlugin {
                     play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
                     play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
                     play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
+                    play_drop_sound.run_if(resource_exists::<Tables>),
                     // The warning reads the HUD's vitals instead, gated the same way.
                     play_caution_sound.run_if(resource_exists::<PlayerVitals>),
                 ),
@@ -726,6 +732,43 @@ fn play_equip_sound(
     }
 }
 
+/// `event1` of the `ITEM / SND_DROPITEM` row of what falls to the ground: gold, an elixir or a
+/// stone of the alchemist, or a rare find [F OpenVSRO, e404152d5]. The rest has no row.
+fn drop_kind(row: &ItemDataRow, rarity: DropRarity) -> Option<&'static str> {
+    match row.type_ids() {
+        _ if row.is_gold() => Some("GOLD"),
+        Some((3, 3, 10, 1 | 4) | (3, 3, 11, 1 | 2)) => Some("ELIXIR"),
+        _ => matches!(rarity.0, 2 | 6).then_some("RARE"),
+    }
+}
+
+/// `SND_DROPITEM` for what falls in sight, as loud from afar as from near. Several of a kind
+/// that fall at once are one sound: they would only be louder.
+fn play_drop_sound(
+    dropped: Query<(&Loot, &DropRarity), Added<JustDropped>>,
+    options: Res<GameOptions>,
+    tables: Res<Tables>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let kinds: BTreeSet<_> = dropped
+        .iter()
+        .filter_map(|(loot, rarity)| {
+            let row = tables.item_data.get(&(loot.ref_id as i32))?;
+            drop_kind(row, *rarity)
+        })
+        .collect();
+    for kind in kinds {
+        play(
+            &mut commands,
+            &asset_server,
+            &tables.effect_sounds,
+            &options.audio,
+            &address(DROP).with_events([Some(kind), None, None]),
+        );
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -993,6 +1036,24 @@ mod test {
         assert!(INTRO_FALLBACK_SOUNDS
             .iter()
             .any(|(_, handle, path)| *handle == "SND_ERROR" && *path == row.path));
+    }
+
+    #[test]
+    fn a_drop_rings_by_what_it_is() {
+        let ring = |code: &str, type_ids: [u32; 4], rarity: u8| {
+            let mut fields = vec![String::from("0"); 161];
+            fields[2] = code.to_string();
+            for (column, id) in (9..).zip(type_ids) {
+                fields[column] = id.to_string();
+            }
+            let row = crate::assets::textdata::test_row::<ItemDataRow>(fields);
+            drop_kind(&row, DropRarity(rarity))
+        };
+        assert_eq!(ring("ITEM_ETC_GOLD_01", [3, 3, 5, 0], 0), Some("GOLD"));
+        assert_eq!(ring("ELIXIR", [3, 3, 10, 1], 0), Some("ELIXIR"));
+        assert_eq!(ring("STONE", [3, 3, 11, 2], 0), Some("ELIXIR"));
+        assert_eq!(ring("SWORD_RARE", [3, 1, 6, 2], 2), Some("RARE"));
+        assert_eq!(ring("SWORD", [3, 1, 6, 2], 1), None);
     }
 
     /// The suit of a job rings as the piece of clothes that the table keys its job by, and a weapon

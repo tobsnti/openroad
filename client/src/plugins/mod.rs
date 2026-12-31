@@ -59,6 +59,7 @@ pub mod config;
 pub mod cos;
 pub mod cursor;
 pub mod dev;
+pub mod dropped;
 pub mod dungeon;
 pub mod dynamic_resource_loader;
 pub mod effects;
