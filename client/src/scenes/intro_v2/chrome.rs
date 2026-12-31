@@ -36,15 +36,14 @@ use super::assets::IntroV2Assets;
 use super::IntroV2State;
 
 /// Bar rects, verbatim: `Rect="0,0,1600,172"` and `Rect="0,1030,1600,172"` in
-/// the trees' 1600x1200 design space. Height is expressed as a percentage of
-/// that space so the bars scale with the window, as they did before; 1030+172
-/// overruns the 1200 canvas by 2px, which is why the bottom bar is anchored to
-/// the bottom edge instead of to y=1030.
+/// the trees' 1600x1200 design space, as shares of it, so the bars scale with the
+/// window. The lower one overruns the canvas by 2px on purpose: the last two rows
+/// of its art are transparent, and the world would show through them.
 const DESIGN_H: f32 = 1200.0;
 const BAR_H: f32 = 172.0;
-/// 172/1200 = 14.33%. The previous 15% was unsourced and 8px too tall at the
-/// design size.
+const LOWER_BAR_TOP: f32 = 1030.0;
 const BAR_H_PCT: f32 = 100.0 * BAR_H / DESIGN_H;
+const LOWER_BAR_TOP_PCT: f32 = 100.0 * LOWER_BAR_TOP / DESIGN_H;
 
 /// Hangs a window on the lower bar: its place is how far its left edge is from
 /// the middle of the screen and its top from the top of the bar. The bar is a
@@ -54,7 +53,7 @@ pub fn hang_on_lower_bar(node: &mut Node) {
     node.margin.left = node.left;
     node.margin.top = node.top;
     node.left = percent(50);
-    node.top = percent(100.0 - BAR_H_PCT);
+    node.top = percent(LOWER_BAR_TOP_PCT);
 }
 
 /// Notice-line colour: `GDR_TEXT_MESSAGE` (`CIFTextBox`, id 500)
@@ -157,7 +156,7 @@ pub fn footer(assets: &IntroV2Assets) -> impl Scene {
             left: px(0),
             right: px(0),
             height: percent(BAR_H_PCT),
-            bottom: px(0),
+            top: percent(LOWER_BAR_TOP_PCT),
         }
         Pickable::IGNORE
     }
@@ -178,7 +177,7 @@ pub fn info_text(fonts: &FontAssets) -> impl Bundle {
         TextColor(NOTICE_COLOR),
         Node {
             position_type: PositionType::Absolute,
-            top: percent(100.0 - BAR_H_PCT),
+            top: percent(LOWER_BAR_TOP_PCT),
             left: px(0),
             right: px(0),
             ..default()
@@ -266,8 +265,31 @@ mod test {
         assert_eq!(BAR_H, 172.0);
         assert!((BAR_H_PCT - 14.3333).abs() < 0.001);
         assert_ne!(BAR_H_PCT, 15.0);
-        // the authored bottom bar starts at 1030 and overruns the canvas by 2px
-        assert_eq!(1030.0 + BAR_H - DESIGN_H, 2.0);
+    }
+
+    /// The middle of the first and of the last row of the screen lie in the drawn
+    /// rows of the art: all but the last two of its 172.
+    #[test]
+    fn the_bars_reach_the_edges_of_the_screen() {
+        for (width, height) in [(1600, 1200), (1920, 1080), (1440, 900), (800, 600)] {
+            let (mut app, _) = layout_app(UVec2::new(width, height));
+            app.add_plugins(bevy::scene::ScenePlugin);
+            let assets = IntroV2Assets::default();
+            let world = app.world_mut();
+            let upper = world.spawn_scene(header(&assets)).unwrap().id();
+            let lower = world.spawn_scene(footer(&assets)).unwrap().id();
+            app.update();
+            let row_at = |bar: Entity, y: f32| {
+                let world = app.world();
+                let middle = world.get::<UiGlobalTransform>(bar).unwrap().translation;
+                let size = world.get::<ComputedNode>(bar).unwrap().size();
+                (y - (middle.y - size.y / 2.0)) / size.y * BAR_H
+            };
+            let drawn = 0.0..BAR_H - 2.0;
+            let last = height as f32 - 0.5;
+            assert!(drawn.contains(&row_at(upper, 0.5)), "{width}x{height}");
+            assert!(drawn.contains(&row_at(lower, last)), "{width}x{height}");
+        }
     }
 
     /// The line begins in the lower bar, where the original has it on each
@@ -288,7 +310,7 @@ mod test {
         let written_in = &app.world().get::<TextFont>(line).unwrap().font;
         assert_eq!(*written_in, font.into());
 
-        let bar = 768.0 - (768.0 * BAR_H / DESIGN_H).round();
+        let bar = (768.0 * LOWER_BAR_TOP / DESIGN_H).round();
         for (state, corner, color) in [
             (IntroV2State::LoginForm, (9.0, bar + 24.0), NOTICE_COLOR),
             (
