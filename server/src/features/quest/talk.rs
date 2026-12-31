@@ -5,7 +5,7 @@
 //! character can say leads to what the NPC says next, so each step of the talk is a
 //! function and nothing has to be kept between them.
 
-use super::journal::{self, Journals};
+use super::journal::{self, Journal, Journals};
 use super::{hours, quest, reward, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
