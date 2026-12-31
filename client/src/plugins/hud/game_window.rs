@@ -43,7 +43,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_order::raise_by_title_bar;
-use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
+use crate::plugins::hud::window_positions::{record_dragged_window, InReach, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Art extents of the frame pieces.
@@ -317,6 +317,7 @@ impl GameWindow {
 /// do, a shop and the person who keeps it carry the same one. A window the window
 /// service builds from data has no such place; it goes by its name.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(InReach)]
 pub struct WindowAnchor(Anchor);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -775,6 +776,7 @@ fn on_box_drag(
     grips: Query<&ChildOf>,
     mut plates: Query<&mut Node>,
     screen: UiScreen,
+    mut commands: Commands,
 ) {
     if drag.button != PointerButton::Primary {
         return;
@@ -792,6 +794,7 @@ fn on_box_drag(
     let by = screen.ui(drag.delta);
     plate.left = moved(plate.left, by.x);
     plate.top = moved(plate.top, by.y);
+    commands.entity(grip.parent()).insert_if_new(InReach);
 }
 
 #[cfg(test)]

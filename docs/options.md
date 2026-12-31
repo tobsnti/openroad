@@ -149,7 +149,8 @@ The original remembers where the player left some of its windows, in `wndpos.dat
 keep the same set of windows (`settings/window_positions.rs`), in `GameOptions::windows`,
 and so in `user_settings.yaml`. `wndpos.dat` is never read or written. A window takes part
 with `PersistedWindow` on its root ([`ui-windows.md`](ui-windows.md#opening-and-closing));
-`hud/window_positions.rs` puts it back when it opens and records where a drag ends.
+`hud/window_positions.rs` puts it back when it opens and records where a drag ends. It also
+keeps every window where its title bar can be reached, also when the screen gets smaller.
 
 ## Importing the original's settings
 
@@ -201,4 +202,4 @@ Cancel puts it back.
 | Mouse | `zoom_orbit` by default; the original's pair only with `vanilla` | The scheme our gameplay code is built around | `config/input.rs` |
 | Camera | The wheel goes out to 400 by default, the original's to 150; the player steps it, the speed and the direction of the drag | To see a siege or a large monster at once; the `original` style has the 150 | `config/input.rs` |
 | View tab | The mode's title and the original's two lines of description, not its caption markup; the whole row is the click target | No renderer for the caption markup; target size (WCAG 2.2 AA) | `options_camera.rs` |
-| Window positions | Right and top, in `user_settings.yaml`; the original keeps left and top in `wndpos.dat`. A restored window keeps its title bar on the screen. | Our windows stand by right and top, so the round trip is exact; we write no file of the original. A title bar off the screen cannot be dragged back. | `settings/window_positions.rs`, `hud/window_positions.rs` |
+| Window positions | Right and top, in `user_settings.yaml`; the original keeps left and top in `wndpos.dat`. A window keeps its title bar on the screen. | Our windows stand by right and top, so the round trip is exact; we write no file of the original. A title bar off the screen cannot be dragged back. | `settings/window_positions.rs`, `hud/window_positions.rs` |
