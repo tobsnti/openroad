@@ -76,22 +76,22 @@ which exists only while that scene does.
 ```mermaid
 stateDiagram-v2
   [*] --> Loading
-  Loading --> IntroV2 : "fonts and login art loaded"
+  Loading --> IntroV2 : fonts and login art loaded
   state IntroV2 {
     [*] --> Prepare
     Prepare --> Splash
-    Splash --> LoginForm : "click"
+    Splash --> LoginForm : click
     LoginForm --> ServerSelection
     ServerSelection --> LoginForm
-    LoginForm --> CharacterList : "agent login accepted"
-    CharacterList --> LoginForm : "cancel"
-    CharacterList --> RegionSelect : "create"
-    RegionSelect --> CharacterList : "cancel"
+    LoginForm --> CharacterList : agent login accepted
+    CharacterList --> LoginForm : cancel
+    CharacterList --> RegionSelect : create
+    RegionSelect --> CharacterList : cancel
     RegionSelect --> CharacterCreate
     CharacterCreate --> CharacterList
   }
-  IntroV2 --> GameWorld : "join accepted"
-  GameWorld --> IntroV2 : "restart"
+  IntroV2 --> GameWorld : join accepted
+  GameWorld --> IntroV2 : restart
 ```
 
 `Prepare` is called `IntroV2State::Loading` in the code.
@@ -124,25 +124,26 @@ Everything hangs itself into the app through a Bevy plugin that lives next to it
 Most windows are older than `features/` and still lie in `plugins/hud/`.
 [Client features](../client-features.md) says how a feature is built and registered, and
 [ADR 0016](../adrs/adr-0016-feature-modules.md) why.
+
 ## A packet's way in and out
 
 The example is the list of the party matching board.
 
 ```mermaid
 sequenceDiagram
-  participant S as "Agent server"
-  participant N as "Net core"
-  participant M as "Bevy messages"
-  participant P as "Party matching state"
-  participant W as "Window"
-  W->>N: "NetOut::send(PartyMatchListRequest)"
-  Note over N: "the frame waits in the queue"
-  N->>S: "PostUpdate: send_packets writes 0x706C"
-  S->>N: "0xB06C"
-  Note over N: "PreUpdate: receive_packets decrypts, dumps, decodes"
-  N->>M: "Packet::PartyMatchListResponse"
-  M->>P: "Update: MessageReader of PartyMatchListResponse"
-  P->>W: "the state changed, the board is painted again"
+  participant S as Agent server
+  participant N as Net core
+  participant M as Bevy messages
+  participant P as Party matching state
+  participant W as Window
+  W->>N: NetOut::send(PartyMatchListRequest)
+  Note over N: the frame waits in the queue
+  N->>S: PostUpdate: send_packets writes 0x706C
+  S->>N: 0xB06C
+  Note over N: PreUpdate: receive_packets decrypts, dumps, decodes
+  N->>M: Packet::PartyMatchListResponse
+  M->>P: Update: MessageReader of PartyMatchListResponse
+  P->>W: the state changed, the board is painted again
 ```
 
 **In.** `receive_packets` ([`plugins/net/plugin.rs`](../../client/src/plugins/net/plugin.rs))
