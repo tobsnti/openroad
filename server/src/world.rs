@@ -1001,7 +1001,7 @@ impl World {
     /// The session that plays the character `uid`, if it is in the game: the
     /// way back from [`World::uid`]. A teleport loads the character anew under
     /// another uid, and no uid is given twice. For the logout.
-    pub(crate) fn session_of(&self, uid: u32) -> Option<SessionId> {
+    pub fn session_of(&self, uid: u32) -> Option<SessionId> {
         let session = self.players.get(&uid)?.session;
         self.uid(session).is_ok().then_some(session)
     }
@@ -1227,7 +1227,7 @@ impl World {
     }
 
     /// The ids `session`'s client was shown and still knows.
-    pub(crate) fn known(&self, session: SessionId) -> Vec<u32> {
+    pub fn known(&self, session: SessionId) -> Vec<u32> {
         self.shown.known(session).collect()
     }
 

@@ -361,6 +361,18 @@ fn laid_over(entries: &Map<String, Value>, base: &str, key: &str) -> Result<Valu
     Ok(Value::Object(merged))
 }
 
+fn mob_row((uid, m): (u32, &server::monster::Monster)) -> Value {
+    let at = m.position;
+    json!({"uid": uid, "ref": m.ref_id, "rarity": m.data.rarity & 0x0F, "region": at.region,
+        "x": at.x, "y": at.y, "z": at.z, "hp": m.hp, "layer": at.layer.told()})
+}
+
+fn drop_row((uid, item): (u32, &server::placed::GroundItem)) -> Value {
+    let at = item.position;
+    json!({"uid": uid, "ref": item.what.ref_id(), "from": item.dropper, "region": at.region,
+        "x": at.x, "y": at.y, "z": at.z})
+}
+
 /// The admin commands of the bench contract that this server can answer yet.
 fn answer(command: &str, running: &Running) -> Value {
     match command.split_whitespace().next() {
@@ -389,27 +401,38 @@ fn answer(command: &str, running: &Running) -> Value {
             json!({"ok": true, "npcs": npcs.unwrap_or_default()})
         }
         Some("mobs") => {
-            let mobs = running.query(|world| {
-                let row = |(uid, m): (u32, &server::monster::Monster)| {
-                    let at = m.position;
-                    json!({"uid": uid, "ref": m.ref_id, "rarity": m.data.rarity & 0x0F,
-                        "region": at.region, "x": at.x, "y": at.y, "z": at.z, "hp": m.hp,
-                        "layer": at.layer.told()})
-                };
-                world.monsters().map(row).collect::<Vec<_>>()
+            let of = command.split_whitespace().nth(1).map(str::parse::<u32>);
+            let Ok(of) = of.transpose() else {
+                return json!({"ok": false, "error": "usage: mobs [<ref>]"});
+            };
+            let mobs = running.query(move |world| {
+                let mobs = world.monsters();
+                let mobs = mobs.filter(|(_, m)| of.is_none_or(|of| m.ref_id == of));
+                mobs.map(mob_row).collect::<Vec<_>>()
             });
             json!({"ok": true, "mobs": mobs.unwrap_or_default()})
         }
         Some("loot") => {
-            let drops = running.query(|world| {
-                let row = |(uid, item): (u32, &server::placed::GroundItem)| {
-                    let at = item.position;
-                    json!({"uid": uid, "ref": item.what.ref_id(), "from": item.dropper,
-                        "region": at.region, "x": at.x, "y": at.y, "z": at.z})
-                };
-                world.ground_items().map(row).collect::<Vec<_>>()
+            let drops = running.query(|world| world.ground_items().map(drop_row).collect());
+            json!({"ok": true, "drops": drops.unwrap_or_else(Vec::new)})
+        }
+        // The monsters and what lies on the ground that a character's client knows.
+        Some("near") => {
+            let uid = command.split_whitespace().nth(1);
+            let Some(uid) = uid.and_then(|uid| uid.parse::<u32>().ok()) else {
+                return json!({"ok": false, "error": "usage: near <uid>"});
+            };
+            let near = running.query(move |world| {
+                let known = world.known(world.session_of(uid)?);
+                let mob = |&uid: &u32| Some(mob_row((uid, world.monster(uid)?)));
+                let drop = |&uid: &u32| Some(drop_row((uid, world.ground_item(uid)?)));
+                let mobs: Vec<Value> = known.iter().filter_map(mob).collect();
+                Some((mobs, known.iter().filter_map(drop).collect::<Vec<_>>()))
             });
-            json!({"ok": true, "drops": drops.unwrap_or_default()})
+            match near {
+                Some(Some((mobs, drops))) => json!({"ok": true, "mobs": mobs, "drops": drops}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
         }
         Some("teleport") => {
             let mut args = command.split_whitespace().skip(1);
