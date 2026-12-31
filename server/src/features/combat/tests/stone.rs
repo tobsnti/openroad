@@ -10,7 +10,7 @@ use super::super::target::{exposed, most_hp};
 use super::kill::novice;
 use crate::features::movement::api::mount;
 use crate::features::testing::fight::{
-    against, attack, cancel, lair, learn, over, refused, MANGNYANG,
+    against, attack, cancel, lair, learn_for, over, refused, MANGNYANG,
 };
 use crate::features::testing::{frames, horse_row, send, steps, HORSE, REGION};
 use crate::tick::STEPS_PER_SECOND;
@@ -22,12 +22,12 @@ const STONE: u32 = 12294;
 const STONES: &str = "12294 0 1 2 1000 1000 2000 0 0 att 10 1300 12633 13983 100 \
     efr 1 1 250 20 0 24 dura 4000 stns 1000 10 2000 nbuf";
 
-/// Hero next to a Mangnyang that begins to cast [`STONES`] on him, on a horse or not: the
-/// world, its session, his uid and the monster's.
-fn cursed(rides: bool) -> (World, SessionId, u32, u32) {
+/// Hero next to a Mangnyang that begins to cast `stones`, a row of [`STONE`], on him, on a horse
+/// or not: the world, its session, his uid and the monster's.
+fn cursed(stones: &str, rides: bool) -> (World, SessionId, u32, u32) {
     let mut refdata = lair(MANGNYANG, "0");
     refdata.add_characters(&horse_row()).unwrap();
-    learn(&mut refdata, STONES);
+    learn_for(&mut refdata, stones, &[(21, "100")]);
     let (mut world, a, uid, mob) = against(refdata, novice());
     if rides {
         mount(&mut world, uid, HORSE, 983);
@@ -57,7 +57,7 @@ fn walks(world: &mut World, session: SessionId, uid: u32) -> bool {
 #[test]
 fn a_curse_turns_to_stone() {
     for rides in [false, true] {
-        let (mut world, a, uid, _) = cursed(rides);
+        let (mut world, a, uid, _) = cursed(STONES, rides);
         let (stone, most) = (world.mover(uid), most_hp(&world, uid));
         let seen = over(&mut world, a, 6 * STEPS_PER_SECOND).into_iter();
         let told = seen.filter_map(|(step, packet)| {
@@ -97,7 +97,7 @@ fn a_curse_turns_to_stone() {
 /// curse, and no monster strikes it [F OpenVSRO, e404152d5].
 #[test]
 fn a_stone_does_nothing_until_its_curse_ends() {
-    let (mut world, a, uid, mob) = cursed(false);
+    let (mut world, a, uid, mob) = cursed(STONES, false);
     assert!(exposed(&world, mob, uid).is_some());
     steps(&mut world, STEPS_PER_SECOND);
     send(&mut world, a, cancel(STONE, None));
@@ -123,4 +123,16 @@ fn a_stone_does_nothing_until_its_curse_ends() {
     steps(&mut world, 5 * STEPS_PER_SECOND);
     assert!(exposed(&world, mob, uid).is_some());
     assert!(walks(&mut world, a, uid));
+}
+
+/// The undines breathe their stone ahead: it does not turn who has stepped aside in time.
+#[test]
+fn who_steps_aside_does_not_turn_to_stone() {
+    let ahead = STONES.replace("efr 1 1 250 20", "fitp efr 1 3 20 3");
+    for aside in [0.0, 60.0] {
+        let (mut world, a, uid, _) = cursed(&ahead, false);
+        world.player_mut(uid).unwrap().character.position.z += aside;
+        steps(&mut world, 40);
+        assert_eq!(walks(&mut world, a, uid), aside > 0.0);
+    }
 }

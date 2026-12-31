@@ -1,5 +1,6 @@
 //! Skills that hit more than their target.
 
+use std::f32::consts::FRAC_PI_2;
 use std::time::{Duration, Instant};
 
 use packets::agent::ingame::{ActionKind, ObjectActionUpdate, SkillEnd};
@@ -363,4 +364,35 @@ fn who_leaves_the_circle_around_a_monster_is_not_hit() {
     let hit = blow(&mut world, cast[0].0, mob);
     let hit: Vec<_> = hit.into_iter().map(|(uid, _)| uid).collect();
     assert_eq!(hit, [cast[1].1]);
+}
+
+/// A blow that goes ahead goes to where its target stood as it began, and who sees it is told
+/// which way that is. It misses the target that has stepped aside, and hits who stands there
+/// when it lands, even if the target has died.
+#[test]
+fn who_steps_aside_is_missed_by_a_blow_that_goes_ahead() {
+    const HERE: (f32, f32) = (979.0, 1409.0);
+    for dies in [false, true] {
+        let line = "6645362 1 3 5 8 0 24 1718187120";
+        let (mut world, cast, mob) = swept(line, "1000", [HERE, (1079.0, 1419.0), (979.0, 1469.0)]);
+        let mut seen = (0..200).flat_map(|_| over(&mut world, cast[0].0, 1));
+        let way = seen.find_map(|(_, packet)| match packet {
+            Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                kind: ActionKind::Ahead { angle },
+                ..
+            }) => Some(angle),
+            _ => None,
+        });
+        assert!((way.unwrap() + FRAC_PI_2).abs() < 0.001, "{way:?}");
+        let hero = world.player_mut(cast[0].1).unwrap();
+        match dies {
+            true => hero.dead = true,
+            false => hero.character.position.x += 40.0,
+        }
+        let ada = &mut world.player_mut(cast[1].1).unwrap().character;
+        (ada.position.x, ada.position.z) = HERE;
+        let hit = blow(&mut world, cast[0].0, mob);
+        let hit: Vec<_> = hit.into_iter().map(|(uid, _)| uid).collect();
+        assert_eq!(hit, [cast[1].1], "{dies}");
+    }
 }
