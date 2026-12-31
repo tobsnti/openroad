@@ -11,6 +11,7 @@ mod arena;
 pub mod devil_spirit;
 pub mod exchange;
 mod flag_war;
+mod forgotten_world;
 mod honor_ranking;
 pub mod item_sets;
 pub mod missions;
@@ -27,6 +28,7 @@ plugin_group! {
         devil_spirit:::DevilSpiritPlugin,
         exchange:::ExchangePlugin,
         flag_war:::FlagWarPlugin,
+        forgotten_world:::ForgottenWorldPlugin,
         honor_ranking:::HonorRankingPlugin,
         item_sets:::ItemSetsPlugin,
         missions:::MissionsPlugin,

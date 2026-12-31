@@ -41,20 +41,26 @@ struct Times {
     warnings: Vec<u32>,
 }
 
-/// Opens a copy of the world `of` for `lasts` milliseconds, or until nobody was in it for
-/// `lasts_empty`. `None` if as many are open as there may be, or if the user's data does
-/// not have the world.
-pub(crate) fn open(world: &mut World, of: u16, lasts: u32, lasts_empty: u32) -> Option<Layer> {
+/// The copy of the world `of` that opens next. `None` if as many are open as there may be, or
+/// if the user's data does not have the world.
+pub(super) fn free(world: &World, of: u16) -> Option<Layer> {
     let row = world.refdata().worlds.get(&of)?;
     let open = &world.state::<Copies>().0;
     let mut layers = (1..=row.copies).map(|copy| Layer::copy(of, copy));
-    let layer = layers.find(|layer| !open.contains_key(layer))?;
+    layers.find(|layer| !open.contains_key(layer))
+}
+
+/// Opens the copy that is [`free`] for `lasts` milliseconds, or until nobody was in it for
+/// `lasts_empty`.
+pub(crate) fn open(world: &mut World, of: u16, lasts: u32, lasts_empty: u32) -> Option<Layer> {
+    let layer = free(world, of)?;
+    let warnings = world.refdata().worlds[&of].warnings.clone();
     let now = world.steps();
     let times = Times {
         ends: now + tick::steps(lasts),
         last_used: now,
         lasts_empty: tick::steps(lasts_empty),
-        warnings: row.warnings.clone(),
+        warnings,
     };
     world.state_mut::<Copies>().0.insert(layer, times);
     world.open(layer);

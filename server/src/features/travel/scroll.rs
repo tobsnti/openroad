@@ -21,6 +21,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use super::entry::may_enter;
 use super::teleport;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
@@ -113,7 +114,8 @@ pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Destination) {
 }
 
 /// Sends each character whose scroll has worked to where it leads, unless it left
-/// the game before.
+/// the game before. A copy of a world may be closed or full by now: then the character stays,
+/// and whoever sees it is told its scroll state is 0.
 fn tend(world: &mut World) {
     let now = world.steps();
     let scrolls = &mut world.state_mut::<Scrolls>().0;
@@ -129,8 +131,14 @@ fn tend(world: &mut World) {
             Destination::Point(point) => teleport::arrival(table, point),
             Destination::Place(place) | Destination::Kept(place) => Some(place),
         };
-        if let Some(place) = place {
-            teleport::start(world, uid, place);
+        match place.filter(|place| may_enter(world, uid, place.layer).is_ok()) {
+            Some(place) => {
+                teleport::start(world, uid, place);
+            }
+            None => {
+                let observers = world.observers(uid);
+                world.broadcast(&observers, state(uid, 0));
+            }
         }
     }
 }

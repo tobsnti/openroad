@@ -60,9 +60,6 @@ pub(crate) fn may_enter(world: &World, uid: u32, layer: Layer) -> Result<(), u16
     let c = &player.expect("who wants to go is in the game").character;
     let entry = &of.entry;
     let levels = entry.least_level..=entry.most_level.unwrap_or(u8::MAX);
-    let visits = &world.state::<Visits>().0;
-    let last = of.lock.and_then(|lock| visits.get((c.id, lock.group)));
-    let waits = last.is_some_and(|last| last.ends > unix_now() && last.copy != Some(layer));
     let obstacles = [
         (room == 0, FULL),
         (entry.no_suit && in_suit(c), DRESSED),
@@ -73,10 +70,30 @@ pub(crate) fn may_enter(world: &World, uid: u32, layer: Layer) -> Result<(), u16
             HAS_TRANSPORT,
         ),
         (entry.no_cape && wears_cape(world, uid), DRESSED),
-        (waits, HAS_TO_WAIT),
+        (is_kept_out(world, uid, layer), HAS_TO_WAIT),
     ];
     let first = obstacles.iter().find(|(there, _)| *there);
     first.map_or(Ok(()), |(_, code)| Err(*code))
+}
+
+/// Whether the character `uid` was in another copy of the group that `layer` is of, and still
+/// has to wait.
+pub(super) fn is_kept_out(world: &World, uid: u32, layer: Layer) -> bool {
+    last(world, uid, layer).is_some_and(|last| last.copy != Some(layer))
+}
+
+/// How many seconds the wait of the character `uid` for the group that `layer` is of still
+/// lasts.
+pub(super) fn wait(world: &World, uid: u32, layer: Layer) -> u64 {
+    last(world, uid, layer).map_or(0, |last| last.ends.saturating_sub(unix_now()))
+}
+
+/// The visit from which the character `uid` waits for the group that `layer` is of.
+fn last(world: &World, uid: u32, layer: Layer) -> Option<&Visit> {
+    let lock = world.refdata().world_of(layer)?.lock?;
+    let id = world.player(uid)?.character.id;
+    let last = world.state::<Visits>().0.get((id, lock.group))?;
+    (last.ends > unix_now()).then_some(last)
 }
 
 /// The character `uid` arrived. In a copy of a world with a lock its wait begins, unless it

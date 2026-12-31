@@ -139,6 +139,7 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
         crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),
         union_crest: crest::of_union(world, number),
+        at_war: war::is_at_war(world, number),
         members: &guild.members,
     })
 }

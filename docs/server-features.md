@@ -1088,13 +1088,19 @@ Who may go in is in the world's data too (`entry` and `lock` in `server/src/game
 client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
 restart of the server nobody can go back into its old one.
 
+Two NPCs are for those in a copy. One shows the way out, back to where the character came in from
+(`server/src/features/travel/exit.rs`). At the other the leader of a party calls its members in,
+one at a time (`server/src/features/travel/party_call.rs`). `options` in `server/src/placed.rs`
+knows both by their code names, so a world whose data has one of them needs nothing more.
+
 ### A gate that a character opens
 
 `world.add_gate(gate)` sets up a gate anywhere, shows it to whoever sees that place, and gives its
 unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened` in
 `server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
 nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
-may be in a copy of a world.
+may be in a copy of a world. A Dimension Hole (`server/src/features/travel/holes.rs`) opens such a
+copy and such a gate, which goes when the copy closes.
 
 A gate that a module puts up for others, such as those of the shrines, has no `opened`. The module
 says where it leads and who gets through with `r.passage(passage)`, a function from the character

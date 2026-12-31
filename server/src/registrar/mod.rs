@@ -257,6 +257,8 @@ pub struct KnownGuild<'a> {
     /// The number of its union, 0 without one.
     pub union: u32,
     pub union_crest: u32,
+    /// Whether it fights another guild.
+    pub at_war: bool,
     pub members: &'a [GuildMember],
 }
 
