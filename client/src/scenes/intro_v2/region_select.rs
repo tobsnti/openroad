@@ -16,6 +16,8 @@
 
 use std::time::Duration;
 
+use bevy::animation::graph::AnimationNodeIndex;
+use bevy::animation::transition::AnimationTransitions;
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -27,6 +29,8 @@ use sro_ui::fade::FadeTo;
 use crate::assets::char_select_scene::{backwards, FlightKey, StageIdol, StageModel};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::commands::AnimationLibrary;
+use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::cursor::interactions::entity_select::{merged_subtree_bounds, HitProxyVolume};
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
@@ -71,6 +75,10 @@ pub struct BoardFlight {
 #[derive(Component)]
 pub struct StageProp;
 
+/// The lizard on the map table. It is there only while the camera is.
+#[derive(Component)]
+pub struct Lizard;
+
 /// The idol on the map table that is clicked for its race.
 #[derive(Component)]
 pub struct Idol(Race);
@@ -105,6 +113,8 @@ const CONTROL_FADE_SECS: f32 = 0.5;
 /// takes one [F original client, 1.188]; [`FadeToBlack`] is as long.
 const PLATE_FADE_SECS: f32 = 1.0 / 3.0;
 const IDOL_FLIGHT_SECS: f32 = 1.0;
+/// How the lizard goes from moving to standing [F OpenVSRO, e404152d5].
+const LIZARD_BLEND: Duration = Duration::from_millis(200);
 
 /// Every rect this screen takes from the data, in one place so a test can pin
 /// them (#644).
@@ -367,6 +377,59 @@ pub fn land(
     }
 }
 
+/// The camera is at the table: the lizard is there, moves once, and stands
+/// [F OpenVSRO, e404152d5].
+pub fn wake_lizard(
+    mut lizards: Query<(&mut Visibility, Option<&Children>), With<Lizard>>,
+    mut bodies: Query<(&AnimationLibrary, &mut AnimationPlayer)>,
+    mut commands: Commands,
+) {
+    for (mut visibility, children) in &mut lizards {
+        *visibility = Visibility::Inherited;
+        for &body in children.into_iter().flatten() {
+            let Ok((library, mut player)) = bodies.get_mut(body) else {
+                continue;
+            };
+            if let Some(walk) = lizard_clip(library, Act::Walk) {
+                let mut transitions = AnimationTransitions::new();
+                player.stop_all();
+                transitions.play(&mut player, walk, Duration::ZERO);
+                commands.entity(body).insert(transitions);
+            }
+        }
+    }
+}
+
+/// Once it has moved, the lizard goes over to standing.
+pub fn calm_lizard(
+    lizards: Query<&Children, With<Lizard>>,
+    mut bodies: Query<(
+        &AnimationLibrary,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+    )>,
+) {
+    for &body in lizards.iter().flatten() {
+        let Ok((library, mut player, mut transitions)) = bodies.get_mut(body) else {
+            continue;
+        };
+        let walk = lizard_clip(library, Act::Walk);
+        if walk.is_none() || transitions.get_main_animation() != walk {
+            continue;
+        }
+        let walks = walk.and_then(|walk| player.animation(walk));
+        let over = walks.is_none_or(|walk| walk.is_finished());
+        if let (true, Some(stand)) = (over, lizard_clip(library, Act::Stand)) {
+            transitions.play(&mut player, stand, LIZARD_BLEND).repeat();
+        }
+    }
+}
+
+fn lizard_clip(library: &AnimationLibrary, act: Act) -> Option<AnimationNodeIndex> {
+    let group = GroupSel::Default;
+    resolve_clip(library, &AnimInput { group, act }).map(|clip| clip.node)
+}
+
 /// `Activate` observer of the board's Cancel: the same flight backwards. Pressed
 /// on the way to the table, it turns round there.
 fn fly_home(
@@ -508,6 +571,8 @@ pub fn spawn_region_stage(
     for prop in &scene.0.region_props {
         commands.spawn(model(prop));
     }
+    let lizard = commands.spawn(model(&scene.0.region_lizard)).id();
+    commands.entity(lizard).insert((Lizard, Visibility::Hidden));
     for race in [Race::Chinese, Race::European] {
         let idol = model(&stage_idol(&scene, race).idol);
         commands
@@ -670,7 +735,14 @@ pub fn tick_loading_cut(
 }
 
 /// `OnExit(RegionSelect)` cleanup.
-pub fn despawn_region_select(roots: Query<Entity, With<RegionSelectRoot>>, mut commands: Commands) {
+pub fn despawn_region_select(
+    roots: Query<Entity, With<RegionSelectRoot>>,
+    mut lizards: Query<&mut Visibility, With<Lizard>>,
+    mut commands: Commands,
+) {
+    for mut visibility in &mut lizards {
+        *visibility = Visibility::Hidden;
+    }
     commands.remove_resource::<BoardFlight>();
     for entity in roots.iter() {
         commands.entity(entity).despawn();

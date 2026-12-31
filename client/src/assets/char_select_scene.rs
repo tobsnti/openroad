@@ -4,7 +4,7 @@ use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::math::{EulerRot, Quat};
-use bevy::prelude::{Asset, Component, Transform, TypePath, Vec3};
+use bevy::prelude::{Asset, Component, FloatExt, Transform, TypePath, Vec3};
 use serde_derive::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -16,11 +16,14 @@ pub struct CharSelectScene {
     cam_base: Vec3,
     char_start_offset: Vec3,
     char_end_offset: Vec3,
+    char_start_turn: f32,
+    char_end_turn: f32,
     row_camera: Vec<FlightKey>,
     region_camera: Vec<FlightKey>,
     create_camera_transforms: Vec<CameraKeyframe>,
     /// The table with its map, and what only lies on it.
     pub region_props: Vec<StageModel>,
+    pub region_lizard: StageModel,
     pub region_china: StageIdol,
     pub region_europe: StageIdol,
 }
@@ -127,6 +130,12 @@ impl CharSelectScene {
     }
     pub fn char_end_offset(&self) -> Vec3 {
         self.char_end_offset
+    }
+
+    /// How far a character is turned that stands at `share` of the way along the
+    /// lineup.
+    pub fn char_turn(&self, share: f32) -> f32 {
+        self.char_start_turn.lerp(self.char_end_turn, share)
     }
 
     /// A place in the region of the stage, in render space.

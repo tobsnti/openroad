@@ -4,6 +4,8 @@
 //! `SCENE=ui_testing`; combine with `OPENROAD_SCREENSHOT` for headless
 //! capture.
 
+use std::f32::consts::PI;
+
 use bevy::prelude::*;
 
 use packets::agent::prelude::LobbyCharacter;
@@ -134,12 +136,19 @@ fn spawn_preview_figure(
             character.ref_obj_id
         );
     }
-    spawn_lobby_character(&mut commands, &asset_server, &character, path, Vec3::ZERO);
+    spawn_lobby_character(
+        &mut commands,
+        &asset_server,
+        &character,
+        path,
+        Vec3::ZERO,
+        PI,
+    );
 }
 
 /// Frame the single figure the way the live scene frames a clicked one.
 ///
-/// The eye sits on **+Z**: `spawn_lobby_character` turns the character by `PI`
+/// The eye sits on **+Z**: the preview turns the character by `PI`
 /// about Y, so a camera on -Z photographs its back. The distance is the live
 /// scene's own zoom (`CAMERA_ZOOM_DISTANCE`), pulled back by the figure's own
 /// height so the whole character stands in the plate rather than its torso
