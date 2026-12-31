@@ -102,8 +102,7 @@ pub const INTRO_FALLBACK_SOUNDS: [(&str, &str, &str); 4] = [
 /// volume.
 const WINDOW_OPEN: (&str, &str) = ("UI", "SND_WINDOW_OPEN");
 /// `UI / SND_WINDOW_CLOSE` -> `ui\uiwinclose.wav`, volume 80
-/// (`…/textdata/effectsound.txt:55`, "윈도우 클로즈"). The handle literal
-/// `0x00d9b18c` has
+/// (`…/textdata/effectsound.txt:55`, "윈도우 클로즈"). The handle literal has
 /// **30** xrefs in the original, every one an `IFxxx` window class
 /// (`docs/re/ui/ui-motion-and-sound.md` §1.4) — which is why no window plays it
 /// itself ([`play_window_sounds`]).

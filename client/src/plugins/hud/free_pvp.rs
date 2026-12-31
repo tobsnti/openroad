@@ -53,8 +53,7 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-/// The descriptor, as the exe spells it (`FUN_00786f30`'s
-/// `res_ui\<file>.2dt` literal).
+/// The descriptor, as the exe spells it (a `res_ui\<file>.2dt` literal).
 const DESCRIPTOR: &str = "media://res_ui/frpvp.2dt";
 /// A descriptor cannot name a font (`docs/formats/newinterface-2dt.md`, "No font field").
 const CAPTION_FONT: f32 = font_index_px(0);
