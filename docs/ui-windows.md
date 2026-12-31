@@ -126,9 +126,13 @@ only what is ours.
 `const PLACE: WindowPlace` says what a window's place counts from. `Design`,
 the default, is the design space above. `ScreenCenter` counts from the middle
 of the screen: the place is how far the window's middle stands from there
-(`or_login.txt`: `0,102`, the login's middle 102 below the screen's). It is for
-the pre-game screens, which the original places by program on whatever screen
-it has.
+(`or_login.txt`: `0,102`, the login's middle 102 below the screen's).
+`ScreenPoint(x, y)` counts from any point of the screen, given as shares of its
+width and height: the place is how far the window's upper left corner stands
+from there. `ScreenPoint(1.0, LOWER_BAR)` is the right edge at the top of the
+lobby's lower bar, so `-313,27` stays in the bar on every screen. A place of
+`0,0` is the point itself. Both are for the pre-game screens, which the original
+places by program on whatever screen it has.
 
 ## Frame, title and layer
 

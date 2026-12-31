@@ -41,7 +41,7 @@ impl WindowSpec for CharRotateWindow {
         section: "Rotate",
     };
     const PLACES: Option<&'static str> = Some("or_charcreate.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(1.0, super::chrome::LOWER_BAR);
     type Zustand = CharRotate;
 
     fn bind(_: &CharRotate, _: &mut Bind) {}
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn our_rotate_bar_only_places_its_frame() {
         let section = our_section_in(OURS, "Rotate");
-        assert_eq!(section.rect, [0, 164, 152, 56]);
+        assert_eq!(section.rect, [-165, -69, 152, 56]);
         let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["GDR_STA_ROTATE"]);
         assert!(section.structs.iter().all(is_placement));
