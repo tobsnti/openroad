@@ -914,8 +914,10 @@ mod tests {
         for (_, depths) in &mut batches {
             depths.sort_unstable_by(f32::total_cmp);
         }
-        let shades = [(SHADE.id(), vec![-1.0]), (SHADE.id(), vec![-2.0])];
-        assert_eq!(batches[..2], shades);
+        // Which of two effects comes first does not matter: each has a distance of its own.
+        for depth in [-1.0, -2.0] {
+            assert!(batches[..2].contains(&(SHADE.id(), vec![depth])));
+        }
         let glows = [(GLOW.id(), vec![-2.0, -1.0]), (GLOW.id(), vec![5.0])];
         assert_eq!(batches[2..], glows);
         let batches = &world.resource::<EffectInstanceFrame>().batches;
