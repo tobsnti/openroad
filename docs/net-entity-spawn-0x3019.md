@@ -5,8 +5,8 @@ Status: layout decoded from the client parser and its byte-array unit tests
 The item, monster, NPC and player records are read as the original client reads
 them [V original handler], the end of a player in a job suit after OpenVSRO
 [F OpenVSRO, e404152d5], with one named exception: the width of a buff entry (see
-Open questions). The COS owner tail and the gate building's tail rest on xBot and
-the captures, not on the original's handler; character rows outside player,
+Open questions). The COS owner tail rests on xBot and the captures, not on the
+original's handler, the end of a gate on OpenVSRO; character rows outside player,
 monster, NPC, COS and fortress structure are read as NPCs. Every record is kept whole; fields nothing
 interprets are named by their place in the record and marked [U]. An opt-in
 census reads every captured 0x3015 and 0x3019 to its last byte (see Open
@@ -92,6 +92,7 @@ and the resolved type selects the per-record parser:
 | characterdata, other | NPC | `parse_character(monster: None)` |
 | no characterdata loaded | Character (NPC or monster) | `parse_character(monster: None)`, settled by the batch |
 | teleportbuilding.txt gate ref | Structure | `parse_structure` |
+| teleportbuilding.txt, `STORE_EVENTZONE_DEFAULT` | Door | `parse_door` |
 | not found anywhere | Unknown | skip that record if its width is derivable, else **stop the batch** |
 
 Because records are variable-length and back-to-back, a mis-parse cannot recover
@@ -292,18 +293,37 @@ dropper's uid, which `parse_single_spawn` reads (`SingleTail::Item`). The
 reader keeps the amount, the name, the opt level and the owner
 (`SpawnKind::Item`).
 
-### Structure — teleport gate building (`parse_structure`)
+### Structure — a gate (`parse_structure`)
 
-A fixed 36-byte record for a gate building (teleportbuilding.txt ref, e.g. the
-Jangan dimensional gate ref 2094), which has no characterdata row and would
-otherwise abort the batch as `Unknown`.
+A gate building (teleportbuilding.txt ref, e.g. the Jangan dimensional gate ref
+2094), or the hole that an item opened. It has no characterdata row and would
+otherwise abort the batch as `Unknown`. A building's record has 36 bytes
+[V capture, peer vSRO]; what the last twelve say is from the original
+[F OpenVSRO, e404152d5].
 
 | Offset | Field | Type | Notes |
 |---|---|---|---|
 | +0x00 | ref_id | u32 | teleportbuilding.txt gate ref |
 | +0x04 | unique_id | u32 | |
 | +0x08 | position | 16 B | matches the teleportbuilding.txt row exactly |
-| +0x18 | tail | 12 B | **layout unknown**, kept whole (`SpawnKind::Structure { tail }`) |
+| +0x18 | state | 2 × u8 | its life and motion states |
+| +0x1A | unknown | u8 | of the item that opened it [U], 0 with a building |
+| +0x1B | pass | u8 | who may go through: 1 everybody, 6 one character, another number a group, as a party (7) or a guild (8) |
+| +0x1C | of | u32, or string for 6 | the number of the group, 0 for everybody; the name of the character |
+| end | opened_with | u32 | the item that opened it, 0 with a building |
+
+### Door (`parse_door`)
+
+A door that bars the way in a world until somebody has earned it: the record of
+a gate, and five bytes more [F OpenVSRO, e404152d5]; no capture has one yet. All
+doors have the same `ref_id`, 36513. Its motion state is 0 while it is shut and 1
+while it is open, and `0x351E` tells of the change.
+
+| Offset | Field | Type | Notes |
+|---|---|---|---|
+| +0x00 | the record of a gate, open to everybody | 36 B | |
+| +0x24 | zone | u32 | the number of its place in `eventzonedata.txt`, whose row names what it looks like |
+| +0x28 | state | u8 | 1 shut, 2 open: the motion state once more |
 
 ### Fortress structure (`parse_siege_structure`)
 
@@ -393,10 +413,9 @@ but keys the badge off characterdata.
   (`PacketParser.cs:791-807`); promoted by a COS-spawn capture (F2/F8).
   Previously these fell through to the plain NPC parse, leaving the tail
   unconsumed and desyncing every later record in the batch.
-- **Structure tail.** The gate record's 12-byte tail
-  (`01 00 00 01 00 00 00 00 00 00 00 00` in every capture) has no known layout —
-  no movement/state block fits in 12 bytes — and is kept whole. Non-Jangan
-  gates would surface any variant via the batch-abort diagnostics.
+- **Structure tail.** Every capture has `01 00 00 01 00 00 00 00 00 00 00 00`
+  there, a building that everybody may use. The other values are the original's
+  alone, and what the byte at +0x1A means is [U].
 - **Interaction flags.** The reader follows the original's three flag bits;
   the captures show only flags 0 and 2. The text (bit 1), the typed value
   (bit 4) and the meaning of the individual option ids are [U]. The client
@@ -436,7 +455,7 @@ or session data.
         00 00 c0 c0                           y -6.0
         00 c0 ab 44                           z 1374.0
         00 00                                 heading 0
-        01 00 00 01 00 00 00 00 00 00 00 00   12-byte tail (layout unknown)
+        01 00 00 01 00 00 00 00 00 00 00 00   everybody's, opened by no item
 ```
 
 Player, NPC, monster and item-drop record bytes are exercised in
