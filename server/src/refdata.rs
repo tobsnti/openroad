@@ -1575,7 +1575,8 @@ impl RefData {
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
-        let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
+        // A trap has a second area, that of its strike.
+        let lies = !aura && area(row, 3).is_some();
         let kind = if lies { 3 } else { 1 + i64::from(aura) };
         let area = area(row, kind).map(|area| match aura {
             true => Area {
