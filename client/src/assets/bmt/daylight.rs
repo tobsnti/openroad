@@ -21,11 +21,15 @@ pub struct DaylightExtension {
     /// One buffer for all parts, so that a new hour rebuilds none of their materials.
     #[storage(102, read_only, visibility(fragment))]
     pub daylight: Handle<ShaderBuffer>,
-    /// The ground's snow tile, laid over what faces up while snow lies
-    /// (`plugins::environment::snow_cover`); Bevy's white fallback until snow first settles.
-    #[texture(103)]
+    /// The ground's tile array that holds its snow tile (`assets::m::tile_arrays`), laid over what
+    /// faces up while snow lies (`plugins::environment::snow_cover`); Bevy's white fallback until
+    /// snow first settles.
+    #[texture(103, dimension = "2d_array")]
     #[sampler(104)]
-    pub snow_tile: Option<Handle<Image>>,
+    pub snow_array: Option<Handle<Image>>,
+    /// The snow tile's layer in `snow_array`.
+    #[uniform(105)]
+    pub snow_layer: u32,
 }
 
 impl MaterialExtension for DaylightExtension {

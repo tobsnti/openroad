@@ -7,8 +7,10 @@ use packets::agent::siege_request::{SiegeDone, SiegeResponse};
 use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 
-use super::structures::{self, kind_of};
+use super::officers::post_of;
+use super::structures::{self, kind_of, place_of};
 use super::{defends, holds, war};
+use crate::monster::Structure;
 use crate::refdata::SiegePlace;
 use crate::registrar::Registrar;
 use crate::walk::distance;
@@ -61,10 +63,7 @@ fn may_build(world: &World, uid: u32, ref_id: u32, request: &ItemUseRequest) -> 
         (false, false) => return Err(NO_FORTRESS),
         _ => {}
     }
-    let members = world.known_guild(guild).ok_or(NOT_THERE)?.members;
-    let mut members = members.iter();
-    let member = members.find(|member| member.member_id == character.id);
-    let post = member.ok_or(NOT_THERE)?.fortress_position;
+    let post = post_of(world, uid).ok_or(NOT_THERE)?;
     // The item has the posts whose members build with it, one bit for each.
     if item.param(5).unwrap_or(0) & i64::from(post) == 0 {
         return Err(NO_RIGHT);
@@ -80,13 +79,8 @@ fn may_build(world: &World, uid: u32, ref_id: u32, request: &ItemUseRequest) -> 
     (!is_ally).then_some(()).ok_or(NO_ATTACKER)
 }
 
-fn place_of(world: &World, id: u32) -> Option<&SiegePlace> {
-    let mut places = world.refdata().siege_places.iter();
-    places.find(|place| place.id == id)
-}
-
 /// Whether a barricade can be built at the place. A fortress has only so many at a time.
-fn room_for_barricade(world: &World, place: &SiegePlace) -> Result<(), u16> {
+pub(super) fn room_for_barricade(world: &World, place: &SiegePlace) -> Result<(), u16> {
     let mut rows = world.refdata().fortresses().iter();
     let row = rows.find(|row| row.id == place.fortress_id);
     let most = row.ok_or(OTHER_FORTRESS)?.barricades as usize;
@@ -105,14 +99,16 @@ fn room_for_barricade(world: &World, place: &SiegePlace) -> Result<(), u16> {
 /// Whether the guild can have its command post at the place, the only one that it has there.
 fn room_for_post(world: &World, place: &SiegePlace, guild: u32) -> Result<(), u16> {
     let standing = || structures::of(world, place.fortress_id).map(|(.., structure)| structure);
-    if standing().any(|structure| structure.guild == guild) {
+    let is_post = |its: Structure| its.kind == StructureKind::CommandPost && its.guild == guild;
+    if standing().any(is_post) {
         return Err(HAS_A_POST);
     }
     let there = standing().find(|structure| structure.place == place.id);
     if there.ok_or(NOT_THERE)?.guild != 0 {
         return Err(TAKEN);
     }
-    place.next.map(|_| ()).ok_or(NOT_THERE)
+    let post = world.refdata().built_up(place.structure, 0);
+    post.map(|_| ()).ok_or(NOT_THERE)
 }
 
 /// The structure stands at once. Its builder hears of it as of an answer to a request

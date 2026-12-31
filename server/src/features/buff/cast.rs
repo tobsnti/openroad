@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use packets::agent::character_data::ActiveBuff;
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
     ActionKind, BuffAdd, BuffRemove, LinkAdd, ObjectActionUpdate, SkillEnd,
 };
@@ -26,6 +27,8 @@ use crate::casting;
 use crate::features::movement::api::update_speeds;
 use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
+use crate::sight::shown_name;
+use crate::spirit;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::walk::air_distance;
@@ -35,17 +38,8 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Running>();
     r.timer(Stage::Combat, step);
     r.boosts(|world, uid| on(world, uid).map(|b| b.buff.boosts).sum());
-    r.look(|world, uid, shown| {
-        if let Some(state) = &mut shown.state {
-            let shown = |b: &Active| ActiveBuff {
-                ref_skill_id: b.buff.cast.skill,
-                buff_instance_id: b.instance,
-                holder: holder(&b.buff, b.of),
-            };
-            state.buffs.extend(on(world, uid).map(shown));
-        }
-    });
-    r.on_kill(|world, _, uid| end(world, uid, |_| true));
+    r.look(look);
+    r.monster_look(look);
     r.on_unlearn(|world, uid, skill| {
         end(world, uid, |b| b.of.is_none() && b.buff.cast.skill == skill);
     });
@@ -55,13 +49,8 @@ pub(crate) fn register(r: &mut Registrar) {
     });
 }
 
-/// The word of a buff's 0xB070 (37 of 37 casts of imbues) [V capture, peer vSRO],
-/// and that of a heal's, which is an attack's [F OpenVSRO, e404152d5].
-const BUFF_WORD: u16 = 0x3000;
-const HEAL_WORD: u16 = 0x3002;
-
 /// The 0x3057 source of the HP a skill gives [F OpenVSRO, e404152d5].
-const SOURCE_HEAL: u16 = 0x40;
+pub(crate) const SOURCE_HEAL: u16 = 0x40;
 
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
 pub(super) const HELD: u16 = 0x300C;
@@ -72,7 +61,7 @@ pub(super) const TOO_MANY: u16 = 0x3029;
 /// Why who is of too high a level is not raised [F OpenVSRO, e404152d5].
 const TOO_HIGH: u16 = 0x3012;
 
-/// The buffs running on each character, by its uid. What a character casts does
+/// The buffs running on each character or monster, by its uid. What a character casts does
 /// not outlast a teleport or a logout; what a scroll gives does ([`scroll`])
 /// [F OpenVSRO, e404152d5].
 #[derive(Default)]
@@ -124,6 +113,17 @@ pub(super) fn running(world: &World, uid: u32) -> &[Active] {
     running.map_or(&[], Vec::as_slice)
 }
 
+fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
+    if let Some(state) = &mut shown.state {
+        let shown = |b: &Active| ActiveBuff {
+            ref_skill_id: b.buff.cast.skill,
+            buff_instance_id: b.instance,
+            holder: holder(&b.buff, b.of),
+        };
+        state.buffs.extend(on(world, uid).map(shown));
+    }
+}
+
 /// The buffs that are on `uid`: all that run there but for its ends of links.
 pub(super) fn on(world: &World, uid: u32) -> impl Iterator<Item = &Active> {
     running(world, uid).iter().filter(|b| b.to.is_none())
@@ -135,10 +135,11 @@ pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
     running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
-/// The buff `id` as `uid` casts it, if they learned it.
+/// The buff `id` as `uid` casts it, if they learned it or their devil's spirit lends it.
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
-    let learned = &world.player(uid)?.character.skills;
-    world.refdata().learned_buff(learned, id)
+    let (c, refdata) = (&world.player(uid)?.character, world.refdata());
+    let learned = refdata.learned_buff(&c.skills, id);
+    learned.or_else(|| refdata.learned_buff(spirit::skills(c, refdata), id))
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
@@ -179,9 +180,21 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     music::begins(world, uid, buff);
+    casting::cool(world, uid, &buff.cast);
+    announce(world, uid, buff, target)
+}
+
+/// Monster `by` casts `buff` on the character `on`, at once.
+pub(crate) fn bestow(world: &mut World, by: u32, buff: &Buff, on: u32) {
+    announce(world, by, buff, Some(on));
+    give(world, by, buff, (on, 100), None);
+}
+
+/// Who knows `uid` is told that it casts `buff`, and the instance of the cast, for [`finish`].
+pub(super) fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     let instance = world.next_action();
     let update = ObjectActionUpdate::Success {
-        unknown: if buff.runs() { BUFF_WORD } else { HEAL_WORD },
+        unknown: buff.word(),
         skill_id: buff.cast.skill,
         source: uid,
         instance,
@@ -190,7 +203,6 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::ObjectActionUpdate(update));
-    casting::cool(world, uid, &buff.cast);
     instance
 }
 
@@ -251,8 +263,8 @@ pub(crate) fn finish(
 /// of the buff of the next instance (0xB0BD with its [`holder`]; not of a chain, nor of
 /// what raises the dead on the living [F OpenVSRO, e404152d5]) and then of the end of the
 /// one it takes the place of (0xB072 0 to 2 ms after the 0xB0BD of an imbue, 12 of 12)
-/// [V capture, peer vSRO].
-pub(super) fn give(
+/// [V capture, peer vSRO]. The HP that a monster gets from it are the fight's to give.
+pub(crate) fn give(
     world: &mut World,
     by: u32,
     buff: &Buff,
@@ -278,8 +290,9 @@ pub(super) fn give(
     if !chain && !idle {
         world.broadcast(&observers, Packet::BuffAdd(added));
     }
-    let heal = buff.heal.filter(|_| aura.is_none());
-    let gives = heal.map(|heal| amounts(world, by, &heal, share));
+    let heals = aura.is_none() && world.player(uid).is_some();
+    let heal = buff.heal.filter(|_| heals);
+    let gives = heal.map(|heal| amounts(world, by, uid, &heal, share));
     let buff = &fitted(world, uid, *buff);
     if runs {
         let active = Active {
@@ -354,7 +367,7 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
     // A monster is told without a name.
-    let name = world.player(partner).map(|p| p.character.name.clone());
+    let name = world.player(partner).map(|_| shown_name(world, partner));
     let told = LinkAdd {
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
@@ -371,14 +384,21 @@ fn holder(buff: &Buff, of: Option<(u32, u32)>) -> Option<u8> {
     buff.aura.then_some(if of.is_none() { 1 } else { 2 })
 }
 
-/// The HP and MP that `heal` of the character `by` gives: `share` percent of what is
-/// fixed of it, and what the buffs on `by` make more of that.
-fn amounts(world: &World, by: u32, heal: &Heal, share: u32) -> (u32, u32) {
-    let of_weapon = heal.of_weapon;
-    let of_weapon = of_weapon.map(|part| values::weapon_heal(world, by, part));
+/// The HP and MP that `heal` of `by` gives `uid`: `share` percent of what is fixed of it,
+/// with what the buffs on `by` make more of that, and its part of the maxima of `uid`.
+fn amounts(world: &World, by: u32, uid: u32, heal: &Heal, share: u32) -> (u32, u32) {
+    let of_weapon = heal.of_weapon.map(|part| match part {
+        0 => 0,
+        part => values::weapon_heal(world, by, part),
+    });
+    let max = world.player(uid).map_or((0, 0), |player| {
+        values::maxima(&player.character, &world.boosts(uid))
+    });
+    let of_max = [max.0 * heal.of_max[0] / 100, max.1 * heal.of_max[1] / 100];
     let boosts = world.boosts(by);
     let grown = [Value::HealHp, Value::HealMp].map(|value| boosts.on(value, 100.0) as u32);
-    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 * grown[n] / 100 + of_weapon[n]);
+    let [hp, mp] =
+        [0, 1].map(|n| heal.fixed[n] * share / 100 * grown[n] / 100 + of_weapon[n] + of_max[n]);
     (hp, mp)
 }
 
@@ -529,8 +549,9 @@ fn spread(world: &mut World) {
         if let Some(heal) = aura.buff.heal.filter(|_| aura.heals_again(now)) {
             let left = |uid: &u32| hp_left(world, *uid);
             let weakest = on.into_iter().min_by(|a, b| left(a).total_cmp(&left(b)));
-            let gives = amounts(world, by, &heal, 100);
-            restore(world, by, &heal, weakest.unwrap_or(by), gives);
+            let weakest = weakest.unwrap_or(by);
+            let gives = amounts(world, by, weakest, &heal, 100);
+            restore(world, by, &heal, weakest, gives);
         }
         for uid in new {
             give(world, by, &aura.buff, (uid, 100), Some(instance));
@@ -560,6 +581,12 @@ pub(crate) fn cancel(world: &mut World, uid: u32, id: u32, instance: Option<u32>
 /// [`Buff::stays`] [F OpenVSRO, e404152d5].
 pub(crate) fn died(world: &mut World, uid: u32) {
     end(world, uid, |b| !b.buff.kept && !b.buff.stays);
+}
+
+/// Monster or companion `uid` is gone, and all that ran on it.
+pub(crate) fn forget(world: &mut World, uid: u32) {
+    end(world, uid, |_| true);
+    world.state_mut::<Running>().0.remove(&uid);
 }
 
 /// The buffs of `uid` that `ends` picks end, if any does, and who knows `uid` is

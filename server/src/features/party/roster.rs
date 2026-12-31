@@ -28,6 +28,8 @@ pub(super) fn register(r: &mut Registrar) {
 struct Parties {
     last: u32,
     open: BTreeMap<u32, Party>,
+    /// The party of each member, by its character's id in the store.
+    of: BTreeMap<u32, u32>,
     /// The members that teleport, by their characters' ids in the store.
     under_way: BTreeSet<u32>,
 }
@@ -69,8 +71,8 @@ pub(super) enum Why {
 /// is the leader's.
 pub(super) fn party_of(world: &World, uid: u32) -> Option<(u32, usize)> {
     let character = world.player(uid)?.character.id;
-    let mut open = world.state::<Parties>().open.iter();
-    open.find_map(|(number, party)| Some((*number, party.place_of(character)?)))
+    let number = *world.state::<Parties>().of.get(&character)?;
+    Some((number, open(world, number)?.place_of(character)?))
 }
 
 /// The party with the number `number`, which [`party_of`] gave.
@@ -97,6 +99,7 @@ pub(super) fn found(world: &mut World, leader: u32, member: u32, setup: u8) -> O
     let parties = world.state_mut::<Parties>();
     parties.last += 1;
     let number = parties.last;
+    parties.of.insert(first.character, number);
     let party = Party {
         setup: PartySetup(setup),
         members: vec![first],
@@ -128,6 +131,8 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
     };
     world.send(session, Packet::PartyJoinResponse(joined));
     tell(world, number, came);
+    let parties = world.state_mut::<Parties>();
+    parties.of.insert(member.character, number);
     let party = party_mut(world, number);
     party.members.push(member);
     let roster = party.roster(number);
@@ -146,7 +151,11 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
     let members = &party(world, number).members;
     if members.len() <= 2 {
         tell(world, number, dissolved());
-        world.state_mut::<Parties>().open.remove(&number);
+        let parties = world.state_mut::<Parties>();
+        let over = parties.open.remove(&number);
+        for member in over.expect("the party is open").members {
+            parties.of.remove(&member.character);
+        }
         return;
     }
     let went = PartyUpdate {
@@ -155,11 +164,11 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
         ..update(WENT)
     };
     tell(world, number, went);
-    let party = party_mut(world, number);
-    party.members.remove(place);
+    let member = party_mut(world, number).members.remove(place);
+    world.state_mut::<Parties>().of.remove(&member.character);
     if place == 0 {
         let leads = PartyUpdate {
-            leader_id: Some(party.leader().jid),
+            leader_id: Some(party(world, number).leader().jid),
             ..update(NEW_LEADER)
         };
         tell(world, number, leads);
@@ -210,12 +219,8 @@ fn back(world: &mut World, uid: u32) {
 fn tell_changes(world: &mut World) {
     let mut open = std::mem::take(&mut world.state_mut::<Parties>().open);
     let mut news = Vec::new();
-    if !open.is_empty() {
-        let players = world.players().map(|(uid, p)| (p.character.id, (uid, p)));
-        let players: BTreeMap<u32, (u32, &Player)> = players.collect();
-        for party in open.values_mut() {
-            party.catch_up(world, &players, &mut news);
-        }
+    for party in open.values_mut() {
+        party.catch_up(world, &mut news);
     }
     world.state_mut::<Parties>().open = open;
     for (others, change) in news {
@@ -231,13 +236,17 @@ fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
     Ok(present(world, number))
 }
 
-/// The members of the party `number` that are in the game; the client of one
-/// that teleports takes no frame (`features/travel/loading.rs`).
+/// The members of the party `number` that are in the game with their unique ids,
+/// the leader first; the client of one that teleports takes no frame
+/// (`features/travel/loading.rs`).
+pub(super) fn here(world: &World, number: u32) -> impl Iterator<Item = (u32, &Player)> {
+    let members = party(world, number).members.iter();
+    members.filter_map(move |member| world.player_of(member.character))
+}
+
 fn present(world: &World, number: u32) -> Vec<SessionId> {
-    let party = party(world, number);
-    let players = world.players().map(|(_, player)| player);
-    let present = players.filter(|p| party.has(p.character.id));
-    present.map(|p| p.session).collect()
+    let members = here(world, number);
+    members.map(|(_, player)| player.session).collect()
 }
 
 /// Sends `update` to the members of the party `number` that are in the game.
@@ -300,29 +309,18 @@ impl Party {
     }
 
     /// The place of the character with this id in the store, if it is a member.
-    pub fn place_of(&self, character: u32) -> Option<usize> {
+    fn place_of(&self, character: u32) -> Option<usize> {
         let mut members = self.members.iter();
         members.position(|m| m.character == character)
     }
 
-    /// Whether the character with this id in the store is a member.
-    pub fn has(&self, character: u32) -> bool {
-        self.place_of(character).is_some()
-    }
-
     /// Takes over what changed of the members since the last step, and adds it
-    /// to `news` with the sessions that hear it. `players` are the characters
-    /// in the game by their ids in the store.
-    fn catch_up(
-        &mut self,
-        world: &World,
-        players: &BTreeMap<u32, (u32, &Player)>,
-        news: &mut Vec<(Vec<SessionId>, PartyUpdate)>,
-    ) {
-        let present = |m: &Member| players.get(&m.character).map(|(_, p)| (m.jid, p.session));
+    /// to `news` with the sessions that hear it.
+    fn catch_up(&mut self, world: &World, news: &mut Vec<(Vec<SessionId>, PartyUpdate)>) {
+        let present = |m: &Member| Some((m.jid, world.player_of(m.character)?.1.session));
         let present: Vec<(u32, SessionId)> = self.members.iter().filter_map(present).collect();
         for member in &mut self.members {
-            let Some(&(uid, player)) = players.get(&member.character) else {
+            let Some((uid, player)) = world.player_of(member.character) else {
                 continue;
             };
             let guild = world.guild_name(member.character);

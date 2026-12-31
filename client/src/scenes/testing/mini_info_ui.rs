@@ -32,6 +32,5 @@ fn spawn_mock_data(mut vitals: ResMut<PlayerVitals>) {
         max_hp: Some(5230),
         max_mp: Some(4180),
         berserk_pips: 3,
-        hwan_level: 0,
     };
 }

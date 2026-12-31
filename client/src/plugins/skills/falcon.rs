@@ -10,7 +10,8 @@
 use bevy::prelude::*;
 use packets::agent::ingame::FalconStrike;
 
-use super::cast::{model_shot_rotation, spawn_impact_effect, EFFECT_MID_HEIGHT, SRO_MIRROR};
+use super::cast::{spawn_impact_effect, EFFECT_MID_HEIGHT, SRO_MIRROR};
+use super::flight::facing;
 use super::status::ActiveBuffs;
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
@@ -20,7 +21,7 @@ use crate::plugins::hud::head::Head;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::player::{BodyAnim, Player};
 
-/// How far over the head of its master it sits.
+/// How far below the top of its master it sits.
 const SITS: f32 = 1.0;
 /// Where it strikes from: so far over the head of its target, and so far before it.
 const OVER: f32 = 9.0;
@@ -164,17 +165,18 @@ pub(super) fn fly(
 
         let target = falcon.order.as_ref().map(|order| order.target);
         let target = target.and_then(|target| characters.get(target).ok());
-        let seat = master.over(SITS);
+        let seat = master.over(-SITS);
         let goal = target.as_ref().map_or(seat, |(target, ..)| {
             let over = target.over(OVER);
             over + (seat - over).with_y(0.0).normalize_or_zero() * BEFORE
         });
         let way = goal - falcon.at;
         let there = way.length() <= FLIES * secs || way.length() > FAR;
+        let ahead = |from: Vec3, to: Vec3| facing((to - from).with_y(0.0));
         let looks = match &target {
             None if there => master.feet.rotation(),
-            Some((target, ..)) if there => model_shot_rotation(goal, target.feet.translation()),
-            _ => model_shot_rotation(falcon.at, goal),
+            Some((target, ..)) if there => ahead(goal, target.feet.translation()),
+            _ => ahead(falcon.at, goal),
         };
         falcon.facing = falcon.facing.rotate_towards(looks, TURNS * secs);
         falcon.at = if there {
@@ -206,9 +208,9 @@ pub(super) fn fly(
         }
         if let (Some(blow), Some((target, ..))) = (blow, &target) {
             if let Some(impact) = &falcon.impact {
-                let (from, delay) = (falcon.at, blow.delay);
-                let to = target.feet.translation() + Vec3::Y * EFFECT_MID_HEIGHT;
-                spawn_impact_effect(&mut commands, &asset_server, impact, from, to, delay);
+                let (looks, delay) = (falcon.facing, blow.delay);
+                let at = target.feet.translation() + Vec3::Y * EFFECT_MID_HEIGHT;
+                spawn_impact_effect(&mut commands, &asset_server, impact, looks, at, delay);
             }
             popups.write(blow);
         }
@@ -317,7 +319,7 @@ mod tests {
     #[test]
     fn a_falcon_brings_its_blow() {
         let (mut app, falcon, monster) = hunt();
-        let seat = Vec3::Y * (crate::plugins::hud::head::MAN + SITS);
+        let seat = Vec3::Y * (crate::plugins::hud::head::MAN - SITS);
         assert!(run(&mut app, 1).is_empty());
         let at = |app: &App| app.world().get::<Falcon>(falcon).unwrap().at;
         assert_eq!(at(&app), seat);

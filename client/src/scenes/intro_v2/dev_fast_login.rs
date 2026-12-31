@@ -29,7 +29,7 @@ use crate::plugins::config::division::DivisionInfo;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::gateway::shard_list::ShardList;
 
-use super::captcha::{CaptchaImageV2, CaptchaModal};
+use super::captcha::CaptchaImageV2;
 use super::character_select::{JoiningCharacter, PendingWorldJoin};
 use super::net::LoginCredentials;
 use super::server_select::SelectedShardV2;
@@ -119,8 +119,8 @@ pub fn send_login(
     progress.login_sent = true;
 }
 
-/// Answer the IBUV challenge with the configured code and tear down the modal
-/// if the manual path already spawned it.
+/// Answer the IBUV challenge with the configured code and drop the challenge,
+/// which closes the captcha window if it is up (`captcha::follow_the_challenge`).
 ///
 /// Two things this deliberately does **not** do. It does not invent a code: the
 /// challenge is a server-generated image, so with no `captcha_answer` configured
@@ -133,7 +133,6 @@ pub fn answer_captcha(
     config: Res<ClientConfig>,
     mut progress: ResMut<FastLoginProgress>,
     out: NetOut,
-    modal: Query<Entity, With<CaptchaModal>>,
     mut commands: Commands,
 ) {
     if events.read().count() == 0 {
@@ -151,11 +150,7 @@ pub fn answer_captcha(
         return;
     }
     progress.captcha_answered = true;
-    // Suppress the manual modal (harmless if it never spawned).
     commands.remove_resource::<CaptchaImageV2>();
-    for entity in modal.iter() {
-        commands.entity(entity).despawn();
-    }
     info!("dev_fast_login: submitted the configured captcha answer");
 }
 

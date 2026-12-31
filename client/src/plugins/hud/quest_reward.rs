@@ -10,11 +10,9 @@
 //! their ids something to say or to do.
 //!
 //! The finding that shapes the code is that **choose-one vs receive-all is a
-//! DATA mode, not a UI variant**: `refqusetreward.txt` column 7 `SelectionCnt`
-//! is 0 for 678 quests (take every listed item) and 1 for 17 (pick exactly
-//! one), never higher. Nothing in openroad read that column before
-//! (`assets/textdata/questreward.rs` now does), and a window that assumed one
-//! mode would be wrong for the other set.
+//! DATA mode, not a UI variant**: `refqusetreward.txt` has 678 quests give every
+//! listed item and 17 the one that the player picks. Where a quest has items for
+//! both countries, the player sees those of its own [F OpenVSRO, e404152d5].
 //!
 //! The grid **over-provisions**: 20 slots for a candidate pool that maxes out
 //! at 14 rows in this corpus, which is why nothing here scrolls.
@@ -40,7 +38,7 @@ use bevy::ui_widgets::{Activate, Button};
 use packets::agent::quest::{QuestRewardOffer, QuestRewardRequest, QuestRewardResponse};
 use sro_layout::tree::{Art, LayoutDoc};
 
-use crate::assets::textdata::questreward::QuestRewardValue;
+use crate::assets::textdata::questreward::{QuestRewardItem, QuestRewardValue};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
@@ -53,6 +51,7 @@ use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{NpcDialogRoot, OUTER_SIZE as DIALOG_SIZE};
 use crate::plugins::hud::quest_reward_confirm::QuestRewardConfirmState;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::slot::StackCount;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::textdata::Tables;
@@ -103,18 +102,20 @@ pub struct QuestRewardState {
     pub quest: Option<u32>,
     /// The key of what the NPC says.
     pub text: String,
+    /// What the player gets, or chooses from.
+    pub items: Vec<QuestRewardItem>,
     pub selected: Option<usize>,
 }
 
 /// What a quest pays, in the order of the original: the key of each name, its
-/// English and the amount. The original has a row for AP too, which no quest of
-/// our server gives [F OpenVSRO, e404152d5].
+/// English and the amount [F OpenVSRO, e404152d5].
 pub fn pay(value: QuestRewardValue) -> Vec<(&'static str, &'static str, u64)> {
     let mut rows = vec![
         ("UIIT_STT_QUESTREWARD_EXP", "EXP", value.exp),
         ("UIIT_STT_QUESTREWARD_GOLD", "Gold", value.gold),
         ("UIIT_STT_QUESTREWARD_SPEXP", "SP EXP", value.skill_exp),
         ("UIIT_STT_QUESTREWARD_SP", "SP", value.skill_points.into()),
+        ("UIIT_STT_QUESTREWARD_AP", "AP", value.shrine_points.into()),
     ];
     rows.retain(|(_, _, amount)| *amount > 0);
     rows
@@ -124,6 +125,8 @@ pub fn pay(value: QuestRewardValue) -> Vec<(&'static str, &'static str, u64)> {
 fn on_reward_offer(
     mut offers: MessageReader<QuestRewardOffer>,
     dialog: Res<NpcDialogState>,
+    tables: Res<Tables>,
+    race: Res<SkillTreeRace>,
     mut state: ResMut<QuestRewardState>,
 ) {
     for offer in offers.read() {
@@ -131,6 +134,7 @@ fn on_reward_offer(
             *state = QuestRewardState {
                 quest: Some(offer.quest),
                 text: offer.text.clone(),
+                items: tables.quest_items(offer.quest, race.country()),
                 selected: None,
             };
         }
@@ -172,12 +176,15 @@ pub fn accept(
     dialog: &mut NpcDialogState,
 ) {
     let QuestRewardState {
-        quest, selected, ..
+        quest,
+        items,
+        selected,
+        ..
     } = std::mem::take(state);
     let Some(quest) = quest else {
         return;
     };
-    let item = selected.and_then(|index| tables.quest_rewards.items(quest).get(index));
+    let item = selected.and_then(|index| items.get(index));
     let chosen = item
         .and_then(|item| tables.item_index.id(&item.codename))
         .and_then(|id| u32::try_from(id).ok());
@@ -257,7 +264,7 @@ pub fn sync_quest_reward_window(
     };
 
     let rewards = &tables.quest_rewards;
-    let items = rewards.items(quest);
+    let items = &state.items;
     let paid = rewards.values(quest).map(pay).unwrap_or_default();
     let parts = &mut layout.windows[0].root[0].children;
     parts.retain(|part| match part.id {
@@ -368,14 +375,13 @@ fn on_slot_activate(
     tables: Res<Tables>,
     mut state: ResMut<QuestRewardState>,
 ) {
-    let rewards = &tables.quest_rewards;
     let Ok(QuestRewardSlot(index)) = slots.get(activate.entity) else {
         return;
     };
     let Some(quest) = state.quest else {
         return;
     };
-    if !rewards.choose_one(quest) || *index >= rewards.items(quest).len() {
+    if !tables.quest_rewards.choose_one(quest) || *index >= state.items.len() {
         return;
     }
     state.selected = Some(*index);
@@ -428,11 +434,13 @@ mod test {
         let value = QuestRewardValue {
             gold: 1000,
             exp: 2752,
+            shrine_points: 100,
             ..default()
         };
         let rows = [
             ("UIIT_STT_QUESTREWARD_EXP", "EXP", 2752),
             ("UIIT_STT_QUESTREWARD_GOLD", "Gold", 1000),
+            ("UIIT_STT_QUESTREWARD_AP", "AP", 100),
         ];
         assert_eq!(pay(value), rows);
     }

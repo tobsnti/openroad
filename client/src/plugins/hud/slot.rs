@@ -90,7 +90,13 @@ pub enum SlotMark {
     Broken,
     /// Little is left of its durability. This one blinks.
     WornOut,
+    /// The time of a devil's spirit is over.
+    TimeOver,
 }
+
+/// What lies over a devil's spirit whose time is over
+/// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`.
+const TIME_OVER: Color = Color::srgba_u8(0, 0x4B, 0x7E, 0x80);
 
 impl SlotMark {
     /// Lays it over the slot with these `children`.
@@ -112,7 +118,7 @@ const WORN_OUT: Flipbook = Flipbook {
     sheet: (128.0, 64.0),
 };
 
-fn stretched() -> ImageNode {
+pub(super) fn stretched() -> ImageNode {
     ImageNode {
         image_mode: NodeImageMode::Stretch,
         ..default()
@@ -133,9 +139,16 @@ fn draw_slot_marks(
             SlotMark::Unusable => "disable",
             SlotMark::Broken => "item_broken",
             SlotMark::WornOut => "item_warning",
+            SlotMark::TimeOver => {
+                *image = ImageNode::solid_color(TIME_OVER);
+                *visibility = Visibility::Inherited;
+                continue;
+            }
         };
-        image.image = asset_server.load(media_path(&format!("icon/icon_{art}.ddj")));
-        image.rect = None;
+        *image = ImageNode {
+            image: asset_server.load(media_path(&format!("icon/icon_{art}.ddj"))),
+            ..stretched()
+        };
         *visibility = Visibility::Inherited;
     }
 }

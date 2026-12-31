@@ -14,6 +14,7 @@ use crate::outfit::in_suit;
 use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
+use crate::waits;
 use crate::world::{Reason, SessionId, World};
 
 /// There is no such fortress [V capture, peer vSRO]. The other codes are
@@ -94,12 +95,5 @@ fn wait(world: &World, uid: u32) -> u64 {
 /// The client is told how long its character still has to wait, if it has to.
 fn tell(world: &mut World, uid: u32) {
     let wait = wait(world, uid).div_ceil(STEPS_PER_SECOND);
-    let Some(session) = world.session_of(uid).filter(|_| wait > 0) else {
-        return;
-    };
-    let update = WaitUpdate::Penalty {
-        penalty: WaitUpdate::FORTRESS,
-        seconds: i32::try_from(wait).expect("ten minutes at most"),
-    };
-    world.send(session, Packet::WaitUpdate(update));
+    waits::tell_penalty(world, uid, WaitUpdate::FORTRESS, wait);
 }

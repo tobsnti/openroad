@@ -21,7 +21,9 @@ pub(super) fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
     let mut refdata = with_pets(lair(MANGNYANG, "0"));
     add_robbers(&mut refdata);
     add_transport(&mut refdata, "99");
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let kind = [(1, "3824"), (7, "1"), (8, "2"), (14, "1566")];
     let reach = [(21, "10"), (22, "1"), (66, "100"), (67, "80")];
     let hit = ["6386804", "5", "104", "23", "25", "104", "28003", "2", "1"];

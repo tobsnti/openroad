@@ -1,14 +1,14 @@
 //! A monster that was hurt fights back, and one that attacks of itself goes for
 //! whom it sees. It runs after its target, strikes when that is in reach, does
 //! nothing for a while, and begins again. After five seconds without a blow it
-//! only walks after a target that is far ahead. It takes its turns with the calm
-//! ones ([`super::think`]); a fight is only what it has to remember between them.
+//! only walks after a target that is far ahead, and after a while more it turns
+//! to the next one who hits it. It takes its turns with the calm ones
+//! ([`super::think`]); a fight is only what it has to remember between them.
 //!
 //! The rules are the original server's as OpenVSRO rebuilt them
 //! [F OpenVSRO, e404152d5]; the captures show the run, the frames and the
 //! pauses (47 blows) [V capture, peer vSRO], but neither a change of target nor
-//! how far and how fast a monster follows. Not modelled yet: that a monster which
-//! gets no blow in takes the next one who hits it.
+//! how far and how fast a monster follows.
 //!
 //! Several monsters do not stand in one spot: around each target there are
 //! eight places, and each of them runs for one of its own.
@@ -28,7 +28,7 @@ use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
 use crate::store::Position;
-use crate::tick::{AI_STEPS, STEPS_PER_SECOND};
+use crate::tick::{steps, AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{distance, heading, in_world, on_one_floor, short_of, span, Point};
 use crate::world::World;
 
@@ -86,10 +86,13 @@ struct Fight {
     target: Foe,
     /// Its place around the target ([`around`]).
     place: Option<u16>,
-    /// Who takes the target's place when he hurt the monster more.
+    /// Who may take the target's place ([`threaten`]).
     second: Option<Foe>,
     /// What it strikes with next, once it has chosen.
     next: Option<AttackSkill>,
+    /// Twice this many steps without a blow, and it turns to the next who hits it
+    /// ([`patience`]); 0 before it has chosen its first blow.
+    patience: u64,
     /// The step until which it does nothing after a blow.
     busy_until: u64,
     /// The step of the last blow between the two, or when it got this target.
@@ -106,6 +109,7 @@ impl Fight {
             place: None,
             second: None,
             next: None,
+            patience: 0,
             busy_until: 0,
             since,
             runs: true,
@@ -236,10 +240,11 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
 }
 
 /// The character or pet `by` threatens monster `uid` with `threat`. The first to do so is
-/// its target, the next one its second, and nobody else counts. The second
-/// becomes the target when he threatens it more, a third when he stands nearer,
-/// and either when the monster cannot attack its target any more; the old target
-/// is the second then.
+/// its target, the next one its second, and nobody else counts. The second becomes the
+/// target when he threatens it more, or when there was no blow between the monster and its
+/// target for twice its [`patience`], and so at once before it has chosen its first; a third
+/// does when he stands nearer, and either when the monster cannot attack its target any more.
+/// The old target is the second then [F OpenVSRO, e404152d5].
 fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
     let now = world.steps();
     let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
@@ -259,7 +264,8 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
             uid: by,
             threat: before + threat,
         };
-        if old.is_none() || second.threat > fight.target.threat {
+        let idle = now >= fight.since + 2 * fight.patience;
+        if old.is_none() || idle || second.threat > fight.target.threat {
             fight.second = Some(fight.target);
             fight.target = second;
         } else {
@@ -278,6 +284,13 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
     world.state_mut::<Fights>().set(uid, Some(fight));
 }
 
+/// The delay of `skill` in steps, and a lot of up to a fifth of it more (0.5 s at least, 2 s at
+/// most) [F OpenVSRO, e404152d5].
+fn patience(world: &mut World, skill: &AttackSkill) -> u64 {
+    let delay = skill.cast.reuse_ms;
+    steps(delay) + world.chance().u64(0..=steps((delay / 5).clamp(500, 2000)))
+}
+
 /// Monster `uid` fights no more.
 pub(super) fn end(world: &mut World, uid: u32) {
     world.state_mut::<Fights>().set(uid, None);
@@ -290,9 +303,10 @@ pub(super) fn fights(world: &World, uid: u32) -> bool {
 
 /// Whom the calm `monster` with `uid` goes for: the nearest of those, a pet as well as
 /// its owner [F OpenVSRO, e404152d5], whom it sees and can attack, if it attacks of
-/// itself, looks around at this turn and fewer than [`MOST`] are after that one. A buff may
-/// hide both from it while it looks ([`Boosts::unseen_by`]). A robber looks at each turn
-/// for its prey alone ([`preys`]), however many are after that.
+/// itself, looks around at this turn and fewer than [`MOST`] are after that one, which a
+/// relentless one does not mind. A buff may hide both from it while it looks
+/// ([`Boosts::unseen_by`]). A robber looks at each turn for its prey alone ([`preys`]),
+/// however many are after that.
 ///
 /// [`Boosts::unseen_by`]: crate::boosts::Boosts::unseen_by
 pub(super) fn sees(
@@ -330,7 +344,7 @@ pub(super) fn sees(
     let seen = gaps.filter(|(gap, foe)| *gap <= sight && wanted(*foe) && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
-    (hunting < MOST || side.is_some()).then_some(foe)
+    (hunting < MOST || side.is_some() || tactics.relentless).then_some(foe)
 }
 
 /// Whether a robber on the side of `side` goes for the character or pet `foe` of itself
@@ -360,6 +374,13 @@ pub(super) fn foe(world: &World, uid: u32) -> Option<u32> {
     fight.map(|fight| fight.target.uid)
 }
 
+/// The monsters that fight whom monster `uid` fights, it among them.
+pub(super) fn squad(world: &World, uid: u32) -> Vec<u32> {
+    let fights = world.state::<Fights>();
+    let foe = fights.of.get(&uid).map(|fight| fight.target.uid);
+    foe.map_or_else(|| vec![uid], |foe| fights.hunting(foe).collect())
+}
+
 /// Monster `uid` goes for the character or pet `foe` of itself.
 pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
     let fight = Fight::with(foe, 0.0, world.steps());
@@ -376,49 +397,61 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     if monster.data.side.is_some() {
         fight.target.uid = nearer(world, monster.position, fight.target.uid);
     }
-    let (moving, pace) = (monster.walk.is_some(), monster.pace);
-    let region = monster.position.region;
+    let (moving, pace, position) = (monster.walk.is_some(), monster.pace, monster.position);
+    let relentless = monster.tactics.relentless;
     let radii = monster.data.radius + combat::radius(world, fight.target.uid);
-    let (here, home) = (in_world(monster.position), in_world(monster.home));
-    let leash = leash(here, home, monster.tactics);
+    let (here, home) = (in_world(position), in_world(monster.home));
+    // Another world is farther than any leash.
+    let leash = if relentless {
+        f32::MAX
+    } else {
+        leash(here, home, monster.tactics)
+    };
     let target = combat::stands(world, fight.target.uid);
-    let target = target.filter(|(at, _)| distance(monster.position, *at) <= leash);
-    let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
+    let target = target.filter(|(at, _)| distance(position, *at) <= leash);
+    let target = target.filter(|(at, _)| gets_to(world, position, *at));
     let Some((target, walks)) = target else {
         return let_go(world, uid);
     };
     let there = in_world(target);
-    let level = on_one_floor(target, monster.position);
+    let level = on_one_floor(target, position);
     let now = world.steps();
     if now < fight.busy_until {
         return;
     }
     let gap = span(here, there);
-    let next = fight
-        .next
-        .or_else(|| special::choose(world, uid, gap - radii));
-    let Some(skill) = next else {
+    if fight.next.is_none() {
+        fight.next = special::choose(world, uid, gap - radii);
+        fight.patience = fight.next.map_or(0, |skill| patience(world, &skill));
+    }
+    let Some(skill) = fight.next else {
         // A monster without an attack stands and takes it.
         return world.halt_monster(uid);
     };
     let reach = skill.reach + radii;
+    let second = fight.second.filter(|second| {
+        let at = combat::stands(world, second.uid);
+        relentless && gap > reach && at.is_some_and(|(at, _)| distance(position, at) <= reach)
+    });
+    if let Some(second) = second {
+        fight.target.uid = second.uid;
+        (fight.second, fight.since) = (None, now);
+        world.state_mut::<Fights>().set(uid, Some(fight));
+        return decide(world, uid);
+    }
     let side = heading(there, here) / (1 << 13);
     let place = world.state::<Fights>().place(uid, fight.target.uid, side);
-    let mut fight = Fight {
-        next,
-        place: Some(place),
-        ..fight
-    };
+    fight.place = Some(place);
     let looks = (now / AI_STEPS + u64::from(uid)).is_multiple_of(PACES);
     if looks && now >= fight.since + TIRES {
-        fight.runs = gap < near(region, walks);
+        fight.runs = gap < near(position.region, walks);
     }
     // On its way to its place, it goes on to it, unless the target walks.
     let reaches = gap.trunc() <= reach && level && (walks || !moving);
     if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        if skill.is_for_itself() {
-            special::call(world, uid, &skill);
+        if skill.is_for_itself() || skill.helps {
+            special::cast(world, uid, &skill, None);
         } else {
             combat::strike(world, uid, fight.target.uid, skill);
         }

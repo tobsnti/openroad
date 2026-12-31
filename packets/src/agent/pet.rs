@@ -72,19 +72,20 @@ use sro_macro_derive::*;
 ///
 /// The variant docs carry both numbers because the recovered evidence uses
 /// both: `TypeID4` is the refdata nibble, `kind` is the client's internal byte.
-/// Source: `docs/re/net/inbound/pet-cos.md` §0x30C8. The last three have no such byte: a
+/// Source: `docs/re/net/inbound/pet-cos.md` §0x30C8, and for what each of them is [F OpenVSRO,
+/// e404152d5: CCOSDataMgr::ReadCosInfo]. The last three have no such byte: a
 /// quest gives them to a character, and no 0x30C8 tells it of them [F OpenVSRO, e404152d5:
 /// CGObjPC_COSManager::AddMonster].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CosKind {
-    /// `TypeID4` 1 → kind 0. Transport / vehicle. [U]
+    /// `TypeID4` 1 → kind 0. A mount.
     Vehicle,
-    /// `TypeID4` 2 → kind 1. The second transport class. [U]
+    /// `TypeID4` 2 → kind 1. A transport, which carries goods of the trade.
     Transport,
     /// `TypeID4` 3 → kind 3. Growth ("attack") pet: the only kind carrying the
-    /// growth block, and it is named. [U]
+    /// growth block, and it is named.
     GrowthPet,
-    /// `TypeID4` 4 → kind 2. Grab / pick pet: named, no growth block. [U]
+    /// `TypeID4` 4 → kind 2. Grab / pick pet: named, no growth block.
     GrabPet,
     /// `TypeID4` 5 → kind 4. Mercenary / fellow. [V original handler] — the
     /// original's test for kind 4 is exactly the gate that creates its mercenary
@@ -287,25 +288,24 @@ struct CosName {
 /// The 0x30C8 body behind the two header fields — the grammar the original
 /// actually reads, with every optional part carrying the gate that produces it.
 ///
-/// Names are `[U]` where the original names nothing; the widths and the gates
-/// are `[V]` (`docs/re/net/inbound/pet-cos.md` §0x30C8).
+/// The widths and the gates are `[V]` (`docs/re/net/inbound/pet-cos.md` §0x30C8), and
+/// what the fields are for is [F OpenVSRO, e404152d5: CInstanceCOS::Write].
 #[derive(Clone, Debug, PartialEq)]
 pub struct CosBody {
     /// HP at summon time, `:132-135` — the original stores it as both current
-    /// *and* maximum HP. xBot names off 8 `HP` on all
-    /// three tails, and the captures agree: a horse reports 983 with `unk_b`
-    /// also 983, and the Grey Wolf reports 360, its characterdata `MaxHP`. [V]
+    /// *and* maximum HP. The captures agree: the Grey Wolf reports 360, its
+    /// characterdata `MaxHP`. [V]
     pub hp: u32,
-    /// `:136-139`, stored at `record[3]` and `entity+0x454`. **The one field of
-    /// this body still `[U]`**: it is 360 on two of the four captured wolf
-    /// summons and 0 on the other two, which fits neither HP nor MaxHP. xBot
-    /// calls it `unkUInt01` too. Do not seed a bar from it.
-    pub unk_b: u32,
+    /// MP, `:136-139`, which no window of the original shows. A new COS has the MP of
+    /// its characterdata row, 0 for all of them. The captures have its HP here too, 983
+    /// for a horse and 360 for two of four summons of a wolf. Do not seed a bar from it.
+    pub mp: u32,
     /// Growth block — `kind == 3` only.
     pub growth: Option<CosGrowth>,
-    /// `:167-177` — only for the two *pet* `TypeID4`s (3 and 4); the original
-    /// substitutes 0 when absent. [U]
-    pub unk_f: Option<u32>,
+    /// The settings, `:167-177` — only for the two *pet* `TypeID4`s: 3 has
+    /// [`AttackPetSettings`] and 4 [`PickPetSettings`]. The original substitutes 0
+    /// when absent.
+    pub settings: Option<u32>,
     /// `kind in {2, 3}` only (`:178-189`).
     pub name: Option<String>,
     /// Slot capacity; always read (`:190-193`).
@@ -320,8 +320,7 @@ pub struct CosBody {
     /// **[V]** 2026-08-27: every `0x30C8` blob in the capture carries the value
     /// `0x00031527`, and the `0x3020` at the same login reports the local
     /// player's uid as exactly that. Holds for every blob in the dump.
-    /// *(Was `[U]`.)*
-    pub unk_g: Option<u32>,
+    pub owner: Option<u32>,
     /// The **summon scroll's inventory slot** (`kind in {2, 3}`, `:282-286`;
     /// the original uses it as `H - 13`, i.e. as a bag index).
     ///
@@ -329,8 +328,7 @@ pub struct CosBody {
     /// in slot 0x17 and `0x41` on every blob after it moved to 0x41 — matching
     /// the slot byte of the `0x3040` COS-state pushes exactly. The `- 13` is
     /// `BAG_FIRST_SLOT`, so the original converts it to a bag-relative index.
-    /// *(Was `[U]`.)*
-    pub unk_h: Option<u8>,
+    pub summon_slot: Option<u8>,
 }
 
 impl CosBody {
@@ -370,14 +368,14 @@ impl PetData {
     pub fn body(&self, kind: CosKind, resolver: &impl ItemClassResolver) -> Option<CosBody> {
         let mut cursor = Cursor::new(&self.tail[..]);
         let hp = u32::read_from(&mut cursor).ok()?;
-        let unk_b = u32::read_from(&mut cursor).ok()?;
+        let mp = u32::read_from(&mut cursor).ok()?;
         let growth = match kind {
             CosKind::GrowthPet => Some(CosGrowth::read_from(&mut cursor).ok()?),
             _ => None,
         };
         // Gated on TypeID4 3|4 — the two pet kinds, i.e. the same set as the
         // name and the trailing byte.
-        let unk_f = kind
+        let settings = kind
             .is_pet()
             .then(|| u32::read_from(&mut cursor))
             .transpose()
@@ -396,14 +394,14 @@ impl PetData {
             let Ok(item_count) = u8::read_from(&mut cursor) else {
                 return Some(CosBody {
                     hp,
-                    unk_b,
+                    mp,
                     growth,
-                    unk_f,
+                    settings,
                     name,
                     inventory_size,
                     items,
-                    unk_g: None,
-                    unk_h: None,
+                    owner: None,
+                    summon_slot: None,
                 });
             };
             for _ in 0..item_count {
@@ -412,23 +410,23 @@ impl PetData {
                 items.push(InventoryItem::read_with(&mut cursor, resolver).ok()?);
             }
         }
-        let unk_g = (!matches!(kind, CosKind::Vehicle | CosKind::Fellow))
+        let owner = (!matches!(kind, CosKind::Vehicle | CosKind::Fellow))
             .then(|| u32::read_from(&mut cursor).ok())
             .flatten();
-        let unk_h = kind
+        let summon_slot = kind
             .is_pet()
             .then(|| u8::read_from(&mut cursor).ok())
             .flatten();
         Some(CosBody {
             hp,
-            unk_b,
+            mp,
             growth,
-            unk_f,
+            settings,
             name,
             inventory_size,
             items,
-            unk_g,
-            unk_h,
+            owner,
+            summon_slot,
         })
     }
 }
@@ -446,11 +444,11 @@ impl PetData {
     ) -> Option<PetData> {
         let mut tail = BytesMut::new();
         tail.put_u32_le(body.hp);
-        tail.put_u32_le(body.unk_b);
+        tail.put_u32_le(body.mp);
         if let Some(growth) = body.growth {
             growth.serialize_to(&mut tail);
         }
-        if let Some(settings) = body.unk_f {
+        if let Some(settings) = body.settings {
             tail.put_u32_le(settings);
         }
         if let Some(name) = body.name.clone() {
@@ -460,10 +458,10 @@ impl PetData {
             0 => tail.put_u8(0),
             size => write_item_section(&mut tail, size, &body.items, resolver)?,
         }
-        if let Some(owner) = body.unk_g {
+        if let Some(owner) = body.owner {
             tail.put_u32_le(owner);
         }
-        if let Some(slot) = body.unk_h {
+        if let Some(slot) = body.summon_slot {
             tail.put_u8(slot);
         }
         Some(PetData {
@@ -701,7 +699,8 @@ pub struct PetPlayerMounted {
     pub is_mounting: Option<bool>,
     #[sro_packet(when = "result == 1")]
     pub riding_unique_id: Option<u32>,
-    /// The mount-message category is `0x0E` for this opcode. Value space [U].
+    /// The mount-message category is `0x0E` for this opcode. The original server sends 2 to 5
+    /// and 7 to 12, and its client says nothing at 2, 3, 5 and 9 [F OpenVSRO, e404152d5].
     #[sro_packet(when = "result == 2")]
     pub error_code: Option<u16>,
 }
@@ -725,16 +724,17 @@ pub struct PetSettingsChangeResponse {
     /// [`AttackPetSettings`] or [`PickPetSettings`] depending on the COS.
     #[sro_packet(when = "result == 1")]
     pub settings: Option<u32>,
-    /// COS error category `0x0C`. Value space [U].
+    /// COS error category `0x0C`. The original server sends 2 and 3, of which its client says
+    /// nothing [F OpenVSRO, e404152d5].
     #[sro_packet(when = "result == 2")]
     pub error_code: Option<u16>,
 }
 
 /// 0x7420 — client → server: change a COS's settings.
 ///
-/// Shape from the **server's** reader, not from a client builder (the original
-/// has none): the original server reads `u32, u8, u32`
-/// in that order (`docs/re/net/inbound/pet-cos.md:741`).
+/// The original sends it from the setup page of the pet window and from the pet bar, and its
+/// server reads `u32, u8, u32` in that order (`docs/re/net/inbound/pet-cos.md:741`)
+/// [F OpenVSRO, e404152d5].
 ///
 /// `settings_type` is **not** an "attack pet vs other" discriminator — per the
 /// server's own asserts it selects gold pet (1) vs cash pet (2), and both write
@@ -874,17 +874,11 @@ pub struct MonsterCaught {
 
 /// 0x70CB — client → server mount/dismount toggle.
 ///
-/// The builder does exist after all: it writes `b1 b4` — a **byte first**, then
-/// the uid (`docs/re/net/outbound/pet-cos.md` §0x70CB, [V original builder]).
-/// This struct was previously an explicit `[U]` guess of a bare `{u32}`, which
-/// is both the wrong width and the wrong order; `packet_dump/c2s/0x70cb.log`
-/// records the 4-byte probes we sent before the builder was recovered.
+/// The original writes `b1 b4` — a **byte first**, then the uid
+/// (`docs/re/net/outbound/pet-cos.md` §0x70CB, [V original builder]).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetMountRequest {
-    /// 1 = board, 0 = dismount — the same sense as `PetPlayerMounted`'s
-    /// `is_mounting`, which is what the server echoes back. [U]: the width and
-    /// position are [V original builder], the value mapping is the mirror of
-    /// the ack.
+    /// 1 = board, 0 = dismount, and any other is refused [F OpenVSRO, e404152d5].
     pub mount_state: u8,
     pub cos_unique_id: u32,
 }
@@ -1200,11 +1194,11 @@ mod tests {
     }
 
     /// The growth pet is the arm that exercises every gated block at once:
-    /// growth block, `unk_f`, name, item list, `unk_g`, `unk_h`.
+    /// growth block, `settings`, name, item list, `owner`, `summon_slot`.
     #[test]
     fn growth_pet_body_reads_every_gated_block() {
         let mut tail = 11u32.to_le_bytes().to_vec(); // hp
-        tail.extend_from_slice(&22u32.to_le_bytes()); // unk_b
+        tail.extend_from_slice(&22u32.to_le_bytes()); // mp
         tail.extend_from_slice(&123_456u64.to_le_bytes()); // exp
         tail.push(14); // level
         tail.extend_from_slice(&5_000u16.to_le_bytes()); // hgp
@@ -1225,7 +1219,7 @@ mod tests {
             .expect("growth-pet body should decode");
 
         assert_eq!(body.hp, 11);
-        assert_eq!(body.unk_b, 22);
+        assert_eq!(body.mp, 22);
         assert_eq!(
             body.growth,
             Some(CosGrowth {
@@ -1235,14 +1229,14 @@ mod tests {
             })
         );
         assert_eq!(body.hgp_or_full(), 5_000);
-        assert_eq!(body.unk_f, Some(33));
+        assert_eq!(body.settings, Some(33));
         assert_eq!(body.name.as_deref(), Some("Wolfie"));
         assert_eq!(body.inventory_size, 6);
         assert_eq!(body.items.len(), 1);
         assert_eq!(body.items[0].slot, 3);
         assert_eq!(body.items[0].ref_id, 5000);
-        assert_eq!(body.unk_g, Some(44));
-        assert_eq!(body.unk_h, Some(55));
+        assert_eq!(body.owner, Some(44));
+        assert_eq!(body.summon_slot, Some(55));
     }
 
     /// The capture that named the growth block.
@@ -1258,9 +1252,7 @@ mod tests {
     ///   `ffffffffffffffff` (**-1**, the death loss), and `3 * 26 - 1 = 77`.
     ///   That also confirms arm 3's delta is signed.
     ///
-    /// `hp = 360` equals characterdata `MaxHP` for ref 6106, and `unk_b` is 0
-    /// here while two other captures of the same pet have it at 360 — which is
-    /// exactly why it keeps its `[U]` name.
+    /// `hp = 360` equals characterdata `MaxHP` for ref 6106.
     #[test]
     fn the_grey_wolf_capture_decodes_field_for_field() {
         let wire = Bytes::from(hex(
@@ -1277,7 +1269,7 @@ mod tests {
             .expect("a growth-pet body");
 
         assert_eq!(body.hp, 360);
-        assert_eq!(body.unk_b, 0);
+        assert_eq!(body.mp, 0);
         assert_eq!(
             body.growth,
             Some(CosGrowth {
@@ -1288,18 +1280,18 @@ mod tests {
         );
         // 99.32 % — the reading that names the field.
         assert!(body.hgp_or_full() < COS_HGP_FULL);
-        assert_eq!(body.unk_f, Some(0)); // settings: not offensive
+        assert_eq!(body.settings, Some(0)); // settings: not offensive
         assert_eq!(body.name.as_deref(), Some("")); // never renamed
         assert_eq!(body.inventory_size, 0);
-        assert_eq!(body.unk_g, Some(0x0002_6c6f)); // the owning player
-        assert_eq!(body.unk_h, Some(0x17));
+        assert_eq!(body.owner, Some(0x0002_6c6f)); // the owning player
+        assert_eq!(body.summon_slot, Some(0x17));
 
         let written = PetData::with_body(data.unique_id, data.ref_obj_id, &body, &resolver);
         assert_eq!(written, Some(data));
     }
 
     /// The same bytes read as a vehicle are a *different* record: no growth
-    /// block, no `unk_f`, no name, no `unk_g`/`unk_h`. This is what the old
+    /// block, no `settings`, no name, no `owner`/`summon_slot`. This is what the old
     /// three fixed tails could not express — the gates are per kind, and the
     /// kind is not in the packet.
     #[test]
@@ -1313,15 +1305,15 @@ mod tests {
             .body(CosKind::Vehicle, &resolver)
             .expect("vehicle body should decode");
 
-        assert_eq!((body.hp, body.unk_b), (120, 300));
+        assert_eq!((body.hp, body.mp), (120, 300));
         assert_eq!(body.growth, None);
-        assert_eq!(body.unk_f, None);
+        assert_eq!(body.settings, None);
         assert_eq!(body.name, None);
         assert_eq!(body.inventory_size, 0);
         assert!(body.items.is_empty());
         // kind 0 is one of the two kinds without the trailing u32.
-        assert_eq!(body.unk_g, None);
-        assert_eq!(body.unk_h, None);
+        assert_eq!(body.owner, None);
+        assert_eq!(body.summon_slot, None);
         // No growth block -> the kind does not starve, so a full bar.
         assert_eq!(body.hgp_or_full(), COS_HGP_FULL);
     }
@@ -1341,8 +1333,8 @@ mod tests {
             .expect("transport body should decode");
 
         assert_eq!(body.name, None);
-        assert_eq!(body.unk_g, Some(99));
-        assert_eq!(body.unk_h, None);
+        assert_eq!(body.owner, Some(99));
+        assert_eq!(body.summon_slot, None);
     }
 
     /// The original only reads past `inventory_size` when the uid is new to its
@@ -1367,8 +1359,8 @@ mod tests {
         assert_eq!(body.name.as_deref(), Some("Wolfie"));
         assert_eq!(body.inventory_size, 6);
         assert!(body.items.is_empty());
-        assert_eq!(body.unk_g, None);
-        assert_eq!(body.unk_h, None);
+        assert_eq!(body.owner, None);
+        assert_eq!(body.summon_slot, None);
     }
 
     /// A truncated item must not yield half a list — a short record shifts every

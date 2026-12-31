@@ -19,6 +19,7 @@ use crate::plugins::map::terrain::{
 };
 use crate::plugins::map::water_hq_material::{
     absorption_distance, HighQualityWaterMaterial, WaterExtension, WaterHqSettings,
+    WATER_SURFACE_SHARE,
 };
 use crate::scenes::SceneState;
 use crate::GameState;
@@ -197,7 +198,7 @@ pub fn setup_terrain_mesh(
     if water_quality == WaterQuality::Low {
         let water_mat = water_material::LowQualityWaterMaterial {
             base: StandardMaterial {
-                base_color: Color::WHITE.with_alpha(0.75),
+                base_color: Color::WHITE.with_alpha(WATER_SURFACE_SHARE),
                 base_color_texture: Some(water_tex),
                 // Blend, not the HQ tier's Opaque: with no `specular_transmission` there is
                 // no transmissive branch to fall through to, so plain alpha blending is what
@@ -255,8 +256,11 @@ pub fn setup_terrain_mesh(
             // water would still request the transmission texture but never get drawn in the
             // pass that provides it, making it end up effectively invisible. Opaque (the
             // default) is what actually falls through to the transmissive branch.
-            specular_transmission: 0.9,
-            diffuse_transmission: 0.1,
+            //
+            // A deep pixel is `WATER_SURFACE_SHARE` lit surface, as in the low tier, and the
+            // rest transmitted; no diffuse transmission, which would take a further share off
+            // the lit surface (`calculate_diffuse_color` in bevy's pbr_functions).
+            specular_transmission: 1.0 - WATER_SURFACE_SHARE,
             ior: 1.33,
             // Also the unit the shader's depth absorption divides by, so it must stay
             // non-zero (`water_hq.wesl`, cue (a)).

@@ -11,6 +11,7 @@
 //! does not know them.
 
 mod compose;
+mod fade;
 
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
@@ -23,6 +24,8 @@ use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
 use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode};
 
 use self::compose::{compose, Wanted};
+use self::fade::Fading;
+pub use self::fade::{WindowClosing, WindowFades};
 use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, UiCommandPlugin, UiCtl, UiRef, WindowId};
@@ -143,8 +146,15 @@ impl UiAppExt for App {
                 register: W::REGISTER,
             },
         );
-        if W::PLACE == WindowPlace::ScreenCenter {
-            self.add_observer(center_on_screen::<W>);
+        match W::PLACE {
+            WindowPlace::Design => {}
+            WindowPlace::ScreenCenter => {
+                self.add_observer(center_on_screen::<W>);
+            }
+            WindowPlace::Contain => {
+                self.add_observer(contain_on_screen::<W>);
+                self.add_systems(Update, scale_contained::<W>);
+            }
         }
         self.add_systems(Update, crate::apply::apply_bind::<W>)
     }
@@ -170,8 +180,15 @@ impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
             .init_resource::<WindowRegister>()
             .init_resource::<WindowStack>()
             .init_resource::<WindowLook>()
+            .init_resource::<WindowFades>()
             .add_observer(close_by_its_button)
-            .add_systems(Update, (close_windows, build_windows::<S>).chain());
+            .add_systems(Update, (close_windows, build_windows::<S>).chain())
+            .add_systems(
+                PostUpdate,
+                fade::fade_windows
+                    .run_if(any_with_component::<Fading>)
+                    .before(bevy::ui::UiSystems::Prepare),
+            );
     }
 }
 
@@ -257,14 +274,84 @@ fn center_on_screen<W: WindowSpec>(
     node.margin.top = Val::Px(y - h / 2.0);
 }
 
-fn close_windows(mut stack: ResMut<WindowStack>, mut commands: Commands) {
+/// A contained window stands in the middle of the screen at its built size;
+/// [`scale_contained`] scales it from there.
+fn contain_on_screen<W: WindowSpec>(
+    add: On<Add<WindowRoot>>,
+    roots: Query<&WindowRoot>,
+    mut nodes: Query<&mut Node>,
+    mut commands: Commands,
+) {
+    let (Ok(WindowRoot(id)), Ok(mut node)) = (roots.get(add.entity), nodes.get_mut(add.entity))
+    else {
+        return;
+    };
+    if *id != W::ID {
+        return;
+    }
+    let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
+        return;
+    };
+    node.left = Val::Percent(50.0);
+    node.top = Val::Percent(50.0);
+    node.margin.left = Val::Px(-w / 2.0);
+    node.margin.top = Val::Px(-h / 2.0);
+    commands.entity(add.entity).insert(Contained);
+}
+
+/// On the root of a contained window: [`scale_contained`] writes its scale.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct Contained;
+
+/// How much a box of `size` grows to fit `target`: the smaller of the two
+/// ratios, so all of it shows and the other axis keeps bars.
+fn contain_scale(target: Vec2, size: Vec2) -> f32 {
+    (target / size).min_element()
+}
+
+/// `target` is the UI target's logical size over `UiScale`, the space the
+/// window's `Val::Px` live in.
+fn scale_contained<W: WindowSpec>(
+    mut roots: Query<(
+        &WindowRoot,
+        &Node,
+        &bevy::ui::ComputedUiRenderTargetInfo,
+        &mut UiTransform,
+        Option<&Fading>,
+    )>,
+) {
+    for (WindowRoot(id), node, target, mut transform, fading) in &mut roots {
+        let (true, Val::Px(w), Val::Px(h)) = (*id == W::ID, node.width, node.height) else {
+            continue;
+        };
+        let fade = fading.map_or(1.0, |fading| fading.scale());
+        let scale = Vec2::splat(contain_scale(target.logical_size(), Vec2::new(w, h)) * fade);
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+    }
+}
+
+/// A window no longer wanted goes, at once or after it faded out
+/// ([`fade`]); one wanted again while it fades out turns round.
+fn close_windows(
+    mut stack: ResMut<WindowStack>,
+    fades: Res<WindowFades>,
+    closing: Query<&WindowClosing>,
+    mut commands: Commands,
+) {
     let WindowStack { wanted, built } = &mut *stack;
     built.retain(|id, root| {
-        let keep = wanted.contains(id);
-        if !keep {
-            commands.entity(*root).despawn();
+        match (wanted.contains(id), closing.get(*root).ok()) {
+            (true, Some(closing)) => fade::reopen(&mut commands, *root, *closing),
+            (true, None) | (false, Some(_)) => {}
+            (false, None) if fades.0 => fade::close(&mut commands, *root),
+            (false, None) => {
+                commands.entity(*root).despawn();
+                return false;
+            }
         }
-        keep
+        true
     });
 }
 
@@ -277,6 +364,7 @@ fn build_windows<S: UiStringsSource>(
     asset_server: Res<AssetServer>,
     strings: Res<S>,
     look: Res<WindowLook>,
+    fades: Res<WindowFades>,
     mut commands: Commands,
 ) {
     let waiting: Vec<WindowId> = (stack.wanted.iter())
@@ -335,7 +423,8 @@ fn build_windows<S: UiStringsSource>(
             class,
             register: spec.register,
         };
-        let doc = LayoutDoc::from_resinfo(&file, text);
+        let mut doc = LayoutDoc::from_resinfo(&file, text);
+        doc.fill_parts();
         let Some((window, block)) = compose(&wanted, doc, places, ginterface.as_ref()) else {
             stack.wanted.remove(&id);
             continue;
@@ -367,6 +456,9 @@ fn build_windows<S: UiStringsSource>(
             commands.entity(root).insert(HudWindow {
                 close_button: *close,
             });
+        }
+        if fades.0 {
+            fade::open(&mut commands, root);
         }
         stack.built.insert(id, root);
     }
@@ -408,6 +500,35 @@ mod tests {
             place(Some(rect(0, 0, 300, 317)), rect(0, 0, 254, 0)),
             rect(385, 225, 254, 317)
         );
+    }
+
+    /// Every control of the original's loading screen (pscharacterselect.txt
+    /// section `Select`: the art, GDR_LOADINGFRAME, GDR_LOADING_STA) stays on
+    /// screen, also with a `UiScale` of 1.5.
+    #[test]
+    fn a_contained_window_shows_all_of_it() {
+        let size = Vec2::new(1600.0, 1200.0);
+        let controls = [
+            Rect::new(0.0, 0.0, 1600.0, 1200.0),
+            Rect::new(241.0, 973.0, 241.0 + 1121.0, 973.0 + 64.0),
+            Rect::new(268.0, 1025.0, 268.0 + 252.0, 1025.0 + 35.0),
+        ];
+        for screen in [(1920.0, 1080.0), (2560.0, 1080.0), (1024.0, 768.0)] {
+            for ui_scale in [1.0, 1.5] {
+                let target = Vec2::from(screen) / ui_scale;
+                let k = contain_scale(target, size);
+                for control in controls {
+                    let on_screen = |p: Vec2| target / 2.0 + (p - size / 2.0) * k;
+                    let (min, max) = (on_screen(control.min), on_screen(control.max));
+                    let inside =
+                        |p: Vec2| p.cmpge(Vec2::splat(-0.01)).all() && p.cmple(target + 0.01).all();
+                    assert!(
+                        inside(min) && inside(max),
+                        "{screen:?} x{ui_scale}: {control:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// A class layout resolves through class_layouts.tsv.
@@ -493,11 +614,12 @@ mod tests {
         assert!(!is_open(&mut app, WindowId("party")));
     }
 
-    /// A built window goes when it is closed.
+    /// A built window goes when it is closed, at once where windows do not fade.
     #[test]
     fn closing_despawns_the_root() {
         let mut app = App::new();
         app.init_resource::<WindowStack>()
+            .insert_resource(WindowFades(false))
             .add_systems(Update, close_windows);
         let root = app.world_mut().spawn(WindowRoot(Trade::ID)).id();
         let mut stack = app.world_mut().resource_mut::<WindowStack>();

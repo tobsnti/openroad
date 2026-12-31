@@ -20,7 +20,9 @@ const TOWN: u16 = REGION + 1;
 fn scene(suit: u32) -> Scene {
     let mut refdata = itemdata();
     add_transport(&mut refdata, "99");
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let hero = Character {
         equipment: vec![Item::one(SUIT_SLOT, suit)],
         ..character("Hero", 1900.0, 1419.0)

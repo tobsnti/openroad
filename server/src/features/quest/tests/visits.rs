@@ -3,6 +3,7 @@
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_OPEN,
 };
+use packets::agent::ingame::HwanLevelUpdate;
 use packets::agent::quest::{
     QuestAbandonRequest, QuestJournalUpdate, QuestNotice, QuestRewardOffer, QUEST_UPDATE_ADD,
     QUEST_UPDATE_END,
@@ -13,7 +14,7 @@ use super::{
     talk, talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
 };
 use crate::features::testing::{opcodes, unnumbered, wire};
-use crate::quests::tests::{given_errand, given_round, given_search, given_tale};
+use crate::quests::tests::{given_errand, given_pill, given_round, given_search, given_tale};
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -32,16 +33,16 @@ fn sent(refdata: RefData) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     (world, s, uid, told)
 }
 
-fn bag(world: &World, uid: u32) -> Vec<u32> {
+pub(super) fn bag(world: &World, uid: u32) -> Vec<u32> {
     let bag = unnumbered(&world.player(uid).unwrap().character.bag);
     bag.iter().map(|item| item.ref_id).collect()
 }
 
 /// The number of a line, its state, and how often it was done.
-type Line = (u8, u8, u32);
+pub(super) type Line = (u8, u8, u32);
 
 /// The quest in the journal with these `lines` and the NPCs it sends to.
-fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
+pub(super) fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
     let line = |&(id, state, count): &Line| QuestObjective {
         id,
         state,
@@ -136,7 +137,7 @@ fn the_letter_goes_with_a_quest_that_is_given_up() {
 }
 
 /// The lines that changed, and the NPCs that are left.
-fn went(lines: &[Line], npcs: &[u32]) -> (u16, Vec<u8>) {
+pub(super) fn went(lines: &[Line], npcs: &[u32]) -> (u16, Vec<u8>) {
     let ActiveQuest {
         objectives,
         target_npcs,
@@ -289,4 +290,24 @@ fn a_quest_can_be_only_to_listen() {
     let told = [wire(over), wire(finished), notice("07"), (0xB04B, vec![1])];
     assert_eq!(choose(&mut world, s, 0), told);
     assert_eq!(talk(&mut world, s), [nothing()]);
+}
+
+/// With the last word of the hero the quest is paid, though nothing shows what it gives: a level
+/// of its berserk.
+#[test]
+fn a_quest_can_be_paid_for_an_answer() {
+    let (mut world, s, unique_id) = hero_among(with_givers(given_pill()), 3);
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    choose(&mut world, s, 0);
+    choose(&mut world, s, 0);
+    let eaten = "SN_TALK_QNO_CH_SOLDIER_EA1_1_07";
+    assert_eq!(choose(&mut world, s, 0), [page("06", eaten)]);
+    let paid = choose(&mut world, s, 0);
+    let risen = HwanLevelUpdate {
+        unique_id,
+        level: 2,
+    };
+    assert_eq!(paid[0], wire(risen));
+    assert_eq!(opcodes(&paid), [0x30DF, 0x30D5, 0x30EC, 0xB04B]);
 }

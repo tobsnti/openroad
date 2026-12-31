@@ -14,8 +14,7 @@ use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::effects::{
-    EffectAdditiveIntensity, EffectInstance, EffectLdrAdditive, EffectPlaybackSpeed,
-    EffectsEnabled, LeafEmitPolicy,
+    EffectAdditiveIntensity, EffectInstance, EffectLdrAdditive, EffectPlaybackSpeed, EffectsEnabled,
 };
 use crate::plugins::map::terrain::rendering;
 
@@ -24,7 +23,6 @@ use crate::plugins::map::terrain::rendering;
 #[derive(bevy::ecs::system::SystemParam)]
 struct EffectDebugParams<'w> {
     enabled: ResMut<'w, EffectsEnabled>,
-    leaf: ResMut<'w, LeafEmitPolicy>,
     additive: ResMut<'w, EffectAdditiveIntensity>,
     ldr: ResMut<'w, EffectLdrAdditive>,
     speed: ResMut<'w, EffectPlaybackSpeed>,
@@ -177,16 +175,6 @@ pub struct RenderDebugSettings {
     /// that dominate overdraw facing dense vegetation. 0 restores each mesh's
     /// own LOD range.
     pub nature_view_distance: f32,
-    /// Leaf self-emission for ALL effects (default on — exe-faithful:
-    /// StaticEmit always emits; off = leaf emitters degrade to single
-    /// plates replaying their envelope once per loop). Applies to effects
-    /// spawned after the toggle — walk to fresh terrain or reload the
-    /// scene for a clean A/B.
-    pub leaf_emit_global: bool,
-    /// Density multiplier on authored leaf particle counts when
-    /// `leaf_emit_global` is on (calibration sweep: 0.25 / 0.5 / 1.0).
-    #[inspector(min = 0.0, max = 1.0)]
-    pub leaf_emit_density: f32,
     /// Brightness multiplier for ADDITIVE effects (dst blend ONE) — the
     /// LDR-vs-HDR calibration dial: the original saturated an 8-bit
     /// backbuffer where our HDR + bloom keeps accumulating, so dense
@@ -309,8 +297,6 @@ impl Default for RenderDebugSettings {
             render_effects: true,
             unlit_materials: false,
             nature_view_distance: 0.0,
-            leaf_emit_global: true,
-            leaf_emit_density: 1.0,
             effect_additive_intensity: 1.0,
             effect_time_scale: 1.0,
             effect_ldr_additive: true,
@@ -675,8 +661,6 @@ fn on_settings_changed(
     // (not Visible) on re-enable so wrappers keep following their anchor's
     // visibility (hidden map objects, the night-only lamp gating).
     effect_params.enabled.0 = settings.render_effects;
-    effect_params.leaf.global = settings.leaf_emit_global;
-    effect_params.leaf.density = settings.leaf_emit_density;
     effect_params.speed.0 = settings.effect_time_scale.max(0.0);
     if effect_params.ldr.0 != settings.effect_ldr_additive {
         effect_params.ldr.0 = settings.effect_ldr_additive;

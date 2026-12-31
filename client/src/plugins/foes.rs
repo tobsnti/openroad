@@ -1,7 +1,8 @@
 //! Whom of the characters and their pets the player may attack: who wears another cape, or
 //! the suit of the other side of the jobs, is of a guild that the player's is at war with, or
-//! did something to others itself. With Alt held it is everybody else, too, and the player is
-//! such a one then. That a foe is of its party or in a town, the server says.
+//! did something to others itself. In the war for a fortress it is the other side. With Alt held
+//! it is everybody else, too, and the player is such a one then. That a foe is of its party or
+//! in a town, the server says.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -19,6 +20,7 @@ use crate::plugins::murder::Marked;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
+use crate::plugins::siege_sides::{Side, SiegeSides};
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
 /// pet is what its owner wears (0x30CA).
@@ -28,11 +30,12 @@ pub struct WornSuit(pub Job);
 /// What a character is to the player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
-    /// The player itself, or one in the same cape or of the same side of the jobs.
+    /// The player itself, or one in the same cape, of the same side of the jobs or on its side
+    /// in the war for a fortress.
     Friend,
     /// Nothing is between the two.
     Stranger,
-    /// A foe by its cape, its job or its guild.
+    /// A foe by its cape, its job, its guild or its side in the war for a fortress.
     Foe,
     /// Anybody may attack it for what it did.
     Outlaw(Mark),
@@ -51,6 +54,7 @@ pub struct Foes<'w, 's> {
     marks: Query<'w, 's, &'static Marked>,
     entities: Res<'w, NetworkEntities>,
     roster: Res<'w, GuildRoster>,
+    sides: SiegeSides<'w, 's>,
     keys: Res<'w, ButtonInput<KeyCode>>,
 }
 
@@ -104,19 +108,27 @@ impl Foes<'_, '_> {
         let (Some(worn), Ok(other)) = (worn, self.worn.get(who)) else {
             return Standing::Stranger;
         };
+        let mark = || {
+            let mark = self.marks.get(who);
+            mark.map_or(Standing::Stranger, |mark| Standing::Outlaw(mark.0))
+        };
         let at_war = || {
             let guild = self.guilds.get(who);
             guild.is_ok_and(|guild| self.roster.is_enemy(&guild.name))
         };
-        // two capes or two suits decide before the war of the guilds and what it did
-        match (worn.0.zip(other.0), worn.1.zip(other.1)) {
-            (_, Some((own, other))) if by_suit(own, other) => Standing::Foe,
-            (Some((own, other)), _) if by_cape(own, other) => Standing::Foe,
-            (None, None) if at_war() => Standing::Foe,
-            (None, None) => {
-                let mark = self.marks.get(who);
-                mark.map_or(Standing::Stranger, |mark| Standing::Outlaw(mark.0))
-            }
+        let (capes, suits) = (worn.0.zip(other.0), worn.1.zip(other.1));
+        // two capes or two suits decide before the war of the guilds and what it did, and in
+        // the war for a fortress its side before the capes
+        match (capes, suits, self.sides.of(who)) {
+            (_, Some((own, other)), _) if by_suit(own, other) => Standing::Foe,
+            (_, _, Some(side)) => match (mark(), side) {
+                (Standing::Stranger, Side::Friend) => Standing::Friend,
+                (Standing::Stranger, _) => Standing::Foe,
+                (outlaw, _) => outlaw,
+            },
+            (Some((own, other)), ..) if by_cape(own, other) => Standing::Foe,
+            (None, None, _) if at_war() => Standing::Foe,
+            (None, None, _) => mark(),
             _ => Standing::Friend,
         }
     }
@@ -141,11 +153,13 @@ mod tests {
     use super::*;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use crate::plugins::net::guild::war::War;
+    use crate::plugins::net::guild::GuildNumber;
+    use crate::plugins::siege_sides::tests::{at_peace, go_to_war, ALLY, OWN};
 
     fn app() -> App {
         let mut app = App::new();
+        at_peace(&mut app);
         app.add_plugins(NetworkEntitiesPlugin)
-            .init_resource::<GuildRoster>()
             .init_resource::<ButtonInput<KeyCode>>();
         app
     }
@@ -223,6 +237,38 @@ mod tests {
             app.world_mut().entity_mut(who).insert(WornCape(Cape::Red));
         }
         assert!(!is_foe(&mut app, wolf));
+    }
+
+    /// The guild of the player storms the fortress of guild 3. Neither a cape nor Alt turns the
+    /// sides, but who is a murderer is an outlaw on its own side, too.
+    #[test]
+    fn in_the_war_for_a_fortress_the_side_says_who_is_a_foe() {
+        let mut app = app();
+        let world = app.world_mut();
+        go_to_war(world, &[3]);
+        let red = WornCape(Cape::Red);
+        world.spawn((Player, NetworkId(1), GuildNumber(OWN), red.clone()));
+        let mut other = |uid, guild, cape| {
+            let who = (RemoteEntity::Player, NetworkId(uid), GuildNumber(guild));
+            world.spawn((who, cape)).id()
+        };
+        let ally = other(2, ALLY, WornCape(Cape::Yellow));
+        let defender = other(3, 3, red.clone());
+        let attacker = other(4, 4, red.clone());
+        let murderer = other(5, ALLY, red);
+        world.entity_mut(murderer).insert(Marked(Mark::Murderer));
+        let owner_uid = Some(3);
+        let kind = CosKind::GrowthPet;
+        let wolf = world.spawn(CosEntity { kind, owner_uid }).id();
+        let all = [ally, defender, attacker, murderer, wolf];
+        for alt in [false, true] {
+            if alt {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.press(KeyCode::AltLeft);
+            }
+            let foes = all.map(|who| is_foe(&mut app, who));
+            assert_eq!(foes, [false, true, true, true, true]);
+        }
     }
 
     /// With Alt held the player attacks who did nothing, too, and its pets, but neither its

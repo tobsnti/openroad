@@ -11,13 +11,9 @@
 //! (`docs/re/ui/mail-letter-window.md` §3): v1.188 mail has **no attachment
 //! slot and no gold field**, and **no subject/title field**, in either UI
 //! generation. Mail is sender + body. Nothing here adds either.
-//!
-//! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and
-//! draws no scroll bar. And "Union msg" cannot be pressed: there is no union yet.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::ServerTime;
@@ -29,11 +25,11 @@ use crate::plugins::hud::community::letter_guild::{
     open_guild_letter, spawn_guild_letter, GuildLetter, GuildLetterButton,
 };
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
-use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
+use crate::plugins::hud::community::model::{CommunityState, LetterGroup, LetterSubWindow};
 use crate::plugins::hud::community::page::{
-    bar, bar_art, caption, count_text, image, scroll_by_wheel, spawn_base, spawn_command,
-    spawn_count, text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT,
-    RACE_MARK_DDJ, ROW_HEIGHT, ROW_PITCH, VALUE_COLOR,
+    bar, bar_art, caption, count_text, image, pressed_row, race_mark, spawn_base, spawn_command,
+    spawn_count, spawn_list, text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT,
+    ROW_HEIGHT, ROW_PITCH, ROW_WIDTH, VALUE_COLOR,
 };
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::petition::{PendingPetition, Question};
@@ -62,8 +58,7 @@ const COMMAND_KEYS: [(&str, &str); 5] = [
 
 // --- The row prototype, `ifletterslot.txt`, slot-local ----------------------
 
-/// `GDR_LETTER_SLOT_RACE_MARK:CIFStatic` (`:44`). The original leaves the tree's
-/// own mark on every letter, whoever wrote it [F OpenVSRO, e404152d5].
+/// `GDR_LETTER_SLOT_RACE_MARK:CIFStatic` (`:44`), by who wrote the letter.
 const SLOT_RACE_MARK: (f32, f32, f32, f32) = (22.0, 4.0, 16.0, 16.0);
 /// `GDR_LETTER_SLOT_USERNAME:CIFStatic` (`:25`).
 const SLOT_SENDER: (f32, f32, f32, f32) = (43.0, 7.0, 92.0, 14.0);
@@ -84,6 +79,10 @@ pub struct LetterRowBar {
     pub place: u8,
     pub piece: &'static str,
 }
+
+/// Lies over the page while a letter is open.
+#[derive(Component)]
+pub struct LetterCover;
 
 /// The `GDR_LETTER_NUMBER` readout.
 #[derive(Component)]
@@ -122,15 +121,7 @@ pub fn spawn_letter_page(
     let count = count_text(0, MOST_LETTERS);
     spawn_count(page, LetterCountText, label, count, &font, s);
 
-    page.spawn((
-        LetterList,
-        Node {
-            overflow: Overflow::scroll_y(),
-            ..abs_node(LIST_RECT, s)
-        },
-        ScrollPosition::default(),
-    ))
-    .observe(scroll_by_wheel);
+    spawn_list(page, asset_server, LIST_RECT, s).insert(LetterList);
 
     // The command column.
     for (index, (y, (key, fallback))) in COMMAND_YS.iter().zip(COMMAND_KEYS).enumerate() {
@@ -140,11 +131,38 @@ pub fn spawn_letter_page(
             0 => button.observe(write_letter),
             1 => button.observe(read_letter),
             2 => button.observe(delete_letter),
-            3 => button.insert(GuildLetterButton).observe(open_guild_letter),
-            _ => button.insert(InteractionDisabled),
+            3 => button
+                .insert(GuildLetterButton(LetterGroup::Guild))
+                .observe(open_guild_letter),
+            _ => button
+                .insert(GuildLetterButton(LetterGroup::Union))
+                .observe(open_guild_letter),
         };
     }
     spawn_guild_letter(page, asset_server, s);
+
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    page.spawn((LetterCover, whole, Visibility::Hidden));
+}
+
+/// Nothing on the page can be pressed while a letter is open over it. The rest of the screen
+/// can [F OpenVSRO, e404152d5].
+pub fn cover_letters(
+    state: Res<CommunityState>,
+    mut covers: Query<&mut Visibility, With<LetterCover>>,
+) {
+    let cover = match state.letter_sub {
+        LetterSubWindow::None => Visibility::Hidden,
+        _ => Visibility::Inherited,
+    };
+    for mut shown in &mut covers {
+        shown.set_if_neq(cover);
+    }
 }
 
 /// `25-12-25 Afternoon 01:47`: the hours after 12 count anew, and the one after
@@ -174,11 +192,7 @@ fn on_letter_row_press(
     mut picked: ResMut<PickedLetter>,
     out: NetOut,
 ) {
-    press.propagate(false);
-    if press.button != PointerButton::Primary {
-        return;
-    }
-    let Ok(row) = rows.get(press.entity) else {
+    let Some(row) = pressed_row(&mut press, &rows) else {
         return;
     };
     picked.0 = Some(row.0);
@@ -262,7 +276,7 @@ pub fn update_letter_list(
     let mut list = commands.entity(list);
     list.despawn_related::<Children>().with_children(|list| {
         for (row, (letter, place)) in letters.shown().into_iter().enumerate() {
-            let plate = (0.0, row as f32 * ROW_PITCH, LIST_RECT.2, ROW_HEIGHT);
+            let plate = (0.0, row as f32 * ROW_PITCH, ROW_WIDTH, ROW_HEIGHT);
             // An unread letter is bold [F OpenVSRO, e404152d5].
             let weight = match letter.is_read {
                 true => FontWeight::NORMAL,
@@ -276,7 +290,7 @@ pub fn update_letter_list(
                         let art = image(&asset_server, rect, s, bar_art(piece, selected));
                         row.spawn((LetterRowBar { place, piece }, art));
                     }
-                    let mark = RACE_MARK_DDJ.to_string();
+                    let mark = race_mark(&tables, letter.char_model).to_string();
                     row.spawn(image(&asset_server, SLOT_RACE_MARK, s, mark));
                     let font = TextFont {
                         weight,
@@ -296,6 +310,36 @@ pub fn update_letter_list(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::community::letter_sub::LetterSubRoot;
+    use crate::plugins::hud::community::model::CommunityPage;
+    use crate::plugins::hud::window_smoke::hud_app;
+
+    /// A letter lies over its page alone: the page cannot be pressed, the rest of the
+    /// screen can.
+    #[test]
+    fn an_open_letter_covers_its_page_alone() {
+        let mut app = hud_app();
+        let mut cover = |letter_sub| {
+            *app.world_mut().resource_mut::<CommunityState>() = CommunityState {
+                open: true,
+                page: CommunityPage::Letter,
+                letter_sub,
+            };
+            app.update();
+            let world = app.world_mut();
+            let mut covers = world.query_filtered::<&Visibility, With<LetterCover>>();
+            *covers.single(world).unwrap()
+        };
+        assert_eq!(cover(LetterSubWindow::None), Visibility::Hidden);
+        let letter = LetterSubWindow::Read {
+            sender: "Rina".into(),
+            text: "See you at the gate.".into(),
+        };
+        assert_eq!(cover(letter), Visibility::Inherited);
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<&Pickable, With<LetterSubRoot>>();
+        assert_eq!(roots.single(world).unwrap(), &Pickable::IGNORE);
+    }
 
     /// The heads of the columns lie side by side up to the strip's cap, and a
     /// row's cells inside its plate.
@@ -304,7 +348,7 @@ mod test {
         assert_eq!(SORT_SENDER.0 + SORT_SENDER.2, SORT_TIME.0);
         assert_eq!(SORT_TIME.0 + SORT_TIME.2, HEADER_CAP_RIGHT.0);
         for (x, y, w, h) in [SLOT_RACE_MARK, SLOT_SENDER, SLOT_TIME] {
-            assert!(x + w <= LIST_RECT.2, "cell {x},{y},{w},{h} overflows width");
+            assert!(x + w <= ROW_WIDTH, "cell {x},{y},{w},{h} overflows width");
             assert!(y + h <= ROW_HEIGHT, "cell {x},{y},{w},{h} overflows height");
         }
     }

@@ -2,6 +2,7 @@ pub mod closing;
 pub mod for_good;
 pub mod goods;
 pub mod model;
+pub mod sell_all;
 pub mod stable;
 pub mod ui;
 
@@ -30,6 +31,8 @@ impl Plugin for StorePlugin {
             .init_resource::<goods::DealPrompt>()
             .init_resource::<goods::Trading>()
             .init_resource::<closing::BargainSale>()
+            .init_resource::<sell_all::SaleOfAll>()
+            .add_observer(sell_all::wire_button)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
             .add_systems(
@@ -44,7 +47,7 @@ impl Plugin for StorePlugin {
                     ui::sync_store_window,
                     ui::track_store_hover,
                     ui::sell_drop_on_store,
-                    for_good::draw_question,
+                    for_good::ask_first,
                     ui::update_store_ghost,
                     ui::finish_store_carry,
                     ui::sync_quantity_modal,
@@ -76,7 +79,9 @@ impl Plugin for StorePlugin {
                 (
                     closing::forget_with_store,
                     closing::close_after_sale,
-                    closing::draw_question,
+                    closing::ask_before_leaving,
+                    sell_all::enable_button,
+                    sell_all::draw_question,
                 )
                     .run_if(super::hud_scenes),
             );

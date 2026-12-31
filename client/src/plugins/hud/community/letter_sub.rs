@@ -20,17 +20,21 @@
 //! sender + body (`docs/re/ui/mail-letter-window.md` §3, §9). Nothing here adds
 //! either.
 //!
-//! **Two stated deviations (ADR 0009).** A letter that the client itself does not
-//! send stays in its window. The original closes it when the receiver is an
-//! alias, and the text is gone. And a long letter scrolls by the mouse wheel,
-//! without a scroll bar.
+//! **Stated deviations (ADR 0009).** A letter that the client itself does not send
+//! stays in its window. The original closes it when the receiver is an alias, and
+//! the text is gone. A long letter scrolls by the mouse wheel, without a scroll
+//! bar. `"`, `'` and `;` go out as they were typed, where the original makes blanks
+//! of them. And "Cancel" can be pressed while "Send" has to wait.
+
+use std::time::Duration;
 
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
+use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
-use bevy::ui::{Overflow, ScrollPosition, UiTargetCamera};
+use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::letter::{letter_group, LetterGroupRequest, LetterSendRequest, LONGEST_LETTER};
@@ -40,15 +44,18 @@ use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, Shown, LETTER_NOT_SENT};
 use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
-    CommunityPage, CommunityState, LetterSubWindow, Receivers,
+    CommunityPage, CommunityState, LetterGroup, LetterSubWindow, Receivers,
 };
-use crate::plugins::hud::community::page::{caption, label_static, scroll_by_wheel, text_font};
+use crate::plugins::hud::community::page::{
+    caption, label_static, set_locked, text_font, ROW_PITCH,
+};
 use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles, BLACKSQUARE_PIECE};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
+use crate::plugins::hud::modal_dialog::spawn_modal_frame;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::textdata::Tables;
@@ -95,6 +102,13 @@ const WRITE_BUTTON_XS: [f32; 2] = [140.0, 228.0];
 const LONGEST_NAME: usize = 12;
 
 const LABEL_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
+
+/// How long "Send" has to wait after a letter [F OpenVSRO, e404152d5].
+const SEND_PAUSE: Duration = Duration::from_secs(5);
+
+/// When "Send" can be pressed again, on the clock of the app.
+#[derive(Resource, Default)]
+pub struct SendPause(pub Duration);
 
 // --- Markers ----------------------------------------------------------------
 
@@ -177,8 +191,7 @@ pub fn apply_letter_sub_window(
         normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
         hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
         press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-        // No `disable` art: neither sub-window disables a button. The shared
-        // updater's `normal` fallback (#640) covers it.
+        disable: asset_server.load("media://interface/ifcommon/com_button_disable.ddj"),
         ..default()
     };
     let line = |rect: (f32, f32, f32, f32), text: &str| {
@@ -198,12 +211,13 @@ pub fn apply_letter_sub_window(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(MODAL_SCRIM),
+            // The player goes on with the game around the letter.
+            Pickable::IGNORE,
             layer::QUESTION,
             UiTargetCamera(camera),
         ))
-        .with_children(|scrim| {
-            scrim
+        .with_children(|screen| {
+            screen
                 .spawn((
                     TabGroup::modal(),
                     Node {
@@ -261,10 +275,17 @@ pub fn apply_letter_sub_window(
                                     );
                                     name.is_empty().then_some(field)
                                 }
-                                Receivers::Guild(_) => {
-                                    let key = "UIIT_MSG_LETTERERR_GUILD";
-                                    let members = ui_strings.get_or(key, "Guild member");
-                                    plate.spawn(line(SENDER_RECT, members));
+                                Receivers::Many(group, _) => {
+                                    let (key, fallback) = match group {
+                                        LetterGroup::Guild => {
+                                            ("UIIT_MSG_LETTERERR_GUILD", "Guild member")
+                                        }
+                                        LetterGroup::Union => {
+                                            ("UIIT_MSG_LETTERERR_UNION", "Union guild master")
+                                        }
+                                    };
+                                    let group = ui_strings.get_or(key, fallback);
+                                    plate.spawn(line(SENDER_RECT, group));
                                     None
                                 }
                             };
@@ -361,7 +382,10 @@ fn spawn_contents(plate: &mut ChildSpawnerCommands, text: &str, font: &TextFont,
             },
             ScrollPosition::default(),
         ))
-        .observe(scroll_by_wheel)
+        // A notch of the wheel moves the letter by one row of a list.
+        .observe(move |mut wheel: On<PointerScroll>, mut boxes: Lists| {
+            turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * s);
+        })
         .with_children(|contents| {
             contents.spawn((
                 Text::new(text.to_string()),
@@ -377,8 +401,8 @@ fn spawn_contents(plate: &mut ChildSpawnerCommands, text: &str, font: &TextFont,
         });
 }
 
-/// One editable field of the write window.
-fn spawn_input(
+/// One editable field of a window in which something is written.
+pub(super) fn spawn_input(
     plate: &mut ChildSpawnerCommands,
     marker: impl Component,
     rect: (f32, f32, f32, f32),
@@ -467,16 +491,34 @@ fn leave_letter_window(
     }
 }
 
-/// "Send". The window does not wait for the answer. After a letter to the guild
-/// the list of its members is open again, with no name ticked
-/// [F OpenVSRO, e404152d5].
+/// "Send" cannot be pressed before [`SendPause`] is over.
+pub fn lock_send(
+    pause: Res<SendPause>,
+    time: Res<Time>,
+    buttons: Query<(Entity, &LetterSubButton, Has<InteractionDisabled>)>,
+    mut commands: Commands,
+) {
+    let locks = time.elapsed() < pause.0;
+    for (button, name, locked) in &buttons {
+        if *name == LetterSubButton::Send && locks != locked {
+            set_locked(&mut commands, button, locks);
+        }
+    }
+}
+
+/// "Send". The window does not wait for the answer. After a letter to a group its
+/// list is open again, with no name ticked [F OpenVSRO, e404152d5].
 fn send_letter(
     _: On<Activate>,
     receiver: Query<&EditableText, With<LetterReceiverInput>>,
     contents: Query<&EditableText, With<LetterContentsInput>>,
-    tables: Res<Tables>,
+    (tables, time): (Res<Tables>, Res<Time>),
     (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
-    (mut state, mut guild_letter): (ResMut<CommunityState>, ResMut<GuildLetter>),
+    (mut state, mut guild_letter, mut pause): (
+        ResMut<CommunityState>,
+        ResMut<GuildLetter>,
+        ResMut<SendPause>,
+    ),
     out: NetOut,
 ) {
     let mut window = state.letter_sub.clone();
@@ -497,15 +539,20 @@ fn send_letter(
         Receivers::One(receiver) => {
             out.send(LetterSendRequest { receiver, text });
         }
-        Receivers::Guild(receivers) => {
+        Receivers::Many(group, receivers) => {
+            let kind = match group {
+                LetterGroup::Guild => letter_group::GUILD,
+                LetterGroup::Union => letter_group::UNION,
+            };
             out.send(LetterGroupRequest {
-                kind: letter_group::GUILD,
+                kind,
                 receivers,
                 text,
             });
-            guild_letter.0 = Some(default());
+            guild_letter.0 = Some((group, default()));
         }
     }
+    pause.0 = time.elapsed() + SEND_PAUSE;
     state.letter_sub = LetterSubWindow::None;
 }
 
@@ -516,7 +563,7 @@ fn send_letter(
 fn refusal(to: &Receivers, text: &str) -> Option<(Shown, &'static str, &'static str)> {
     let name = match to {
         Receivers::One(name) => Some(name),
-        Receivers::Guild(_) => None,
+        Receivers::Many(..) => None,
     };
     if name.is_some_and(|name| name.is_empty()) {
         let key = "UIIT_MSG_LETTERERR_IDWRITE";
@@ -618,9 +665,9 @@ mod test {
         }
     }
 
-    fn guild_window() -> LetterSubWindow {
+    fn window_to_many(group: LetterGroup) -> LetterSubWindow {
         LetterSubWindow::Write {
-            to: Receivers::Guild(vec!["Abel".into(), "Rina".into()]),
+            to: Receivers::Many(group, vec!["Abel".into(), "Rina".into()]),
             text: String::new(),
         }
     }
@@ -660,6 +707,8 @@ mod test {
         .init_resource::<EnterConsumed>()
         .init_resource::<PendingPetition>()
         .init_resource::<GuildLetter>()
+        .init_resource::<SendPause>()
+        .init_resource::<Time>()
         .init_resource::<SystemMessageLog>()
         .add_message::<ShowToast>()
         .init_resource::<crate::plugins::textdata::Tables>()
@@ -671,12 +720,12 @@ mod test {
         })
         .insert_resource(CommunityState {
             open: true,
+            page: CommunityPage::Letter,
             letter_sub: window,
-            ..default()
         })
         .add_systems(
             Update,
-            (handle_letter_enter, apply_letter_sub_window).chain(),
+            (handle_letter_enter, apply_letter_sub_window, lock_send).chain(),
         );
         app.world_mut().spawn(Camera2d);
         app.world_mut().spawn((connection, AgentConnection));
@@ -784,21 +833,47 @@ mod test {
         assert_eq!(window(&app), &LetterSubWindow::None);
     }
 
-    /// A letter to the guild is one letter with the names in it, and like any
-    /// other it needs a text. After it the members can be ticked anew.
+    /// A letter to a group is one letter with the names in it, and like any other it
+    /// needs a text. After it the group can be ticked anew.
     #[test]
-    fn a_letter_to_the_guild_goes_out_once() {
-        let mut app = letter_app(guild_window());
-        press(&mut app, LetterSubButton::Send);
-        assert!(sent(&mut app).is_empty());
-        assert_eq!(app.world().resource::<GuildLetter>().0, None);
+    fn a_letter_to_many_goes_out_once() {
+        for (group, kind) in [(LetterGroup::Guild, 1), (LetterGroup::Union, 2)] {
+            let mut app = letter_app(window_to_many(group));
+            press(&mut app, LetterSubButton::Send);
+            assert!(sent(&mut app).is_empty());
+            assert_eq!(app.world().resource::<GuildLetter>().0, None);
+            fill::<LetterContentsInput>(&mut app, "Hi");
+            press(&mut app, LetterSubButton::Send);
+            let letter = [&[kind][..], b"\x02\x04\0Abel\x04\0Rina\x02\0Hi"].concat();
+            assert_eq!(sent(&mut app), [(0x730C, letter)]);
+            assert_eq!(window(&app), &LetterSubWindow::None);
+            let list = &app.world().resource::<GuildLetter>().0;
+            assert_eq!(list, &Some((group, default())));
+        }
+    }
+
+    /// "Send" waits for five seconds after a letter, in whichever window it stands.
+    #[test]
+    fn the_next_letter_has_to_wait() {
+        let mut app = letter_app(write_window("Rina"));
+        let locked = |app: &mut App| {
+            let mut buttons = app
+                .world_mut()
+                .query::<(&LetterSubButton, Has<InteractionDisabled>)>();
+            let mut buttons = buttons.iter(app.world());
+            let send = buttons.find(|(name, _)| **name == LetterSubButton::Send);
+            send.unwrap().1
+        };
+        assert!(!locked(&mut app));
         fill::<LetterContentsInput>(&mut app, "Hi");
         press(&mut app, LetterSubButton::Send);
-        let letter = b"\x01\x02\x04\0Abel\x04\0Rina\x02\0Hi".to_vec();
-        assert_eq!(sent(&mut app), [(0x730C, letter)]);
-        assert_eq!(window(&app), &LetterSubWindow::None);
-        let ticked = &app.world().resource::<GuildLetter>().0;
-        assert_eq!(ticked, &Some(default()));
+        app.world_mut().resource_mut::<CommunityState>().letter_sub = write_window("Devi");
+        for (wait, locks) in [(0, true), (4, true), (1, false)] {
+            let wait = Duration::from_secs(wait);
+            app.world_mut().resource_mut::<Time>().advance_by(wait);
+            app.update();
+            assert_eq!(locked(&mut app), locks);
+        }
     }
 
     /// The window goes with its page and comes back with it, and what was typed
@@ -810,7 +885,7 @@ mod test {
             |state| state.page = CommunityPage::Friend,
         ];
         for leave in ways {
-            for open in [write_window(""), guild_window()] {
+            for open in [write_window(""), window_to_many(LetterGroup::Guild)] {
                 let names_one = open == write_window("");
                 let mut app = letter_app(open);
                 if names_one {
@@ -845,7 +920,7 @@ mod test {
                 .update();
             app.world().resource::<EnterConsumed>().0
         };
-        for open in [write_window(""), guild_window()] {
+        for open in [write_window(""), window_to_many(LetterGroup::Guild)] {
             let mut app = letter_app(open);
             let (contents, _) = field::<LetterContentsInput>(&mut app);
             for _ in 0..2 {

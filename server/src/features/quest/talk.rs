@@ -7,6 +7,7 @@
 
 use super::journal::{self, Journals};
 use super::{quest, reward, text, trial, turns, visit};
+use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
@@ -23,8 +24,8 @@ pub(super) enum Matter {
     Offer { again: bool },
     /// It has something for who is in a party, and the character is in none.
     Alone,
-    /// It gave the quest, which is not done.
-    Running,
+    /// It gave the quest, which is not done, and what is left of it.
+    Running(Left),
     /// It hands over once more what it does for the goal of this number: the character has
     /// none left.
     Refill(u8),
@@ -39,10 +40,21 @@ pub(super) enum Matter {
     Visited(u8),
 }
 
+/// What is left of a quest that is not done.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Left {
+    /// Kills or pieces, and ways to NPCs: more than one kind, or none of them is left.
+    Both,
+    /// Nothing but kills or pieces.
+    Hunt,
+    /// Nothing but ways to NPCs.
+    Way,
+}
+
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
-/// anything. It gives a quest to who has the level for it and is of its country, and can do
-/// it again or for the first time, once those that come before are done. A trial needs its
-/// world, too. Without what it is to be brought it has nothing to say.
+/// anything. It gives a quest to who has the level for it, is of its country and wears its
+/// suit, and can do it again or for the first time, once those that come before are done. A
+/// trial needs its world, too. Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
@@ -55,8 +67,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let lost = journal.is_some_and(|journal| journal.lost.contains(&quest.id));
         let country = world.refdata().country(character.ref_id);
         let fits = character.level >= quest.from && [None, country].contains(&quest.country);
+        let worn = worn_suit(world.refdata(), character);
+        let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
         let place = |(_, trial)| trial::place(world, trial).is_some();
-        let can = left && next && !lost && fits && quest.trial().is_none_or(place);
+        let can = left && next && !lost && fits && dressed && quest.trial().is_none_or(place);
         let offer = match alone && quest.is_hunt() {
             true => Matter::Alone,
             false => Matter::Offer {
@@ -108,7 +122,22 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
             false => Matter::Refill(number),
         })
     };
-    let refill = || goals().find_map(refill).unwrap_or(Matter::Running);
+    let remains = || {
+        let undone = goals().filter(|((_, goal), &count)| count < goal.count);
+        let visits: Vec<bool> = undone
+            .map(|((_, goal), _)| goal.visit().is_some())
+            .collect();
+        match (visits.contains(&true), visits.contains(&false)) {
+            (true, false) => Left::Way,
+            (false, true) => Left::Hunt,
+            _ => Left::Both,
+        }
+    };
+    let refill = || {
+        goals()
+            .find_map(refill)
+            .unwrap_or(Matter::Running(remains()))
+    };
     let running = (npc == quest.npc).then(refill);
     open.or(here.first()).copied().or(running)
 }
@@ -160,12 +189,12 @@ fn open(world: &mut World, uid: u32, about: u32) {
             vec![first, Entry::new("SN_TALK_COMMON_DENY", deny, id)]
         }
         Matter::Reward if room && pays => return reward::show(world, uid, id, words),
-        // There is nothing to show, and it may have nothing to say either.
+        // There is nothing to show, and nothing more to say.
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
         Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
         Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
         Matter::Refill(_) => vec![Entry::new("SN_TALK_COMMON_OK", visit::refill, id)],
-        Matter::Running => match enter {
+        Matter::Running(_) => match enter {
             Some(enter) => vec![Entry::new(enter, trial::enter, id)],
             None => return last_word(world, uid, words),
         },
@@ -182,7 +211,7 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
         Matter::Offer { again: false } => quest.text(Text::Offer),
         Matter::Offer { again: true } => quest.text(Text::Again),
         Matter::Alone => quest.text(Text::Alone),
-        Matter::Running => quest.text(Text::Running),
+        Matter::Running(left) => running(quest, left),
         Matter::Refill(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.again),
         Matter::Tomorrow(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.tomorrow),
         Matter::Reward if room => quest.text(Text::Reward),
@@ -192,6 +221,20 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
             way => way.map_or(NOTHING, |way| &way.says),
         },
         Matter::Visited(goal) => visit::of(quest, goal).map_or(NOTHING, |way| &way.again),
+    }
+}
+
+/// What the NPC says of `quest`, which is not done, when it is only `left` that is: what it has
+/// for that, else the same as when more is.
+fn running(quest: &Quest, left: Left) -> &Speech {
+    let own = match left {
+        Left::Both => Text::Running,
+        Left::Hunt => Text::RunningHunt,
+        Left::Way => Text::RunningWay,
+    };
+    match quest.text(own) {
+        said if said.is_empty() => quest.text(Text::Running),
+        said => said,
     }
 }
 
@@ -215,11 +258,13 @@ fn accept(world: &mut World, uid: u32, id: u32) {
 }
 
 /// The key of what the NPC says when the bag is too full for what it hands over with `quest`.
-/// It can have other words for that than for the reward.
+/// It can have other words for that than for the reward: those of its tool or trap, or of
+/// [`Text::NoRoomParcel`].
 fn full(quest: &Quest) -> Option<String> {
     let mut supplies = quest.goals.iter().filter_map(Goal::supply);
     let own = supplies.find_map(|supply| supply.full.last().cloned());
-    own.or_else(|| text(quest, Text::NoRoom))
+    let parcel = || text(quest, Text::NoRoomParcel);
+    own.or_else(parcel).or_else(|| text(quest, Text::NoRoom))
 }
 
 fn deny(world: &mut World, uid: u32, id: u32) {

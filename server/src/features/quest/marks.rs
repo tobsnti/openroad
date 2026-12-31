@@ -26,6 +26,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Marks>();
     r.on_npcs(look_again);
     r.on_rise(|world, uid, _| look_again(world, uid));
+    r.on_suit(look_again);
     r.on_leave(|world, uid| {
         let marks = world.state_mut::<Marks>();
         marks.old.remove(&uid);
@@ -120,7 +121,7 @@ fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
         // Whoever comes back alone from a quest that is no hunt is done with it.
         Matter::Alone if !quest.is_hunt() => QUEST_MARK_COMPLETE,
         Matter::Visit { .. } => QUEST_MARK_NEW,
-        Matter::Running | Matter::Refill(_) | Matter::Tomorrow(_) | Matter::Visited(_) => {
+        Matter::Running(_) | Matter::Refill(_) | Matter::Tomorrow(_) | Matter::Visited(_) => {
             QUEST_MARK_OPEN
         }
         Matter::Offer { .. } | Matter::Alone if level < quest.level => QUEST_MARK_HARD,

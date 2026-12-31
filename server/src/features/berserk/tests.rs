@@ -1,15 +1,19 @@
-//! Berserk in-process: the points, the minute they buy, and what ends it.
+//! Berserk in-process: the points, the minute they buy, what ends it, and what its level does.
 
-use packets::agent::entity_spawn::parse_single_spawn;
+use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
 use packets::agent::ingame::{
     ActionKind, CharacterPointsUpdate, DamageValue, EntitySpeedUpdate, HitEffect,
-    HwanActionRequest, MovementRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
+    HwanActionRequest, HwanLevelUpdate, MovementRequest, ObjectActionUpdate,
+    BODY_STATE_UNTOUCHABLE,
 };
 use packets::agent::party::PartySetup;
 use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 use packets::Packet;
 
+use super::api::set_level;
+use super::level::Levels;
 use super::points::{points, Gauge, Points};
+use crate::boosts::Value;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack, over};
 use crate::features::testing::{
@@ -90,6 +94,34 @@ fn give(world: &mut World, points: u8) {
     });
 }
 
+/// A quest gives the berserk of the character `uid` this `level`.
+fn rise(world: &mut World, uid: u32, level: u8) {
+    world.act(|world| world.gave_berserk_level(uid, level));
+}
+
+/// Hero and Bystander in a party of this `setup` and `far` from each other. The berserk of each has
+/// this `level`, and both are in it.
+fn side_by_side(setup: u8, level: u8, far: f32) -> (World, [(SessionId, u32); 2]) {
+    let (mut world, mut cast) = two();
+    found_party(&mut world, &cast, setup);
+    cast[1].1 = teleport(&mut world, cast[1].0, 969.0 + far, 1419.0);
+    for (session, uid) in cast {
+        if level > 0 {
+            rise(&mut world, uid, level);
+        }
+        let character = world.player(uid).unwrap().character.id;
+        world.act(|world| {
+            let gauges = &mut world.state_mut::<Points>().0;
+            gauges.insert(character, Gauge { points: 5 });
+        });
+        send(&mut world, session, HwanActionRequest::berserk());
+    }
+    for (session, _) in cast {
+        world.take_frames(session);
+    }
+    (world, cast)
+}
+
 /// The last hit of the character `uid` kills a monster of `kind` beside it.
 fn killed(world: &mut World, uid: u32, kind: u32) -> u32 {
     killed_as(world, uid, kind, 0)
@@ -107,13 +139,13 @@ fn killed_as(world: &mut World, uid: u32, kind: u32, party: u8) -> u32 {
 }
 
 /// What the client of `session` was told of the points (0x304E, kind 4), of
-/// speeds, of lives and bodies (0x30BF, kinds 0 and 4), and why it was refused.
+/// speeds, of lives and bodies (0x30BF, kinds 0 and 4), of levels, and why it was refused.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let sent = frames(world, session).into_iter();
     let concerns = |f: &(u16, Vec<u8>)| match f.0 {
         0x304E => f.1[0] == 4,
         0x30BF => matches!(f.1[4], 0 | 4),
-        opcode => matches!(opcode, 0x30D0 | 0xB0A7),
+        opcode => matches!(opcode, 0x30D0 | 0x30DF | 0xB0A7),
     };
     sent.filter(concerns).collect()
 }
@@ -283,8 +315,9 @@ fn it_strikes_twice_as_hard() {
 }
 
 #[test]
-fn who_comes_later_sees_it() {
+fn who_comes_later_sees_it_and_its_level() {
     let (mut world, [(_, uid), (bystander, _)]) = raging();
+    rise(&mut world, uid, 2);
     teleport(&mut world, bystander, 979.0, 1419.0);
     let shown = frames(&mut world, bystander).into_iter();
     let record = shown.filter(|f| f.0 == 0x3015).last().expect("Hero").1;
@@ -293,6 +326,10 @@ fn who_comes_later_sees_it() {
     let state = shown.state.unwrap();
     assert_eq!((shown.unique_id, state.body_state), (uid, 1));
     assert_eq!((state.walk_speed, state.run_speed), (32.0, 100.0));
+    let SpawnKind::Player { bytes, .. } = shown.kind else {
+        panic!("Hero is a character");
+    };
+    assert_eq!(bytes.berserk_level, 2);
 }
 
 #[test]
@@ -327,33 +364,108 @@ fn a_leaving_ends_it() {
     assert_eq!(told(&mut world, bystander), []);
 }
 
-/// The points in Hero's record (0x3013) after the server ended and another one
-/// started.
-fn stored(world: &mut World) -> u8 {
-    let mut world = on_store(world.take_store(), arena(""), |_| {});
-    let hero = loading(&mut world, "Hero");
-    let sent = frames(&mut world, hero);
-    own_record(&world, &sent).stats.unwrap().berserk_points
+/// Whoever sees Hero is told, and so is Hero. The operator can take the level away again.
+#[test]
+fn a_quest_gives_it_a_level() {
+    let (mut world, cast) = two();
+    let unique_id = cast[0].1;
+    rise(&mut world, unique_id, 2);
+    world.act(|world| assert!(set_level(world, unique_id, 0)));
+    let has = |level| wire(HwanLevelUpdate { unique_id, level });
+    for (session, _) in cast {
+        assert_eq!(told(&mut world, session), [has(2), has(0)]);
+    }
+    assert_eq!(stored(&mut world), [0, 0]);
+}
+
+/// The first level takes a tenth off each hit on Hero and the sixth a third and a bit, but only
+/// in berserk.
+#[test]
+fn its_level_spares_the_character() {
+    let (mut world, [(hero, uid), _]) = two();
+    let taken = |world: &World| (100.0 * world.boosts(uid).taken(false)).round();
+    rise(&mut world, uid, 1);
+    assert_eq!(taken(&world), 100.0);
+    give(&mut world, 5);
+    send(&mut world, hero, HwanActionRequest::berserk());
+    assert_eq!(taken(&world), 90.0);
+    rise(&mut world, uid, 6);
+    assert_eq!(taken(&world), 65.0);
+}
+
+/// It takes a party that shares its EXP and its items, a level of both, and no more than 20 m
+/// between them. Both are told of both within a second.
+#[test]
+fn two_of_a_party_unite_theirs() {
+    let (exp, items) = (PartySetup::EXP_SHARED, PartySetup::ITEM_SHARED);
+    for (setup, level, far, united) in [
+        (exp | items, 1, 200.0, true),
+        (exp | items, 1, 201.0, false),
+        (exp | items, 0, 10.0, false),
+        (exp, 1, 10.0, false),
+        (items, 1, 10.0, false),
+    ] {
+        let (mut world, cast) = side_by_side(setup, level, far);
+        steps(&mut world, 30);
+        let mut both = cast.map(|(_, uid)| state(uid, &[4, 1, 1])).to_vec();
+        both.sort();
+        both.truncate(if united { 2 } else { 0 });
+        for (session, uid) in cast {
+            let mut told = told(&mut world, session);
+            told.sort();
+            assert_eq!(told, both, "{setup} {level} {far}");
+            let harder = world.boosts(uid).on(Value::BerserkDamage, 2.0);
+            assert_eq!(harder, if united { 2.3 } else { 2.0 });
+        }
+    }
 }
 
 #[test]
-fn the_points_outlive_the_server() {
+fn a_united_one_goes_on_alone() {
+    let shared = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
+    let (mut world, [(hero, uid), (_, other)]) = side_by_side(shared, 1, 10.0);
+    steps(&mut world, 30);
+    told(&mut world, hero);
+    kill(&mut world, other);
+    steps(&mut world, 30);
+    let alone = state(uid, &[4, 1, 0]);
+    assert_eq!(told(&mut world, hero).last(), Some(&alone));
+}
+
+/// The points and the level in Hero's record (0x3013) after the server ended and another one
+/// started.
+fn stored(world: &mut World) -> [u8; 2] {
+    let mut world = on_store(world.take_store(), arena(""), |_| {});
+    let hero = loading(&mut world, "Hero");
+    let sent = frames(&mut world, hero);
+    let stats = own_record(&world, &sent).stats.unwrap();
+    [stats.berserk_points, stats.berserk_level]
+}
+
+/// Of two levels the later one counts, even if it is the lower one.
+#[test]
+fn the_points_and_the_level_outlive_the_server() {
     let (mut world, [(_, uid), _]) = two();
     killed(&mut world, uid, TIGER);
-    assert_eq!(stored(&mut world), 5);
-    assert_eq!(stored(&mut raging().0), 0);
+    assert_eq!(stored(&mut world), [5, 0]);
+    let (mut world, [(_, uid), _]) = raging();
+    rise(&mut world, uid, 3);
+    rise(&mut world, uid, 2);
+    assert_eq!(stored(&mut world), [0, 2]);
 }
 
 /// The store would refuse to erase it with a row left.
 #[test]
-fn an_erased_character_leaves_no_points() {
+fn an_erased_character_leaves_nothing() {
     let (mut world, [(hero, uid), _]) = two();
     killed(&mut world, uid, TIGER);
+    rise(&mut world, uid, 1);
     let character = world.player(uid).unwrap().character.clone();
     world.disconnect(hero);
     world.act(|world| world.erase_character(AccountId(1), &character));
     let world = on_store(world.take_store(), arena(""), |_| {});
     assert_eq!(world.state::<Points>().0.iter().count(), 0);
+    assert_eq!(world.state::<Levels>().0.iter().count(), 0);
 }
 
 /// A potion fills the gauge to five, and Hero alone is told, with no monster as the

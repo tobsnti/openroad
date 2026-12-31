@@ -1,4 +1,5 @@
-//! When the war for the fortresses is, and when guilds can apply for it.
+//! When the war for the fortresses is, when guilds can apply for it, and when the masters of
+//! those that hold one can see to its taxes.
 //!
 //! Idea: a [`Plan`] says what comes every week. What it says of a moment follows from that moment
 //! alone, so the server keeps only when it looked last: what differs between then and now has
@@ -38,6 +39,7 @@ struct Calendar {
     /// When the server looked at the plan last.
     seen: Option<u64>,
     applications: bool,
+    taxes: bool,
 }
 
 /// What comes every week, in seconds since its Sunday began, as a table like
@@ -46,6 +48,7 @@ struct Calendar {
 pub struct Plan {
     wars: Vec<Range<u64>>,
     applications: Vec<Range<u64>>,
+    taxes: Vec<Range<u64>>,
 }
 
 impl Default for Plan {
@@ -59,15 +62,20 @@ impl FromStr for Plan {
     type Err = String;
 
     fn from_str(table: &str) -> Result<Self, String> {
-        let [mut wars, mut applications] = [Vec::new(), Vec::new()];
+        let [mut wars, mut applications, mut taxes] = [const { Vec::new() }; 3];
         for line in tsv::lines(table) {
             match row(line) {
                 Some(("war", span)) => wars.push(span),
                 Some(("applications", span)) => applications.push(span),
+                Some(("taxes", span)) => taxes.push(span),
                 _ => return Err(format!("no time of a plan: `{line}`")),
             }
         }
-        Ok(Self { wars, applications })
+        Ok(Self {
+            wars,
+            applications,
+            taxes,
+        })
     }
 }
 
@@ -133,19 +141,41 @@ pub(super) fn takes_applications(world: &World) -> bool {
     world.state::<Calendar>().applications
 }
 
+/// Whether the masters can see to the taxes of their fortresses.
+pub(super) fn takes_taxes(world: &World) -> bool {
+    world.state::<Calendar>().taxes
+}
+
 /// Guilds can apply for the next war from now on, or no longer, and everybody hears of it.
 /// Whether that is new.
 pub fn take_applications(world: &mut World, open: bool) -> bool {
-    let before = &mut world.state_mut::<Calendar>().applications;
-    if std::mem::replace(before, open) == open {
+    let news = [
+        SiegeUpdate::ApplicationsEnded,
+        SiegeUpdate::ApplicationsOpen,
+    ];
+    turn(world, |calendar| &mut calendar.applications, open, news)
+}
+
+/// The masters can see to the taxes of their fortresses from now on, or no longer, and everybody
+/// hears of it. Whether that is new.
+pub fn take_taxes(world: &mut World, open: bool) -> bool {
+    let news = [SiegeUpdate::TaxesClosed, SiegeUpdate::TaxesOpen];
+    turn(world, |calendar| &mut calendar.taxes, open, news)
+}
+
+/// Turns something off or on, and tells everybody the one or the other of `news`.
+fn turn(
+    world: &mut World,
+    what: fn(&mut Calendar) -> &mut bool,
+    on: bool,
+    news: [SiegeUpdate; 2],
+) -> bool {
+    let before = what(world.state_mut());
+    if std::mem::replace(before, on) == on {
         return false;
     }
-    let told = if open {
-        SiegeUpdate::ApplicationsOpen
-    } else {
-        SiegeUpdate::ApplicationsEnded
-    };
-    tell_everybody(world, told);
+    let [off_now, on_now] = news;
+    tell_everybody(world, if on { on_now } else { off_now });
     true
 }
 
@@ -171,8 +201,12 @@ pub(super) fn look(world: &mut World, now: u64) {
     let soon = new(&plan.wars, NOTICE).flatten();
     let begins = new(&plan.wars, 0).flatten();
     let applications = new(&plan.applications, 0);
+    let taxes = new(&plan.taxes, 0);
     if let Some(date) = applications {
         take_applications(world, date.is_some());
+    }
+    if let Some(date) = taxes {
+        take_taxes(world, date.is_some());
     }
     // Who looks for the first time may see a war that is nearer.
     if seen.is_some() && soon.is_some() && !war::is_on(world) {

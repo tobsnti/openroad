@@ -12,7 +12,7 @@ use packets::Packet;
 use super::codes::MEMBER_FULL;
 use super::crest::{self, Crest};
 use super::election::Election;
-use super::history::Spending;
+use super::history::{self, Spending};
 use super::level::Level;
 use super::storage::Holder;
 use super::war::{self, War};
@@ -40,8 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0013_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
-    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown, set_post);
-    r.guild_name(name_of);
+    r.guilds(number_of, shown, set_post, history::spend);
 }
 
 /// The guilds by their number.
@@ -123,6 +122,11 @@ pub(super) fn class(world: &World, character: u32) -> u8 {
     }
 }
 
+/// For [`Registrar::guilds`]. `character` is its id in the store.
+fn number_of(world: &World, character: u32) -> Option<u32> {
+    world.state::<Guilds>().of.get(&character).copied()
+}
+
 /// For [`Registrar::guilds`].
 fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     let guild = world.state::<Guilds>().open.get(number)?;
@@ -130,6 +134,7 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     Some(KnownGuild {
         name: &guild.name,
         level: guild.level,
+        points: guild.points,
         master: &master.name,
         crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),
@@ -148,12 +153,6 @@ fn set_post(world: &mut World, number: u32, character: u32, post: u8) {
     let change = GuildMemberChange::post(post);
     let member_id = character;
     tell(world, number, GuildUpdate::Member { member_id, change });
-}
-
-/// For [`Registrar::guild_name`]. `character` is its id in the store.
-fn name_of(world: &World, character: u32) -> &str {
-    let number = world.state::<Guilds>().of.get(&character);
-    number.map_or("", |number| &guild(world, *number).name)
 }
 
 /// The number of the guild with this name, in small letters or capital ones. That the
@@ -247,7 +246,7 @@ pub(super) fn disband(world: &mut World, number: u32) {
 /// when it is back.
 fn let_go(world: &mut World, member: &GuildMember, how: GuildUpdate) {
     let character = member.member_id;
-    if let Some(entity_id) = uid_of(world, character) {
+    if let Some((entity_id, _)) = world.player_of(character) {
         let observers = world.observers(entity_id);
         let gone = EntityGuildRemove { entity_id };
         world.broadcast(&observers, Packet::EntityGuildRemove(gone));
@@ -261,12 +260,6 @@ fn let_go(world: &mut World, member: &GuildMember, how: GuildUpdate) {
 /// It is given once.
 pub(super) fn missed(world: &mut World, character: u32) -> Option<GuildUpdate> {
     world.state_mut::<Guilds>().missed.remove(&character)
-}
-
-/// The unique id of the character, if it is in the game.
-pub(super) fn uid_of(world: &World, character: u32) -> Option<u32> {
-    let mut players = world.players().map(|(uid, p)| (uid, p.character.id));
-    players.find(|(_, id)| *id == character).map(|(uid, _)| uid)
 }
 
 /// The id of the character in the store, and what its guild shows of it.
@@ -308,11 +301,10 @@ pub(super) fn present(world: &World, number: u32) -> Vec<SessionId> {
     members.map(|(_, player)| player.session).collect()
 }
 
-/// The members of the guild `number` that are in the game, by unique id.
+/// The members of the guild `number` that are in the game, with their unique ids.
 pub(super) fn here(world: &World, number: u32) -> impl Iterator<Item = (u32, &Player)> {
-    let of = &world.state::<Guilds>().of;
-    let players = world.players();
-    players.filter(move |(_, p)| of.get(&p.character.id) == Some(&number))
+    let members = guild(world, number).members.iter();
+    members.filter_map(move |member| world.player_of(member.member_id))
 }
 
 /// Sends `update` to the members that are in the game.
@@ -324,8 +316,8 @@ pub(super) fn tell(world: &mut World, number: u32, update: GuildUpdate) {
 /// Sends `update` to this member alone, if it is in the game. `character` is its
 /// id in the store.
 pub(super) fn tell_one(world: &mut World, character: u32, update: GuildUpdate) {
-    if let Some(uid) = uid_of(world, character) {
-        let session = player(world, uid).session;
+    if let Some((_, player)) = world.player_of(character) {
+        let session = player.session;
         world.send(session, Packet::GuildUpdate(update));
     }
 }

@@ -20,6 +20,8 @@ pub(super) const OUTSIDE: u16 = 23719;
 
 pub(super) const HEART: u32 = 19538;
 pub(super) const TOWER: u32 = 19521;
+/// What it is built up to, and that again.
+pub(super) const LIGHTNING_TOWERS: [u32; 2] = [19522, 19523];
 pub(super) const GATE: u32 = 19504;
 /// A place for a command post, and the command post.
 pub(super) const POST: u32 = 19543;
@@ -68,34 +70,64 @@ pub(super) fn fortress() -> RefData {
         .add_teleports([gates, &leads_in, &buildings])
         .unwrap();
     for region in [INSIDE, REVIVAL] {
-        refdata.add_regions(&format!("{region}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"));
+        refdata
+            .add_regions(&format!("{region}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"))
+            .unwrap();
     }
     let mut zones = String::new();
     for (x, (place, name, object, kind, id, hp)) in (950_u16..).zip(PLACES) {
         let (id, object) = (id.to_string(), format!("STRUCTURE_{object}"));
         let what = [(1, &*id), (2, &*object), (59, hp), (71, "320")];
         let kinds = [(9, "1"), (10, "2"), (11, "5"), (12, kind)];
-        let structure = row(105, &[what, kinds].concat());
+        let costs = [(23, "1"), (94, "10000"), (95, "1000"), (96, "0")];
+        let structure = row(105, &[what, kinds, costs].concat());
         refdata.add_characters(&structure).unwrap();
         let name = format!("STRUCTURE_POS_JA_{name}");
         let zone = [&*place.to_string(), &name, "x", kind, "0\t0\t0\t0", &object].join("\t");
         zones += &format!("1\t{zone}\tINS_FORT_JA\tx\tx\tx\n");
         refdata.ground = refdata.ground.with_named(&name, inside(x.into()));
     }
-    let post = [
-        (1, "19544"),
-        (2, "STRUCTURE_HEADQUARTERS_01"),
-        (59, "300000"),
-    ];
-    let kinds = [(9, "1"), (10, "2"), (11, "5"), (12, "5"), (71, "320")];
-    let post = row(105, &[&post[..], &kinds].concat());
-    refdata.add_characters(&post).unwrap();
+    // What a command post and a tower are built up to, with the level that takes and the minutes
+    // until the next step.
+    for (id, object, kind, hp, level, minutes) in [
+        (BUILT_POST, "HEADQUARTERS_01", "5", "300000", "0", "0"),
+        (
+            LIGHTNING_TOWERS[0],
+            "LIGHTNING_TOWER_02",
+            "2",
+            "640000",
+            "40",
+            "20160",
+        ),
+        (
+            LIGHTNING_TOWERS[1],
+            "LIGHTNING_TOWER_03",
+            "2",
+            "936000",
+            "60",
+            "0",
+        ),
+    ] {
+        let (id, object) = (id.to_string(), format!("STRUCTURE_{object}"));
+        let what = [(1, &*id), (2, &*object), (59, hp), (71, "320")];
+        let kinds = [(9, "1"), (10, "2"), (11, "5"), (12, kind)];
+        let costs = [(33, level), (94, "20000"), (95, "2000"), (96, minutes)];
+        let structure = row(105, &[what, kinds, costs].concat());
+        refdata.add_characters(&structure).unwrap();
+    }
     let worlds = "2\tINS_FORT_JA\t0\t1\t300\tGROUP_FORTRESS_JANGAN\t\n";
     let settings = "GROUP_FORTRESS_JANGAN\tREF_SIEGE_FORTRESS\tSTRING\tFORTRESS_JANGAN\t\n\
         GROUP_FORTRESS_JANGAN\tREF_REGION_BIND_ASSOC_SERVER\tSTRING\tFORT_JA_AREA\t\n";
-    let upgrades = "1\tSTRUCTURE_HEADQUARTERS_00\tSTRUCTURE_HEADQUARTERS_00\t\
-        STRUCTURE_HEADQUARTERS_01\txxx\txxx\txxx\t\n";
-    let tables = [&zones, worlds, settings, upgrades];
+    let upgrades = [
+        ("HEADQUARTERS_00", "HEADQUARTERS_00", "HEADQUARTERS_01"),
+        ("GUARD_TOWER_01", "GUARD_TOWER_01", "LIGHTNING_TOWER_02"),
+        ("LIGHTNING_TOWER_02", "GUARD_TOWER_01", "LIGHTNING_TOWER_03"),
+    ];
+    let upgrades = upgrades.map(|(object, first, next)| {
+        let [object, first, next] = [object, first, next].map(|name| format!("STRUCTURE_{name}"));
+        format!("1\t{object}\t{first}\t{next}\txxx\txxx\txxx\t\n")
+    });
+    let tables = [&zones, worlds, settings, &upgrades.concat()];
     refdata.add_siege_places(tables).unwrap();
     refdata
 }

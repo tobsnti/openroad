@@ -13,7 +13,9 @@ use packets::agent::siege_request::{
 use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
-use super::{calendar, holder, holds, kin, leads};
+use super::{
+    calendar, holder, holds, kin, leads, structures, taxes, tell_everybody, upgrade, winch,
+};
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -82,6 +84,28 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
     let uid = world.uid(session)?;
     let npc = request.target;
     match request.ask {
+        SiegeAsk::TaxChest { fortress_id } => {
+            let chest = taxes::chest(world, uid, npc, fortress_id);
+            answer(world, session, 0, chest);
+        }
+        SiegeAsk::SetTax {
+            fortress_id,
+            percent,
+        } => {
+            let done = taxes::set(world, uid, npc, fortress_id, percent);
+            let rate = done.is_ok().then_some(SiegeUpdate::TaxRate {
+                fortress_id,
+                percent,
+            });
+            answer(world, session, 1, done);
+            if let Some(rate) = rate {
+                tell_everybody(world, rate);
+            }
+        }
+        SiegeAsk::TakeTaxes { fortress_id, gold } => {
+            let done = taxes::take(world, uid, npc, fortress_id, gold);
+            answer(world, session, 2, done);
+        }
         SiegeAsk::Schedule { fortress_id } => {
             let schedule = schedule(world, fortress_id, unix_now());
             answer(world, session, 5, schedule);
@@ -110,6 +134,49 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
                 let gone = SiegeUpdate::Withdrawn { fortress_id, side };
                 tell_guild(world, guild, gone);
             }
+        }
+        // Only asked whether the character may.
+        SiegeAsk::Works => {
+            if let Err(why) = upgrade::aided(world, uid, npc) {
+                answer(world, session, 9, Err(why));
+            }
+        }
+        SiegeAsk::Build { fortress_id, place } => {
+            let built = upgrade::build(world, uid, npc, fortress_id, place);
+            answer(world, session, 10, built);
+        }
+        SiegeAsk::Upgrade {
+            fortress_id,
+            place,
+            choice,
+        } => {
+            let there = [fortress_id, place];
+            let built = upgrade::build_up(world, uid, npc, there, choice);
+            let is_new = built.is_ok();
+            answer(world, session, 11, built);
+            // The answer names no structure: the client tells the player of the one that it
+            // knows there, so the new one comes after it.
+            if is_new {
+                structures::tell(world, fortress_id);
+            }
+        }
+        SiegeAsk::Repair { fortress_id, place } => {
+            let repaired = upgrade::repair(world, uid, npc, fortress_id, place);
+            answer(world, session, 12, repaired);
+        }
+        SiegeAsk::BuildTimes { fortress_id } => {
+            let times = upgrade::times(world, fortress_id);
+            answer(world, session, 24, times);
+        }
+        SiegeAsk::Gate { fortress_id, state } => {
+            let done = winch::move_gate(world, uid, npc, fortress_id, state);
+            if let Some(done) = done.transpose() {
+                answer(world, session, 21, done);
+            }
+        }
+        SiegeAsk::RemoveBarricade { fortress_id } => {
+            let done = winch::take_down(world, uid, npc, fortress_id);
+            answer(world, session, 23, done);
         }
         _ => return Err(Reason::NotHandled),
     }
@@ -153,7 +220,7 @@ fn tell_guild(world: &mut World, guild: u32, update: SiegeUpdate) {
     world.broadcast(&sessions, Packet::SiegeUpdate(update));
 }
 
-fn row(world: &World, fortress: u32) -> Option<&Fortress> {
+pub(super) fn row(world: &World, fortress: u32) -> Option<&Fortress> {
     let mut rows = world.refdata().fortresses().iter();
     rows.find(|row| row.id == fortress)
 }

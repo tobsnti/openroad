@@ -13,8 +13,8 @@ use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{announce, applications, defenders, defends, hold, holder, kin, rise, status};
-use super::{structures, tell_all, tell_everybody, tell_those_in, those_in};
+use super::{announce, applications, are_kin, defenders, defends, fortress_of, hold, holder};
+use super::{ranks, rise, status, structures, tell_all, tell_everybody, tell_those_in, those_in};
 use crate::features::combat::api::rise_at;
 use crate::features::travel::api::{arrival, start_teleport};
 use crate::outfit::in_suit;
@@ -37,6 +37,10 @@ const OWN: u16 = 0x303F;
 const SEALED: u16 = 0x3040;
 /// It is the heart, whose seal broke less than [`SEAL_STEPS`] ago.
 const SEAL_BREAKS: u16 = 0x3046;
+
+/// Why a character may not attack another there [F OpenVSRO, e404152d5]: that is of its own
+/// guild or its union.
+const KIN: u16 = 0x303C;
 
 /// Why a teleporter does not send a character into a fortress, each [F OpenVSRO, e404152d5]: it
 /// wears the suit of a job.
@@ -61,6 +65,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<War>();
     r.structures(barred, struck);
     r.foes(CharacterDied::FORTRESS_WAR, foes);
+    r.bars_attack(|world, by, target| (foes(world, by, target) == Some(false)).then_some(KIN));
     r.bars_gate(shut);
     r.on_enter(come_in);
     r.timer(Stage::World, tick);
@@ -91,8 +96,8 @@ pub fn begin(world: &mut World, minutes: u32) -> bool {
     start(world, u64::from(minutes) * MINUTE)
 }
 
-/// A war of so many steps begins for all fortresses, and their structures stand whole. Whether
-/// it does: there is one at a time.
+/// A war of so many steps begins for all fortresses, whose structures stand as the last one has
+/// left them. Whether it does: there is one at a time.
 pub(super) fn start(world: &mut World, steps: u64) -> bool {
     let all = fortresses(world);
     if steps == 0 || all.is_empty() || is_on(world) {
@@ -107,9 +112,6 @@ pub(super) fn start(world: &mut World, steps: u64) -> bool {
     };
     *world.state_mut() = war;
     tell_everybody(world, SiegeUpdate::WarBegins);
-    for fortress in all {
-        structures::renew(world, fortress);
-    }
     true
 }
 
@@ -122,9 +124,16 @@ pub fn end(world: &mut World) -> bool {
     }
     tell_everybody(world, SiegeUpdate::WarEnds);
     for fortress in fortresses(world) {
+        let before = war.held.iter().find(|(id, _)| *id == fortress);
+        if before.map(|(_, guild)| *guild) == holder(world, fortress) {
+            structures::rest(world, fortress);
+        } else {
+            structures::renew(world, fortress);
+        }
         oust(world, fortress, defends, in_town);
     }
     applications::clear(world);
+    ranks::forget(world);
     let taken = war
         .fronts
         .iter()
@@ -252,8 +261,8 @@ fn struck(world: &mut World, by: u32, uid: u32, damage: u32) {
 }
 
 /// The heart of the fortress is destroyed. The guild that has done the most to it holds the
-/// fortress now, of several the first to strike it. The structures stand whole again, and
-/// attackers are put out, but the war goes on [F OpenVSRO, e404152d5].
+/// fortress now, of several the first to strike it. The structures stand whole again, a step
+/// back, and attackers are put out, but the war goes on [F OpenVSRO, e404152d5].
 fn fall(world: &mut World, fortress: u32) {
     let open_from = Some(world.steps() + SHUT_STEPS);
     let front = world.state_mut::<War>().fronts.entry(fortress).or_default();
@@ -271,7 +280,7 @@ fn fall(world: &mut World, fortress: u32) {
     for uid in everyone {
         tell_all(world, uid);
     }
-    structures::renew(world, fortress);
+    structures::set_back(world, fortress);
     oust(world, fortress, defends, rise::outside);
     tell_defenders(world, fortress);
 }
@@ -282,13 +291,19 @@ pub(super) fn is_holders(world: &World, uid: u32, fortress: u32) -> bool {
     holder.is_some() && world.guild_of(uid) == holder
 }
 
-/// Whoever comes into a fortress in the war is told who defends it.
+/// Whoever comes into a fortress is told how its structures are, and in the war who defends it
+/// [F OpenVSRO, e404152d5].
 fn come_in(world: &mut World, uid: u32) {
-    let Some(player) = world.player(uid).filter(|_| is_on(world)) else {
+    let Some(player) = world.player(uid) else {
         return;
     };
     let (session, region) = (player.session, player.character.position.region);
-    if let Some(fortress) = world.refdata().fortress_at(region) {
+    let Some(fortress) = world.refdata().fortress_at(region) else {
+        return;
+    };
+    let list = structures::list(world, fortress);
+    world.send(session, Packet::SiegeUpdate(list));
+    if is_on(world) {
         let list = defenders_of(world, fortress);
         world.send(session, Packet::SiegeUpdate(list));
     }
@@ -339,18 +354,12 @@ fn in_town(world: &mut World, fortress: u32) -> Option<Position> {
     arrival(teleports, *id)
 }
 
-/// In a war, those in one fortress are foes unless they are of one guild or one union
-/// [F OpenVSRO, e404152d5].
-fn foes(world: &World, a: u32, b: u32) -> bool {
-    let at = |uid| {
-        let position = world.player(uid)?.character.position;
-        world.refdata().fortress_at(position.region)
-    };
-    let are_kin = || match (world.guild_of(a), world.guild_of(b)) {
-        (Some(a), Some(b)) => kin(world, a, b),
-        _ => false,
-    };
-    is_on(world) && at(a).is_some_and(|fortress| at(b) == Some(fortress)) && !are_kin()
+/// In a war, those in one fortress who take part in it ([`fights`]) are foes, unless they are
+/// of one guild or one union [F OpenVSRO, e404152d5].
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
+    let at = |uid| fortress_of(world, uid).filter(|fortress| fights(world, uid, *fortress));
+    let are_there = is_on(world) && at(a)? == at(b)?;
+    are_there.then(|| !are_kin(world, a, b))
 }
 
 /// Whether the guild of the character `uid` takes part in the war for the fortress: it has

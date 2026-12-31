@@ -31,13 +31,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x30EF, "GuildRelationUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
-    (0xB0FF, "SiegeAuthorityUpdateAck"),
-    (0x3103, "SiegeAuthorityUpdate"),
-    // The window and the sign of the war for the shrines, which come next.
-    (0xB4DF, "ShrineWarResponse"),
-    (0xB4E0, "ShrinePointsResponse"),
-    (0x34E1, "ShrineSignUpdate"),
-    // An effect on the monster that a trap holds, which comes next.
+    // The mark of a caught monster, on a body that goes in the same moment. The companion that
+    // the monster becomes wears it from the start [F OpenVSRO, e404152d5].
     (0x30DC, "QuestCatchResult"),
 ];
 

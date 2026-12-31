@@ -4,6 +4,7 @@
 //! Idea: the clock of a trial starts when the character is there, and once a second it
 //! says what happens next. When the strong one is dead or the time is up, the goal is
 //! reached and the copy closes, which brings everybody back ([`crate::features::travel`]).
+//! If the strong one is a ghost, a scene comes first, and only who is in Berserk can win.
 //!
 //! In the original who dies in the second half passes all the same
 //! [F OpenVSRO, e404152d5]. The NPCs say that the test is over for who dies, and here it
@@ -11,13 +12,15 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::pet::CosKind;
+use packets::agent::ingame::BODY_STATE_BERSERK;
 use packets::agent::quest::QuestNotice;
 
 use super::foe::come_up;
+use super::gather::hand_in;
 use super::talk::{matter_with, Matter};
+use super::visit::hand_over;
 use super::{journal, quest};
-use crate::companion::Companion;
+use crate::features::combat::api::play_scene;
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
 use crate::outfit::worn_suit;
@@ -43,6 +46,10 @@ const EMPTY: u32 = 60_000;
 /// How many seconds after its death a character is brought back.
 const FAREWELL: u32 = 15;
 
+/// How many seconds after the death of a ghost everybody is brought back
+/// [F OpenVSRO, e404152d5].
+const FADES: u32 = 10;
+
 /// The trials that go on, by their copies.
 #[derive(Default)]
 struct Trials(BTreeMap<Layer, Run>);
@@ -52,8 +59,14 @@ struct Run {
     /// How many seconds it has been going on, once the character is there.
     clock: Option<u32>,
     foe: Option<u32>,
-    /// The second it ends, once the character is dead.
+    /// The second it closes, once the fight is over.
     ends: Option<u32>,
+}
+
+/// The trial of the quest `id`, which somebody went into.
+fn of(world: &World, id: u32) -> Trial {
+    let trial = quest(world, id).and_then(Quest::trial);
+    trial.expect("they went there for it").1.clone()
 }
 
 /// The world of `trial`, if the user's data has it.
@@ -68,17 +81,16 @@ pub(super) fn place(world: &World, trial: &Trial) -> Option<u16> {
 /// [F OpenVSRO, e404152d5].
 pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
     let trial = match matter_with(world, uid, id) {
-        Some((quest, Matter::Running)) => quest.trial().map(|(_, trial)| trial.clone()),
+        Some((quest, Matter::Running(_))) => quest.trial().map(|(_, trial)| trial.clone()),
         _ => None,
     };
     talk::dismiss(world, uid);
     let (Some(trial), Some(player)) = (trial, world.player(uid)) else {
         return;
     };
-    let suit = worn_suit(world.refdata(), &player.character);
-    let transport = |(_, own): (u32, &Companion)| own.kind == CosKind::Transport;
-    let trades = suit.is_some() || world.companions_of(uid).any(transport);
-    if let Some(text) = trial.suit.clone().filter(|_| trades) {
+    let suit = worn_suit(world.refdata(), &player.character).and(trial.suit.clone());
+    let cargo = world.cargo(uid).and(trial.cargo.clone());
+    if let Some(text) = suit.or(cargo) {
         return world.send(player.session, QuestNotice { text }.into());
     }
     if player.character.position.layer != Layer::SHARED {
@@ -99,24 +111,41 @@ pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
     travel::start_teleport(world, uid, there);
 }
 
-/// The client of the character `uid` has loaded where it is. If that is a trial, it starts.
+/// The client of the character `uid` has loaded where it is. If that is a trial, it starts,
+/// maybe with a scene.
 fn entered(world: &mut World, uid: u32) {
     let layer = world.player(uid).map(|p| p.character.position.layer);
     let trials = &mut world.state_mut::<Trials>().0;
-    if let Some(run) = layer.and_then(|layer| trials.get_mut(&layer)) {
-        run.clock.get_or_insert(0);
+    let run = layer.and_then(|layer| trials.get_mut(&layer));
+    let Some(run) = run.filter(|run| run.clock.is_none()) else {
+        return;
+    };
+    run.clock = Some(0);
+    let id = run.quest;
+    let trial = of(world, id);
+    if let Some(scene) = &trial.scene {
+        play_scene(world, uid, scene, trial.waits);
     }
 }
 
-/// The strong monster of a trial is dead before the character.
-fn killed(world: &mut World, _: u32, monster: u32) {
+/// The character `killer` killed the strong monster of a trial before it died itself. If that
+/// was a ghost, the trial is only passed in Berserk [F OpenVSRO, e404152d5].
+fn killed(world: &mut World, killer: u32, monster: u32) {
     let trials = &world.state::<Trials>().0;
     let mut won = trials
         .iter()
         .filter(|(_, run)| run.foe == Some(monster) && run.ends.is_none());
-    if let Some(layer) = won.next().map(|(layer, _)| *layer) {
-        pass(world, layer);
+    let Some((layer, run)) = won.next() else {
+        return;
+    };
+    let (layer, id, now) = (*layer, run.quest, run.clock.unwrap_or_default());
+    let calm = of(world, id).calm;
+    let lingers = if calm.is_some() { FADES } else { 0 };
+    match calm.filter(|_| world.body_state(killer) != BODY_STATE_BERSERK) {
+        Some(calm) => tell(world, &[killer], &calm),
+        None => pass(world, layer, id),
     }
+    over(world, layer, id, now + lingers);
 }
 
 /// Once a second, each trial goes on.
@@ -148,12 +177,11 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
     if ends.is_some() {
         return;
     }
-    let trial = quest(world, id).and_then(Quest::trial);
-    let trial = trial.expect("they went there for it").1.clone();
+    let trial = of(world, id);
     let dead = |uid: &u32| world.player(*uid).is_some_and(|player| player.dead);
-    if there.iter().all(dead) {
-        tell(world, &there, &trial.lost);
-        return note(world, layer, |run| run.ends = Some(now + FAREWELL));
+    if let Some(lost) = trial.lost.filter(|_| there.iter().all(dead)) {
+        tell(world, &there, &lost);
+        return over(world, layer, id, now + FAREWELL);
     }
     let half = trial.waits + trial.lasts / 2;
     if now == trial.waits {
@@ -172,7 +200,10 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         time_left(world, &there, id, trial.lasts / 2);
     }
     if now == trial.waits + trial.lasts {
-        pass(world, layer);
+        if trial.calm.is_none() {
+            pass(world, layer, id);
+        }
+        over(world, layer, id, now);
     }
 }
 
@@ -205,15 +236,26 @@ fn time_left(world: &mut World, there: &[u32], id: u32, seconds: u32) {
     }
 }
 
-/// Everybody who is in the copy `layer` for its trial has passed it, and it closes.
-fn pass(world: &mut World, layer: Layer) {
-    let Some(run) = world.state_mut::<Trials>().0.remove(&layer) else {
-        return;
-    };
-    for uid in there(world, layer, run.quest) {
-        journal::advance(world, uid, run.quest, |quest, deeds| {
+/// Everybody who is in the copy `layer` for the quest `id` has passed its trial.
+fn pass(world: &mut World, layer: Layer, id: u32) {
+    let trial = of(world, id);
+    let takes: Vec<u32> = trial.takes.iter().map(|(item, _)| *item).collect();
+    for uid in there(world, layer, id) {
+        if !trial.gives.is_empty() {
+            hand_in(world, uid, &takes);
+            hand_over(world, uid, &trial.gives);
+        }
+        journal::advance(world, uid, id, |quest, deeds| {
             deeds.extend(quest.trial().map(|(goal, _)| (goal, 1)));
         });
     }
-    travel::close(world, layer);
+}
+
+/// The fight in the copy `layer` for the quest `id` is over, and it closes in the second
+/// `ends`.
+fn over(world: &mut World, layer: Layer, id: u32, ends: u32) {
+    note(world, layer, |run| run.ends = Some(ends));
+    for uid in there(world, layer, id) {
+        journal::time_left(world, uid, id, None);
+    }
 }

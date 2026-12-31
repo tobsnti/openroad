@@ -80,5 +80,5 @@ projection triple is what the shipped gameplay camera used.
 > #108 stand on their own — they were adopted for being *sourced values* against three unsourced
 > hardcodes, not for being the shipped camera's.) It is a single saved
 editor viewpoint — which is also why only the projection transfers and the pose
-does not (`distance` 1353.94 is far outside our 40–400 clamp; `pitch` 0.9908 rad
-*is* inside `[0.1, 1.45]`, so `distance` alone is what disqualifies the pose).
+does not (`distance` 1353.94 is far outside our 10–400 clamp; `pitch` 0.9908 rad
+*is* inside `[-1.07, 1.45]`, so `distance` alone is what disqualifies the pose).

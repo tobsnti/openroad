@@ -19,7 +19,7 @@ use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{ailment, death, penalty, stance, target, wall};
-use crate::boosts::Value;
+use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -44,6 +44,7 @@ pub(crate) fn register(r: &mut Registrar) {
 pub(crate) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Blows>().dice.remove(&uid);
     ailment::forget(world, uid);
+    buff::forget(world, uid);
 }
 
 #[derive(Default)]
@@ -87,7 +88,7 @@ fn attacks(world: &World, uid: u32) -> Vec<AttackSkill> {
 /// What monster or companion `uid` strikes with next, `gap` from its target's body.
 pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
     let mut attacks = attacks(world, uid);
-    attacks.retain(|attack| !attack.is_for_itself());
+    attacks.retain(|attack| !attack.is_for_itself() && !attack.helps);
     draw(world, attacks, gap)
 }
 
@@ -114,11 +115,51 @@ pub(crate) fn draw(
     })
 }
 
-/// For how many steps a monster or companion does nothing after it struck with `skill`:
-/// while the blow lasts at its `pace`, and up to as long again.
+/// For how many steps a monster or companion does nothing after it began to strike with
+/// `skill`: for as long as the blow lasts at its `pace`, or for its delay if it has no length,
+/// and a lot of up to as long again [F OpenVSRO, e404152d5]. In the captures the next blow of a
+/// Mangnyang comes 2.75 to 4.60 s after one of 2.4 or 2.5 s, 14 times [V capture, peer vSRO].
 pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: Pace) -> u64 {
-    let lasts = (steps(skill.cast.lasts_ms()) as f32 * pace.lasts) as u64;
-    lasts + world.chance().u64(0..=lasts)
+    let cast = &skill.cast;
+    let lasts = match cast.duration_ms {
+        0 => steps(cast.reuse_ms),
+        _ => (steps(cast.lasts_ms()) as f32 * pace.lasts) as u64,
+    };
+    lasts + world.chance().u64(0..lasts.max(1))
+}
+
+/// Monster `by` casts the skill `id` on the character `target`: a buff, which they have at
+/// once, or a strike.
+pub(crate) fn cast(world: &mut World, by: u32, id: u32, target: u32) {
+    let refdata = world.refdata();
+    if let Some(buff) = refdata.buff(id) {
+        buff::bestow(world, by, &buff, target);
+        return;
+    }
+    let skill = refdata.attack_skill(id, None, &Boosts::default());
+    if let Some(skill) = skill.filter(|skill| !skill.harmless) {
+        strike(world, by, target, skill);
+    }
+}
+
+/// Each of the monsters `on` has what the skill `id` of monster `by`, one of them, does for
+/// them: a buff, HP or a cure.
+pub(crate) fn help(world: &mut World, by: u32, id: u32, on: &[u32]) {
+    let Some(buff) = world.refdata().buff(id) else {
+        return;
+    };
+    for uid in on {
+        buff::give(world, by, &buff, (*uid, 100), None);
+        if let (Some(heal), Some(monster)) = (buff.heal, world.monster_mut(*uid)) {
+            let max = monster.data.max_hp;
+            let share = u64::from(max) * u64::from(heal.of_max[0]) / 100;
+            monster.hp = max.min(monster.hp + heal.fixed[0] + share as u32);
+            attack::tell_hp(world, *uid, buff::SOURCE_HEAL);
+        }
+        if let Some(cure) = &buff.cures {
+            ailment::cure(world, *uid, cure);
+        }
+    }
 }
 
 /// Monster or companion `by` strikes `target` with `skill`, and who sees both is
@@ -316,6 +357,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     hitter.hit = boosts.on(Value::Hit, hitter.hit).max(0.0);
     hitter.bonus = boosts.on(bonus, 0.0);
     hitter.deals = boosts.on(Value::Dealt, 1.0);
+    if skill.critical {
+        hitter.critical = boosts.on(Value::Critical, hitter.critical as f32) as i32;
+    }
     let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));

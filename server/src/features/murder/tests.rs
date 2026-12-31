@@ -27,7 +27,9 @@ const DAY: u64 = 86_400;
 /// Characters of `levels` with `skills`, 5 units apart from (969, 1419) on, where they may
 /// fight.
 fn field(mut refdata: RefData, skills: &[u32], levels: &[u8]) -> (World, Vec<(SessionId, u32)>) {
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     refdata.add_levels("20\t282000\t53\t0\t0\t470").unwrap();
     let all = (0..).zip(levels).map(|(at, &level)| Character {
         level,

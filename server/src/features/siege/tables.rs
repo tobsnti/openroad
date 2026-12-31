@@ -1,7 +1,9 @@
-//! The tables of who holds the fortresses and of who applied for the next war, and how they are
-//! read when the server starts.
+//! The tables of who holds the fortresses, of who applied for the next war, of the taxes and of
+//! what stands in the fortresses, and how they are read when the server starts.
 
 use super::applications::{Application, Applications};
+use super::structures::{Built, Works};
+use super::taxes::{Tax, Taxes};
 use super::{Holder, Holders};
 use crate::persist::rows::{Reader, Row, Rows, Table};
 use crate::persist::{Kept, Persist, Record};
@@ -62,6 +64,86 @@ impl Persist for Applications {
         let applications: Result<Kept<Application>, String> =
             rows.iter().map(application).collect();
         Ok(Self(applications?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static TAXES: Table = Table {
+    name: "siege_taxes",
+    key: 1,
+    columns: &["fortress_id", "percent", "chest"],
+    unique: &[],
+};
+
+impl Record for Tax {
+    fn add_rows(&self, fortress: u32, rows: &mut Rows) {
+        let percent = i32::from(self.percent);
+        let row = vec![fortress.into(), percent.into(), self.chest.into()];
+        rows.add(&TAXES, row);
+    }
+}
+
+impl Persist for Taxes {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let tax = |row: &Row| -> Result<(u32, Tax), String> {
+            let mut row = Reader::new(&TAXES, row);
+            let (fortress, percent, chest): (u32, i32, u64) =
+                (row.take()?, row.take()?, row.take()?);
+            // The column is a SMALLINT.
+            let percent = percent as i16;
+            Ok((fortress, Tax { percent, chest }))
+        };
+        let rows = store.read(&TAXES, &[])?;
+        let taxes: Result<Kept<Tax>, String> = rows.iter().map(tax).collect();
+        Ok(Self(taxes?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static STRUCTURES: Table = Table {
+    name: "siege_structures",
+    key: 1,
+    columns: &["place_id", "ref_id", "guild_id", "hp", "state", "built_at"],
+    unique: &[],
+};
+
+impl Record for Built {
+    fn add_rows(&self, place: u32, rows: &mut Rows) {
+        let row = vec![
+            place.into(),
+            self.model.into(),
+            self.guild.into(),
+            self.hp.into(),
+            self.state.into(),
+            self.since.into(),
+        ];
+        rows.add(&STRUCTURES, row);
+    }
+}
+
+impl Persist for Works {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let built = |row: &Row| -> Result<(u32, Built), String> {
+            let mut row = Reader::new(&STRUCTURES, row);
+            let place = row.take()?;
+            let built = Built {
+                model: row.take()?,
+                guild: row.take()?,
+                hp: row.take()?,
+                state: row.take()?,
+                since: row.take()?,
+            };
+            Ok((place, built))
+        };
+        let rows = store.read(&STRUCTURES, &[])?;
+        let built: Result<Kept<Built>, String> = rows.iter().map(built).collect();
+        Ok(Self(built?))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

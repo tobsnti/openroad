@@ -1367,6 +1367,7 @@ mod tests {
         let materials = JMXVBMT {
             materials: vec![material("wall", 0), material("Fence", 0x1)],
             diffuse_textures: default(),
+            labeled_materials: default(),
         };
         let mut parts = Assets::<BmsAsset>::default();
         let mut part = |material: &str| {

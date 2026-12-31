@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
+use crate::plugins::config::graphics::{FoliageMode, RenderScale};
 use crate::plugins::config::ClientConfig;
 
 use super::options::GameOptions;
@@ -29,43 +30,140 @@ pub enum Extra {
     /// level is not in its data, so the player picks one and no step is the
     /// game's.
     CautionPercent,
+    /// `hud.low_vitals_caution_sound`: the beep when HP or MP falls to that
+    /// level. A switch: its two steps are off and on.
+    CautionSound,
+    /// `graphics.render_scale`: the 3D view's size against the window. Read as
+    /// [`RenderScale::factor`], the scale in effect, so a hand-edited value
+    /// outside the range shows where it landed.
+    RenderScale,
+    /// `graphics.dynamic_resolution.enabled`, kept as 0 or 1: the render scale
+    /// follows the frame time between the config's own bounds
+    /// (`plugins::dynamic_resolution`). Live.
+    DynamicResolution,
+    /// `window_settings.fps_limit`: the cap on the frame rate while the window
+    /// has focus; 0 is no cap. `plugins::frame_pacing` applies it live.
+    FpsLimit,
+    /// `graphics.foliage.mode`, kept as a number: 0 off, 1 native, 2 pack, 3
+    /// both.
+    FoliageMode,
+    /// `graphics.foliage.density`: the multiplier on the authored tuft count.
+    FoliageDensity,
+    /// `graphics.foliage.view_distance` in world units; 0 never culls.
+    FoliageSightRange,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 1] = [Extra::CautionPercent];
+    pub const ALL: [Extra; 8] = [
+        Extra::CautionPercent,
+        Extra::CautionSound,
+        Extra::RenderScale,
+        Extra::DynamicResolution,
+        Extra::FpsLimit,
+        Extra::FoliageMode,
+        Extra::FoliageDensity,
+        Extra::FoliageSightRange,
+    ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
     pub fn key(self) -> &'static str {
         match self {
             Extra::CautionPercent => "hud.low_vitals_caution_percent",
+            Extra::CautionSound => "hud.low_vitals_caution_sound",
+            Extra::RenderScale => "graphics.render_scale",
+            Extra::DynamicResolution => "graphics.dynamic_resolution.enabled",
+            Extra::FpsLimit => "window_settings.fps_limit",
+            Extra::FoliageMode => "graphics.foliage.mode",
+            Extra::FoliageDensity => "graphics.foliage.density",
+            Extra::FoliageSightRange => "graphics.foliage.view_distance",
         }
     }
 
-    /// What a click steps through, in order. Tens up to half: above half the
-    /// warning would light most of the time.
+    /// What a click steps through, smallest first.
     pub fn steps(self) -> &'static [f32] {
         match self {
+            // tens up to half: above half the warning would light most of the time
             Extra::CautionPercent => &[0.0, 10.0, 20.0, 30.0, 40.0, 50.0],
+            Extra::CautionSound => &[0.0, 1.0],
+            // 1.0 is the native default and sits in the middle: the two below
+            // buy frames, the two above spend them on supersampling
+            Extra::RenderScale => &[0.5, 0.75, 1.0, 1.5, 2.0],
+            Extra::DynamicResolution => &[0.0, 1.0],
+            // the rates displays run at `[U]`: the original has no cap to copy
+            Extra::FpsLimit => &[0.0, 30.0, 60.0, 120.0, 144.0, 240.0],
+            Extra::FoliageMode => &[0.0, 1.0, 2.0, 3.0],
+            // 1.0 is the authored baseline, so the scale is centred on it
+            Extra::FoliageDensity => &[0.5, 1.0, 1.5, 2.0],
+            // 300 is the config default and covers the camera's working range
+            // (`camera.rs`: 40..400); 0 never culls, which is what shipped
+            // before #366 and is kept reachable
+            Extra::FoliageSightRange => &[0.0, 150.0, 300.0, 600.0],
         }
     }
 
-    /// What the row writes after the number.
+    /// What a row of plain numbers writes after the number; the rows that name
+    /// their values in words write none.
     pub fn unit(self) -> &'static str {
         match self {
             Extra::CautionPercent => "%",
+            Extra::FpsLimit => " fps",
+            Extra::CautionSound
+            | Extra::RenderScale
+            | Extra::DynamicResolution
+            | Extra::FoliageMode
+            | Extra::FoliageDensity
+            | Extra::FoliageSightRange => "",
         }
+    }
+
+    /// Whether the value is a yes or a no, which a row writes as On or Off
+    /// rather than as a number.
+    pub fn is_switch(self) -> bool {
+        matches!(self, Extra::CautionSound | Extra::DynamicResolution)
     }
 
     /// The value in effect.
     pub fn get(self, config: &ClientConfig) -> f32 {
         match self {
             Extra::CautionPercent => f32::from(config.hud.low_vitals_caution_percent),
+            Extra::CautionSound => f32::from(u8::from(config.hud.low_vitals_caution_sound)),
+            Extra::RenderScale => config.graphics.render_scale.factor(),
+            Extra::DynamicResolution => {
+                if config.graphics.dynamic_resolution.enabled {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Extra::FpsLimit => config.window_settings.fps_limit,
+            Extra::FoliageMode => match config.graphics.foliage.mode {
+                FoliageMode::Off => 0.0,
+                FoliageMode::Native => 1.0,
+                FoliageMode::Pack => 2.0,
+                FoliageMode::Both => 3.0,
+            },
+            Extra::FoliageDensity => config.graphics.foliage.density,
+            Extra::FoliageSightRange => config.graphics.foliage.view_distance,
         }
     }
 
     fn set(self, config: &mut ClientConfig, value: f32) {
         match self {
             Extra::CautionPercent => config.hud.low_vitals_caution_percent = value as u8,
+            Extra::CautionSound => config.hud.low_vitals_caution_sound = value > 0.0,
+            Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
+            Extra::DynamicResolution => config.graphics.dynamic_resolution.enabled = value >= 0.5,
+            Extra::FpsLimit => config.window_settings.fps_limit = value,
+            Extra::FoliageMode => {
+                config.graphics.foliage.mode = match value as usize {
+                    0 => FoliageMode::Off,
+                    1 => FoliageMode::Native,
+                    2 => FoliageMode::Pack,
+                    _ => FoliageMode::Both,
+                }
+            }
+            Extra::FoliageDensity => config.graphics.foliage.density = value,
+            Extra::FoliageSightRange => config.graphics.foliage.view_distance = value,
         }
     }
 
@@ -140,6 +238,13 @@ mod test {
             .low_vitals_caution_percent
     }
 
+    fn tone(app: &App) -> bool {
+        app.world()
+            .resource::<ClientConfig>()
+            .hud
+            .low_vitals_caution_sound
+    }
+
     /// A click goes to the next larger step and wraps to off after the last; a
     /// value the file has between two steps is not skipped.
     #[test]
@@ -151,6 +256,25 @@ mod test {
         assert_eq!(extra.next(50.0), 0.0);
         assert_eq!(extra.next(25.0), 30.0);
         assert_eq!(extra.next(70.0), 0.0);
+    }
+
+    /// The steps rise, which is what [`Extra::next`] counts on, and every one
+    /// reads back as written: a row that wrote a step it could not read back
+    /// would show another value than the one it chose.
+    #[test]
+    fn every_step_of_every_extra_reads_back_as_written() {
+        for extra in Extra::ALL {
+            let steps = extra.steps();
+            assert!(
+                steps.windows(2).all(|pair| pair[0] < pair[1]),
+                "{extra:?} does not rise"
+            );
+            let mut config = test_config();
+            for step in steps {
+                extra.set(&mut config, *step);
+                assert_eq!(extra.get(&config), *step, "{extra:?}");
+            }
+        }
     }
 
     /// The click counts from what is in effect, `config.yaml`'s value included,
@@ -205,5 +329,29 @@ mod test {
         let older: GameOptions =
             serde_yaml::from_str("gameplay:\n  toggles: {}\n").expect("an older file reads");
         assert!(older.extras.is_empty());
+    }
+
+    /// The warning tone is a switch: a click flips it, and the choice lies over
+    /// the file's value like any other and goes back with it.
+    #[test]
+    fn the_warning_tone_is_a_switch_that_a_click_flips() {
+        let extra = Extra::CautionSound;
+        assert!(extra.is_switch());
+        assert!(!Extra::CautionPercent.is_switch());
+        let config = test_config();
+        assert_eq!(extra.get(&config), 1.0, "the example has the tone on");
+        let mut options = GameOptions::default();
+        extra.step(&mut options, &config);
+        assert_eq!(options.extras.get(extra.key()), Some(&0.0));
+
+        let mut app = App::new();
+        app.insert_resource(options)
+            .insert_resource(config)
+            .add_systems(Update, apply_extras);
+        app.update();
+        assert!(!tone(&app));
+        app.world_mut().resource_mut::<GameOptions>().extras.clear();
+        app.update();
+        assert!(tone(&app), "taking the choice back gives the file's value");
     }
 }

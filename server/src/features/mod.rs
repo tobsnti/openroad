@@ -4,7 +4,7 @@
 
 mod academy;
 mod alchemy;
-mod berserk;
+pub(crate) mod berserk;
 mod boost;
 pub(crate) mod buff;
 mod capes;
@@ -40,6 +40,7 @@ mod quest;
 mod settings;
 pub(crate) mod siege;
 pub(crate) mod sky;
+mod spirit;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -52,7 +53,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, companion, mount, outfit, question, skill_object, talk};
+use crate::{companion, mount, outfit, question, skill_object, talk, waits};
 
 fn register(r: &mut Registrar) {
     academy::register(r);
@@ -61,7 +62,6 @@ fn register(r: &mut Registrar) {
     boost::register(r);
     buff::register(r);
     capes::register(r);
-    casting::register(r);
     chat::register(r);
     collection::register(r);
     combat::register(r);
@@ -99,9 +99,11 @@ fn register(r: &mut Registrar) {
     siege::register(r);
     skill_object::register(r);
     sky::register(r);
+    spirit::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);
+    waits::register(r);
 }
 
 /// What makes the modules' own tables, in the order the modules stand above.

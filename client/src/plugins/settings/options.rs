@@ -105,8 +105,8 @@ impl Default for GraphicProfile {
 ///
 /// So each mode is defined by *which orbit axis it takes away*: free takes
 /// none, third-person fixes yaw behind the character, quarter fixes pitch.
-/// That is a transcription; only the exact fixed pitch value is ours
-/// (see `camera::QUARTER_VIEW_PITCH`).
+/// That is a transcription. The pitch it is fixed to is the one the camera had
+/// [F OpenVSRO, e404152d5: CGInterface].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SightMode {

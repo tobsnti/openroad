@@ -51,70 +51,14 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/redbar_down_europe.ddj")]
     pub redbar_down: Handle<Image>,
 
-    // Server List
-    #[asset(path = "media://interface/outer/server_window.ddj")]
-    pub server_list_window: Handle<Image>,
-
-    #[asset(path = "media://interface/outer/server_up.ddj")]
-    pub server_list_slider_button_up: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_up_press.ddj")]
-    pub server_list_slider_button_up_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_up_focus.ddj")]
-    pub server_list_slider_button_up_focus: Handle<Image>,
-
-    #[asset(path = "media://interface/outer/server_down.ddj")]
-    pub server_list_slider_button_down: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_down_press.ddj")]
-    pub server_list_slider_button_down_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_down_focus.ddj")]
-    pub server_list_slider_button_down_focus: Handle<Image>,
-
-    #[asset(path = "media://interface/outer/server_mov.ddj")]
-    pub server_list_slider_button_mov: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_mov_press.ddj")]
-    pub server_list_slider_button_mov_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_mov_focus.ddj")]
-    pub server_list_slider_button_mov_focus: Handle<Image>,
-
+    // Server List: the window's art comes with its layout (`server_select`)
     #[asset(path = "media://interface/outer/server_rollover.ddj")]
     pub server_list_item_hover: Handle<Image>,
     #[asset(path = "media://interface/outer/server_select.ddj")]
     pub server_list_item_select: Handle<Image>,
 
-    // Character selection
-    #[asset(path = "media://interface/outer/info_europe.ddj")]
-    pub info_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/hp.ddj")]
-    pub hp_bar: Handle<Image>,
-    #[asset(path = "media://interface/outer/mp.ddj")]
-    pub mp_bar: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_delete.ddj")]
-    pub warning_delete_window: Handle<Image>,
-    /// `GDR_STA_WCREATE` (`pscharactercreate{china,_europe}.txt:25-43`), the
-    /// create-confirm modal's 248x128 frame — the create screen's sibling of
-    /// `warning_delete.ddj`, which char-select already uses.
-    #[asset(path = "media://interface/outer/warning_create.ddj")]
-    pub warning_create_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_button.ddj")]
-    pub warning_button: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_button_focus.ddj")]
-    pub warning_button_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/warning_button_press.ddj")]
-    pub warning_button_press: Handle<Image>,
-
-    // Character create chrome — the panels and buttons the screen's own
-    // resinfo trees name. Both race trees are read: `pscharactercreatechina`
-    // and `pscharactercreate_europe` diverge on exactly five assets, and
-    // `customize_window` / `explain-window` are two of them (:139-157 and
-    // :101-119 in either file).
-    #[asset(path = "media://interface/outer/customize_window.ddj")]
-    pub customize_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/customize_window_europe.ddj")]
-    pub customize_window_europe: Handle<Image>,
-    #[asset(path = "media://interface/outer/explain-window.ddj")]
-    pub explain_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/explain-window_02.ddj")]
-    pub explain_window_02: Handle<Image>,
+    // Character create chrome — the buttons the screen's own resinfo trees
+    // name.
     // `GDR_BTN_MALE` / `GDR_BTN_FEMALE` (:390-408 / :371-389): the selected
     // state is a TEXTURE swap (`man_on` <-> `man_off`), not a text colour —
     // the data gives both captions the same `255,249,212`.
@@ -142,82 +86,6 @@ pub struct IntroV2Assets {
     pub woman_off_focus: Handle<Image>,
     #[asset(path = "media://interface/outer/woman_off_press.ddj")]
     pub woman_off_press: Handle<Image>,
-    // `GDR_BTN_CHECK` (:409-427) — an exact-fit 75x25 texture, so the screen
-    // stops borrowing the 91x30 generic login button for it.
-    #[asset(path = "media://interface/outer/overlap.ddj")]
-    pub overlap: Handle<Image>,
-    #[asset(path = "media://interface/outer/overlap_focus.ddj")]
-    pub overlap_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/overlap_press.ddj")]
-    pub overlap_press: Handle<Image>,
-
-    // `Section = Slider` (`:685-744`) — ONE reusable template that serves all
-    // five option rows: the thumb and the two arrows, each with its
-    // `_focus`/`_press` variants.
-    #[asset(path = "media://interface/outer/slider.ddj")]
-    pub slider_thumb: Handle<Image>,
-    #[asset(path = "media://interface/outer/slider_focus.ddj")]
-    pub slider_thumb_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/slider_press.ddj")]
-    pub slider_thumb_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_left.ddj")]
-    pub slider_arrow_left: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_left_focus.ddj")]
-    pub slider_arrow_left_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_left_press.ddj")]
-    pub slider_arrow_left_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_right.ddj")]
-    pub slider_arrow_right: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_right_focus.ddj")]
-    pub slider_arrow_right_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_right_press.ddj")]
-    pub slider_arrow_right_press: Handle<Image>,
-
-    // Character create — `Section = Rotate` of
-    // `resinfo/pscharactercreate{china,_europe}.txt` (both trees byte-identical
-    // here, :120-138 for the window and :626-682 for the three buttons). Every
-    // button ships `_focus`/`_press`, so they use the same three-state style as
-    // the rest of the intro.
-    #[asset(path = "media://interface/outer/rotate_window.ddj")]
-    pub rotate_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_left.ddj")]
-    pub rotate_left: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_left_focus.ddj")]
-    pub rotate_left_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_left_press.ddj")]
-    pub rotate_left_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_right.ddj")]
-    pub rotate_right: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_right_focus.ddj")]
-    pub rotate_right_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/rotate_right_press.ddj")]
-    pub rotate_right_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomin.ddj")]
-    pub zoomin: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomin_focus.ddj")]
-    pub zoomin_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomin_press.ddj")]
-    pub zoomin_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomout.ddj")]
-    pub zoomout: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomout_focus.ddj")]
-    pub zoomout_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/zoomout_press.ddj")]
-    pub zoomout_press: Handle<Image>,
-
-    // World join loading overlay
-    #[asset(path = "media://interface/loading/loading_default.ddj")]
-    pub loading_background: Handle<Image>,
-
-    // Captcha
-    #[asset(path = "media://interface/outer/imagecode_window.ddj")]
-    pub captcha_window: Handle<Image>,
-    #[asset(path = "media://interface/ifcommon/com_mid_button.ddj")]
-    pub captcha_confirm_button: Handle<Image>,
-    #[asset(path = "media://interface/ifcommon/com_mid_button_focus.ddj")]
-    pub captcha_confirm_button_focus: Handle<Image>,
-    #[asset(path = "media://interface/ifcommon/com_mid_button_press.ddj")]
-    pub captcha_confirm_button_press: Handle<Image>,
 
     // Sounds
     #[asset(path = "data://prim/snd/ui/uibutton_a.wav")]

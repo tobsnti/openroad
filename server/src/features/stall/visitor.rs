@@ -12,6 +12,7 @@ use super::{is_busy, listing, rows, tell_everyone_at, BUSY, SHOWN};
 use crate::features::combat::api::break_off;
 use crate::features::inventory::api::{hand_over, Deed, Offer};
 use crate::registrar::{Phases, Registrar};
+use crate::sight::shown_name;
 use crate::walk::distance;
 use crate::world::{Reason, SessionId, World};
 
@@ -156,10 +157,9 @@ fn buy(world: &mut World, session: SessionId, request: StallBuyRequest) -> Resul
 
 /// Everyone at the stall of `owner` hears that the character `uid` bought what was in `slot`.
 pub(super) fn tell_sold(world: &mut World, uid: u32, (owner, slot): (u32, u8), by_network: bool) {
-    let buyer = world.player(uid);
     let bought = StallEntityAction::Buy {
         stall_slot: slot,
-        buyer_name: buyer.map_or(String::new(), |b| b.character.name.clone()),
+        buyer_name: shown_name(world, uid),
         by_network,
         raw_rows: listing(world, owner),
     };

@@ -115,6 +115,7 @@ pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
 pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
 /// The guild is in the war for a fortress.
 pub(super) const CANT_HAND_OVER_IN_SIEGE: u16 = 0x4C5D;
+/// Our client has no text for it: its field takes no more than the highest stake.
 pub(super) const STAKE_TOO_HIGH: u16 = 0x4C5E;
 /// The master of the other guild is not in the game, or too far away.
 pub(super) const MASTER_NOT_NEAR: u16 = 0x4C60;

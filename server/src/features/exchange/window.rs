@@ -20,6 +20,7 @@ use crate::features::inventory::api::{
 };
 use crate::held::held_item;
 use crate::registrar::{Phases, Registrar};
+use crate::spirit;
 use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};
 
@@ -41,6 +42,8 @@ const NO_TRADE: u16 = 0x181B;
 const NO_GOLD: u16 = 0x1829;
 const NOT_TRADABLE: u16 = 0x183A;
 const ITS_PET_IS_OUT: u16 = 0x18B6;
+/// It is a devil's spirit, and awake [F OpenVSRO, e404152d5].
+const AWAKE: u16 = 0x18FA;
 
 /// A trade in the item log [F OpenVSRO, 3fd41c714]; which of the two for gold is
 /// whose is [U]. The original writes those only for an amount below 0, so never.
@@ -77,6 +80,9 @@ fn offer_item(world: &mut World, uid: u32, source: u8) -> Result<u8, u16> {
     }
     if world.is_out(&item) {
         return Err(ITS_PET_IS_OUT);
+    }
+    if spirit::time_left(&item) > 0 {
+        return Err(AWAKE);
     }
     let (_, partner) = sides(world, uid)?;
     let partner = world.player(partner.uid).ok_or(NO_TRADE)?;

@@ -5,15 +5,15 @@ use bevy::camera::primitives::Aabb;
 use bevy::picking::hover::Hovered;
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow, Pressed};
+use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
 use bevy_tweening::TweenAnim;
 
 use packets::agent::prelude::*;
+use sro_ui::bind::WindowSpec;
+use sro_ui::windows::Windows;
 
 use crate::assets::bmt::sheen::ShineColor;
-use crate::assets::textdata::leveldata::max_hp_or_mp;
-use crate::assets::FontAssets;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
@@ -23,52 +23,31 @@ use crate::plugins::cursor::interactions::entity_select::{
 use crate::plugins::dynamic_resource_loader::{
     hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
 };
-use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
-use crate::plugins::textdata::{ClientLevelData, ClientUiStrings, Tables};
-use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
-use crate::plugins::ui_v2::widgets::{image_button, label};
+use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
-use super::assets::IntroV2Assets;
+use super::char_buttons_window::{CharButtons, CharButtonsWindow};
+use super::char_delete_window::{CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning};
+use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
+use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
-use super::login_form::main_button_style;
 use super::scene_data::ActiveCharSelectSceneV2;
-use super::{IntroV2State, IntroV2Ui};
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use super::IntroV2State;
 
-/// Root marker of the Create/Cancel button row.
+/// Root marker of the button row window, for its fade-in.
 #[derive(Component, Default, Clone)]
 pub struct CharSelectControls;
-
-/// Root marker of the Start/Delete/Cancel button row shown while a character
-/// is selected.
-#[derive(Component, Default, Clone)]
-pub struct SelectedCharControls;
 
 /// Marker on the Start button, used to re-enable it when a join fails.
 #[derive(Component, Default, Clone)]
 pub struct StartButton;
-
-/// Root marker of the character info box.
-#[derive(Component, Default, Clone)]
-pub struct CharSelectInfoBox;
-
-/// Root marker of the delete confirmation modal.
-#[derive(Component, Default, Clone)]
-pub struct DeleteConfirmModal;
-
-/// Root marker of the fullscreen loading overlay shown while joining the
-/// world.
-#[derive(Component, Default, Clone)]
-pub struct JoinLoadingOverlay;
 
 /// A 3d character preview spawned from the character list response.
 #[derive(Component, Default, Copy, Clone)]
@@ -120,195 +99,40 @@ const CHAR_FOCUS_HEIGHT: f32 = 14.0;
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
 
-pub fn control_buttons(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scene {
-    let font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let button_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = button_sound.clone();
-
-    bsn! {
-        CharSelectControls
-        Name("Character Select Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ImageNode { color: Color::NONE }
-            ButtonSound({button_sound})
-            Children [ @label("Create", font, 16.0) ]
-            on(|_activate: On<Activate>,
-                fade_timer: Option<Res<FadeToBlackTimer>>,
-                mut next_state: ResMut<NextState<IntroV2State>>,
-                mut commands: Commands| {
-                // Ignore the click while the Cancel fade is in flight: the
-                // fade overlay doesn't block picking, and the queued
-                // LoginForm switch would then fire from inside
-                // CharacterCreate, skipping the CharacterList exit chain
-                // that restores camera/origin/connection.
-                if fade_timer.is_some() {
-                    return;
-                }
-                // Keep the agent connection across the sub-state switch so
-                // Create/CheckName can use it (see disconnect_from_agent_server).
-                commands.insert_resource(super::character_create::EnteringCharacterCreate);
-                next_state.set(IntroV2State::RegionSelect);
-            })
-        --
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ImageNode { color: Color::NONE }
-            ButtonSound({cancel_sound})
-            Children [ @label("Cancel", cancel_font, 16.0) ]
-            on(|_activate: On<Activate>,
-                mut fade_writer: MessageWriter<FadeToBlack>,
-                mut commands: Commands| {
-                fade_writer.write(FadeToBlack);
-                commands.insert_resource(FadeToBlackTimer::to(IntroV2State::LoginForm));
-            })
-    ]
-    }
-}
-
-/// The Start/Delete/Cancel row replacing [`control_buttons`] while a
-/// character is selected. Spawned outside the `show_screen` fade flow, so
-/// buttons and labels start fully visible.
-pub(crate) fn selected_control_buttons(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scene {
-    let start_font = fonts.nine.clone();
-    let delete_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let start_sound = assets.sound_button_sound_a.clone();
-    let delete_sound = start_sound.clone();
-    let cancel_sound = start_sound.clone();
-
-    bsn! {
-        SelectedCharControls
-        Name("Selected Character Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            StartButton
-            ButtonSound({start_sound})
-            Children [ @label("Start", start_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_start_activate)
-        --
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ButtonSound({delete_sound})
-            Children [ @label("Delete", delete_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_delete_activate)
-        --
-            @image_button(main_button_style(assets), MAIN_BUTTON_W, MAIN_BUTTON_H)
-            ButtonSound({cancel_sound})
-            Children [ @label("Cancel", cancel_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_selection_cancel_activate)
-    ]
-    }
-}
-
-/// How long the soft-deletion window still has to run, as the player reads it.
-///
-/// IDEA. `LobbyCharacter::deletion_time` is the remaining window **in minutes**
-/// (a fresh delete carries `60 27 00 00` = 10080 = 7 days). Nothing read it:
-/// the only cue a pending character gave was that its button row had changed
-/// to Restore + Cancel. Days and hours are what a 7-day window is about;
-/// minutes are shown only in the last hour, where they are the whole story.
-fn deletion_countdown(minutes: u32) -> String {
-    let days = minutes / (24 * 60);
-    let hours = (minutes % (24 * 60)) / 60;
-    let mins = minutes % 60;
-    if days > 0 {
-        format!("{days}d {hours}h")
-    } else if hours > 0 {
-        format!("{hours}h {mins}m")
-    } else {
-        format!("{mins}m")
-    }
-}
-
-/// Control row for a character inside the deletion-pending window: the
-/// original swaps Start/Delete for **Restore + Cancel**
-/// (`UIO_CTL_CHARACTER_DELETE_CONDITION`, `resinfo/pscharacterselect.txt`), so
-/// a pending character can only be recovered or deselected — not started, and
-/// not deleted again.
-pub(crate) fn deleting_control_buttons(
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-    deletion_time: Option<u32>,
-) -> impl Scene {
-    let countdown_font = fonts.nine.clone();
-    let countdown = deletion_time.map(deletion_countdown).unwrap_or_default();
-    let restore_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let restore_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = restore_sound.clone();
-    // Captions come from the user's own PK2 (`UIO_STT_CHAR_RECOVERY` =
-    // "Restore"), not from invented wording.
-    let restore_label = ui_strings
-        .get_or("UIO_STT_CHAR_RECOVERY", "Restore")
-        .to_string();
-
-    bsn! {
-        SelectedCharControls
-        Name("Deleting Character Controls V2")
-        Node {
-            position_type: PositionType::Absolute,
-            flex_direction: FlexDirection::Row,
-            bottom: percent(7.5),
-            right: percent(1),
-            column_gap: px(15),
-        }
-        Children [
-            @label(&countdown, countdown_font, 16.0)
-            TextColor(Color::srgb_u8(255, 200, 120))
-            Node { align_self: AlignSelf::Center }
-            Pickable::IGNORE
-        --
-            @image_button(main_button_style(assets), 91.0, 41.0)
-            ButtonSound({restore_sound})
-            Children [ @label(&restore_label, restore_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_restore_activate)
-        --
-            @image_button(main_button_style(assets), 91.0, 41.0)
-            ButtonSound({cancel_sound})
-            Children [ @label("Cancel", cancel_font, 16.0) TextColor(Color::WHITE) ]
-            on(on_selection_cancel_activate)
-    ]
-    }
-}
-
-fn spawn_default_controls(
-    commands: &mut Commands,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    camera: Entity,
-) {
-    commands
-        .spawn_scene(control_buttons(assets, fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
-}
-
-pub fn spawn_control_buttons(
+/// `Activate` observer of Create: on to the region selection.
+pub fn on_create_activate(
+    _activate: On<Activate>,
+    fade_timer: Option<Res<FadeToBlackTimer>>,
+    mut next_state: ResMut<NextState<IntroV2State>>,
     mut commands: Commands,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
 ) {
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
+    // Ignore the click while the Cancel fade is in flight: the fade overlay
+    // doesn't block picking, and the queued LoginForm switch would then fire
+    // from inside CharacterCreate, skipping the CharacterList exit chain that
+    // restores camera/origin/connection.
+    if fade_timer.is_some() {
         return;
-    };
+    }
+    // Keep the agent connection across the sub-state switch so
+    // Create/CheckName can use it (see disconnect_from_agent_server).
+    commands.insert_resource(super::character_create::EnteringCharacterCreate);
+    next_state.set(IntroV2State::RegionSelect);
+}
 
-    spawn_default_controls(&mut commands, &assets, &fonts, camera);
+/// `Activate` observer of Cancel in the character list: back to the login.
+pub fn on_back_activate(
+    _activate: On<Activate>,
+    mut fade_writer: MessageWriter<FadeToBlack>,
+    mut commands: Commands,
+) {
+    fade_writer.write(FadeToBlack);
+    commands.insert_resource(FadeToBlackTimer::to(IntroV2State::LoginForm));
+}
+
+/// The button row, showing Create and Cancel until a character is picked.
+pub fn open_char_buttons(mut row: ResMut<CharButtons>, mut windows: Windows) {
+    *row = CharButtons::List;
+    windows.open(CharButtonsWindow::ID);
 }
 
 pub fn request_character_list(out: NetOut) {
@@ -703,298 +527,44 @@ fn zoom_out_camera(
         )));
 }
 
-// Info box layout: transplanted from the vanilla UI definition
-// Media.pk2/resinfo/pscharacterselect.txt (Section "Info"). Its
-// GDR_STA_CHARINFO window is info.ddj at the native 228x140, and every child
-// element carries a Rect=RECT,"x,y,w,h" entry in window space — those
-// coordinates are used verbatim below, uniformly scaled by hud_scale().
-
-/// Fill fraction of a `current / max` gauge pair, clamped to `[0, 1]`.
-///
-/// `max == 0` means the maximum could not be derived (an unknown level/stat
-/// combination), and a full bar is the honest fallback there: the lobby never
-/// sends a maximum, so a 0-width bar would be a claim we cannot back.
-fn gauge_fill(current: u32, max: u32) -> f32 {
-    if max == 0 {
-        return 1.0;
-    }
-    (current as f32 / max as f32).clamp(0.0, 1.0)
-}
-
-pub(crate) fn info_box(
-    info: &LobbyCharacter,
-    level_data: &ClientLevelData,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-) -> impl Scene {
-    let window = assets.info_window.clone();
-    let hp_image = assets.hp_bar.clone();
-    let mp_image = assets.mp_bar.clone();
-    let name_font = fonts.nine.clone();
-    let level_cap_font = fonts.nine.clone();
-    let level_font = fonts.nine.clone();
-    let exp_cap_font = fonts.nine.clone();
-    let exp_font = fonts.nine.clone();
-    let sp_cap_font = fonts.nine.clone();
-    let sp_font = fonts.nine.clone();
-
-    let name = info.name.clone();
-    let level_text = format!("{}", info.level);
-    // exp is shown as the percentage of the current level's requirement
-    // (leveldata.txt column 1), like the original client
-    let exp_text = match level_data.max_exp(info.level) {
-        Some(max) if max > 0 => {
-            format!("{:.2}%", info.exp_offset as f64 / max as f64 * 100.0)
-        }
-        _ => "-".to_string(),
-    };
-    let sp_text = format!("{}", info.stat_points);
-
-    // The lobby packet carries current HP/MP but no maximum, so the bars used
-    // to be pinned full. The maximum is reproducible offline from the same
-    // `1.02^(level-1) * stat * 10` curve the server uses — capture-verified
-    // against all 20 of our 0x303D bodies (`docs/stat-derivation-server-spec.md`
-    // §5) — and the lobby's `str`/`int` are the base primaries with no equip or
-    // buff modifiers, which is exactly what that curve wants.
-    //
-    // APPROX: the curve itself is `[S]` (community-derived; only its
-    // `1.02^(lvl-1)` shape is `[V]` from the binary), and whether v1.188's
-    // char-select ever draws a partial bar at all is still `[U]` — one original
-    // screenshot settles it. If it turns out the original always shows a full
-    // bar, delete the two fractions, not the formula.
-    let hp_fill = gauge_fill(info.hp, max_hp_or_mp(info.level, info.str));
-    let mp_fill = gauge_fill(info.mp, max_hp_or_mp(info.level, info.int));
-
-    // gold of the vanilla caption texts (FontColor "255,255,208,81", ARGB)
-    let caption_color = Color::srgb_u8(255, 208, 81);
-
-    let s = hud_scale();
-    // vanilla FontIndex 2 is a small UI font; 11px fits the 13px-high cells
-    let font_size = text_px(11.0, s);
-    let row_h = 13.0 * s;
-
-    let window_w = 228.0 * s;
-    let window_h = 140.0 * s;
-    // GDR_STA_NAME "32,29,177,13"
-    let name_l = 32.0 * s;
-    let name_t = 29.0 * s;
-    let name_w = 177.0 * s;
-    // GDR_GAU_HP "46,50,136,8" / GDR_GAU_MP "46,62,136,8"
-    let bar_l = 46.0 * s;
-    let bar_w = 136.0 * s;
-    let bar_h = 8.0 * s;
-    let hp_t = 50.0 * s;
-    let mp_t = 62.0 * s;
-    // EXP row "38,80,28,13" + "76,80,43,13", SP "126,80,20,13" + "155,80,49,13".
-    // The stat caption cell is widened a little beyond the vanilla 20px: it
-    // was sized for "SP" but reads "Stat" here.
-    let stats_t = 80.0 * s;
-    let exp_cap_l = 38.0 * s;
-    let exp_cap_w = 28.0 * s;
-    let exp_val_l = 76.0 * s;
-    let exp_val_w = 43.0 * s;
-    let sp_cap_l = 122.0 * s;
-    let sp_cap_w = 28.0 * s;
-    let sp_val_l = 155.0 * s;
-    let sp_val_w = 49.0 * s;
-    // LEVEL row "79,102,36,13" + "126,102,25,13"
-    let level_t = 102.0 * s;
-    let level_cap_l = 79.0 * s;
-    let level_cap_w = 36.0 * s;
-    let level_val_l = 126.0 * s;
-    let level_val_w = 25.0 * s;
-
-    bsn! {
-        CharSelectInfoBox
-        Name("Character Info Box V2")
-        ImageNode { image: {window}, image_mode: NodeImageMode::Stretch }
-        Node {
-            position_type: PositionType::Absolute,
-            right: percent(3),
-            top: percent(30),
-            width: px(window_w),
-            height: px(window_h),
-        }
-        Children [
-                // the character name goes into the window's sunken slot
-            @label(&name, name_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(name_l), top: px(name_t), width: px(name_w), height: px(row_h) }
-        --
-            // HP/MP gauges. A vanilla `CIFGauge` with `Style=0` CROPS its art
-            // along X at 1:1 texel scale, it does not stretch it to the fill
-            // width (`docs/re/ui/hp-mp-gauge-widget.md`), so the percentage
-            // goes on a clip wrapper and the image keeps its full authored
-            // width. Same three-node recipe as `hud/character_info/ui.rs`,
-            // which is the one site in the tree that already had it right.
-            // Here the two models happen to render identically — `hp.ddj` and
-            // `mp.ddj` are 136x8 with no X structure — so this is for
-            // consistency, not for the pixels.
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bar_l),
-                top: px(hp_t),
-                width: px(bar_w),
-                height: px(bar_h),
-                overflow: {Overflow::clip()},
-            }
-            Children [
-                Node {
-                    width: percent(hp_fill * 100.0),
-                    height: percent(100),
-                    overflow: {Overflow::clip()},
-                }
-                Pickable::IGNORE
-                Children [
-                    ImageNode { image: {hp_image}, image_mode: NodeImageMode::Stretch }
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        width: px(bar_w),
-                        height: px(bar_h),
-                    }
-                    Pickable::IGNORE
-            ]
-        ]
-        --
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bar_l),
-                top: px(mp_t),
-                width: px(bar_w),
-                height: px(bar_h),
-                overflow: {Overflow::clip()},
-            }
-            Children [
-                Node {
-                    width: percent(mp_fill * 100.0),
-                    height: percent(100),
-                    overflow: {Overflow::clip()},
-                }
-                Pickable::IGNORE
-                Children [
-                    ImageNode { image: {mp_image}, image_mode: NodeImageMode::Stretch }
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        width: px(bar_w),
-                        height: px(bar_h),
-                    }
-                    Pickable::IGNORE
-            ]
-        ]
-        --
-            // EXP and SP share one row, gold caption + white value each
-            @label("EXP", exp_cap_font, font_size)
-            TextColor({caption_color})
-            Node { position_type: PositionType::Absolute, left: px(exp_cap_l), top: px(stats_t), width: px(exp_cap_w), height: px(row_h) }
-        --
-            @label(&exp_text, exp_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(exp_val_l), top: px(stats_t), width: px(exp_val_w), height: px(row_h) }
-        --
-            @label("Stat", sp_cap_font, font_size)
-            TextColor({caption_color})
-            Node { position_type: PositionType::Absolute, left: px(sp_cap_l), top: px(stats_t), width: px(sp_cap_w), height: px(row_h) }
-        --
-            @label(&sp_text, sp_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(sp_val_l), top: px(stats_t), width: px(sp_val_w), height: px(row_h) }
-        --
-            // LEVEL sits centered in the row below
-            @label("Level", level_cap_font, font_size)
-            TextColor({caption_color})
-            Node { position_type: PositionType::Absolute, left: px(level_cap_l), top: px(level_t), width: px(level_cap_w), height: px(row_h) }
-        --
-            @label(&level_text, level_font, font_size)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(level_val_l), top: px(level_t), width: px(level_val_w), height: px(row_h) }
-    ]
-    }
-}
-
-/// Swaps the underbar to Start/Delete/Cancel and shows the info box when a
-/// character gets selected.
 pub fn spawn_selection_ui(
     selected: Res<SelectedCharacterV2>,
     info_query: Query<&CharacterInfoV2>,
-    controls: Query<Entity, With<CharSelectControls>>,
     tables: Res<Tables>,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
+    mut char_info: ResMut<CharInfo>,
+    mut remain: ResMut<DeleteRemain>,
+    mut row: ResMut<CharButtons>,
+    mut windows: Windows,
 ) {
-    let ui_strings = &tables.ui_strings;
-    let level_data = &tables.level_data;
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-
-    for entity in controls.iter() {
-        commands.entity(entity).despawn();
-    }
-    commands
-        .spawn_scene(info_box(&info.0, &level_data, &assets, &fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    char_info.0 = Some(Shown::of(&info.0, &tables.level_data));
+    windows.open(CharInfoWindow::ID);
     // A character awaiting deletion gets Restore + Cancel instead of
-    // Start/Delete/Cancel (#202).
-    if info.0.is_deleting {
-        commands
-            .spawn_scene(deleting_control_buttons(
-                &assets,
-                &fonts,
-                &ui_strings,
-                info.0.deletion_time,
-            ))
-            .insert((UiTargetCamera(camera), IntroV2Ui));
-    } else {
-        commands
-            .spawn_scene(selected_control_buttons(&assets, &fonts))
-            .insert((UiTargetCamera(camera), IntroV2Ui));
+    // Start/Delete/Cancel (#202), and the time it still has.
+    if !info.0.is_deleting {
+        *row = CharButtons::Selected;
+        return;
+    }
+    *row = CharButtons::Deleting;
+    if let Some(minutes) = info.0.deletion_time {
+        *remain = DeleteRemain::of(minutes, &tables.ui_strings);
+        windows.open(CharRemainWindow::ID);
     }
 }
 
 /// Tears the selection UI down and brings the Create/Cancel row back once
-/// the selection resource disappears (Cancel or successful deletion). The
-/// respawned row starts transparent, so `show_screen::<CharSelectControls>`
-/// is chained after this system to fade it in.
-pub fn on_deselect(
-    selection_ui: Query<
-        Entity,
-        Or<(
-            With<CharSelectInfoBox>,
-            With<SelectedCharControls>,
-            With<DeleteConfirmModal>,
-        )>,
-    >,
-    existing_controls: Query<(), With<CharSelectControls>>,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
-) {
-    for entity in selection_ui.iter() {
-        commands.entity(entity).despawn();
+/// the selection resource disappears (Cancel or successful deletion).
+pub fn on_deselect(mut row: ResMut<CharButtons>, mut windows: Windows) {
+    *row = CharButtons::List;
+    for id in [
+        CharInfoWindow::ID,
+        CharDeleteWindow::ID,
+        CharRemainWindow::ID,
+    ] {
+        windows.close(id);
     }
-
-    // `resource_removed` can fire once spuriously when the state is
-    // re-entered (the resource was dropped while this system wasn't
-    // running), so never stack a second row onto an existing one.
-    if !existing_controls.is_empty() {
-        return;
-    }
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-    spawn_default_controls(&mut commands, &assets, &fonts, camera);
 }
 
 /// `Activate` observer of the Cancel button in the selection underbar: flies
@@ -1016,137 +586,6 @@ pub fn on_selection_cancel_activate(
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
-/// The shared `warning_button.ddj` three-state style. Both confirm modals in
-/// the intro (delete on char-select, create on char-create) sit on the same
-/// 76x32 art, so they share one style rather than each minting their own.
-pub(super) fn warning_button_style(assets: &IntroV2Assets) -> ImageButtonStyle {
-    ImageButtonStyle {
-        normal: assets.warning_button.clone(),
-        hover: assets.warning_button_focus.clone(),
-        press: assets.warning_button_press.clone(),
-        ..Default::default()
-    }
-}
-
-// Native size of the warning_delete.ddj window frame and its
-// warning_button.ddj buttons.
-const DELETE_MODAL_WIDTH: f32 = 344.0;
-const DELETE_MODAL_HEIGHT: f32 = 192.0;
-/// `GDR_BTN_WACCEPT` `90,145,76,32` / `GDR_BTN_WCANCEL` `178,145,76,32`.
-const WARNING_BUTTON_Y: f32 = 145.0;
-const WARNING_BUTTON_WIDTH: f32 = 76.0;
-const WARNING_BUTTON_HEIGHT: f32 = 32.0;
-/// `GDR_STA_WNAME` `0,24,344,15`, FontIndex 2: the name of the character.
-const DELETE_NAME_Y: f32 = 24.0;
-const DELETE_NAME_HEIGHT: f32 = 15.0;
-const DELETE_NAME_COLOR: Color = Color::srgb(1.0, 239.0 / 255.0, 153.0 / 255.0);
-/// `GDR_TB_INFO` `16,48,316,90`, FontIndex 0: six lines, all above the buttons.
-const DELETE_TEXT_Y: f32 = 48.0;
-const DELETE_TEXT_HEIGHT: f32 = 90.0;
-
-/// Deletion confirmation modal, following the captcha modal's template: a
-/// dimming fullscreen scrim (which deliberately blocks clicks on the
-/// characters and the underbar) with the centered warning window.
-/// Button geometry from `resinfo/pscharacterselect.txt`: every `GDR_BTN_*` on
-/// this screen is `0,0,92,41` (we had 91 wide).
-const MAIN_BUTTON_W: f32 = 92.0;
-const MAIN_BUTTON_H: f32 = 41.0;
-
-fn delete_modal(
-    character_name: &str,
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-) -> impl Scene {
-    let window = assets.warning_delete_window.clone();
-    let name_font = fonts.nine.clone();
-    let text_font = fonts.nine.clone();
-    let confirm_font = fonts.nine.clone();
-    let cancel_font = fonts.nine.clone();
-    let button_sound = assets.sound_button_sound_a.clone();
-    let cancel_sound = button_sound.clone();
-
-    // The original's copy carries the 7-day reservation warning, which our
-    // hand-written line dropped entirely (UIO_STT_CHAR_DEL_CONFIRM).
-    let warning = super::unescape_newlines(
-        ui_strings
-            .get("UIO_STT_CHAR_DEL_CONFIRM")
-            .unwrap_or("The character will be deleted."),
-    );
-    // The accept button reads "Delete" in the original, not "Confirm".
-    let accept_label = ui_strings
-        .get("UIO_SELCHAR_CTL_DELETE")
-        .unwrap_or("Delete")
-        .to_string();
-    let cancel_label = ui_strings
-        .get("UIO_COMMON_CTL_CANCEL")
-        .unwrap_or("Cancel")
-        .to_string();
-
-    bsn! {
-        @modal_scrim()
-        DeleteConfirmModal
-        Name("Delete Confirmation Modal V2")
-        Children [
-            @modal_plate(window, DELETE_MODAL_WIDTH, DELETE_MODAL_HEIGHT)
-            Children [
-                    // @label() starts transparent for the fade systems,
-                    // which never run on this modal, so each text names its colour.
-                @label(character_name, name_font, 16.0)
-                TextColor(DELETE_NAME_COLOR)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(DELETE_NAME_Y),
-                    width: px(DELETE_MODAL_WIDTH),
-                    height: px(DELETE_NAME_HEIGHT),
-                }
-            --
-                @label(&warning, text_font, 12.0)
-                TextColor(Color::WHITE)
-                TextLayout::justify(Justify::Left)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(16),
-                    top: px(DELETE_TEXT_Y),
-                    width: px(316),
-                    height: px(DELETE_TEXT_HEIGHT),
-                }
-            --
-                @image_button(warning_button_style(assets), WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(90),
-                    top: px(WARNING_BUTTON_Y),
-                    width: px(WARNING_BUTTON_WIDTH),
-                    height: px(WARNING_BUTTON_HEIGHT),
-                }
-                ButtonSound({button_sound})
-                Children [ @label(&accept_label, confirm_font, 12.0) TextColor(Color::WHITE) ]
-                on(on_delete_confirm_activate)
-            --
-                @image_button(warning_button_style(assets), WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT)
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(178),
-                    top: px(WARNING_BUTTON_Y),
-                    width: px(WARNING_BUTTON_WIDTH),
-                    height: px(WARNING_BUTTON_HEIGHT),
-                }
-                ButtonSound({cancel_sound})
-                Children [ @label(&cancel_label, cancel_font, 12.0) TextColor(Color::WHITE) ]
-                on(|_activate: On<Activate>,
-                    modal_query: Query<Entity, With<DeleteConfirmModal>>,
-                    mut commands: Commands| {
-                    for modal in modal_query.iter() {
-                        commands.entity(modal).despawn();
-                    }
-                })
-        ]
-    ]
-    }
-}
-
 /// The string that sends a character out of its guild or its academy before it can be
 /// deleted. The class in either is 1 for a member, 2 for who leads it
 /// [F OpenVSRO, e404152d5].
@@ -1160,22 +599,18 @@ fn leave_first(guild_class: u8, academy_class: u8) -> Option<&'static str> {
     }
 }
 
-/// `Activate` observer of the Delete button: opens the confirmation modal, or says
-/// what the character has to leave first.
+/// `Activate` observer of the Delete button: opens the delete warning, or says what
+/// the character has to leave first.
 pub fn on_delete_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
-    existing_modal: Query<(), With<DeleteConfirmModal>>,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
     tables: Res<Tables>,
-    cam_query: Query<Entity, With<Camera2d>>,
-    mut commands: Commands,
+    mut warning: ResMut<DeleteWarning>,
+    mut windows: Windows,
 ) {
-    let ui_strings = &tables.ui_strings;
-    if !existing_modal.is_empty() {
+    if windows.is_open(CharDeleteWindow::ID) {
         return;
     }
     let Some(selected) = selected else {
@@ -1185,34 +620,27 @@ pub fn on_delete_activate(
         return;
     };
     if let Some(key) = leave_first(info.0.guild_member_class, info.0.academy_member_class) {
-        let line = ui_strings.get_message_or(key, "Leave the guild or the academy first.");
+        let line = tables
+            .ui_strings
+            .get_message_or(key, "Leave the guild or the academy first.");
         info_text_writer.write(InfoTextV2Update(line));
         return;
     }
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-
-    commands
-        .spawn_scene(delete_modal(&info.0.name, &assets, &fonts, &ui_strings))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    *warning = DeleteWarning::of(&info.0.name, &tables.ui_strings);
+    windows.open(CharDeleteWindow::ID);
 }
 
-/// `Activate` observer of the modal's Confirm button: sends the deletion
-/// request and closes the modal; [`on_character_delete_response`] handles
+/// `Activate` observer of the warning's Delete button: sends the deletion
+/// request and closes the warning; [`on_character_delete_response`] handles
 /// the outcome.
 pub fn on_delete_confirm_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
     out: NetOut,
-    modal_query: Query<Entity, With<DeleteConfirmModal>>,
-    mut commands: Commands,
+    mut windows: Windows,
 ) {
-    for modal in modal_query.iter() {
-        commands.entity(modal).despawn();
-    }
+    windows.close(CharDeleteWindow::ID);
 
     let Some(selected) = selected else {
         return;
@@ -1297,39 +725,8 @@ pub fn on_character_delete_response(
     }
 }
 
-/// Fullscreen overlay shown while the world join is in flight, reusing the
-/// vanilla loading artwork.
-fn join_loading_overlay(assets: &IntroV2Assets, fonts: &FontAssets) -> impl Scene {
-    let background = assets.loading_background.clone();
-    let font = fonts.nine.clone();
-
-    bsn! {
-        JoinLoadingOverlay
-        Name("Join Loading Overlay V2")
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-        }
-        BackgroundColor(Color::BLACK)
-        layer::LOADING
-        Pickable::IGNORE
-        Children [
-            ImageNode { image: {background} }
-            Node { max_width: percent(100), max_height: percent(100) }
-            Pickable::IGNORE
-        --
-            @label("Joining world...", font, 16.0)
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, bottom: percent(10) }
-    ]
-    }
-}
-
 /// `Activate` observer of the Start button: sends the join request and
-/// covers the screen with the loading overlay right away — deliberately no
+/// covers the screen with the loading screen right away — deliberately no
 /// fade animation.
 pub fn on_start_activate(
     activate: On<Activate>,
@@ -1337,9 +734,7 @@ pub fn on_start_activate(
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
     out: NetOut,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     if pending.is_some() {
@@ -1349,10 +744,6 @@ pub fn on_start_activate(
         return;
     };
     let Ok(info) = info_query.get(selected.0) else {
-        return;
-    };
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
         return;
     };
     let join = CharacterJoinRequest {
@@ -1375,20 +766,18 @@ pub fn on_start_activate(
     // Carry the picked character into the game scene, which assembles the
     // real model + equipment from it (see game_scene::spawn_selected_player).
     commands.insert_resource(JoiningCharacter(info.0.clone()));
-    commands
-        .spawn_scene(join_loading_overlay(&assets, &fonts))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+    windows.open(CharLoadingWindow::ID);
 }
 
 /// Handles the join response: enters the world scene on success, otherwise
-/// tears the loading overlay down again and re-enables the Start button.
+/// closes the loading screen again and re-enables the Start button.
 pub fn on_character_join_response(
     mut reader: MessageReader<CharacterJoinResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_scene: ResMut<NextState<SceneState>>,
-    overlay_query: Query<Entity, With<JoinLoadingOverlay>>,
     start_buttons: Query<Entity, (With<StartButton>, With<InteractionDisabled>)>,
     tables: Res<Tables>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -1406,9 +795,7 @@ pub fn on_character_join_response(
             if let Some(line) = lobby_failure_line(&ui_strings, code) {
                 info_text_writer.write(InfoTextV2Update(line));
             }
-            for entity in overlay_query.iter() {
-                commands.entity(entity).despawn();
-            }
+            windows.close(CharLoadingWindow::ID);
             for entity in start_buttons.iter() {
                 commands.entity(entity).remove::<InteractionDisabled>();
             }
@@ -1417,27 +804,18 @@ pub fn on_character_join_response(
     }
 }
 
-pub fn despawn_controls(query: Query<Entity, With<CharSelectControls>>, mut commands: Commands) {
-    for entity in query.iter() {
-        commands.entity(entity).despawn();
-    }
-}
-
-/// Despawns the selection UI (info box, Start/Delete/Cancel row, modal) and
-/// drops the selection when the character list state is left.
-pub fn despawn_selection_ui(
-    query: Query<
-        Entity,
-        Or<(
-            With<CharSelectInfoBox>,
-            With<SelectedCharControls>,
-            With<DeleteConfirmModal>,
-        )>,
-    >,
-    mut commands: Commands,
-) {
-    for entity in query.iter() {
-        commands.entity(entity).despawn();
+/// Closes the windows of the selection (button row, loading screen, info box,
+/// delete warning, remaining time) and drops the selection when the character list state is
+/// left.
+pub fn despawn_selection_ui(mut windows: Windows, mut commands: Commands) {
+    for id in [
+        CharButtonsWindow::ID,
+        CharLoadingWindow::ID,
+        CharInfoWindow::ID,
+        CharDeleteWindow::ID,
+        CharRemainWindow::ID,
+    ] {
+        windows.close(id);
     }
     commands.remove_resource::<SelectedCharacterV2>();
 }
@@ -1514,49 +892,6 @@ pub fn spawn_lobby_character(
 mod tests {
     use super::*;
 
-    /// Every `GDR_BTN_*` on this screen is `0,0,92,41` in
-    /// `resinfo/pscharacterselect.txt` — we rendered them 91 wide (#273).
-    #[test]
-    fn main_buttons_match_the_resinfo_rect() {
-        assert_eq!((MAIN_BUTTON_W, MAIN_BUTTON_H), (92.0, 41.0));
-    }
-
-    /// The info box's gauges used to be pinned at 100%. The fill is
-    /// `current / (1.02^(level-1) * stat * 10)`, clamped, with a full bar when
-    /// the maximum cannot be derived.
-    #[test]
-    fn info_box_gauges_fill_from_the_derived_maximum() {
-        // the canonical starting character: level 1, STR/INT 20 -> max 200
-        assert_eq!(max_hp_or_mp(1, 20), 200);
-        assert_eq!(gauge_fill(200, max_hp_or_mp(1, 20)), 1.0);
-        assert_eq!(gauge_fill(100, max_hp_or_mp(1, 20)), 0.5);
-        // the captured level-17 sheet: STR 36 -> 494, INT 84 -> 1153
-        assert_eq!(max_hp_or_mp(17, 36), 494);
-        assert_eq!(max_hp_or_mp(17, 84), 1153);
-        assert_eq!(gauge_fill(247, 494), 0.5);
-    }
-
-    /// No panic and no empty bar when the maximum is unknown, and a server
-    /// value above the derived maximum cannot overflow the track.
-    #[test]
-    fn gauge_fill_is_clamped_and_falls_back_to_full() {
-        assert_eq!(gauge_fill(0, 0), 1.0, "unknown max -> full bar");
-        assert_eq!(gauge_fill(500, 0), 1.0);
-        assert_eq!(gauge_fill(0, 200), 0.0, "a dead character reads empty");
-        assert_eq!(gauge_fill(999, 200), 1.0, "over-max clamps to full");
-        assert!((0.0..=1.0).contains(&gauge_fill(u32::MAX, 1)));
-        // level 0 must not produce a negative exponent
-        assert_eq!(max_hp_or_mp(0, 20), 200);
-    }
-
-    /// The delete-warning modal's two buttons are `GDR_BTN_WACCEPT`
-    /// `90,145,76,32` and `GDR_BTN_WCANCEL` `178,145,76,32`. We had y=136.
-    #[test]
-    fn delete_modal_buttons_match_the_resinfo_rects() {
-        assert_eq!(WARNING_BUTTON_Y, 145.0);
-        assert_eq!((WARNING_BUTTON_WIDTH, WARNING_BUTTON_HEIGHT), (76.0, 32.0));
-    }
-
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
     #[test]
     fn who_belongs_to_a_guild_or_an_academy_leaves_it_first() {
@@ -1569,43 +904,5 @@ mod tests {
         ] {
             assert!(leave_first(guild, academy).unwrap().ends_with(end));
         }
-    }
-
-    /// The warning once ran over the buttons, for the name stood in the same narrow text.
-    #[test]
-    fn the_deletion_warning_ends_above_the_buttons() {
-        assert!(DELETE_NAME_Y + DELETE_NAME_HEIGHT <= DELETE_TEXT_Y);
-        assert!(DELETE_TEXT_Y + DELETE_TEXT_HEIGHT <= WARNING_BUTTON_Y);
-    }
-
-    /// `UIO_STT_CHAR_DEL_CONFIRM` stores its line breaks as the two characters
-    /// `\` `n`, so the raw string has to be unescaped or the whole 7-day
-    /// warning renders as one run-on line.
-    #[test]
-    fn the_deletion_warning_unescapes_its_line_breaks() {
-        let raw = "The character will be deleted.\\nIf you delete the character, \
-                   it will be reserved for 7 days.";
-        let shown = super::super::unescape_newlines(raw);
-        assert!(shown.contains('\n'), "literal \\n must become a real break");
-        assert!(!shown.contains("\\n"), "no escapes may survive");
-        assert_eq!(shown.lines().count(), 2);
-    }
-}
-
-#[cfg(test)]
-mod lineup_test {
-    use super::*;
-
-    /// `deletion_time` is minutes, and a fresh delete carries 10080 of them
-    /// (`60 27 00 00` on the wire = 7 days). Nothing read it before: the only
-    /// cue a pending character gave was that its button row had changed.
-    #[test]
-    fn the_deletion_countdown_reads_minutes_as_days_and_hours() {
-        assert_eq!(deletion_countdown(10080), "7d 0h");
-        assert_eq!(deletion_countdown(10080 - 90), "6d 22h");
-        // under a day the hours matter, under an hour only the minutes do
-        assert_eq!(deletion_countdown(125), "2h 5m");
-        assert_eq!(deletion_countdown(45), "45m");
-        assert_eq!(deletion_countdown(0), "0m");
     }
 }

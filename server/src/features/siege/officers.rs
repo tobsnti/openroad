@@ -12,11 +12,12 @@ use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
 /// The master's post, and no one else's.
-const COMMANDER: u8 = 0x01;
+pub(super) const COMMANDER: u8 = 0x01;
 const DEPUTY: u8 = 0x02;
 /// The administrators of the war, of the production and of the training. Only a guild that
 /// holds a fortress has them.
-const ADMINISTRATORS: [u8; 3] = [0x04, 0x08, 0x10];
+const ADMINISTRATORS: [u8; 3] = [OF_THE_WAR, 0x08, 0x10];
+pub(super) const OF_THE_WAR: u8 = 0x04;
 const ENGINEER: u8 = 0x20;
 
 /// Ours for what is no post. The original gives a member any number that it is sent.
@@ -57,6 +58,14 @@ fn give_post(
     Ok(())
 }
 
+/// The bits of the posts that the character `uid` has in its guild; `None` without a guild.
+pub(super) fn post_of(world: &World, uid: u32) -> Option<u8> {
+    let member_id = world.player(uid)?.character.id;
+    let guild = world.known_guild(world.guild_of(uid)?)?;
+    let member = guild.members.iter().find(|m| m.member_id == member_id)?;
+    Some(member.fortress_position)
+}
+
 /// The number of the guild whose master the character `uid` is, if its member `character` can
 /// have this post, or lose the one it has if `post` is 0.
 fn may_give(world: &World, uid: u32, character: u32, post: u8) -> Result<u32, u16> {
@@ -91,8 +100,7 @@ fn may_give(world: &World, uid: u32, character: u32, post: u8) -> Result<u32, u1
 /// who sees the member.
 fn appoint(world: &mut World, guild_id: u32, char_id: u32, authority: u8) {
     world.set_siege_post(guild_id, char_id, authority);
-    let there = world.players().find(|(_, p)| p.character.id == char_id);
-    let Some((uid, player)) = there else {
+    let Some((uid, player)) = world.player_of(char_id) else {
         return;
     };
     let shown = SiegeAuthorityUpdate {

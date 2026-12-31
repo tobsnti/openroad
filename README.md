@@ -42,7 +42,7 @@ commit they show, the films are the files of two releases,
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
 | **Combat** | Weapons and nearly all Chinese skills, taunts that draw monsters off others, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, sounds when a skill starts and when it lands, for hits and for blocks, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters that call helpers and change their shape, loot from the drop tables |
-| **Quests** | 411 of them, with log, counters, rewards, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
+| **Quests** | 458 of them, with log, counters, rewards, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
 | **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, other looks, a bigger storage, a mall for silk with a basket |
 | **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, crests, wars, elections and mercenaries, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
 | **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress |
@@ -50,8 +50,8 @@ commit they show, the films are the files of two releases,
 | **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
 | **Game masters** | Commands for travel, monsters and items, with a console in the client; the operator hands out the rights and can announce to everyone |
 
-**Not there yet:** the money side of the fortresses: taxes, upgrades and repairs, the smith and the trainer. European skills
-cannot be learned on our server yet. This is early development: expect rough edges.
+**Not there yet:** the upgrades and repairs of a fortress, its smith and its trainer. European skills cannot be learned
+on our server yet. This is early development: expect rough edges.
 
 The client is not tied to our server. Many of its packets are pinned to captures of a real
 vSRO server: login, character select, movement, combat and a good part of the windows.

@@ -2,7 +2,7 @@
 //! building (0x7045), talking to an NPC (0x7046) and closing the talk (0x704B).
 
 use bytes::{BufMut, BytesMut};
-use packets::agent::entity_spawn::SpawnKind;
+use packets::agent::entity_spawn::{SpawnKind, STRUCTURE_DESTROYED};
 use packets::agent::prelude::{
     CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
     TalkResponse, TALK_OPTION_WITH_EXTRA,
@@ -27,7 +27,7 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// 0x7045. Selecting an NPC the client was shown is answered with what the
 /// original client reads for one [V original handler]: no vital mask, the
-/// NPC's options, the NPC byte 0, for an NPC of a listed fortress two more
+/// NPC's options, for a winch the state of its gate, the NPC byte 0, for an NPC of a listed fortress two more
 /// bytes, 0, as the vSRO server sent for the Jangan smith [V capture, peer
 /// vSRO], and last what the modules add ([`World::greeting`]). A monster the
 /// client was shown answers with its HP ([`monster::selection`]), a structure
@@ -50,7 +50,9 @@ fn select(
     let player = world.player(uid).is_some() && sees(world, session, uid);
     let answer = match (monster, gate) {
         (Some(m), _) => Some(monster::selection(uid, m)),
-        (None, Some(gate)) => Some(gate::selection(world, uid, gate).ok_or(Reason::NotHandled)?),
+        (None, Some(gate)) => {
+            Some(gate::selection(world, character, uid, gate).ok_or(Reason::NotHandled)?)
+        }
         (None, None) if uid == character => Some(SelectEntityResponse::oneself(uid)),
         (None, None) if player => Some(selected_player(world, uid)),
         (None, None) => None,
@@ -68,9 +70,13 @@ fn select(
     tail.put_u8(0);
     tail.put_u8(u8::try_from(options.len()).expect("a handful of options"));
     tail.put_slice(&options);
+    if options.contains(&placed::WINCH) {
+        let gate = monster::gate_of(world, ref_id);
+        tail.put_u16_le(gate.map_or(STRUCTURE_DESTROYED, |(_, gate)| gate.state));
+    }
     tail.put_u8(0);
-    if world.refdata().in_listed_fortress(ref_id) {
-        tail.put_u16_le(0);
+    if world.refdata().fortress_of(ref_id).is_some() {
+        tail.put_i16_le(world.tax_percent(ref_id, None));
     }
     tail.put_slice(&world.greeting(character, uid));
     let answer = SelectEntityResponse {

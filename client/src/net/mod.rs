@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use packets::agent::entity_spawn::{SingleTail, SpawnedEntity};
 use packets::agent::prelude::GROUP_SPAWN;
 use packets::global::ModuleIdentification;
 use packets::Packet;
@@ -30,13 +31,13 @@ pub fn log_spawn_notes(parsed: &packets::agent::entity_spawn::GroupSpawnParse) {
     }
 }
 
-/// Reads a single spawn (0x3015) to its end, or says that it did not, under the
-/// parser's log target and in the words the bench counts an unparsed spawn
-/// record by — the group frames' notes say it the same way.
+/// Reads a single spawn (0x3015) to its end, who it is and how that came into sight, or says
+/// that it did not, under the parser's log target and in the words the bench counts an
+/// unparsed spawn record by — the group frames' notes say it the same way.
 pub fn read_single_spawn(
     raw: &[u8],
     resolver: &impl packets::agent::entity_spawn::RefResolver,
-) -> Option<packets::agent::entity_spawn::SpawnedEntity> {
+) -> Option<(SpawnedEntity, SingleTail)> {
     let read = packets::agent::entity_spawn::parse_single_spawn(raw, resolver);
     if read.is_none() {
         bevy::log::warn!(
@@ -46,7 +47,7 @@ pub fn read_single_spawn(
             packets::hexdump(raw, 192)
         );
     }
-    read.map(|(entity, _tail)| entity)
+    read
 }
 
 /// One group spawn/despawn, read as the original reads it [V original handler]:

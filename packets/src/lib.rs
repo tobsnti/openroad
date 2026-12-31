@@ -373,6 +373,7 @@ packets! {
     0x34BA => ServerEventUpdate { s2c },
     0x34F2 => ServerMission { s2c },
     0x3077 => CharacterFinished { s2c },
+    0x3078 => DevilSpiritUpdate { s2c },
     // The fortresses and the war for them (agent/siege.rs, agent/siege_request.rs).
     0x385F => SiegeUpdate { s2c },
     0x705E => SiegeRequest { c2s, rate: Rare },
@@ -419,6 +420,7 @@ packets! {
     0x3C82 => AcademySavings { s2c },
     0x3C86 => AcademySavingsTime { s2c },
     0x3C87 => AcademyGiftTime { s2c },
+    0x3CA2 => QuestScene { s2c },
     0x7483 => AcademyPassRequest { c2s, rate: Action },
     0xB483 => AcademyGifts { s2c },
 

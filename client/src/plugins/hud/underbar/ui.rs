@@ -21,9 +21,10 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::cooldown::{clock, Countdown};
 use crate::plugins::hud::cos_command::companion_art;
 use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width, Glide};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, Wearer};
 use crate::plugins::hud::layer;
@@ -249,6 +250,7 @@ fn spawn_bar_content(
         .with_children(|clip| {
             clip.spawn((
                 UbSpFill,
+                Glide::at(1.0),
                 gauge_crop_node(gauge_fill_width(1.0, sp_w * s), sp_h * s),
                 Pickable::IGNORE,
             ))
@@ -316,7 +318,7 @@ fn spawn_bar_content(
     ))
     .observe(on_slot_press)
     .observe(on_slot_release)
-    .with_children(|cell| spawn_slot_icon(cell, fonts, asset_server));
+    .with_children(|cell| spawn_slot_icon(cell, asset_server));
     for (column, x) in SLOT_XS.iter().enumerate() {
         bar.spawn((
             UbSlotCell(column as u8),
@@ -327,7 +329,7 @@ fn spawn_bar_content(
         .observe(on_slot_click)
         .observe(on_slot_drag)
         .observe(on_slot_release)
-        .with_children(|cell| spawn_slot_icon(cell, fonts, asset_server));
+        .with_children(|cell| spawn_slot_icon(cell, asset_server));
     }
 
     // key badges over the slots' bottom-right corners
@@ -399,11 +401,8 @@ fn spawn_bar_content(
     // Option and Mall all open their windows; nothing here logs a stub any
     // more.
     spawn_image_button(bar, asset_server, MENU_BTN_RECT, "ub_menu_button").observe(on_menu_button);
-    spawn_image_button(bar, asset_server, COMMUNITY_BTN_RECT, "ub_community_button").observe(
-        |_: On<Activate>, mut community: ResMut<CommunityState>| {
-            community.open = !community.open;
-        },
-    );
+    spawn_image_button(bar, asset_server, COMMUNITY_BTN_RECT, "ub_community_button")
+        .observe(|_: On<Activate>, mut community: ResMut<CommunityState>| community.toggle_guild());
     spawn_image_button(bar, asset_server, OPTION_BTN_RECT, "ub_option_button")
         .observe(on_option_button);
     spawn_image_button(bar, asset_server, MALL_BTN_RECT, "ub_mall_button").observe(
@@ -420,11 +419,7 @@ fn clip_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
     }
 }
 
-fn spawn_slot_icon(
-    cell: &mut ChildSpawnerCommands,
-    fonts: &FontAssets,
-    asset_server: &AssetServer,
-) {
+fn spawn_slot_icon(cell: &mut ChildSpawnerCommands, asset_server: &AssetServer) {
     cell.spawn((
         UbSlotIcon,
         over_slot(),
@@ -436,33 +431,8 @@ fn spawn_slot_icon(
         Visibility::Hidden,
         Pickable::IGNORE,
     ));
-    // cooldown countdown, centered over the icon (see hud/cooldown.rs)
-    cell.spawn((
-        crate::plugins::hud::cooldown::CooldownOverlay,
-        Node {
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..over_slot()
-        },
-        // the original's clock sweep; the frame is picked per-frame in
-        // hud/cooldown.rs
-        crate::plugins::hud::cooldown::wedge_image(&asset_server),
-        Visibility::Hidden,
-        Pickable::IGNORE,
-    ))
-    .with_children(|overlay| {
-        overlay.spawn((
-            crate::plugins::hud::cooldown::CooldownText,
-            Text::new(""),
-            TextFont {
-                font: fonts.nine.clone().into(),
-                font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, hud_scale())),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        ));
-    });
+    cell.spawn(clock(asset_server))
+        .with_child(Countdown::default());
     cell.spawn(SlotMark::default());
     cell.spawn(StackCount::default());
 }
@@ -927,11 +897,11 @@ pub fn refresh_underbar(
     asset_server: Res<AssetServer>,
     cells: Query<(&UbSlotCell, &Children)>,
     special_cells: Query<&Children, With<UbSpecialSlotCell>>,
-    (exp_text_q, sp_text_q, page_digit_q, sp_fill_q, up_button_q, down_button_q): (
+    (exp_text_q, sp_text_q, page_digit_q, mut sp_fills, up_button_q, down_button_q): (
         Query<Entity, With<UbExpText>>,
         Query<Entity, With<UbSpText>>,
         Query<Entity, With<UbPageDigit>>,
-        Query<Entity, With<UbSpFill>>,
+        Query<&mut Glide, With<UbSpFill>>,
         Query<Entity, With<UbPageUpButton>>,
         Query<Entity, With<UbPageDownButton>>,
     ),
@@ -945,7 +915,6 @@ pub fn refresh_underbar(
         (Without<UbSlotIcon>, Without<UbArrowIndicator>),
     >,
     mut texts: Query<&mut Text>,
-    mut nodes: Query<&mut Node, Without<UbArrowIndicator>>,
     mut buttons: Query<
         (&mut ImageButtonStyle, &mut ImageNode),
         (
@@ -1049,14 +1018,8 @@ pub fn refresh_underbar(
         set_text(entity, progress.skill_points.to_string());
     }
 
-    let mut set_fill = |entity: Entity, fill: f32| {
-        if let Ok(mut node) = nodes.get_mut(entity) {
-            // The crop node, never the art node (#630).
-            node.width = gauge_fill_width(fill, SP_BAR_RECT.2 * hud_scale());
-        }
-    };
-    for entity in sp_fill_q.iter() {
-        set_fill(entity, sp_fill);
+    for mut fill in &mut sp_fills {
+        fill.set_if_neq(fill.to(sp_fill));
     }
 
     // page arrows: disabled art at the bounds

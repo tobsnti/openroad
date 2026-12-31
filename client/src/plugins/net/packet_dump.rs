@@ -1,6 +1,7 @@
 //! Per-opcode dump of every packet payload for offline re-analysis:
 //! `packet_dump/<opcode>.log` gets one `<RFC3339-ms UTC> <hex payload> <E|P>`
-//! line per received packet, appended across runs.
+//! line per received packet, appended across runs until the generation is full
+//! (see the end of this doc).
 //!
 //! The third column is the frame's wire `0x8000` bit — `E` = the body arrived
 //! blowfish-encrypted, `P` = plaintext (#459). Without it a length read out of

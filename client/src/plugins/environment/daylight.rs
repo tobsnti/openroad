@@ -15,7 +15,9 @@ use bevy::render::storage::ShaderBuffer;
 
 use crate::assets::bms::LightPicture;
 use crate::assets::bmt::daylight::{DaylightExtension, SroDaylightMaterial};
-use crate::assets::m::block_splat_material::{TerrainSnowCover, TerrainTileAtlas};
+use crate::assets::m::block_splat_material::TerrainSnowCover;
+use crate::assets::m::tile_arrays::TerrainTileArrays;
+use crate::assets::tile_layers::tile_array_slot;
 use crate::plugins::dungeon::DungeonBlock;
 use crate::plugins::texani::UvScrollSpeed;
 
@@ -56,8 +58,10 @@ impl Daylight {
 #[derive(Resource)]
 struct DaylightMaterials {
     daylight: Handle<ShaderBuffer>,
-    /// The ground's snow tile, once snow has begun to settle (`share_snow_tile`).
-    snow_tile: Option<Handle<Image>>,
+    /// The array and layer of the ground's snow tile, once snow has begun to settle
+    /// (`share_snow_tile`).
+    snow_array: Option<Handle<Image>>,
+    snow_layer: u32,
     /// By the texture and the light picture of a part: the same house at another place shares
     /// its materials. The parts alone keep them alive.
     made: HashMap<(AssetId<StandardMaterial>, AssetId<Image>), AssetId<SroDaylightMaterial>>,
@@ -86,7 +90,8 @@ impl Plugin for DaylightPlugin {
 fn share_daylight(mut buffers: ResMut<Assets<ShaderBuffer>>, mut commands: Commands) {
     commands.insert_resource(DaylightMaterials {
         daylight: buffers.add(Daylight::default().to_buffer(0.0)),
-        snow_tile: None,
+        snow_array: None,
+        snow_layer: 0,
         made: HashMap::new(),
     });
 }
@@ -106,24 +111,28 @@ fn write_daylight(
 
 /// Gives every part the ground's snow tile once snow begins to settle: only then has
 /// `snow_cover` found which tile that is. That happens once a session, so it may rebuild every
-/// material.
+/// material. The tile comes out of the arrays the ground draws with, not out of its own asset,
+/// which is a single white texel (`assets::ddj`).
 fn share_snow_tile(
     cover: Res<TerrainSnowCover>,
-    atlas: Option<Res<TerrainTileAtlas>>,
+    arrays: Option<Res<TerrainTileArrays>>,
     mut shared: ResMut<DaylightMaterials>,
     mut materials: ResMut<Assets<SroDaylightMaterial>>,
 ) {
     if cover.amount <= 0.0 {
         return;
     }
-    let tile = atlas.and_then(|atlas| atlas.slots.get(usize::from(cover.tile))?.clone());
-    if tile == shared.snow_tile {
+    let (index, layer) = tile_array_slot(cover.tile);
+    let array = arrays.and_then(|arrays| arrays.0.get(index).cloned());
+    if array == shared.snow_array && layer == shared.snow_layer {
         return;
     }
     for (_, material) in materials.iter_mut() {
-        material.extension.snow_tile = tile.clone();
+        material.extension.snow_array = array.clone();
+        material.extension.snow_layer = layer;
     }
-    shared.snow_tile = tile;
+    shared.snow_array = array;
+    shared.snow_layer = layer;
 }
 
 /// Give a part that brings its light picture the material that shows it, within the frame in
@@ -158,7 +167,8 @@ fn light_buildings(
                 let extension = DaylightExtension {
                     light_picture: picture.0.clone(),
                     daylight: shared.daylight.clone(),
-                    snow_tile: shared.snow_tile.clone(),
+                    snow_array: shared.snow_array.clone(),
+                    snow_layer: shared.snow_layer,
                 };
                 let base = base.clone();
                 let new = materials.add(SroDaylightMaterial { base, extension });
@@ -235,14 +245,13 @@ mod tests {
             .add_systems(Startup, share_daylight)
             .add_systems(Update, (share_snow_tile, light_buildings).chain());
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-        let [snow, picture, other_picture] = [0, 1, 2].map(|_| images.add(Image::default()));
+        let arrays = [0, 1, 2, 3].map(|_| images.add(Image::default()));
+        let [picture, other_picture] = [0, 1].map(|_| images.add(Image::default()));
         let world = app.world_mut();
-        let mut atlas = TerrainTileAtlas::new();
-        atlas.slots[104] = Some(snow.clone());
-        world.insert_resource(atlas);
+        world.insert_resource(TerrainTileArrays(arrays.clone()));
         world.insert_resource(TerrainSnowCover {
             amount: 0.0,
-            tile: 104,
+            tile: 300,
         });
         let mut plain = world.resource_mut::<Assets<StandardMaterial>>();
         let plain = MeshMaterial3d(plain.add(StandardMaterial::default()));
@@ -254,17 +263,20 @@ mod tests {
             let material = world.get::<MeshMaterial3d<SroDaylightMaterial>>(part);
             let materials = world.resource::<Assets<SroDaylightMaterial>>();
             let material = materials.get(&material.unwrap().0).unwrap();
-            material.extension.snow_tile.clone()
+            let extension = &material.extension;
+            (extension.snow_array.clone(), extension.snow_layer)
         };
-        assert_eq!(tile_of(&app, early), None, "no snow yet, no tile");
+        assert_eq!(tile_of(&app, early), (None, 0), "no snow yet, no tile");
 
         app.world_mut().resource_mut::<TerrainSnowCover>().amount = 0.01;
         app.update();
-        assert_eq!(tile_of(&app, early), Some(snow.clone()));
+        // tile 300 is layer 44 of the second array
+        let snow = (Some(arrays[1].clone()), 44);
+        assert_eq!(tile_of(&app, early), snow);
         let late = (plain, LightPicture(other_picture));
         let late = app.world_mut().spawn(late).id();
         app.update();
-        assert_eq!(tile_of(&app, late), Some(snow), "made after the snow came");
+        assert_eq!(tile_of(&app, late), snow, "made after the snow came");
     }
 }
 
