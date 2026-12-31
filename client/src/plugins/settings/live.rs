@@ -133,7 +133,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         liveness: Liveness::Restart,
         note: "decides which built-in layer goes under config.yaml while the \
                file is read (ClientConfig::from_file_with_preset); nothing \
-               re-reads it later",
+               re-reads it later. The Video pane's Style row saves \
+               `video.style_override`, which main hands to ClientConfig::load, \
+               and says that it waits for the next start",
     },
     SettingsGroup {
         field: "gpu",

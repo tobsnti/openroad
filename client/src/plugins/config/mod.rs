@@ -172,6 +172,14 @@ pub struct ClientConfig {
     pub gpu: Option<preset::GpuSummary>,
 }
 
+/// The saved rows of the options window that choose a built-in layer. `None`
+/// follows `config.yaml`.
+#[derive(Clone, Copy, Default)]
+pub struct SavedLayers {
+    pub style: Option<style::Style>,
+    pub preset: Option<preset::QualityPreset>,
+}
+
 impl ClientConfig {
     /// Whether to register the measurement tier (BRP, render-pass timings,
     /// per-phase draw counts).
@@ -186,22 +194,18 @@ impl ClientConfig {
     /// (dev tools, networking) is decided by config values, so the resource
     /// must exist in the world before any `Plugin::build` runs.
     ///
-    /// `forced_preset` is the options window's saved Graphics Preset row,
-    /// which outranks `config.yaml`'s `graphics.preset` the same way every
-    /// other saved quality row outranks its key. It has to arrive here rather
-    /// than through an apply system: the preset layer is merged while the file
-    /// is read, and it decides values nothing re-reads later (the requested
-    /// wgpu features, the image sampler).
-    pub fn load(forced_preset: Option<preset::QualityPreset>) -> Self {
+    /// `saved` holds the options window's Style and Graphics Preset rows,
+    /// which outrank `config.yaml`'s keys the same way every other saved
+    /// quality row outranks its key. They have to arrive here rather than
+    /// through an apply system: their layers are merged while the file is read,
+    /// and they decide values nothing re-reads later (the requested wgpu
+    /// features, the image sampler).
+    pub fn load(saved: SavedLayers) -> Self {
         // A readable message, not a bare `unwrap`: this runs before the window
         // exists, so this string is the only thing a user with a broken
         // `config.yaml` ever sees (#539).
-        let loaded = Self::from_file_with_preset(
-            "config",
-            gpu_probe::probe,
-            gpu_probe::host(),
-            forced_preset,
-        );
+        let loaded =
+            Self::from_file_with_preset("config", gpu_probe::probe, gpu_probe::host(), saved);
         loaded.unwrap_or_else(|err| {
             panic!(
                 "failed to load config.yaml: {err}\nsee config.example.yaml for the expected shape"
@@ -247,13 +251,12 @@ impl ClientConfig {
         probe: impl FnOnce() -> Option<preset::GpuSummary>,
         host: preset::HostSummary,
     ) -> Result<Self, config::ConfigError> {
-        Self::from_file_with_preset(name, probe, host, None)
+        Self::from_file_with_preset(name, probe, host, SavedLayers::default())
     }
 
     /// Load and deserialize one config file (name without extension, as
-    /// `config::File::with_name` wants it), with the options window's saved
-    /// preset row (`video.preset_override`) laid over the file's
-    /// `graphics.preset`. `None` means "follow the file".
+    /// `config::File::with_name` wants it), with the options window's `saved`
+    /// rows laid over the file's `style` and `graphics.preset`.
     ///
     /// Two passes: the first reads only `style` and `graphics.preset`
     /// (resolving `auto` from the probed GPU and the host), the second layers
@@ -265,13 +268,16 @@ impl ClientConfig {
         name: &str,
         probe: impl FnOnce() -> Option<preset::GpuSummary>,
         host: preset::HostSummary,
-        forced: Option<preset::QualityPreset>,
+        saved: SavedLayers,
     ) -> Result<Self, config::ConfigError> {
         let gpu = probe();
         let user = config::File::with_name(name);
         let file = Config::builder().add_source(user.clone()).build()?;
-        let style: style::Style = get_or_default(&file, "style")?;
-        let (requested, source) = match forced {
+        let style = match saved.style {
+            Some(style) => style,
+            None => get_or_default(&file, "style")?,
+        };
+        let (requested, source) = match saved.preset {
             Some(tier) => (tier, "set in the options window"),
             None => (
                 get_or_default(&file, "graphics.preset")?,
@@ -293,6 +299,7 @@ impl ClientConfig {
             builder = builder.add_source(config::File::from_str(layer, config::FileFormat::Yaml));
         }
         let mut config: Self = deserialize_guarded(builder.add_source(user).build()?)?;
+        config.style = style;
         config.graphics.resolved_preset = Some(resolved);
         config.gpu = gpu;
         Ok(config)
@@ -612,7 +619,10 @@ pub(crate) mod tests {
             &example_config_name(),
             preset::test_discrete_gpu,
             preset::HostSummary::UNCONSTRAINED,
-            Some(preset::QualityPreset::Low),
+            SavedLayers {
+                preset: Some(preset::QualityPreset::Low),
+                ..Default::default()
+            },
         )
         .expect("config.example.yaml loads");
         let resolved = forced.graphics.resolved_preset.expect("resolved");

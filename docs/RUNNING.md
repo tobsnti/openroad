@@ -189,7 +189,9 @@ it. A `config.yaml` copied from an older example sets several of these keys itse
 (`rim.enabled`, `sheen.shine_pow`, `weather`, `fireworks`, `window_fades`,
 `toast_original_warning_color`, `hide_statup_when_empty`, `show_masteries`,
 `soft_transitions`, `pk2_faces`): delete those lines, or the style cannot change
-them. It takes effect at the next start.
+them. The options window's Video tab has the same choice as the row
+"Style (openroad)"; it is saved in `user_settings.yaml` and wins over `config.yaml`.
+Both take effect at the next start.
 
 Every preset also runs a sharpening pass over the 3D view. It gives back the
 drawing that edge smoothing and a reduced render resolution take away, so it is

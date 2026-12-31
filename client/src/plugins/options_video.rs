@@ -35,6 +35,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::graphics::{FoliageMode, RenderMode, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
+use crate::plugins::config::style::Style;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::settings::extras::Extra;
@@ -982,10 +983,14 @@ pub(crate) enum ExtraRow {
     /// would mean a second precedence path beside `apply_config_rows`, so the
     /// row states the restart instead, exactly as the config-backed rows do.
     Preset,
+    /// The look (`style`), a layer under `config.yaml` like the preset and kept
+    /// the same way, so it takes effect at the next start too.
+    Style,
 }
 
-const EXTRA_ROWS: [ExtraRow; 7] = [
+const EXTRA_ROWS: [ExtraRow; 8] = [
     ExtraRow::Preset,
+    ExtraRow::Style,
     ExtraRow::RenderScale,
     ExtraRow::DynamicResolution,
     ExtraRow::FpsLimit,
@@ -1007,6 +1012,10 @@ const PRESET_STEPS: [Option<QualityPreset>; 7] = [
     Some(QualityPreset::High),
     Some(QualityPreset::Ultra),
 ];
+
+/// Style steps; `None` as in [`PRESET_STEPS`].
+const STYLE_STEPS: [Option<Style>; 3] = [None, Some(Style::Original), Some(Style::Modern)];
+
 /// Openroad additions are drawn in their own colour so a screenshot never
 /// suggests the original had this control.
 pub(crate) const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
@@ -1018,6 +1027,7 @@ impl ExtraRow {
             ExtraRow::FoliageDensity => "Grass Density (openroad)",
             ExtraRow::FoliageSightRange => "Grass Sight Range (openroad)",
             ExtraRow::Preset => "Graphics Preset (openroad)",
+            ExtraRow::Style => "Style (openroad)",
             ExtraRow::RenderScale => "Render Scale (openroad)",
             ExtraRow::DynamicResolution => "Dynamic Resolution (openroad)",
             ExtraRow::FpsLimit => "FPS Limit (openroad)",
@@ -1025,11 +1035,11 @@ impl ExtraRow {
     }
 
     /// The value of `config.yaml` the row steps. A click saves the next step in
-    /// `GameOptions::extras`, where it is kept. The preset is no value of the
-    /// config but a choice read before the config exists, and keeps its own.
+    /// `GameOptions::extras`, where it is kept. The preset and the style are no values
+    /// of the config but choices read before it exists, and keep their own.
     fn extra(self) -> Option<Extra> {
         match self {
-            ExtraRow::Preset => None,
+            ExtraRow::Preset | ExtraRow::Style => None,
             ExtraRow::RenderScale => Some(Extra::RenderScale),
             ExtraRow::DynamicResolution => Some(Extra::DynamicResolution),
             ExtraRow::FpsLimit => Some(Extra::FpsLimit),
@@ -1045,6 +1055,11 @@ impl ExtraRow {
             ExtraRow::Preset => {
                 "Quality tier, applied at the next start. config: config.yaml decides. \
                  yours: your saved tier is running. next: your saved tier waits for a restart."
+            }
+            ExtraRow::Style => {
+                "The original's look or openroad's own, applied at the next start. config: \
+                 config.yaml decides. yours: your saved style is running. next: your saved \
+                 style waits for a restart."
             }
             ExtraRow::RenderScale => {
                 "Size of the 3D view against the window. Below 100% buys frames, \
@@ -1141,24 +1156,38 @@ impl ExtraRow {
                     Some(saved) => format!("{}, next {}", resolved.tier.name(), saved.name()),
                 }
             }
+            ExtraRow::Style => {
+                let running = config.style.name();
+                match options.video.style_override {
+                    None => format!("{running}; config"),
+                    Some(saved) if saved == config.style => format!("{running}; yours"),
+                    Some(saved) => format!("{running}, next {}", saved.name()),
+                }
+            }
         }
     }
 
     /// Advances the row one step. A value of the config is saved as the next
-    /// [`Extra`] step, counted from the value in effect; the preset writes its
-    /// own choice, which is read before the next `ClientConfig` exists.
+    /// [`Extra`] step, counted from the value in effect; the preset and the
+    /// style write their own choice, which is read before the next `ClientConfig`
+    /// exists.
     fn cycle(self, config: &ClientConfig, options: &mut GameOptions) {
-        match self.extra() {
-            Some(extra) => extra.step(options, config),
-            None => {
-                let at = PRESET_STEPS
-                    .iter()
-                    .position(|step| *step == options.video.preset_override)
-                    .unwrap_or(0);
-                options.video.preset_override = PRESET_STEPS[(at + 1) % PRESET_STEPS.len()];
-            }
+        if let Some(extra) = self.extra() {
+            extra.step(options, config);
+            return;
+        }
+        let video = &mut options.video;
+        match self {
+            ExtraRow::Style => video.style_override = next_step(&STYLE_STEPS, video.style_override),
+            _ => video.preset_override = next_step(&PRESET_STEPS, video.preset_override),
         }
     }
+}
+
+/// The step after `current`, round the end to the first.
+fn next_step<T: Copy + PartialEq>(steps: &[T], current: T) -> T {
+    let at = steps.iter().position(|step| *step == current).unwrap_or(0);
+    steps[(at + 1) % steps.len()]
 }
 
 /// The Default button of this tab takes back the choices of these rows too. They
@@ -1834,7 +1863,7 @@ mod tests {
         app
     }
 
-    /// The list shows nine of its 18 rows. The others, among them the preset,
+    /// The list shows nine of its 19 rows. The others, among them the preset,
     /// the render scale and the grass, have to be there at their full height,
     /// for the wheel and the bar to reach them.
     #[test]
@@ -2283,9 +2312,10 @@ mod tests {
     fn every_extra_row_cycles_back_to_its_starting_value() {
         for row in EXTRA_ROWS {
             let mut app = settled();
-            let steps = match row.extra() {
-                Some(extra) => extra.steps().len(),
-                None => PRESET_STEPS.len(),
+            let steps = match row {
+                ExtraRow::Preset => PRESET_STEPS.len(),
+                ExtraRow::Style => STYLE_STEPS.len(),
+                _ => row.extra().expect("a config value").steps().len(),
             };
             let mut seen = vec![shown(&app, row)];
             for _ in 0..steps {
@@ -2332,6 +2362,20 @@ mod tests {
             "high, next low",
             "a pending choice must name both halves, or the row looks broken"
         );
+    }
+
+    /// The style row says the same three things as the preset row.
+    #[test]
+    fn the_style_row_names_the_file_the_running_style_and_a_pending_choice() {
+        let config = test_config();
+        let mut options = GameOptions::default();
+        let mut shown = |saved: Option<Style>| {
+            options.video.style_override = saved;
+            ExtraRow::Style.value_text(&config, &options)
+        };
+        assert_eq!(shown(None), "modern; config");
+        assert_eq!(shown(Some(Style::Modern)), "modern; yours");
+        assert_eq!(shown(Some(Style::Original)), "modern, next original");
     }
 
     /// The shipped default is `render_mode: vanilla`, which draws no shadow
