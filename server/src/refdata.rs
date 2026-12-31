@@ -203,8 +203,10 @@ impl MonsterRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cast {
     pub skill: u32,
-    /// Action_CastingTime, Action_ActionDuration and Action_ReuseDelay, in ms.
+    /// How long until it does what it does, in ms: Action_PreparingTime and
+    /// Action_CastingTime together [F OpenVSRO, e404152d5].
     pub casting_ms: u32,
+    /// Action_ActionDuration and Action_ReuseDelay, in ms.
     pub duration_ms: u32,
     pub reuse_ms: u32,
     /// The group it cools down with, 0 for none.
@@ -2208,7 +2210,7 @@ fn passive_boosts(row: &SkillDataRow) -> Option<(u32, PassiveBoosts)> {
 fn cast(skill: u32, row: &SkillDataRow) -> Cast {
     Cast {
         skill,
-        casting_ms: row.casting_time_ms(),
+        casting_ms: row.preparing_time_ms() + row.casting_time_ms(),
         duration_ms: row.action_duration_ms(),
         reuse_ms: row.reuse_delay_ms(),
         group: cooldown_group(row),
@@ -2618,6 +2620,18 @@ mod tests {
             data.attack_skill(3, Some(3632), &Boosts::default()),
             Some(smash)
         );
+    }
+
+    /// SKILL_CH_BOW_POWER_A_01 of the user's data draws the bow for 670 ms and aims for 800: it
+    /// hits after both.
+    #[test]
+    fn a_cast_begins_with_its_preparing_time() {
+        let mut data = armoury();
+        let values = [(1, "87"), (8, "2"), (11, "670"), (12, "800"), (13, "530")];
+        data.add_skills(&row(119, &values)).unwrap();
+        let skill = data.attack_skill(87, None, &Boosts::default());
+        let cast = skill.expect("it is an attack").cast;
+        assert_eq!((cast.casting_ms, cast.lasts_ms()), (1470, 2000));
     }
 
     /// The bench's weapons in the user's data: the sword
