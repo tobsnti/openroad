@@ -22,7 +22,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file
-Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Four things may stand in it, alone or together:
+Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Five things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
@@ -39,11 +39,14 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Four things
   - Steps for a match: `{ until = { opcode = 0x34D2, lead = [2, 0], within = 3600 } }` waits, so many seconds at most, until a packet comes in that begins with these bytes. `{ arena = { kind = "random", game = "score" } }` registers for the round of the Battle Arena that is open: `kind` is `random` for the bot alone or `party` for the party that it leads, `game` is `score` or `flag`. `"flag_war"` registers for the round of Capture the Flag.
   - A bot takes its next step once the answer to the last one came, or 35 seconds went by. Asked into a party it says yes, to any other question no.
   - At the end one line per step: `ablauf <role> step <i>: done <n> (ms p50 … p99 …) not done {…}`. Not done counts the server's refusals by their code, the steps without an answer and those that name a bot that is not in the world.
+- **Jobs:** `[jobs]`, bots with a job (section »Jobs«).
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
 
 `swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json` makes one for N bots: the accounts `schwarm001`, … (as many digits as N has, three at least) with the characters `Bot001`, …, laid over the `konto` and `charakter` of the template. Without `--vorlage` that is the bench's (`server/tests/bench.rs`): `test`/`test` with a character of model 1907 at level 10 on Jangan's square. The bots stand in the squares of the server's sight (320 units a side), `--per-square` to a square, the squares in a block around the template's character; the same numbers give the same file. Two to a square is a town spread out (scene `verteilt`); as many to a square as there are bots is a crowd in which everyone sees everyone (scene `menge`).
+
+`swarm welt --scene FILE [--vorlage FILE] > world.json` makes the characters of a scene with `[jobs]`, as many as it says.
 
 ## Matches
 Any number of matches at a time: the server makes them of all who registered. A round of the Battle Arena for 320 bots, who are twenty matches:
@@ -55,6 +58,20 @@ Once the program prints `bereit`, write `arena random` to the server's admin soc
 - The characters need level 20 and a weapon, so the template has, for instance, `"level": 20` and `"ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_03_A", "plus": 0}]`.
 - The program asks the admin socket every second who fights in which match and what stands there. From that each bot knows what to do: to every flag that a team wants goes the one of the team who is nearest to it, who carries a flag takes it to a flagpole of the team, and the others go where the teams meet and strike whom they find. While the gate of the team is shut they look for its key and strike the monsters that have it. Who falls asks to come back.
 - The server walks a character straight on only, so `src/ways.toml` has for each of the seven maps the points between which the way is free. Who does not get on goes around by another point.
+
+## Jobs
+Traders take goods from one market to the other and back, over and over (`szenen/karawane.toml`):
+```
+swarm welt --scene szenen/karawane.toml > world.json
+swarm run --welt world.json --scene szenen/karawane.toml --admin <BENCH_ADMIN of the server> --hold 1800
+```
+How many bots there are, what their accounts are called and what they wear and carry stands in the scene alone; `run` takes `--bots` and `--prefix` from it unless they are given.
+- `[jobs]`: `markets`, two NPCs who sell goods, by their rows in the character data; `way`, the points `[region, x, y, z]` from the first to the second, with a free straight way between each two and 30 units beside it; `load`, how many pieces a trader takes along; `each`, how many seconds after the one before it a trader sets out.
+- `ferry`: `{ from = 27, men = [a, b], lands = [c, d] }` takes them from point 27 to point 28 and back. `men` are the ferrymen on this side and on the other one, `lands` the rows of the teleport data where one comes ashore on either.
+- `[[jobs.side]]`: `prefix` of the account names, `bots`, `at` (where they stand at first, in rows) and any number of `[[jobs.side.figure]]`, what the world file says of a character, in turn for one after the other. A trader needs the suit of the traders and, in the first slot of its bag, scrolls that call an animal.
+- A trader calls its animal, buys, rides from point to point, takes the ferry, sells and buys again. It takes its next step once the server's answer came; after a refusal it waits 6 seconds, and without an answer it tries again after 10. Who gets no farther goes a little aside first. Who loses its goods calls another animal and begins again at the nearer market.
+- The program asks the admin socket every second where the characters are.
+- At the end one line per step: `jobs <Step>: done <n> (ms p50 … p99 …) not done {…}`, with the refusals by their code. `Deliver` is a whole load, from the one market until the last piece is sold at the other; `its animal is gone` counts the loads that got lost.
 
 ## Probe
 A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:

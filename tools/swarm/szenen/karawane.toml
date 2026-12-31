@@ -1,0 +1,60 @@
+# Traders on the way from Jangan to Donwhang and back: each calls its animal, buys, rides through the south gate and over
+# the hills to the ferry, crosses, sells in Donwhang and buys there for the way back. One way takes about a quarter of
+# an hour. Robbers come upon who is laden, one or two at a time; a horse mostly gets away from them.
+# `swarm welt --scene` makes the characters from this file, so how many there are stands only here (README, »Jobs«).
+name = "karawane"
+region = 25000
+x = 1700
+y = 11
+z = 420
+
+[jobs]
+# The traders in goods of Jangan and of Donwhang.
+markets = [2010, 2059]
+load = 120
+each = 0.5
+way = [
+    [25000, 1700, 11, 420], [25000, 980, 0, 60], [24744, 940, -3, 1460], [24744, 460, 13, 1380],
+    [24743, 1100, 15, 1380], [24742, 1740, 13, 1380], [24742, 580, 71, 860], [24742, 140, 103, 460],
+    [24741, 1420, 161, 140], [24485, 540, 167, 1180], [24485, 300, 168, 1100], [24484, 940, 284, 1100],
+    [24484, 140, 534, 900], [24483, 780, 1039, 900], [24483, 340, 1075, 620], [24482, 980, 1025, 620],
+    [24481, 1620, 782, 620], [24481, 380, 614, 380], [24224, 1660, 586, 1740], [24224, 660, 756, 1340],
+    [24224, 140, 945, 1180], [24223, 780, 861, 1180], [24222, 1420, 660, 1300], [24478, 740, 579, 100],
+    [24478, 740, 514, 1380], [24734, 740, 102, 740], [24734, 460, 50, 1460], [24734, 420, 49, 1500],
+    # The other bank.
+    [25244, 980, 38, 460], [25244, 980, 54, 1380], [25500, 260, 69, 180], [25500, 100, 58, 380],
+    [25499, 1820, 68, 740], [25499, 1500, -5, 1060], [25499, 1420, -15, 1500], [25499, 1140, -16, 1860],
+    [25498, 1780, 29, 1900], [25754, 1140, 3, 500], [25754, 140, 3, 740], [25753, 1460, -8, 1340],
+    [26009, 1220, -5, 20], [26009, 1140, -111, 1220], [26009, 900, -104, 1860], [26265, 900, -107, 1220],
+    [26265, 780, -107, 1460], [26265, 620, -107, 1660], [26265, 540, -107, 1580],
+]
+# There is no way by land. The ferrymen, and where each of them lands whom the other one sends.
+ferry = [{ from = 27, men = [2119, 2120], lands = [9, 6] }]
+
+[[jobs.side]]
+prefix = "haendler"
+bots = 60
+at = [25000, 1700, 11, 420]
+
+# In the suit of a trader, with scrolls that call a horse.
+[[jobs.side.figure]]
+ref = 1907
+level = 20
+gold = 1000000
+hp = 1300
+mp = 500
+str = 90
+int = 40
+ausruestung = [{ platz = 8, codename = "ITEM_CH_M_TRADE_TRADER_02" }]
+tasche = [{ fach = 0, ref = 2130, anzahl = 50 }]
+
+[[jobs.side.figure]]
+ref = 1920
+level = 30
+gold = 1000000
+hp = 2300
+mp = 800
+str = 130
+int = 50
+ausruestung = [{ platz = 8, codename = "ITEM_CH_F_TRADE_TRADER_02" }]
+tasche = [{ fach = 0, ref = 2131, anzahl = 50 }]

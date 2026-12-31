@@ -20,7 +20,7 @@ use packets::agent::inventory::{
     ItemUseRequest, ItemUseResponse,
 };
 use packets::agent::pet::{PetActionRequest, PetMountRequest, PetUpdate};
-use packets::region::{region_id, REGION_SIZE};
+use packets::region::{region_id, sector, REGION_SIZE};
 use packets::Packet;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -117,7 +117,14 @@ impl Rules {
         if self.side.is_empty() || !self.side.iter().all(whole) {
             return Err("jobs: a side, and in each bots and a figure".to_owned());
         }
-        Ok(())
+        let ferried = |point: usize| self.ferry.iter().any(|ferry| ferry.from == point);
+        let mut legs = (1usize..).zip(self.way.windows(2));
+        let far = legs.find(|(to, leg)| !ferried(to - 1) && !adjoin(leg[0], leg[1]));
+        far.map_or(Ok(()), |(to, _)| {
+            Err(format!(
+                "jobs: point {to} of the way, counted from 0, is too far for one ride"
+            ))
+        })
     }
 
     /// How many bots there are, and the prefixes of their accounts as `--prefix` takes them.
@@ -151,6 +158,13 @@ impl Rules {
         }
         out
     }
+}
+
+/// Whether two points are in one region or in two that adjoin. The server does not answer who
+/// rides farther at once.
+fn adjoin(a: Point, b: Point) -> bool {
+    let ((east, north), (to_east, to_north)) = (sector(a.0), sector(b.0));
+    east.abs_diff(to_east) <= 1 && north.abs_diff(to_north) <= 1
 }
 
 fn capital(name: &str) -> String {
@@ -277,7 +291,8 @@ pub struct Trader {
     rides: bool,
     /// How many pieces are in each slot of the animal.
     goods: BTreeMap<u8, u16>,
-    /// The market it goes to or is at, and whether it bought its goods there.
+    /// The market it goes to or is at, and whether it bought its goods there. Without goods it
+    /// is the nearer one.
     market: usize,
     stocked: bool,
     /// The NPC it has chosen.
@@ -288,7 +303,7 @@ pub struct Trader {
     crosses: bool,
     /// The point of the way it rides to, how far beside it, and how often it set out for it.
     point: Option<usize>,
-    lane: [i32; 2],
+    lane: At,
     tries: usize,
     /// Where it was seen last, and since when it is there.
     stands: (At, Option<Instant>),
@@ -308,7 +323,7 @@ impl Trader {
         let side = sides.find(|side| account.user.starts_with(&side.prefix))?;
         let nth: usize = account.user[side.prefix.len()..].parse().ok()?;
         let mut rng = Rng::new(number as u64 + 1);
-        let lane = [(); 2].map(|()| rng.between(-LANE, LANE));
+        let lane = [(); 2].map(|()| f64::from(rng.between(-LANE, LANE)));
         Some(Trader {
             jobs: Arc::clone(jobs),
             uid: None,
@@ -359,7 +374,7 @@ impl Trader {
                 update_type: GONE,
                 ..
             }) if self.animal == Some(unique_id) => {
-                (self.animal, self.rides) = (None, false);
+                (self.animal, self.rides, self.point) = (None, false, None);
                 if !self.crosses && !std::mem::take(&mut self.goods).is_empty() {
                     let lost = Err("its animal is gone".to_owned());
                     self.jobs.count(Step::Deliver, lost);
@@ -466,8 +481,15 @@ impl Trader {
     fn next(&mut self, now: Instant) -> Option<(Step, Packet)> {
         let (at, npc, stands) = {
             let seen = self.jobs.seen();
-            let (npc, stands) = *seen.npcs.get(&self.jobs.rules.markets[self.market])?;
-            (*seen.players.get(&self.uid?)?, npc, stands)
+            let at = *seen.players.get(&self.uid?)?;
+            let [first, second] = self.jobs.rules.markets.map(|npc| seen.npcs.get(&npc));
+            let markets = [*first?, *second?];
+            if self.goods.is_empty() {
+                let [first, second] = markets.map(|(_, stands)| apart(at, stands));
+                self.market = usize::from(second < first);
+            }
+            let (npc, stands) = markets[self.market];
+            (at, npc, stands)
         };
         let Some(animal) = self.animal else {
             let (slot, type_id) = (SCROLL, CALLS_A_TRANSPORT);
@@ -525,8 +547,9 @@ impl Trader {
         let (way, last) = (&jobs.rules.way, jobs.rules.way.len() - 1);
         let [east, north] = self.lane;
         let on_lane = |point: usize| {
-            let (region, x, y, z) = way[point];
-            (region, x + east, y, z + north)
+            let (_, _, y, _) = way[point];
+            let [x, z] = spot(way[point]);
+            point_at([x + east, z + north], y)
         };
         let far = |point: usize| apart(at, spot(on_lane(point)));
         let mut point = self.point.unwrap_or_else(|| {
@@ -600,6 +623,7 @@ fn rides(animal: u32, (region, x, y, z): Point) -> Packet {
 mod tests {
     use super::*;
     use crate::accounts::from_fixture;
+    use crate::scene::Scene;
     use packets::agent::ingame::MovementResponse;
     use packets::agent::inventory::InventoryOperationResponse;
 
@@ -648,7 +672,7 @@ figure = [{ level = 20 }, { level = 30, gold = 7 }]
         jobs.finds(|_| Ok(npcs.clone())).unwrap();
         let mut accounts = from_fixture(&world(), "zug").unwrap().into_iter();
         let mut bot = Trader::new(&jobs, 0, &accounts.next().unwrap()).unwrap();
-        bot.lane = [0; 2];
+        bot.lane = [0.0; 2];
         let stands = move |(region, x, _, z): Point| {
             let row = json!({"uid": OWN, "region": region, "x": x, "z": z});
             let players = json!({ "players": [row] });
@@ -763,6 +787,7 @@ figure = [{ level = 20 }, { level = 30, gold = 7 }]
     fn who_does_not_get_on_goes_aside_and_then_on() {
         let now = Instant::now();
         let (mut bot, stands) = trader(now);
+        bot.goods.insert(0, 40);
         bot.leaves(now);
         stands((25000, 600, 0, 100));
         let goal = "70C5:460000000101A861840300006400";
@@ -815,6 +840,14 @@ figure = [{ level = 20 }, { level = 30, gold = 7 }]
         );
         assert_eq!(world["charakter_zug002"]["level"], 30);
         assert_eq!(world["charakter_zug003"]["name"], "Zug003");
-        assert!(rules().check().is_ok());
+    }
+
+    #[test]
+    fn a_way_goes_farther_than_the_next_region_only_with_a_ferry() {
+        Scene::parse(include_str!("../szenen/karawane.toml")).unwrap();
+        let mut rules = rules();
+        assert!(rules.check().is_ok());
+        rules.ferry.clear();
+        assert!(rules.check().unwrap_err().contains("point 2 "));
     }
 }
