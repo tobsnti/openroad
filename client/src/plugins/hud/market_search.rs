@@ -233,9 +233,10 @@ impl<G> Search<G> {
         }
     }
 
-    /// Tell the player when there is nothing at all of what was looked for.
+    /// Tell the player when there is nothing at all of what was looked for. A search that
+    /// was given up before its answer has no page and says nothing.
     pub fn tell_if_empty(&self, log: &mut SystemMessageLog, strings: &ClientUiStrings) {
-        if self.found.values().all(Vec::is_empty) {
+        if !self.found.is_empty() && self.found.values().all(Vec::is_empty) {
             log.tell(strings.get_or(NOTHING_FOUND.0, NOTHING_FOUND.1));
         }
     }
@@ -345,6 +346,18 @@ mod tests {
         assert_eq!(lines(0, vec!["first"]), 0);
         assert_eq!(lines(1, vec![]), 0, "only this page is empty");
         assert_eq!(lines(0, vec![]), 1);
+    }
+
+    #[test]
+    fn a_search_that_was_given_up_says_nothing() {
+        let mut search = Search::default();
+        let mut log = SystemMessageLog::default();
+        search.look_for(33, 7);
+        search.next_inquiry().expect("a question");
+        search.clear();
+        search.answered(Some(1), vec!["found too late"]);
+        search.tell_if_empty(&mut log, &ClientUiStrings::default());
+        assert_eq!(log.len(), 0);
     }
 
     #[test]
