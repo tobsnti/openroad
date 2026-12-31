@@ -10,7 +10,7 @@
 //! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
 //! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]),
 //! and those who work in it once they are hired ([`helpers`]), and its guild puts guards into it
-//! ([`guards`]) and opens its cave ([`cave`]).
+//! ([`guards`]), opens its cave ([`cave`]) and repairs what stands in it in a war ([`tools`]).
 
 pub(crate) mod api;
 mod applications;
@@ -34,6 +34,7 @@ mod tables;
 mod taxes;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod upgrade;
 mod war;
 mod winch;
@@ -63,6 +64,7 @@ pub(crate) fn register(r: &mut Registrar) {
     rise::register(r);
     structures::register(r);
     taxes::register(r);
+    tools::register(r);
     war::register(r);
     ranks::register(r);
     deeds::register(r);
