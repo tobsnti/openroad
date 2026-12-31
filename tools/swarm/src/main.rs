@@ -13,9 +13,9 @@
 //! It logs in the accounts of the world file the server got (`accounts.rs`), one
 //! every `--pause-ms` (20 a second: the handshake has a time limit), lets them
 //! act for `--hold` seconds after the last one and prints one line a second:
-//! bots in the world, failures, packets in and out, and in a fight how many of
-//! each side stand. Bots that hunt learn from the server's admin socket where the
-//! monsters are. A SIGTERM ends it.
+//! bots in the world, failures, packets and bytes in and out, and in a fight how
+//! many of each side stand. Bots that hunt learn from the server's admin socket
+//! where the monsters are. A SIGTERM ends it.
 
 mod ablauf;
 mod accounts;
@@ -26,6 +26,7 @@ mod probe;
 mod scene;
 mod welt;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,6 +53,8 @@ struct Stats {
     failed: AtomicU64,
     packets_in: AtomicU64,
     packets_out: AtomicU64,
+    bytes_in: AtomicU64,
+    bytes_out: AtomicU64,
     actions: Mutex<[u64; 5]>,
     timings: Mutex<Vec<Timings>>,
     failures: Mutex<Vec<String>>,
@@ -182,7 +185,7 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     }
     settle(stats, total);
     let beats = scene.weights.total() > 0;
-    let (mut counted, mut next_act) = ((0, 0), Instant::now());
+    let (mut counted, mut next_act) = ([0; 4], Instant::now());
     while Instant::now() < until {
         let now = Instant::now();
         let ready = *stats.ready_at.lock().expect("ready_at");
@@ -205,15 +208,24 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
         if let Err(why) = bot.listen(Duration::from_millis(100)) {
             stats.in_world.fetch_sub(1, Ordering::Relaxed);
             stats.failed.fetch_add(1, Ordering::Relaxed);
-            return fail(stats, &bot.name, why);
+            return fail(stats, &bot.name, format!("in the world: {why}"));
         }
-        let now = (bot.link.received, bot.link.sent);
-        stats
-            .packets_in
-            .fetch_add(now.0 - counted.0, Ordering::Relaxed);
-        stats
-            .packets_out
-            .fetch_add(now.1 - counted.1, Ordering::Relaxed);
+        let link = &bot.link;
+        let now = [
+            link.received,
+            link.sent,
+            link.bytes_received,
+            link.bytes_sent,
+        ];
+        let totals = [
+            &stats.packets_in,
+            &stats.packets_out,
+            &stats.bytes_in,
+            &stats.bytes_out,
+        ];
+        for ((total, now), before) in totals.into_iter().zip(now).zip(counted) {
+            total.fetch_add(now - before, Ordering::Relaxed);
+        }
         counted = now;
     }
     let _ = bot.number();
@@ -232,12 +244,14 @@ fn run(options: Options) {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
             println!(
-                "t={} in_world={} failed={} packets_in={} packets_out={}{}",
+                "t={} in_world={} failed={} packets_in={} packets_out={} bytes_in={} bytes_out={}{}",
                 started.elapsed().as_secs(),
                 stats.in_world.load(Ordering::Relaxed),
                 stats.failed.load(Ordering::Relaxed),
                 stats.packets_in.load(Ordering::Relaxed),
                 stats.packets_out.load(Ordering::Relaxed),
+                stats.bytes_in.load(Ordering::Relaxed),
+                stats.bytes_out.load(Ordering::Relaxed),
                 standing().unwrap_or_default(),
             );
         })
@@ -266,8 +280,12 @@ fn run(options: Options) {
         board.print(&options.scene);
     }
     let _ = report;
-    for failure in stats.failures.lock().expect("failures").iter().take(10) {
+    let failures = stats.failures.lock().expect("failures");
+    for failure in failures.iter().take(10) {
         println!("failed: {failure}");
+    }
+    for (count, why) in kinds(&failures).iter().take(10) {
+        println!("failures {count}: {why}");
     }
     let [stand, walk, sit, say, emote] = *stats.actions.lock().expect("actions");
     println!("actions: stand {stand} walk {walk} sit {sit} say {say} emote {emote}");
@@ -276,11 +294,26 @@ fn run(options: Options) {
         let mut all: Vec<u128> = timings.iter().map(|t| pick(t).as_millis()).collect();
         all.sort_unstable();
         let at = |i: usize| all.get(i).copied().unwrap_or(0);
-        (at(0), at(all.len() / 2), at(all.len().saturating_sub(1)))
+        let last = all.len().saturating_sub(1);
+        (at(0), at(all.len() / 2), at(last * 99 / 100), at(last))
     };
     let (g, a, j) = (ms(|t| t.gateway), ms(|t| t.agent), ms(|t| t.join));
-    println!("log-in ms (min/median/max): gateway {g:?} agent {a:?} join {j:?}");
+    println!("log-in ms (min/median/p99/max): gateway {g:?} agent {a:?} join {j:?}");
     std::process::exit(i32::from(stats.failed.load(Ordering::Relaxed) > 0));
+}
+
+/// How often each reason stands in `failures` ("who: why"), the most frequent first.
+fn kinds(failures: &[String]) -> Vec<(usize, &str)> {
+    let mut counted: HashMap<&str, usize> = HashMap::new();
+    for failure in failures {
+        let why = failure
+            .split_once(": ")
+            .map_or(failure.as_str(), |(_, why)| why);
+        *counted.entry(why).or_default() += 1;
+    }
+    let mut kinds: Vec<(usize, &str)> = counted.into_iter().map(|(why, n)| (n, why)).collect();
+    kinds.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    kinds
 }
 
 fn main() {
@@ -305,5 +338,25 @@ fn main() {
             eprintln!("       swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_count_by_reason_the_most_frequent_first() {
+        let failures = [
+            "schwarm001: agent: no answer in time",
+            "schwarm002: in the world: the server closed the connection",
+            "schwarm003: agent: no answer in time",
+        ]
+        .map(String::from);
+        let named: [(usize, &str); 2] = [
+            (2, "agent: no answer in time"),
+            (1, "in the world: the server closed the connection"),
+        ];
+        assert_eq!(kinds(&failures), named);
     }
 }

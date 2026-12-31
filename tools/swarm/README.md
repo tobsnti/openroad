@@ -17,7 +17,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - `--welt`: the world file the server got in `BENCH_FIXTURE`. The bots log in as the accounts in it whose user name starts with `--prefix` (default `schwarm`; `rot,blau` takes both), in name order; a `konto<suffix>` entry names only what differs from `konto`, as in the server.
 - `--verhalten NAME` takes a scene that comes with the program (`szenen/`), `--scene FILE` one of your own.
 - `--pause-ms` (default 50 = 20 log-ins a second) spaces the log-ins: the handshake has a time limit. `--hold` is how long the last bot acts.
-- One line a second: `t=… in_world=… failed=… packets_in=… packets_out=…`, and in a fight `standing=[…]`, how many of each side live; at the end the actions drawn and the log-in times (min/median/max).
+- One line a second: `t=… in_world=… failed=… packets_in=… packets_out=… bytes_in=… bytes_out=…` (bytes on the wire of the agent connections, since the start), and in a fight `standing=[…]`, how many of each side live. At the end the first failures, how often each reason came (`failures <count>: <why>`; a failure in the log-in names its part, `probe`, `gateway`, `agent` or `join`, and one that ends a bot in the world starts with `in the world`), the actions drawn and the log-in times (min/median/p99/max).
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file

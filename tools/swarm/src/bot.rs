@@ -113,14 +113,28 @@ fn send(link: &mut Link, packet: impl Into<Packet>) -> Result<(), String> {
 
 impl Bot {
     /// Logs in and joins the first character of the account; returns when the
-    /// server has the bot's `GameReady`.
+    /// server has the bot's `GameReady`. A failure names the part it fell in:
+    /// the probe, the gateway, the agent or the join.
     pub fn enter(
         gateway: SocketAddr,
         account: &Account,
         number: usize,
         scene: &Scene,
     ) -> Result<Bot, String> {
+        let mut part = "probe";
+        Self::enter_in(&mut part, gateway, account, number, scene)
+            .map_err(|why| format!("{part}: {why}"))
+    }
+
+    fn enter_in(
+        part: &mut &'static str,
+        gateway: SocketAddr,
+        account: &Account,
+        number: usize,
+        scene: &Scene,
+    ) -> Result<Bot, String> {
         let probe = Probe::new(probe::parse(&account.probe)?);
+        *part = "gateway";
         let started = Instant::now();
         let mut link =
             Link::connect(gateway, private_value(number as u64, 1)).map_err(|e| e.to_string())?;
@@ -150,6 +164,7 @@ impl Bot {
         let gateway_time = started.elapsed();
         drop(link);
 
+        *part = "agent";
         let agent: SocketAddr = format!("{}:{}", info.agent_ip, info.agent_port)
             .parse()
             .map_err(|e| format!("agent address {}:{}: {e}", info.agent_ip, info.agent_port))?;
@@ -192,6 +207,7 @@ impl Bot {
         .ok_or("the account has no character")?;
         let agent_time = started.elapsed();
 
+        *part = "join";
         let started = Instant::now();
         send(
             &mut link,
