@@ -211,7 +211,7 @@ pub(crate) fn write_icon(
 ) {
     let mut icon = commands.entity(face.icon);
     match path {
-        Some(path) => icon.insert(ImageNode::new(asset_server.load(path))),
+        Some(path) => icon.insert(ImageNode::new(asset_server.load(path.to_owned()))),
         None => icon.remove::<ImageNode>(),
     };
     let s = face.scale;
