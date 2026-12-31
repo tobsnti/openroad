@@ -36,12 +36,13 @@ use crate::plugins::cursor::interactions::entity_select::{merged_subtree_bounds,
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, project_world_anchor};
+use crate::plugins::map::surroundings::{Surroundings, MAX_WAIT_SECS};
 use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ButtonSound;
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::intro_v2::character_create::{
-    figure_variants, CharCreateSelection, Gender, Race,
+    creation_place, figure_variants, CharCreateSelection, Gender, Race,
 };
 use crate::scenes::loading_screen::spawn_loading_surface;
 
@@ -49,7 +50,7 @@ use super::assets::IntroV2Assets;
 use super::camera_flight::LobbyCamera;
 use super::character_select::CharSelectControls;
 use super::chrome::InfoTextV2Update;
-use super::fade::FadeToBlack;
+use super::fade::{brighten, FadeToBlack};
 use super::login_form::main_button_style;
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
@@ -92,11 +93,17 @@ pub struct RegionPlates;
 pub struct RegionPlate(pub Race);
 
 /// The full-screen loading cut shown between the board and the creation
-/// screen (original: GDR_LOADING_CHINA/EUROPE). Ticks down inside
-/// `CharacterCreate` and despawns; the original gauge is skipped (no real
-/// progress source — the creation stage loads asynchronously anyway).
+/// screen (original: GDR_LOADING_CHINA/EUROPE), and the black one on the way back.
+/// The camera jumps to another part of the world under it, so it stays until that
+/// is there. The original gauge is skipped.
 #[derive(Component)]
-pub struct CreationLoadingCut(pub Timer);
+pub struct CreationLoadingCut {
+    /// How long it stays at least, and how long it has been up, in seconds.
+    least: f32,
+    waited: f32,
+    /// The region the camera has gone to.
+    region: u16,
+}
 
 /// Plate texture paths from pscharacterselect.txt, section `Select`.
 const PLATE_CHINA_DDJ: &str = "media://interface/outer/china.ddj";
@@ -156,8 +163,8 @@ const LOADING_CHINA_DDJ: &str = "media://interface/loading/loading_charactercust
 const LOADING_EUROPE_DDJ: &str = "media://interface/loading/loading_charactercustom_europe.ddj";
 
 /// Minimum display time of the loading cut. The original shows it for the
-/// duration of the scene load; ours loads fast, so this keeps the cut
-/// readable (timing UNKNOWN — not data-derived).
+/// duration of the scene load; what we have seen before is there at once, so
+/// this keeps the cut readable (**ours**).
 const LOADING_CUT_SECS: f32 = 1.2;
 
 /// Dim tint of a data-blocked plate (no body rows for the race).
@@ -684,13 +691,53 @@ fn on_idol_clicked(
 /// From the board to the creation, in the dark of the fade.
 pub fn cut_to_creation(
     selection: Res<CharCreateSelection>,
+    scene: Res<ActiveCharSelectSceneV2>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
     if let Some(camera) = cam_query.iter().next() {
-        spawn_loading_cut(&mut commands, &asset_server, selection.race, camera);
+        let region = creation_place(&scene, selection.race).region();
+        spawn_loading_cut(&mut commands, &asset_server, selection.race, region, camera);
     }
+}
+
+/// From the creation back to the lineup, whose harbour has to load again.
+pub fn cover_way_back(
+    scene: Res<ActiveCharSelectSceneV2>,
+    cam_query: Query<Entity, With<Camera2d>>,
+    mut commands: Commands,
+) {
+    if let Some(camera) = cam_query.iter().next() {
+        spawn_cover(&mut commands, 0.0, scene.0.stage_region(), camera);
+    }
+}
+
+fn spawn_cover<'a>(
+    commands: &'a mut Commands,
+    least: f32,
+    region: u16,
+    camera: Entity,
+) -> EntityCommands<'a> {
+    commands.spawn((
+        CreationLoadingCut {
+            least,
+            waited: 0.0,
+            region,
+        },
+        UiTargetCamera(camera),
+        Name::from("Creation Loading Cut"),
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            // the backdrop overflows on the axis that does not fit
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(Color::BLACK),
+        layer::LOADING,
+    ))
 }
 
 /// The original board→creation cut: the race's art over its blurred backdrop, and the loading-bar
@@ -699,42 +746,47 @@ fn spawn_loading_cut(
     commands: &mut Commands,
     asset_server: &AssetServer,
     race: Race,
+    region: u16,
     camera: Entity,
 ) {
     let art = match race {
         Race::Chinese => LOADING_CHINA_DDJ,
         Race::European => LOADING_EUROPE_DDJ,
     };
-    commands
-        .spawn((
-            CreationLoadingCut(Timer::from_seconds(LOADING_CUT_SECS, TimerMode::Once)),
-            UiTargetCamera(camera),
-            Name::from("Creation Loading Cut"),
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                // the backdrop overflows on the axis that does not fit
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            layer::LOADING,
-        ))
-        .with_children(|cut| {
-            spawn_loading_surface(cut, asset_server, asset_server.load(art), false);
-        });
+    spawn_cover(commands, LOADING_CUT_SECS, region, camera).with_children(|cut| {
+        spawn_loading_surface(cut, asset_server, asset_server.load(art), false);
+    });
 }
 
-/// Ticks the loading cut down and removes it (runs in `CharacterCreate`).
+/// Lifts the loading cut once the world around the camera stands, and lets it come
+/// out of the dark.
 pub fn tick_loading_cut(
     time: Res<Time>,
+    around: Surroundings,
+    eye: Query<&Transform, With<CinematicCamera2>>,
     mut cuts: Query<(Entity, &mut CreationLoadingCut)>,
     mut commands: Commands,
 ) {
     for (entity, mut cut) in cuts.iter_mut() {
-        if cut.0.tick(time.delta()).just_finished() {
-            commands.entity(entity).despawn();
+        cut.waited += time.delta_secs();
+        if cut.waited < cut.least {
+            continue;
         }
+        let eye = eye.single().ok();
+        if !eye.is_some_and(|eye| around.stand(cut.region, eye.translation)) {
+            if cut.waited < MAX_WAIT_SECS {
+                continue;
+            }
+            warn!(
+                "creation loading cut lifted by the {MAX_WAIT_SECS}s safety net: region={:04X} \
+                 terrain={:?} models coming={:?}",
+                cut.region,
+                around.terrain(Some(cut.region)),
+                eye.map(|eye| around.coming(eye.translation)),
+            );
+        }
+        commands.entity(entity).despawn();
+        commands.run_system_cached(brighten::<255>);
     }
 }
 
@@ -753,7 +805,7 @@ pub fn despawn_region_select(
     }
 }
 
-/// Safety net: a lingering cut is removed when creation is left.
+/// Safety net: a lingering cut is removed when creation or the lineup is left.
 pub fn despawn_loading_cut(cuts: Query<Entity, With<CreationLoadingCut>>, mut commands: Commands) {
     for entity in cuts.iter() {
         commands.entity(entity).despawn();
@@ -766,6 +818,7 @@ mod tests {
 
     use super::*;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::plugins::map::terrain::{Terrain, TerrainId};
     use crate::scenes::loading_screen::DesignFit;
     use std::collections::HashMap;
 
@@ -783,12 +836,47 @@ mod tests {
         let camera = world.spawn_empty().id();
         world
             .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
-                spawn_loading_cut(&mut commands, &assets, Race::Chinese, camera);
+                spawn_loading_cut(&mut commands, &assets, Race::Chinese, 0, camera);
             })
             .unwrap();
 
         let mut fits = world.query::<&DesignFit>();
         assert!(fits.iter(world).any(|fit| *fit == DesignFit::COVER));
+    }
+
+    /// The regions left behind are done, and the time is up: still it waits for the
+    /// one the camera has gone to, but not for ever.
+    #[test]
+    fn the_cut_waits_for_the_place_behind_it() {
+        let up = |here: bool, secs: f32| {
+            let mut app = App::new();
+            app.add_plugins((
+                bevy::app::TaskPoolPlugin::default(),
+                bevy::asset::AssetPlugin::default(),
+            ))
+            .init_resource::<Time>();
+            let world = app.world_mut();
+            world.spawn((CinematicCamera2, Transform::default()));
+            world.spawn(Terrain(TerrainId(1)));
+            if here {
+                world.spawn(Terrain(TerrainId(2)));
+            }
+            let camera = world.spawn_empty().id();
+            world
+                .run_system_once(move |mut commands: Commands| {
+                    spawn_cover(&mut commands, LOADING_CUT_SECS, 2, camera);
+                })
+                .unwrap();
+            let mut time = world.resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            world.run_system_once(tick_loading_cut).unwrap();
+            let mut cuts = world.query::<&CreationLoadingCut>();
+            cuts.iter(world).next().is_some()
+        };
+        assert!(up(true, LOADING_CUT_SECS / 2.0), "it can be read");
+        assert!(!up(true, LOADING_CUT_SECS));
+        assert!(up(false, LOADING_CUT_SECS), "only the old region is there");
+        assert!(!up(false, MAX_WAIT_SECS));
     }
 
     /// Every rect this screen takes from `resinfo/pscharacterselect.txt`
