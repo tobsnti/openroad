@@ -27,6 +27,8 @@ graphics:
 combat:
   # the key for the next enemy finds monsters too, those in the picture
   target_key_finds_monsters: true
+  # one press of the pickup key takes all that lies around
+  gather_all: true
 hud:
   window_fades: true
   # an amber warning, told apart from the quest update

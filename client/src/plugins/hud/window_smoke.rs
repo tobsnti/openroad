@@ -99,6 +99,7 @@ use crate::core::hands::hands_are_free;
 use crate::features::FeaturePlugins;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::camera::CameraRig;
+use crate::plugins::combat::action_slot::{ActionRefused, ActionSlot};
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
@@ -275,6 +276,8 @@ pub(crate) fn hud_app() -> App {
         .add_message::<CastRequest>()
         .add_message::<AttackOrder>()
         .add_message::<PickupOrder>()
+        .init_resource::<ActionSlot>()
+        .add_message::<ActionRefused>()
         .add_message::<DamagePopup>()
         .add_message::<LocalAttackLanded>()
         // PlayerPlugin and NavPlugin

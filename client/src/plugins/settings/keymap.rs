@@ -413,7 +413,7 @@ pub const KEY_COMMUNITY: u16 = 3007;
 pub const KEY_HELP: u16 = 3011;
 /// Sits down or stands up, as the action panel's sit/stand slot does.
 pub const KEY_SIT_STAND: u16 = 3014;
-/// Orders the nearest item in reach (`hud::shortcuts`).
+/// Picks up what lies around (`hud::gather`).
 pub const KEY_AUTO_PICKUP: u16 = 3015;
 /// Opens the chat input addressed to the last whisper's sender.
 pub const KEY_REPLY_WHISPER: u16 = 3023;
