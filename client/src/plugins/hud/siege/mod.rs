@@ -2,9 +2,9 @@
 //! seal that falls, of a structure that is destroyed, of an application and of a rank ([`news`]),
 //! the two counters of the war in the window of the player ([`countdown`]) and its rank there
 //! ([`rank`]), the window in which the master of a guild applies for it ([`apply`]), the button
-//! that takes a barricade down ([`barricade`]), the window of the taxes of a fortress ([`taxes`]),
-//! the one of its structures ([`plan`]) and the one of what its guild says of itself
-//! ([`greeting`]).
+//! that takes a barricade down ([`barricade`]), and the windows of a fortress: of its taxes
+//! ([`taxes`]), its structures ([`plan`]), its wars ([`schedule`]) and of what its guild says of
+//! itself ([`greeting`]).
 
 mod apply;
 mod barricade;
@@ -15,6 +15,7 @@ pub(super) mod guards;
 mod news;
 mod plan;
 mod rank;
+pub(super) mod schedule;
 mod taxes;
 
 use bevy::prelude::*;
@@ -98,6 +99,7 @@ impl Plugin for SiegeHudPlugin {
                 taxes::request_layout,
                 plan::request_layout,
                 forge::request_layouts,
+                schedule::request_layout,
             ),
         )
         .add_systems(
@@ -106,7 +108,11 @@ impl Plugin for SiegeHudPlugin {
         )
         .add_systems(
             Update,
-            (told, applying, taxes, plan, forge, greeting).run_if(in_state(SceneState::GameWorld)),
+            (
+                (told, applying, taxes, plan, forge, greeting),
+                schedule::show_window,
+            )
+                .run_if(in_state(SceneState::GameWorld)),
         );
     }
 }
