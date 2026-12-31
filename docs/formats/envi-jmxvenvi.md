@@ -95,7 +95,7 @@ both lighting models — `EnvironmentSettings.enabled` only switches the ambient
 | SunColor | Sun disc billboard tint (`plugins/environment/celestial.rs`) |
 | ObjectAmbientColor | `GlobalAmbientLight` color |
 | TerrainAmbientColor | Terrain-specific ambient, applied as a ratio to the object ambient via an `ambient_ratio` uniform in `terrain_splat.wesl` |
-| FogColor | `DistanceFog` color |
+| FogColor | `DistanceFog` color, the clear color and the sky's horizon band: the square root of each channel after clamping to [0, 1], as the original fogs [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58822-58829] |
 | FogNearPlane / FogFarPlane | `DistanceFog` falloff. All FloatGraphs in this format are normalized to [-1, 1]; the fog planes are fractions of a view range (long clear noons, short fogged nights), mapped in `envi_fog_range`, stretched by `EnvironmentSettings::fog_distance_scale` (default 1.5 — the raw mapping reads short vs the original client), with the terrain streaming end as a hard ceiling |
 | SkyTopColor / SkyBottomColor | Sky gradient (zenith/horizon) in `SkyGradientMaterial`; the bottom color also feeds the HQ water reflection tint |
 | WaterColor | HQ water material base color |
