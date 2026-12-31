@@ -24,11 +24,13 @@ fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
         most: 0,
     };
     let tied = curse.turns.is_some();
+    let longer_ms = curse.lasts_ms - row.duration_ms()?;
     Some(Buff {
         cast: skill.cast,
         group_id: if tied { 0 } else { row.group_id() },
         level: row.basic_level(),
         dura_ms: Some(curse.lasts_ms),
+        longer_ms: row.carries("DTDR").then_some(longer_ms),
         stays: row.param("nbuf").is_some(),
         link: tied.then_some(link),
         curse: Some(curse),
