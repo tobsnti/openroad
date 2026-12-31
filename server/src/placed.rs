@@ -104,7 +104,7 @@ pub enum Dropped {
 }
 
 impl Dropped {
-    pub(crate) fn ref_id(&self) -> u32 {
+    pub fn ref_id(&self) -> u32 {
         match self {
             Dropped::Gold { ref_id, .. } => *ref_id,
             Dropped::Item(item) => item.ref_id,

@@ -739,7 +739,7 @@ fn quest_items(quest: &Quest) -> Vec<u32> {
 /// By what a client reads the record of an `item`: the last two of its type numbers, none for a
 /// piece of equipment.
 fn class(refdata: &RefData, item: u32) -> Value {
-    match refdata.item_class(item) {
+    match refdata.items().item_class(item) {
         ItemClass::Expendable { tid3, tid4 } => json!([3, tid3, tid4]),
         ItemClass::Container { tid3, tid4 } => json!([2, tid3, tid4]),
         ItemClass::Equipment | ItemClass::Unknown => Value::Null,
