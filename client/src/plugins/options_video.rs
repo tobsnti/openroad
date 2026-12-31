@@ -33,7 +33,7 @@ use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
-use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderMode, WaterQuality};
+use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, WaterQuality};
 use crate::plugins::config::input::CameraShake;
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::style::Style;
@@ -1871,7 +1871,7 @@ pub(crate) fn apply_brightness_option(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::config::graphics::RenderScale;
+    use crate::plugins::config::graphics::{RenderMode, RenderScale};
     use crate::plugins::hud::window_smoke::layout_app;
     use crate::plugins::settings::extras::apply_extras;
     use bevy::camera::ImageRenderTarget;
