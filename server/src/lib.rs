@@ -73,7 +73,7 @@ pub use features::hunt::api::fulfil as fulfil_mission;
 pub use features::mall::api::grant as grant_silk;
 pub use features::migrations;
 pub use features::penalty::api::{punish, Penalty};
-pub use features::progress::api::grant_exp;
+pub use features::progress::api::{grant_exp, raise_level};
 pub use features::siege::api::{
     apply as apply_for_war, begin as begin_war, end as end_war, forbid_greeting,
     give as give_fortress, set_plan as set_war_plan, take_applications, take_taxes,

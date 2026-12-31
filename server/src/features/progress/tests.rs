@@ -7,7 +7,7 @@ use packets::agent::ingame::{
     SkillLearnResponse,
 };
 
-use super::api::grant_exp as grant;
+use super::api::{grant_exp as grant, raise_level};
 use crate::features::testing::{character, frames, row, send, shard, wire, EUROPEAN, MODEL};
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -90,6 +90,25 @@ fn a_level_taken_by_a_death_gives_no_points_again() {
     // A level-up's frame ends with the free points.
     let points = told.map(|(_, body)| body[body.len() - 2..].to_vec());
     assert_eq!(points.collect::<Vec<_>>(), [[1, 0], [4, 0]]);
+}
+
+/// The bench has a character rise as a gain does; one that is as high stays as it is.
+#[test]
+fn the_bench_raises_a_character_to_a_level() {
+    let young = Character {
+        level: 16,
+        max_level: 16,
+        exp: 127_800,
+        ..hero()
+    };
+    let levels = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
+    let (mut world, s, uid) = entered(young, levels, &[]);
+    assert_eq!(raise_level(&mut world, uid, 18), Some(18));
+    assert_eq!(raise_level(&mut world, uid, 17), Some(18));
+    assert_eq!(raise_level(&mut world, uid + 1, 18), None);
+    assert_eq!(world.player(uid).unwrap().character.exp, 0);
+    let told = frames(&mut world, s).into_iter();
+    assert_eq!(told.filter(|(opcode, _)| *opcode == 0x3056).count(), 2);
 }
 
 fn raise(

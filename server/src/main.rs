@@ -452,6 +452,18 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player"}),
             }
         }
+        Some("level") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().and_then(|uid| uid.parse::<u32>().ok());
+            let level = args.next().and_then(|level| level.parse::<u8>().ok());
+            let (Some(uid), Some(level), None) = (uid, level, args.next()) else {
+                return json!({"ok": false, "error": "usage: level <uid> <level>"});
+            };
+            match running.act(move |world| server::raise_level(world, uid, level)) {
+                Some(Some(level)) => json!({"ok": true, "level": level}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("silk") => {
             let numbers = command.split_whitespace().skip(1).map(str::parse::<u32>);
             let numbers: Vec<u32> = numbers.collect::<Result<_, _>>().unwrap_or_default();

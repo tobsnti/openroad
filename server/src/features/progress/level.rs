@@ -218,6 +218,20 @@ pub fn grant(world: &mut World, uid: u32, exp: u32) -> Option<(bool, u8)> {
     Some((risen, world.player(uid)?.character.level))
 }
 
+/// The character `uid` is granted the EXP up to `level` (admin `level`), which one as high has
+/// already. Its level then; `None` for no such player.
+pub fn raise(world: &mut World, uid: u32, level: u8) -> Option<u8> {
+    loop {
+        let c = &world.player(uid)?.character;
+        let need = world.refdata().levels().max_exp(c.level);
+        let Some(need) = need.filter(|_| c.level < level.min(MAX_LEVEL)) else {
+            return Some(c.level);
+        };
+        let missing = need.saturating_sub(c.exp).min(u64::from(u32::MAX));
+        gain(world, uid, uid, missing as u32, 0);
+    }
+}
+
 /// 0x7050, a free stat point on STR ([`spend_point`]).
 fn raise_strength(
     world: &mut World,
