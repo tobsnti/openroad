@@ -347,6 +347,9 @@ pub struct SkillEntry {
     pub changes: Vec<BodyChange>,
     pub shakes: Vec<SkillShake>,
     pub ends: Vec<SkillEnd>,
+    /// Whether a row of its own shows its hits. The turns of such an aura show its shot
+    /// `[F OpenVSRO, e404152d5]`.
+    pub keyed: bool,
 }
 
 impl SkillEntry {
@@ -359,6 +362,7 @@ impl SkillEntry {
             changes: Vec::new(),
             shakes: Vec::new(),
             ends: Vec::new(),
+            keyed: false,
         }
     }
 }
@@ -755,6 +759,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         let start_event = field(&row, 3).parse().unwrap_or(0);
         let mov_delay_ms = mov_num(1) as u32;
         let skill = &mut table.skills[idx];
+        skill.keyed |= field(&row, 4) == "TRUE";
         if let Some(path) = sound_path(field(&row, 26)) {
             let sound = SkillSound {
                 phase,
