@@ -3527,6 +3527,9 @@ pub enum SkillEvent {
         ref_skill_id: u32,
         damage: DamageContent,
     },
+    /// `3`: the hits that a skill deals from `object`, which it laid on the ground. A client
+    /// that does not know that skips them.
+    Object { object: u32, damage: DamageContent },
     /// `4`: the time bomb on `target` went off, which lost so much.
     Explosion {
         killing_blow: bool,
@@ -3540,6 +3543,7 @@ pub enum SkillEvent {
 impl SkillEvent {
     const DAMAGE: u8 = 1;
     const PULSE: u8 = 2;
+    const OBJECT: u8 = 3;
     const EXPLOSION: u8 = 4;
     const KILLING_BLOW: u8 = 0x80;
 
@@ -3565,6 +3569,12 @@ impl TryFrom<Bytes> for SkillEvent {
                     ref_skill_id,
                     damage,
                 });
+            }
+        }
+        if kind == Self::OBJECT {
+            let object = r.u32()?;
+            if let Some(damage) = ObjectActionUpdate::parse_damage(&mut r) {
+                return Ok(SkillEvent::Object { object, damage });
             }
         }
         if kind == Self::EXPLOSION {
@@ -3622,6 +3632,11 @@ impl From<SkillEvent> for Bytes {
                 buf.put_u8(SkillEvent::PULSE);
                 buf.put_u32_le(source);
                 buf.put_u32_le(ref_skill_id);
+                write_damage(&mut buf, &damage);
+            }
+            SkillEvent::Object { object, damage } => {
+                buf.put_u8(SkillEvent::OBJECT);
+                buf.put_u32_le(object);
                 write_damage(&mut buf, &damage);
             }
             SkillEvent::Explosion {
@@ -7072,6 +7087,20 @@ mod test {
         let hit = &damage.entities[0];
         let value = hit.hits[0].value().unwrap();
         assert_eq!((hit.target, value.amount), (0xC40C, 151));
+        assert_eq!(Bytes::from(event)[..], body);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_trap_tells_whom_it_hits() {
+        let body = [
+            3, 0x28, 0x62, 0x05, 0, 1, 1, 0x0C, 0xC4, 0, 0, 0, 1, 0x97, 0, 0, 0, 0, 0, 0,
+        ];
+        let event = SkillEvent::try_from(Bytes::copy_from_slice(&body)).unwrap();
+        let SkillEvent::Object { object, damage } = &event else {
+            panic!("{event:?}");
+        };
+        assert_eq!((*object, damage.entities[0].target), (352808, 0xC40C));
         assert_eq!(Bytes::from(event)[..], body);
     }
 

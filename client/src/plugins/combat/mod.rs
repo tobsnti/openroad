@@ -1427,8 +1427,9 @@ fn on_ailment_damage(
     }
 }
 
-/// The hits a curse deals at one of its turns (0xB0BC) are shown like those of a cast, but
-/// at once, for the packet names none.
+/// The hits a curse deals at one of its turns, or a trap when it goes off (0xB0BC), are shown
+/// like those of a cast, but at once, for the packet names none. Nor does it say whose trap
+/// it was.
 fn on_turn(
     mut told: MessageReader<SkillEvent>,
     net: Res<NetworkEntities>,
@@ -1441,17 +1442,18 @@ fn on_turn(
 ) {
     let local = player.single().ok().map(|id| id.0);
     for told in told.read() {
-        let SkillEvent::Pulse {
-            source,
-            ref_skill_id,
-            damage,
-        } = told
-        else {
-            continue;
+        let (source, damage) = match told {
+            SkillEvent::Pulse {
+                source,
+                ref_skill_id,
+                damage,
+            } => (Some((*source, *ref_skill_id)), damage),
+            SkillEvent::Object { damage, .. } => (None, damage),
+            _ => continue,
         };
         let hits = queue_damage_popups(
             damage,
-            Some((*source, *ref_skill_id)),
+            source,
             local,
             &net,
             &transforms,
@@ -1980,9 +1982,10 @@ mod tests {
         assert_eq!(raised, parts);
     }
 
-    /// Each hit of a curse pops its number over who has it, and takes it off their HP.
+    /// Each hit of a curse pops its number over who has it, and takes it off their HP. That of a
+    /// trap does too, whose nobody can tell.
     #[test]
-    fn a_turn_of_a_curse_pops_its_number() {
+    fn a_turn_of_a_curse_and_a_trap_pop_their_numbers() {
         let mut app = damage_app(true);
         app.add_message::<SkillEvent>().add_systems(Update, on_turn);
         app.world_mut().spawn((NetworkId(5), Player));
@@ -1993,12 +1996,16 @@ mod tests {
             ref_skill_id: 10661,
             damage: hit_on(6, 30),
         });
+        app.world_mut().write_message(SkillEvent::Object {
+            object: 7,
+            damage: hit_on(6, 20),
+        });
         app.update();
         let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
-        assert!(raised.eq([(30, foe, HitcountSet::Dealt)]));
+        assert!(raised.eq([(30, foe, HitcountSet::Dealt), (20, foe, HitcountSet::Other)]));
         let left = app.world().get::<EntityVitals>(foe).map(|v| v.hp);
-        assert_eq!(left, Some(70));
+        assert_eq!(left, Some(50));
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its

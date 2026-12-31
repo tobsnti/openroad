@@ -154,29 +154,38 @@ pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = refusal.or_else(|| hidden::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| music::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| wall::refusal(world, uid, buff));
-    let held = || place(world, uid, buff).err();
+    let held = || tied(world, uid, buff, None).or(place(world, uid, buff).err());
     refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
 
 /// Why `uid` may not start to cast `buff` on `target`, if it may not: it does not raise
-/// one of their level, a link runs from it to them already, or as many as it may hold to
-/// others, or the buffs that run there leave it no place ([`place`]) [F OpenVSRO,
-/// e404152d5].
+/// one of their level, no link may tie the two ([`tied`]), or the buffs that run there leave
+/// it no place ([`place`]) [F OpenVSRO, e404152d5].
 pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Option<u16> {
     let level = world.player(target)?.character.level;
     if buff.revives.is_some_and(|r| level > r.most_level) {
         return Some(TOO_HIGH);
     }
-    let tied = running(world, uid).iter().filter_map(|b| {
-        let same = b.buff.cast.skill == buff.cast.skill;
-        b.to.filter(|_| same)
-    });
-    let tied: Vec<u32> = tied.collect();
-    match buff.link {
-        Some(_) if tied.contains(&target) => Some(HELD),
-        Some(link) if tied.len() >= link.most as usize => Some(TOO_MANY),
-        _ => place(world, target, buff).err(),
+    let tied = tied(world, uid, buff, Some(target));
+    tied.or_else(|| place(world, target, buff).err())
+}
+
+/// Why `uid` may not hold one end of the link `buff`, to `target` or to what that lays, if it
+/// may not: another link of its kind runs from `uid`, or this one runs to them already or to
+/// as many as it may ([`Link`](crate::refdata::Link)). Curses do not count
+/// [F OpenVSRO, e404152d5].
+fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16> {
+    let link = buff.link?;
+    let links = running(world, uid)
+        .iter()
+        .filter(|b| b.buff.curse.is_none());
+    let ends = links.filter_map(|b| Some((b.buff.link?.kind, b.buff.cast.skill, b.to?)));
+    let (same, others): (Vec<_>, Vec<_>) = ends.partition(|end| end.1 == buff.cast.skill);
+    let other = link.kind != 0 && others.iter().any(|end| end.0 == link.kind);
+    if other || same.iter().any(|end| Some(end.2) == target) {
+        return Some(HELD);
     }
+    (same.len() >= link.most as usize).then_some(TOO_MANY)
 }
 
 /// `uid` starts to cast `buff`, on `target` if it is [`Buff::targeted`]. It cools
@@ -364,9 +373,10 @@ fn fitted(world: &World, uid: u32, mut buff: Buff) -> Buff {
     buff
 }
 
-/// `uid` holds its end of the link `buff` to `partner` from here, and is told so alone
+/// `uid` holds its end of the link `buff` to `partner`, a character, a monster or what it laid
+/// on the ground, from here, and is told so alone
 /// (0xB0BE) [F OpenVSRO, e404152d5].
-fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
+pub(super) fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     let end = Active {
         buff: *buff,
         by: uid,
@@ -379,7 +389,7 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     };
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
-    // A monster is told without a name.
+    // Any other than a character is told without a name.
     let name = world.player(partner).map(|_| shown_name(world, partner));
     let told = LinkAdd {
         ref_skill_id: buff.cast.skill,
@@ -484,11 +494,14 @@ fn part(world: &mut World) {
             return true;
         };
         let has = |uid, end: &dyn Fn(&Active) -> bool| running(world, uid).iter().any(end);
-        let place = |uid| world.player(uid).expect("it has it").character.position;
+        let laid = |uid| world.skill_object(uid).map(|object| object.position);
+        let stands = |uid| world.player(uid).expect("it has it").character.position;
+        let place = |uid| laid(uid).unwrap_or_else(|| stands(uid));
         match (b.of, b.to) {
             (Some((by, instance)), _) => has(by, &|b| b.instance == instance),
             (_, Some(to)) => {
-                has(to, &|there| there.of == Some((*uid, b.instance)))
+                let there = |there: &Active| there.of == Some((*uid, b.instance));
+                (laid(to).is_some() || has(to, &there))
                     && (link.range == 0.0 || air_distance(place(*uid), place(to)) <= link.range)
             }
             _ => true,

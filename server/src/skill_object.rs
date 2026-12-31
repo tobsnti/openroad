@@ -30,9 +30,9 @@ pub struct SkillObject {
     pub position: Position,
     /// The step it goes at.
     pub ends: u64,
-    /// The first step in which it strikes again, if it does ([`Buff::pulse_ms`]).
+    /// The first step in which it may strike, if it does ([`Buff::strikes`]).
     ///
-    /// [`Buff::pulse_ms`]: crate::refdata::Buff::pulse_ms
+    /// [`Buff::strikes`]: crate::refdata::Buff::strikes
     pub strikes_at: u64,
 }
 
@@ -58,11 +58,13 @@ pub(crate) fn entity(uid: u32, object: &SkillObject) -> SpawnedEntity {
 }
 
 impl World {
-    /// `object` lies where it says it does, and whoever sees that place is shown it.
-    pub(crate) fn add_skill_object(&mut self, object: SkillObject) {
+    /// `object` lies where it says it does, and whoever sees that place is shown it. Its
+    /// unique id.
+    pub(crate) fn add_skill_object(&mut self, object: SkillObject) -> u32 {
         let uid = self.place(sight::square(object.position));
         self.state_mut::<SkillObjects>().0.insert(uid, object);
         sight::came_up(self, uid, object.position);
+        uid
     }
 
     /// It is gone for everyone who saw it.

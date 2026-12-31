@@ -667,7 +667,7 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let refusal = match &buff {
         Some(buff) => {
             // What strikes from the ground is an attack around `uid` too.
-            let around = || target::barred(world, uid, None).filter(|_| buff.pulse_ms.is_some());
+            let around = || target::barred(world, uid, None).filter(|_| buff.strikes());
             buff_refusal(world, uid, buff).or_else(around)
         }
         None => {

@@ -2177,7 +2177,8 @@ pub fn update_skill_tooltip(
                         .and_then(|id| skill_data.get(&(id as i32)));
                     // whom a link of the player holds, for several look the same
                     let partner = buff.and_then(|buff| buff.partner.as_ref());
-                    let partner = partner.map_or(String::new(), |name| format!(": {name}"));
+                    let partner = partner.filter(|partner| !partner.name.is_empty());
+                    let partner = partner.map_or(String::new(), |held| format!(": {}", held.name));
                     let title = row
                         .map(|r| {
                             let key = r.name_key();

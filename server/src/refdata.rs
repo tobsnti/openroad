@@ -580,6 +580,8 @@ pub struct Buff {
     /// Every how many ms it strikes the enemies around who has it, or around where it
     /// [lies](Self::lies) ([`RefData::pulse`]).
     pub pulse_ms: Option<u32>,
+    /// Whether it [lies](Self::lies) in wait for an enemy of its caster ([`RefData::trap`]).
+    pub traps: bool,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
@@ -590,6 +592,11 @@ impl Buff {
     /// Whether it runs on whom it is on, or works once.
     pub fn runs(&self) -> bool {
         self.dura_ms.is_some() || self.upkeep.is_some() || self.stays
+    }
+
+    /// Whether it strikes who comes near instead of being on them.
+    pub fn strikes(&self) -> bool {
+        self.traps || self.pulse_ms.is_some()
     }
 
     /// The word of its 0xB070 (37 of 37 casts of imbues) [V capture, peer vSRO], and that of a
@@ -653,11 +660,13 @@ pub struct Revival {
     pub of_max: [u32; 2],
 }
 
-/// A buff that its caster holds together with whom it is on: it ends for both once one
-/// of them lost it, or once they are further than `range` apart, if that is not 0. A
-/// caster holds `most` of one row [F OpenVSRO, e404152d5].
+/// A buff that its caster holds together with whom it is on, or with what it laid: it ends for
+/// both once one of them lost it, or once they are further than `range` apart, if that is not
+/// 0. A caster holds `most` of one row, and none of another row of the same `kind`, unless
+/// that is 0 [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Link {
+    pub kind: i64,
     pub range: f32,
     pub most: u32,
 }
@@ -1414,8 +1423,8 @@ impl RefData {
     /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
-    /// yet. A trap (`'trap'`, 25 rows) lies in wait instead of hitting, which
-    /// is not read yet. What else a row without `'att'` does, combat has to know.
+    /// yet. A trap lies in wait instead of hitting ([`Self::trap`]). What else a row
+    /// without `'att'` does, combat has to know.
     pub fn attack_skill(
         &self,
         id: u32,
@@ -1440,6 +1449,14 @@ impl RefData {
             ..skill
         };
         Some((every_ms, skill))
+    }
+
+    /// How near an enemy has to come to spring the trap `id`, and what that strikes with then
+    /// ([`Buff::traps`]).
+    pub fn trap(&self, id: u32) -> Option<(f32, AttackSkill)> {
+        let row = self.skill(id)?;
+        let radius = trap(row)?;
+        Some((radius, attack(i32::try_from(id).ok()?, row, 0.0)?))
     }
 
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
@@ -1506,6 +1523,7 @@ impl RefData {
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let pulse = pulse(row);
+        let traps = trap(row).is_some();
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
@@ -1519,6 +1537,7 @@ impl RefData {
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
             "pdmg" | "ps" => pulse.is_some(),
+            "trap" | "att" | "bu" => traps,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1545,7 +1564,7 @@ impl RefData {
         // The area of what sees is how far its client shows the hidden.
         let sees = row.veil("dtt");
         let none = row.param("efr").is_none() || sees.is_some();
-        let near = none || squad || pulse.is_some() || area.is_some_and(near);
+        let near = none || squad || traps || pulse.is_some() || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
@@ -1613,7 +1632,8 @@ impl RefData {
             None => None,
         };
         let link = match row.param("lnks") {
-            Some(&[_, range, most, ..]) => Some(Link {
+            Some(&[kind, range, most, ..]) => Some(Link {
+                kind,
                 range: range as f32,
                 most: whole(most)?,
             }),
@@ -1680,7 +1700,8 @@ impl RefData {
             music,
             breaks,
             ends_by_acts,
-            hides: row.veil("hide"),
+            // A trap hides itself: whose client shows it knows that.
+            hides: row.veil("hide").filter(|_| !traps),
             sees,
             reveals,
             longer_ms: (row.carries("STDU") || row.carries("RPBU")).then_some(0),
@@ -1698,6 +1719,7 @@ impl RefData {
             wall,
             falcon,
             pulse_ms: pulse.map(|(every_ms, _)| every_ms),
+            traps,
             curse: None,
             boosts: Boosts::of(row),
         })
@@ -2399,6 +2421,13 @@ fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
     Some((every_ms, aura.or_else(field)?))
 }
 
+/// How near one has to come to spring what a skill lays on the ground, if that is a trap that
+/// strikes around it (`'trap'` with an `'efr'` of kind 1).
+fn trap(row: &SkillDataRow) -> Option<f32> {
+    let strikes = row.param("trap").is_some() && area(row, 1).is_some();
+    Some(area(row, 3).filter(|_| strikes)?.radius)
+}
+
 fn curse(row: &SkillDataRow) -> Option<Curse> {
     let turns = || {
         Some(Turns {
@@ -2441,12 +2470,12 @@ pub(crate) struct Snare {
 /// with its shape, its radius, how many it hits with the target, 0 for any number, and
 /// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
-    let &[of, shape, radius, most, less, whom] = row.param("efr")? else {
+    let named = row.params().filter(|(key, _)| *key == "efr");
+    let mut named = named.map(|(_, args)| args);
+    let of_kind = named.find(|args| args.first() == Some(&kind))?;
+    let &[_, shape, radius, most, less, whom] = of_kind else {
         return None;
     };
-    if of != kind {
-        return None;
-    }
     let shape = match shape {
         1 => Shape::CircleAroundCaster,
         2 => Shape::Circle,
