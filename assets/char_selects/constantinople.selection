@@ -25,9 +25,50 @@ select_camera_transforms:
     rz: 105.0
     offset: [ 56.0, 0.0, 660.0 ]
     rotation: [0.0, 0.1415, 0.0 ]
+# From the resting pose of the lineup to the map table: four keys at 0, 5/3, 10/3 and 5 s
+# [F original client, 1.188]; the first is the resting pose and not repeated here. The original
+# gives a point to look at, a pitch and a yaw, and the camera stands 30 behind that point. These
+# are the camera's own places: point - 30 * look, pitch negated, yaw = pi - yaw.
+region_camera_transforms:
+  - frame: 1.667
+    rx: 81.0
+    rz: 105.0
+    offset: [ 75.9, -3.0, 642.6 ]
+    rotation: [ 0.1, 0.9416, 0.0 ]
+  - frame: 3.333
+    rx: 81.0
+    rz: 105.0
+    offset: [ 120.8, -10.3, 648.8 ]
+    rotation: [ 0.01, 1.3416, 0.0 ]
+  - frame: 5.0
+    rx: 81.0
+    rz: 105.0
+    offset: [ 151.2, -16.5, 660.3 ]
+    rotation: [ -0.62, 0.6116, 0.0 ]
 create_camera_transforms:
   - frame: 0.0
     rx: 81.0
     rz: 105.0
     offset: [ 56.0, -12.0, 697.6 ]
     rotation: [ -0.1, 0.1415, 0.0 ]
+# The map table, the lizard on it and the two idols: place and turn [F original client, 1.188].
+# `camera` is where the camera goes when the idol is chosen, converted like the keys of the flight.
+region_props:
+  - model: "data://res/interface/box.bsr"
+    offset: [ 155.0, -20.0, 652.0 ]
+    turn: 3.0
+  - model: "data://res/interface/interface_lizard.bsr"
+    offset: [ 155.6, -20.0, 651.6 ]
+    turn: 3.0
+region_china:
+  idol:
+    model: "data://res/interface/interface_idol_china.bsr"
+    offset: [ 156.2, -20.0, 651.6 ]
+    turn: 3.03
+  camera: [ 151.8, -17.7, 656.7 ]
+region_europe:
+  idol:
+    model: "data://res/interface/interface_idol_europe.bsr"
+    offset: [ 157.0, -20.0, 654.4 ]
+    turn: 3.31
+  camera: [ 154.5, -17.5, 659.1 ]

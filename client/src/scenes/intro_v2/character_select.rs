@@ -38,8 +38,9 @@ use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
+use super::region_select::{Idol, StageProp};
 use super::scene_data::ActiveCharSelectSceneV2;
-use super::IntroV2State;
+use super::{fill_placeholders, IntroV2State};
 
 /// Root marker of the button row window, for its fade-in.
 #[derive(Component, Default, Clone)]
@@ -85,6 +86,19 @@ pub struct PendingWorldJoin {
 #[derive(Resource, Clone)]
 pub struct JoiningCharacter(pub LobbyCharacter);
 
+/// How many characters the last list had, with or without a model here.
+#[derive(Resource)]
+pub struct RosterSize(usize);
+
+/// An account holds four characters [F original client, 1.188].
+const MAX_CHARACTERS: usize = 4;
+/// The lobby's own code for an account that is full.
+const ERROR_ROSTER_FULL: u16 = 0x0405;
+
+fn roster_full(characters: usize) -> bool {
+    characters >= MAX_CHARACTERS
+}
+
 /// Camera flight time when zooming onto or away from a character.
 const CAMERA_ZOOM_DURATION: Duration = Duration::from_millis(700);
 
@@ -99,10 +113,21 @@ const CHAR_FOCUS_HEIGHT: f32 = 14.0;
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
 
-/// `Activate` observer of Create: on to the region selection.
+/// The lineup outlives its state while the region board is up, but takes no
+/// clicks then. The UI preview has no such state and is always open.
+fn lineup_open(state: Option<Res<State<IntroV2State>>>) -> bool {
+    state.is_none_or(|state| *state.get() == IntroV2State::CharacterList)
+}
+
+/// `Activate` observer of Create: on to the region selection, or the
+/// original's notice when the account is full.
 pub fn on_create_activate(
     _activate: On<Activate>,
     fade_timer: Option<Res<FadeToBlackTimer>>,
+    state: Option<Res<State<IntroV2State>>>,
+    roster: Option<Res<RosterSize>>,
+    tables: Res<Tables>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
     mut commands: Commands,
 ) {
@@ -110,7 +135,14 @@ pub fn on_create_activate(
     // doesn't block picking, and the queued LoginForm switch would then fire
     // from inside CharacterCreate, skipping the CharacterList exit chain that
     // restores camera/origin/connection.
-    if fade_timer.is_some() {
+    if fade_timer.is_some() || !lineup_open(state) {
+        return;
+    }
+    if roster.is_some_and(|roster| roster_full(roster.0)) {
+        if let Some(line) = lobby_failure_line(&tables.ui_strings, ERROR_ROSTER_FULL) {
+            let line = fill_placeholders(&line, &[MAX_CHARACTERS as u32]);
+            info_text_writer.write(InfoTextV2Update(line));
+        }
         return;
     }
     // Keep the agent connection across the sub-state switch so
@@ -122,9 +154,13 @@ pub fn on_create_activate(
 /// `Activate` observer of Cancel in the character list: back to the login.
 pub fn on_back_activate(
     _activate: On<Activate>,
+    state: Option<Res<State<IntroV2State>>>,
     mut fade_writer: MessageWriter<FadeToBlack>,
     mut commands: Commands,
 ) {
+    if !lineup_open(state) {
+        return;
+    }
     fade_writer.write(FadeToBlack);
     commands.insert_resource(FadeToBlackTimer::to(IntroV2State::LoginForm));
 }
@@ -149,9 +185,11 @@ fn send_character_list_request(out: &NetOut) {
 
 /// A fresh entry into character selection never has a join in flight; a
 /// stale [`PendingWorldJoin`] (e.g. from a previous session that never made
-/// it into the world) would block the Start button forever.
+/// it into the world) would block the Start button forever. Nor is there a
+/// roster yet: the last one may be another account's.
 pub fn reset_join_state(mut commands: Commands) {
     commands.remove_resource::<PendingWorldJoin>();
+    commands.remove_resource::<RosterSize>();
 }
 
 /// The mesh raycast backend runs with `require_markers`, so the char-select
@@ -226,6 +264,7 @@ pub fn on_char_selection_action_response(
         let start =
             origin.to_render(char_select_scene.0.cam_base() * Vec3::new(-1.0, 1.0, 1.0)) + begin;
         if let Some(characters) = &res.characters {
+            commands.insert_resource(RosterSize(characters.characters.len()));
             // The server sends a list response more than once — a failed
             // action can arrive twice byte-identical, 20 ms apart, and the
             // packet model says so (`CharacterSelectionActionResponse`).
@@ -339,7 +378,11 @@ pub struct PreviewHitProxy {
 /// previews, so this costs nothing worth tracking `Added<Aabb>` for.
 #[allow(clippy::type_complexity)]
 pub fn maintain_preview_hit_proxies(
-    roots: Query<(Entity, &GlobalTransform, Option<&PreviewHitProxy>), With<SelectableCharacterV2>>,
+    roots: Query<
+        (Entity, &GlobalTransform, Option<&PreviewHitProxy>),
+        Or<(With<SelectableCharacterV2>, With<Idol>)>,
+    >,
+    idols: Query<(), With<Idol>>,
     children: Query<&Children>,
     volumes: Query<(), With<HitProxyVolume>>,
     aabbs: Query<(&Aabb, &GlobalTransform)>,
@@ -360,7 +403,13 @@ pub fn maintain_preview_hit_proxies(
         let unit_cube = unit_cube
             .get_or_insert_with(|| meshes.add(Cuboid::new(1.0, 1.0, 1.0)))
             .clone();
-        let size = ((max - min) * HIT_PROXY_PADDING).max(Vec3::splat(HIT_PROXY_MIN_EXTENT));
+        // the idols are 2 high and stand side by side
+        let least = if idols.contains(root) {
+            0.0
+        } else {
+            HIT_PROXY_MIN_EXTENT
+        };
+        let size = ((max - min) * HIT_PROXY_PADDING).max(Vec3::splat(least));
         let center = (min + max) / 2.0;
         commands.entity(root).insert(PreviewHitProxy { sources });
         commands.entity(root).with_children(|parent| {
@@ -449,6 +498,7 @@ pub fn clear_highlights(tinted: Query<(Entity, &OriginalMaterial)>, mut commands
 pub fn on_character_clicked(
     click: On<PointerClick>,
     selected: Option<Res<SelectedCharacterV2>>,
+    state: Option<Res<State<IntroV2State>>>,
     transforms: Query<&Transform, With<SelectableCharacterV2>>,
     cam_query: Query<
         (Entity, &Transform),
@@ -456,7 +506,7 @@ pub fn on_character_clicked(
     >,
     mut commands: Commands,
 ) {
-    if selected.is_some() || click.button != PointerButton::Primary {
+    if selected.is_some() || !lineup_open(state) || click.button != PointerButton::Primary {
         return;
     }
 
@@ -820,8 +870,9 @@ pub fn despawn_selection_ui(mut windows: Windows, mut commands: Commands) {
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
-pub fn despawn_characters(
-    query: Query<Entity, With<SelectableCharacterV2>>,
+/// Takes the lineup away: the figures, the title over them and the map table.
+pub fn despawn_lineup(
+    query: Query<Entity, Or<(With<SelectableCharacterV2>, With<StageProp>)>>,
     mut commands: Commands,
 ) {
     for entity in query.iter() {
@@ -891,6 +942,12 @@ pub fn spawn_lobby_character(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fifth_character_has_no_place() {
+        assert!(!roster_full(3));
+        assert!(roster_full(4));
+    }
 
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
     #[test]

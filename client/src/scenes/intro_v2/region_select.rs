@@ -3,44 +3,83 @@
 //!
 //! Idea: in v1.188 the Create button does not open the creation screen
 //! directly; it swaps the select screen into a "Region Select" sub-mode
-//! (resinfo/pscharacterselect.txt, section `Select`): the title image changes
-//! to `text-region.ddj`, and translucent race plates (`china.ddj` /
-//! `europe.ddj`, 440x152, sections `China`/`Europe`) hover over the 3D stage.
-//! Picking a plate cuts to a full-screen race-themed loading screen
-//! (`loading_charactercustom[_europe].ddj` + `loading_form`/`nowloading`) and
-//! then enters the per-race creation screen. All of that is data; only the
-//! plate SCREEN POSITIONS and the select→board camera are original client
-//! code (UNKNOWN) — the plates here sit as a centered pair (slot order from
-//! the baked tab art: europe center, china right) over the held creation
-//! camera pose, with no invented camera flight.
+//! (resinfo/pscharacterselect.txt, section `Select`): the title image fades
+//! over to `text-region.ddj` while the camera flies from the lineup to the map
+//! table, where an idol stands for each race. Pointing at one brings up its
+//! translucent plate (`china.ddj` / `europe.ddj`, 440x152, sections
+//! `China`/`Europe`), and Cancel flies back [F original client, 1.188].
+//! Picking an idol fades to black while the camera goes to it, then cuts to a
+//! full-screen race-themed loading screen (`loading_charactercustom[_europe].ddj`
+//! + `loading_form`/`nowloading`) and then enters the per-race creation screen.
+//! The flight's keys and the table with its idols are in the stage's
+//! `.selection` file.
 
+use std::time::Duration;
+
+use bevy::camera::primitives::Aabb;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::Overflow;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Activate;
+use bevy_tweening::{TweenAnim, Tweenable};
+use sro_ui::fade::FadeTo;
 
+use crate::assets::char_select_scene::{backwards, flight_anim, FlightKey, StageIdol, StageModel};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::plugins::camera::CinematicCamera2;
+use crate::plugins::cursor::interactions::entity_select::{merged_subtree_bounds, HitProxyVolume};
+use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::world_anchor::{move_ui_node, project_world_anchor};
 use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ButtonSound;
 use crate::plugins::ui_v2::widgets::{image_button, label};
+use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::intro_v2::character_create::{
     figure_variants, CharCreateSelection, Gender, Race,
 };
 use crate::scenes::loading_screen::spawn_loading_surface;
 
 use super::assets::IntroV2Assets;
+use super::character_select::CharSelectControls;
 use super::chrome::InfoTextV2Update;
+use super::fade::FadeToBlack;
 use super::login_form::main_button_style;
+use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
 
 /// Root marker of the region-select UI.
 #[derive(Component, Default, Clone)]
 pub struct RegionSelectRoot;
 
-/// A clickable race plate.
+/// The title over the lineup, `GDR_STA_TITLE`; it goes with the lineup.
+#[derive(Component)]
+pub struct SelectTitle;
+
+/// There while the camera is on its way: to the table, or on to the state it
+/// enters `then`. That one it keeps until the board is gone, so nothing can be
+/// chosen twice.
+#[derive(Resource)]
+pub struct BoardFlight {
+    timer: Timer,
+    then: Option<IntroV2State>,
+}
+
+/// Stands on the stage or over it with the lineup, and goes with it.
+#[derive(Component)]
+pub struct StageProp;
+
+/// The idol on the map table that is clicked for its race.
+#[derive(Component)]
+pub struct Idol(Race);
+
+/// The layer the race plates lie in.
+#[derive(Component)]
+pub struct RegionPlates;
+
+/// The plate of a race: a hint over its idol, not a button.
 #[derive(Component, Clone, Copy)]
 pub struct RegionPlate(pub Race);
 
@@ -54,7 +93,18 @@ pub struct CreationLoadingCut(pub Timer);
 /// Plate texture paths from pscharacterselect.txt, section `Select`.
 const PLATE_CHINA_DDJ: &str = "media://interface/outer/china.ddj";
 const PLATE_EUROPE_DDJ: &str = "media://interface/outer/europe.ddj";
+const TITLE_SELECT_DDJ: &str = "media://interface/outer/text-characterselect.ddj";
 const TITLE_REGION_DDJ: &str = "media://interface/outer/text-region.ddj";
+/// `GDR_STA_TITLE` "47,110,368,36": the place of [`TITLE_RECT`], but wider.
+const TITLE_SELECT_WIDTH: f32 = 368.0;
+
+/// Buttons and plates fade in half a second; the titles take the whole flight
+/// [F original client, 1.188].
+const CONTROL_FADE_SECS: f32 = 0.5;
+/// A plate comes and goes in a third of a second, and the way to a chosen idol
+/// takes one [F original client, 1.188]; [`FadeToBlack`] is as long.
+const PLATE_FADE_SECS: f32 = 1.0 / 3.0;
+const IDOL_FLIGHT_SECS: f32 = 1.0;
 
 /// Every rect this screen takes from the data, in one place so a test can pin
 /// them (#644).
@@ -63,9 +113,8 @@ const TITLE_REGION_DDJ: &str = "media://interface/outer/text-region.ddj";
 /// `GDR_STA_CHINA` (9), `GDR_STA_ISLAM` (10), `GDR_STA_EUROPE` (11) — declare
 /// `Rect="0,0,440,152"`: the **size** is authored, the **screen position is
 /// not**, exactly like the twelve other `0,0,w,h` controls in section
-/// `Select`. So the plate placement below is openroad's (a centered pair), and
-/// no amount of re-reading the resinfo will change that; it is `[U]`, not a
-/// gap. The title, in contrast, *is* placed by the data at `47,110`.
+/// `Select`: it follows the idol ([`plate_place`]). The title, in contrast, *is*
+/// placed by the data at `47,110`.
 ///
 /// Each plate's insides come from its own race section, and the label x
 /// genuinely differs per race — China `318`, Europe `250`.
@@ -120,6 +169,42 @@ pub(crate) fn race_available(char_data: &ClientCharacterData, race: Race) -> boo
         || !figure_variants(char_data, race, Gender::Female).is_empty()
 }
 
+/// A title at the original anchor (47,110 on the 1600x1200 virtual canvas, as
+/// percent so it tracks the window).
+fn title(image: Handle<Image>, width: f32) -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(100.0 * TITLE_RECT.0 / DESIGN.0),
+            top: Val::Percent(100.0 * TITLE_RECT.1 / DESIGN.1),
+            width: Val::Px(width),
+            height: Val::Px(TITLE_RECT.3),
+            ..default()
+        },
+        ImageNode::new(image),
+        Pickable::IGNORE,
+    )
+}
+
+/// Last of the `OnEnter(CharacterList)` chain.
+pub fn spawn_select_title(
+    asset_server: Res<AssetServer>,
+    cam_query: Query<Entity, With<Camera2d>>,
+    mut commands: Commands,
+) {
+    let Some(camera) = cam_query.iter().next() else {
+        return;
+    };
+    commands.spawn((
+        SelectTitle,
+        StageProp,
+        UiTargetCamera(camera),
+        Name::from("Character Select Title"),
+        title(asset_server.load(TITLE_SELECT_DDJ), TITLE_SELECT_WIDTH),
+        FadeTo::appear(CONTROL_FADE_SECS),
+    ));
+}
+
 /// `OnEnter(RegionSelect)`: clears the connection keep-alive marker (its job
 /// ended with the CharacterList exit) and spawns title + plates + Cancel.
 pub fn enter_region_select(
@@ -129,6 +214,10 @@ pub fn enter_region_select(
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    origin: Res<WorldOrigin>,
+    stage_camera: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    lineup: Query<(Entity, Has<ImageNode>), Or<(With<SelectTitle>, With<CharSelectControls>)>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
@@ -139,33 +228,31 @@ pub fn enter_region_select(
         return;
     };
 
-    // Title image at the original anchor (47,110 on the 1600x1200 virtual
-    // canvas → percent so it tracks the window).
+    let mut keys = scene.0.region_flight(origin.0);
+    let secs = keys.last().map_or(0.0, |key| key.secs);
+    if let Ok((camera, pose)) = stage_camera.single() {
+        // Create may be pressed while the camera still comes in
+        keys[0].translation = pose.translation;
+        keys[0].rotation = pose.rotation;
+        fly(&mut commands, camera, &keys, Duration::ZERO, None);
+    }
+    fade_all(&mut commands, lineup.iter(), false, secs);
+
     commands.spawn((
         RegionSelectRoot,
         IntroV2Ui,
         UiTargetCamera(camera),
         Name::from("Region Select Title"),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Percent(100.0 * TITLE_RECT.0 / DESIGN.0),
-            top: Val::Percent(100.0 * TITLE_RECT.1 / DESIGN.1),
-            width: Val::Px(TITLE_RECT.2),
-            height: Val::Px(TITLE_RECT.3),
-            ..default()
-        },
-        ImageNode::new(asset_server.load(TITLE_REGION_DDJ)),
-        Pickable::IGNORE,
+        title(asset_server.load(TITLE_REGION_DDJ), TITLE_RECT.2),
+        FadeTo::appear(secs),
     ));
 
-    // The plate pair, centered over the stage. Slot order from the baked tab
-    // art (europe center, china right); exact original positions are runtime
-    // code (UNKNOWN).
     let eu_available = race_available(&char_data, Race::European);
     let cn_available = race_available(&char_data, Race::Chinese);
     commands
         .spawn((
             RegionSelectRoot,
+            RegionPlates,
             IntroV2Ui,
             UiTargetCamera(camera),
             Name::from("Region Select Plates"),
@@ -173,9 +260,6 @@ pub fn enter_region_select(
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(40.0),
                 ..default()
             },
             Pickable::IGNORE,
@@ -232,17 +316,88 @@ pub fn enter_region_select(
                 @image_button(main_button_style(&assets), 91.0, 41.0)
                 ButtonSound({cancel_sound})
                 Children [ @label(&cancel_text, cancel_font, 16.0) TextColor(Color::WHITE) ]
-                on(|_a: On<Activate>, mut next_state: ResMut<NextState<IntroV2State>>| {
-                    next_state.set(IntroV2State::CharacterList);
-                })
+                on(fly_home)
         ]
         })
-        .insert((UiTargetCamera(camera), IntroV2Ui));
+        .insert((UiTargetCamera(camera), IntroV2Ui))
+        .insert(FadeTo::appear(CONTROL_FADE_SECS));
+}
+
+/// Sends the camera along `keys`, the first `behind` of them already flown.
+fn fly(
+    commands: &mut Commands,
+    camera: Entity,
+    keys: &[FlightKey],
+    behind: Duration,
+    then: Option<IntroV2State>,
+) {
+    let mut anim = flight_anim(keys);
+    let mut timer = Timer::new(anim.cycle_duration(), TimerMode::Once);
+    anim.set_elapsed(behind);
+    timer.set_elapsed(behind);
+    commands.entity(camera).insert(TweenAnim::new(anim));
+    commands.insert_resource(BoardFlight { timer, then });
+}
+
+/// Fades roots in or out: a title, itself an image, over the whole flight, the
+/// rows of buttons and plates fast.
+fn fade_all(
+    commands: &mut Commands,
+    roots: impl Iterator<Item = (Entity, bool)>,
+    shown: bool,
+    flight_secs: f32,
+) {
+    for (root, is_title) in roots {
+        let secs = [CONTROL_FADE_SECS, flight_secs][usize::from(is_title)];
+        commands.entity(root).insert(FadeTo { shown, secs });
+    }
+}
+
+/// The camera has arrived: the idols can be chosen, or the next state begins.
+pub fn land(
+    time: Res<Time>,
+    mut flight: ResMut<BoardFlight>,
+    mut next_state: ResMut<NextState<IntroV2State>>,
+    mut commands: Commands,
+) {
+    if !flight.timer.tick(time.delta()).just_finished() {
+        return;
+    }
+    match flight.then {
+        Some(state) => next_state.set(state),
+        None => commands.remove_resource::<BoardFlight>(),
+    }
+}
+
+/// `Activate` observer of the board's Cancel: the same flight backwards. Pressed
+/// on the way to the table, it turns round there.
+fn fly_home(
+    _activate: On<Activate>,
+    flight: Option<Res<BoardFlight>>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    origin: Res<WorldOrigin>,
+    stage_camera: Query<Entity, With<CinematicCamera2>>,
+    board: Query<(Entity, Has<ImageNode>), (With<RegionSelectRoot>, Without<RegionPlates>)>,
+    lineup: Query<(Entity, Has<ImageNode>), Or<(With<SelectTitle>, With<CharSelectControls>)>>,
+    mut commands: Commands,
+) {
+    if flight.as_ref().is_some_and(|flight| flight.then.is_some()) {
+        return;
+    }
+    // what was left of the way there is already behind it on the way back
+    let behind = flight.map_or(Duration::ZERO, |flight| flight.timer.remaining());
+    let keys = backwards(&scene.0.region_flight(origin.0));
+    let secs = keys.last().map_or(0.0, |key| key.secs);
+    if let Ok(camera) = stage_camera.single() {
+        let then = Some(IntroV2State::CharacterList);
+        fly(&mut commands, camera, &keys, behind, then);
+    }
+    fade_all(&mut commands, board.iter(), false, secs);
+    fade_all(&mut commands, lineup.iter(), true, secs);
 }
 
 /// One 440x152 race plate: baked art + label text on its tab + the vanilla
-/// race description in the body rect (19,47,401x87; the original shows it in
-/// the plate — hover-only vs always is UNKNOWN, always is chosen here).
+/// race description in the body rect (19,47,401x87).
 #[allow(clippy::too_many_arguments)]
 fn spawn_plate(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
@@ -264,10 +419,15 @@ fn spawn_plate(
     };
     let mut plate = parent.spawn((
         RegionPlate(race),
-        Button,
-        Hovered::default(),
+        FadeTo {
+            shown: false,
+            secs: PLATE_FADE_SECS,
+        },
+        Visibility::Hidden,
+        Pickable::IGNORE,
         Name::from(format!("Region Plate {race:?}")),
         Node {
+            position_type: PositionType::Absolute,
             width: Val::Px(PLATE_SIZE.0),
             height: Val::Px(PLATE_SIZE.1),
             ..default()
@@ -278,7 +438,6 @@ fn spawn_plate(
             ..default()
         },
     ));
-    plate.observe(on_plate_clicked);
     plate.with_children(|p| {
         p.spawn((
             Text::new(ui_strings.get_or(label_key, label_fallback).to_string()),
@@ -333,26 +492,106 @@ fn spawn_plate(
     });
 }
 
-/// Plate click: data-blocked races only report the gap; otherwise seed the
-/// creation selection with the race, show the original loading cut and enter
-/// the creation screen.
-fn on_plate_clicked(
-    activate: On<Activate>,
-    plates: Query<&RegionPlate>,
-    tables: Res<Tables>,
+/// Last of the `OnEnter(CharacterList)` chain: the table and its idols stand on
+/// the stage from the start, out of sight of the lineup's camera.
+pub fn spawn_region_stage(
+    scene: Res<ActiveCharSelectSceneV2>,
+    origin: Res<WorldOrigin>,
     asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
+    mut commands: Commands,
+) {
+    let model = |model: &StageModel| {
+        (
+            StageProp,
+            scene.0.stage_transform(model, origin.0),
+            MirroredResource,
+            Visibility::default(),
+            UnloadedResource(asset_server.load(model.model.clone())),
+        )
+    };
+    for prop in &scene.0.region_props {
+        commands.spawn(model(prop));
+    }
+    for race in [Race::Chinese, Race::European] {
+        let idol = model(&stage_idol(&scene, race).idol);
+        commands
+            .spawn((idol, Idol(race), Hovered::default()))
+            .observe(on_idol_clicked);
+    }
+}
+
+fn stage_idol(scene: &ActiveCharSelectSceneV2, race: Race) -> &StageIdol {
+    match race {
+        Race::Chinese => &scene.0.region_china,
+        Race::European => &scene.0.region_europe,
+    }
+}
+
+/// Shows the plate of the idol under the pointer, at the idol's top, while the
+/// camera rests at the table.
+pub fn show_plates(
+    flight: Option<Res<BoardFlight>>,
+    idols: Query<(Entity, &GlobalTransform, &Idol, &Hovered)>,
+    mut plates: Query<(&RegionPlate, &mut FadeTo, &mut UiTransform)>,
+    eye: Single<(&Camera, &GlobalTransform), With<CinematicCamera2>>,
+    children: Query<&Children>,
+    volumes: Query<(), With<HitProxyVolume>>,
+    aabbs: Query<(&Aabb, &GlobalTransform)>,
+) {
+    for (plate, mut fade, mut transform) in &mut plates {
+        let Some((idol, place, _, hovered)) = idols.iter().find(|idol| idol.2 .0 == plate.0) else {
+            continue;
+        };
+        let shown = hovered.0 && flight.is_none();
+        let secs = [PLATE_FADE_SECS, CONTROL_FADE_SECS][usize::from(flight.is_some())];
+        fade.set_if_neq(FadeTo { shown, secs });
+        if !shown {
+            continue;
+        }
+        let (_, min, max) = merged_subtree_bounds(idol, place, &children, &volumes, &aabbs);
+        let top = place.transform_point(((min + max) / 2.0).with_y(max.y));
+        if let Some(top) = project_world_anchor(eye.0, eye.1, top) {
+            move_ui_node(&mut transform, plate_place(top));
+        }
+    }
+}
+
+/// The plate hangs centred from the idol's top, at least 5 px from the left
+/// edge [F original client, 1.188].
+fn plate_place(top: Vec2) -> Vec2 {
+    Vec2::new((top.x - PLATE_SIZE.0 / 2.0).max(5.0), top.y)
+}
+
+/// Click on an idol: data-blocked races only report the gap; otherwise seed the
+/// creation selection with the race and go to the idol while the screen fades
+/// to black.
+fn on_idol_clicked(
+    click: On<PointerClick>,
+    idols: Query<&Idol>,
+    state: Res<State<IntroV2State>>,
+    flight: Option<Res<BoardFlight>>,
+    tables: Res<Tables>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    origin: Res<WorldOrigin>,
+    stage_camera: Query<(Entity, &Transform), With<CinematicCamera2>>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
-    mut next_state: ResMut<NextState<IntroV2State>>,
+    mut fade_writer: MessageWriter<FadeToBlack>,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
-    let Ok(&RegionPlate(race)) = plates.get(activate.entity) else {
+    if *state.get() != IntroV2State::RegionSelect
+        || flight.is_some()
+        || click.button != PointerButton::Primary
+    {
+        return;
+    }
+    let (Ok(&Idol(race)), Ok((camera, pose))) = (idols.get(click.entity), stage_camera.single())
+    else {
         return;
     };
     if !race_available(&char_data, race) {
-        // The label key follows the clicked plate — reporting "European" for a
+        // The label key follows the clicked idol — reporting "European" for a
         // blocked Chinese plate was the original wording bug here (#643).
         let (key, fallback) = match race {
             Race::Chinese => ("UIO_NEWCHAR_CTL_CHINESE", "Chinese"),
@@ -370,10 +609,31 @@ fn on_plate_clicked(
         ..Default::default()
     });
 
+    let start = FlightKey {
+        secs: 0.0,
+        translation: pose.translation,
+        rotation: pose.rotation,
+    };
+    let end = FlightKey {
+        secs: IDOL_FLIGHT_SECS,
+        translation: (scene.0).idol_camera(stage_idol(&scene, race), origin.0),
+        ..start
+    };
+    let then = Some(IntroV2State::CharacterCreate);
+    fly(&mut commands, camera, &[start, end], Duration::ZERO, then);
+    fade_writer.write(FadeToBlack);
+}
+
+/// From the board to the creation, in the dark of the fade.
+pub fn cut_to_creation(
+    selection: Res<CharCreateSelection>,
+    asset_server: Res<AssetServer>,
+    cam_query: Query<Entity, With<Camera2d>>,
+    mut commands: Commands,
+) {
     if let Some(camera) = cam_query.iter().next() {
-        spawn_loading_cut(&mut commands, &asset_server, race, camera);
+        spawn_loading_cut(&mut commands, &asset_server, selection.race, camera);
     }
-    next_state.set(IntroV2State::CharacterCreate);
 }
 
 /// The original board→creation cut: the race's art over its blurred backdrop, and the loading-bar
@@ -421,8 +681,9 @@ pub fn tick_loading_cut(
     }
 }
 
-/// `OnExit(RegionSelect)` / `OnExit(CharacterCreate)` cleanup.
+/// `OnExit(RegionSelect)` cleanup.
 pub fn despawn_region_select(roots: Query<Entity, With<RegionSelectRoot>>, mut commands: Commands) {
+    commands.remove_resource::<BoardFlight>();
     for entity in roots.iter() {
         commands.entity(entity).despawn();
     }
@@ -491,6 +752,13 @@ mod tests {
         );
         // GDR_TEXT_CHINA / GDR_TEXT_EUROPE "19,47,401,87"
         assert_eq!(PLATE_BODY_RECT, (19.0, 47.0, 401.0, 87.0));
+    }
+
+    /// The plate hangs centred from its point, but not over the left edge.
+    #[test]
+    fn a_plate_stays_off_the_left_edge() {
+        assert_eq!(plate_place(Vec2::new(900.0, 80.0)), Vec2::new(680.0, 80.0));
+        assert_eq!(plate_place(Vec2::new(100.0, 48.0)), Vec2::new(5.0, 48.0));
     }
 
     /// The plate-local rects have to fit the plate, and the title has to fit
