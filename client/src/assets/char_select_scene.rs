@@ -1,17 +1,14 @@
 use std::f32::consts::PI;
-use std::time::Duration;
 
 use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::math::{EulerRot, Quat};
-use bevy::prelude::{Asset, Transform, TypePath, Vec3};
-use bevy_tweening::Sequence;
+use bevy::prelude::{Asset, Component, Transform, TypePath, Vec3};
 use serde_derive::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::util::mesh::mirrored;
-use crate::util::tweening_ext::keyframe_tween;
 
 #[derive(TypePath, Asset, Serialize, Deserialize, Default, Debug, Clone)]
 pub struct CharSelectScene {
@@ -47,7 +44,7 @@ pub struct StageIdol {
 /// Where the camera looks, from what side, and how far it stands off. The angles
 /// are those of the original: `pitch` is positive looking down from above, and
 /// `yaw` turns the other way round than ours.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Component, Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct CameraShot {
     pub point: Vec3,
     pub pitch: f32,
@@ -80,19 +77,6 @@ pub fn backwards(keys: &[FlightKey]) -> Vec<FlightKey> {
             shot: key.shot,
         })
         .collect()
-}
-
-pub fn flight_anim(keys: &[FlightKey]) -> Sequence {
-    Sequence::new(keys.windows(2).map(|pair| {
-        let (start, end) = (pair[0].shot.pose(), pair[1].shot.pose());
-        keyframe_tween(
-            start.translation,
-            end.translation,
-            start.rotation,
-            end.rotation,
-            Duration::from_secs_f32(pair[1].secs - pair[0].secs),
-        )
-    }))
 }
 
 #[derive(Error, Debug)]

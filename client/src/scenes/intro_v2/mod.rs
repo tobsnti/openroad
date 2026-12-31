@@ -29,6 +29,7 @@ use scene_data::{
 use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
+pub mod camera_flight;
 pub mod captcha;
 pub mod char_buttons_window;
 pub mod char_create_confirm_window;
@@ -285,6 +286,7 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 (
                     character_select::maintain_preview_hit_proxies,
+                    camera_flight::fly_camera,
                     pose::pose_figures,
                     pose::thin_waiting,
                 )
