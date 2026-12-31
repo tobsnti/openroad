@@ -636,7 +636,11 @@ fn buff_refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
-        Some(buff) => buff_refusal(world, uid, buff),
+        Some(buff) => {
+            // What strikes from the ground is an attack around `uid` too.
+            let around = || target::barred(world, uid, None).filter(|_| buff.pulse_ms.is_some());
+            buff_refusal(world, uid, buff).or_else(around)
+        }
         None => {
             let skill = resolve(world, uid, attack.skill);
             let refusal = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast));
@@ -922,6 +926,22 @@ pub(super) fn reached(
     reached
 }
 
+/// The same for `skill` of the character `uid` that lies at `centre`: the first that stand in its
+/// area ([`target::near`]), of whom each takes all.
+pub(super) fn reached_from(
+    world: &World,
+    uid: u32,
+    skill: &AttackSkill,
+    centre: Position,
+) -> Vec<(u32, u32, bool)> {
+    let Some(area) = skill.area else {
+        return Vec::new();
+    };
+    let near = target::near(world, uid, skill.cast.skill, centre, area.radius);
+    let first = near.take(area.most);
+    first.map(|other| (other, 100, false)).collect()
+}
+
 /// Whom an attack of `uid` takes in ([`target::taken_in`]) in `area` ([`covers`]) of `skill`,
 /// which it casts on `target`, nobody once that is dead, or [`AttackSkill::ahead`] as far as it
 /// reaches. Another floor shelters them, a wall
@@ -1001,8 +1021,20 @@ pub(super) fn hits(
 ) -> (DamageContent, Vec<(u32, Toll)>) {
     let imbue = world.boosts(uid).imbue.or(imbue);
     let imbue = imbue.filter(|_| skill.imbued > 0);
+    let reached = reached(world, uid, target, skill, imbue);
+    hits_on(world, uid, reached, skill, imbue)
+}
+
+/// The same on those `reached`.
+pub(super) fn hits_on(
+    world: &mut World,
+    uid: u32,
+    reached: Vec<(u32, u32, bool)>,
+    skill: &AttackSkill,
+    imbue: Option<Imbue>,
+) -> (DamageContent, Vec<(u32, Toll)>) {
     let (mut entities, mut tolls) = (Vec::new(), Vec::new());
-    for (target, share, jumped) in reached(world, uid, target, skill, imbue) {
+    for (target, share, jumped) in reached {
         let (told, toll) = strike(world, uid, target, share, jumped, skill, imbue);
         entities.extend(told);
         tolls.push((target, toll));

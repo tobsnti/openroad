@@ -15,9 +15,10 @@ use crate::features::buff::api as buff;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
+use crate::sight;
 use crate::store::Position;
 use crate::values;
-use crate::walk::distance;
+use crate::walk::{air_distance, distance};
 use crate::world::{Player, World};
 
 /// One of the two is in a town.
@@ -192,6 +193,30 @@ pub(super) fn known(
         let (at, radius) = place(world, uid, target, skill)?;
         Some((target, at, radius))
     })
+}
+
+/// Whom `skill` of the character `uid` may hit less than `radius` away from `centre`, where it
+/// lies: whom that one may attack ([`taken_in`]), whether its client knows them or not. No body
+/// counts [F OpenVSRO, e404152d5].
+pub(super) fn near(
+    world: &World,
+    uid: u32,
+    skill: u32,
+    centre: Position,
+    radius: f32,
+) -> impl Iterator<Item = u32> + '_ {
+    let characters = world.players().map(|(character, _)| character);
+    let companions = world.companions().map(|(companion, _)| companion);
+    let squares = sight::around(centre, radius);
+    let placed = squares.flat_map(move |square| world.placed_in(square).iter().copied());
+    characters
+        .chain(companions)
+        .chain(placed)
+        .filter(move |other| {
+            let there = place(world, uid, *other, Some(skill));
+            there.is_some_and(|(at, _)| air_distance(centre, at) < radius)
+                && taken_in(world, uid, *other)
+        })
 }
 
 /// The characters whose clients know the monster `uid`, one that hides from it too, and

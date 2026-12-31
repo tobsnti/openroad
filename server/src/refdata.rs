@@ -576,7 +576,8 @@ pub struct Buff {
     pub places: [u8; 4],
     pub wall: Option<Wall>,
     pub falcon: Option<Falcon>,
-    /// Every how many ms it strikes the enemies around who has it ([`RefData::pulse`]).
+    /// Every how many ms it strikes the enemies around who has it, or around where it
+    /// [lies](Self::lies) ([`RefData::pulse`]).
     pub pulse_ms: Option<u32>,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
@@ -1409,16 +1410,18 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
-    /// What the aura `id` strikes the enemies around who has it with, if it does: again and
-    /// again while it runs ([`Buff::pulse_ms`]).
-    pub fn pulse(&self, id: u32) -> Option<AttackSkill> {
-        let (_, area) = pulse(self.skill(id)?)?;
+    /// What the aura `id` strikes the enemies around who has it with, or what lies on the
+    /// ground those who come near, if it does, and every how many ms while it runs
+    /// ([`Buff::pulse_ms`]).
+    pub fn pulse(&self, id: u32) -> Option<(u32, AttackSkill)> {
+        let (every_ms, area) = pulse(self.skill(id)?)?;
         let skill = self.attack_skill(id, None, &Boosts::default())?;
-        Some(AttackSkill {
-            harmless: false,
+        let skill = AttackSkill {
+            harmless: skill.sure + skill.of_most_hp == 0,
             area: Some(area),
             ..skill
-        })
+        };
+        Some((every_ms, skill))
     }
 
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
@@ -1497,7 +1500,7 @@ impl RefData {
             "dtt" | "dttp" => true,
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
-            "pdmg" => pulse.is_some(),
+            "pdmg" | "ps" => pulse.is_some(),
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1662,7 +1665,7 @@ impl RefData {
             hides: row.veil("hide"),
             sees,
             reveals,
-            longer_ms: row.carries("STDU").then_some(0),
+            longer_ms: (row.carries("STDU") || row.carries("RPBU")).then_some(0),
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,
@@ -1699,7 +1702,7 @@ impl RefData {
             area.radius += adds("MUER") + adds("DSER");
         }
         if let Some(longer) = &mut buff.longer_ms {
-            *longer = adds("STDU") as u32;
+            *longer = (adds("STDU") + adds("RPBU")) as u32;
             buff.dura_ms = buff.dura_ms.map(|ms| ms + *longer);
         }
         buff.boosts.speed_up(adds("STSP"));
@@ -2324,12 +2327,13 @@ fn taunt(row: &SkillDataRow) -> Taunt {
     }
 }
 
-/// Every how many ms an aura strikes and where, if it does: it has `'pdmg'` and an `'efr'` of
-/// kind 2.
+/// Every how many ms a skill strikes long after its cast and where, if it does: an aura has
+/// `'pdmg'` and an `'efr'` of kind 2, and what lies on the ground for its time one of kind 3.
 fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
     let every_ms = u32::try_from(row.param_after("puls")?).ok()?;
-    let area = area(row, 2).filter(|_| row.carries("pdmg"))?;
-    Some((every_ms, area))
+    let aura = area(row, 2).filter(|_| row.carries("pdmg"));
+    let field = || area(row, 3).filter(|_| row.duration_ms().is_some());
+    Some((every_ms, aura.or_else(field)?))
 }
 
 fn curse(row: &SkillDataRow) -> Option<Curse> {

@@ -437,6 +437,15 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     let boosts = world.boosts(uid);
     let level = |uid| u32::from(target::level(world, uid));
     let row = world.refdata().skill(skill);
+    // What the passive skills of who brings it add to a poison.
+    let learned = world.player(by).map(|player| &player.character.skills);
+    let adds = |name| {
+        let named = row.is_some_and(|row| row.carries(name));
+        let learned = learned.filter(|_| named);
+        learned.map_or(0, |skills| {
+            world.refdata().passive(skills, Some(name)) as u32
+        })
+    };
     let sick = running(world, uid).find(|r| matches!(r.kind.effect, Effect::Sickens));
     let more = sick.map_or(0, |r| r.values[0]);
     let arguments = |kind: &'static Kind| {
@@ -445,8 +454,17 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         let left = 100 - (kind.resist)(&resists).min(100);
         let (strength, lasts_ms, chance, values) = match kind.runs {
             Runs::Strength { ms, .. } => {
-                let strength = boosts.weakened(at(0) * left / 100, kind.ailment);
-                (strength, strength * ms, at(1) + more, [at(2), 0, 0])
+                let own = match kind.ailment {
+                    Ailment::Poison if left > 0 => [adds("RPTU"), adds("RPDU")],
+                    _ => [0; 2],
+                };
+                let strength = boosts.weakened(at(0) * left / 100 + own[0], kind.ailment);
+                (
+                    strength,
+                    strength * ms,
+                    at(1) + more,
+                    [at(2) + own[1], 0, 0],
+                )
             }
             Runs::Level => {
                 let own = match kind.key {
