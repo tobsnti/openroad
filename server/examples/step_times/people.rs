@@ -198,7 +198,7 @@ pub fn swordsman(refdata: &RefData, kind: Kind) -> Character {
 
 /// `item` with the blue values that it can have at its degree.
 fn blue(refdata: &RefData, item: Item) -> Option<Item> {
-    let row = refdata.item(item.ref_id)?;
+    let row = refdata.items().get(&i32::try_from(item.ref_id).ok()?)?;
     let degree = usize::try_from(row.degree()?).ok()?;
     let values = BLUE.iter().filter_map(|name| {
         let options = refdata.magic_options().degrees(name);
