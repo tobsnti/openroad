@@ -34,6 +34,7 @@ use bevy::window::{Monitor, PrimaryWindow};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderMode, WaterQuality};
+use crate::plugins::config::input::CameraShake;
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::style::Style;
 use crate::plugins::config::ClientConfig;
@@ -953,13 +954,16 @@ pub(crate) enum ExtraRow {
     CameraInvertY,
     /// `input.camera_farthest`. Live.
     CameraFarthest,
+    /// `input.camera_shake`. Live.
+    CameraShake,
 }
 
 /// Our rows of the View tab (`options_camera`).
-pub(crate) const CAMERA_ROWS: [ExtraRow; 3] = [
+pub(crate) const CAMERA_ROWS: [ExtraRow; 4] = [
     ExtraRow::CameraSensitivity,
     ExtraRow::CameraInvertY,
     ExtraRow::CameraFarthest,
+    ExtraRow::CameraShake,
 ];
 
 pub(crate) const EXTRA_ROWS: [ExtraRow; 12] = [
@@ -1016,6 +1020,7 @@ impl ExtraRow {
             ExtraRow::CameraSensitivity => "Mouse Speed (openroad)",
             ExtraRow::CameraInvertY => "Invert Up/Down (openroad)",
             ExtraRow::CameraFarthest => "Farthest Zoom (openroad)",
+            ExtraRow::CameraShake => "Camera Shake (openroad)",
         }
     }
 
@@ -1038,6 +1043,7 @@ impl ExtraRow {
             ExtraRow::CameraSensitivity => Some(Extra::CameraSensitivity),
             ExtraRow::CameraInvertY => Some(Extra::CameraInvertY),
             ExtraRow::CameraFarthest => Some(Extra::CameraFarthest),
+            ExtraRow::CameraShake => Some(Extra::CameraShake),
         }
     }
 
@@ -1105,6 +1111,10 @@ impl ExtraRow {
             }
             ExtraRow::CameraFarthest => {
                 "How far away the wheel lets the camera go. The original ends at 150."
+            }
+            ExtraRow::CameraShake => {
+                "How far hard blows, skills and scenes shake the view. Full is the original's, \
+                 weak is half of it."
             }
         }
     }
@@ -1179,6 +1189,11 @@ impl ExtraRow {
                 }
             }
             ExtraRow::CameraFarthest => format!("{:.0}", config.input.camera_farthest),
+            ExtraRow::CameraShake => match config.input.camera_shake {
+                CameraShake::Off => "Off".to_string(),
+                CameraShake::Weak => "Weak".to_string(),
+                CameraShake::Full => "Full".to_string(),
+            },
             ExtraRow::Preset => {
                 let Some(resolved) = &config.graphics.resolved_preset else {
                     return "none".to_string();

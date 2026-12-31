@@ -45,13 +45,17 @@ impl fmt::Display for StartError {
     }
 }
 
+/// Whether this is one of the runs that nobody watches.
+pub fn unattended() -> bool {
+    UNATTENDED
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
 /// Tells the player and ends the process with exit code 1.
 pub fn leave(error: StartError) -> ! {
     eprintln!("OpenRoad cannot start. {error}");
-    if !UNATTENDED
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-    {
+    if !unattended() {
         show(&error);
     }
     std::process::exit(1)

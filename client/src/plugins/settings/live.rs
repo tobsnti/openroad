@@ -126,7 +126,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                `unfocused_fps_limit` are live via \
                frame_pacing::apply_frame_pacing, and `present_mode` (VSync) \
                via config::window::apply_present_mode, kept out of the \
-               WindowIntent so a VSync change never re-asserts the size",
+               WindowIntent so a VSync change never re-asserts the size. \
+               `OPENROAD_UNCAPPED=1` switches all three off for the run",
     },
     SettingsGroup {
         field: "style",
@@ -346,7 +347,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         note: "camera::mouse_camera_roles reads config.input.mouse_scheme from \
                Res<ClientConfig> in the scroll/drag systems themselves, so a \
                change lands on the next frame with no apply system needed; the \
-               camera_* values are read the same way in follow_player_camera",
+               camera_* values are read the same way in follow_player_camera, \
+               camera_shake where the view shakes",
     },
     SettingsGroup {
         field: "fonts",

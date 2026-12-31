@@ -11,7 +11,8 @@
 
   The client needs `diagnostics: true` in the config.yaml it actually loaded
   (that path is relative to the client's working directory, so `make run wsl`
-  reads the WSL checkout's copy). It does NOT need `dev_tools`.
+  reads the WSL checkout's copy). It does NOT need `dev_tools`. Start it with
+  `$env:OPENROAD_UNCAPPED = 1`, or VSync makes every reading the display's.
 
   This drives a LIVE client: the experiments switch terrain, shadows, objects
   and effects off one at a time, so the game visibly flickers while it runs.

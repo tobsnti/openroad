@@ -27,9 +27,9 @@
 //! 2. The whole row is the click target, not the 16x16 box (WCAG 2.2 AA target
 //!    size; `docs/re/ui/options-camera.md` §8.6). No vanilla geometry moves.
 //!
-//! Below them stand three rows of ours ([`CAMERA_ROWS`]): how far a drag turns
-//! the camera, which way is up, and how far the wheel goes. The original has none
-//! of them; they look and work like our rows on the Video tab.
+//! Below them stand four rows of ours ([`CAMERA_ROWS`]): how far a drag turns
+//! the camera, which way is up, how far the wheel goes, and how far a blow shakes
+//! the view. The original has none of them; they look and work like our rows on the Video tab.
 //!
 //! The radio writes `GameOptions.camera.sight`, which `settings::persistence`
 //! already saves on change, and `camera::follow_player_camera` reads every
@@ -66,8 +66,8 @@ const CAPTION_XY: [(f32, f32); 3] = [(57.0, 38.0), (57.0, 92.0), (57.0, 146.0)];
 const CAPTION_W: f32 = 282.0;
 const RADIO_SIZE: f32 = 16.0;
 /// The pane's height: the data's 212 (`ifoption.txt:129`), which has room for
-/// one row below the third illustration, and two rows more.
-pub(crate) const PANE_H: f32 = 212.0 + 2.0 * ROW_H;
+/// one row below the third illustration, and three rows more.
+pub(crate) const PANE_H: f32 = 212.0 + 3.0 * ROW_H;
 /// Where our rows begin: they end with the pane.
 const ROWS_Y: f32 = PANE_H - CAMERA_ROWS.len() as f32 * ROW_H;
 

@@ -837,7 +837,7 @@ mod test {
         assert_eq!(OptionsTab::Input.pane_height(), 313.0);
         assert_eq!(OptionsTab::Game.pane_height(), 313.0);
         assert_eq!(OptionsTab::Audio.pane_height(), 219.0 + 64.0);
-        assert_eq!(OptionsTab::Camera.pane_height(), 212.0 + 44.0);
+        assert_eq!(OptionsTab::Camera.pane_height(), 212.0 + 66.0);
     }
 
     /// Every pane starts at the shared origin and stays inside the hull:

@@ -412,7 +412,8 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
     app.add_plugins(plugins::dynamic_resolution::DynamicResolutionPlugin);
 }
 
-fn main() {
+/// Returns what the app ended with, so that a script sees the codes of a `SCREENSHOT` run.
+fn main() -> AppExit {
     crash::install(crash::CRASH_DIR.into());
     let working_dir = env::current_dir().unwrap();
     let mut assets_dir = working_dir.clone();
@@ -435,6 +436,7 @@ fn main() {
             .unwrap_or_default(),
     )
     .unwrap_or_else(|error| start_error::leave(error));
+    config.window_settings.uncapped = plugins::config::window::uncapped_run();
     // The options window's saved graphics rows outrank config.yaml (as the
     // original's options file does), and some are read only while the app is
     // built (the sampler, the sheen materials): lay them over it now, not on
@@ -446,8 +448,7 @@ fn main() {
     // Headless net-check mode: drive the full network roundtrip with no window
     // and dump packets, then exit. Reuses the net stack minus rendering/scenes.
     if env::var("NETCHECK").is_ok() {
-        netcheck::run_headless(config);
-        return;
+        return netcheck::run_headless(config);
     }
 
     let sro_assets = SroAssetPlugin::open(&pk2_dir(), Pk2Key::resolve())
@@ -464,8 +465,7 @@ fn main() {
         .is_some_and(|scene| scene.eq_ignore_ascii_case("world_debug"))
         || (scene_override.is_none() && config.scenes.startup.eq_ignore_ascii_case("world_debug"));
     if run_terrain_benchmark {
-        scenes::world_debug_scene::run_terrain_benchmark(config, sro_assets, assets_dir);
-        return;
+        return scenes::world_debug_scene::run_terrain_benchmark(config, sro_assets, assets_dir);
     }
 
     let dev_tools = config.dev_tools;
@@ -476,7 +476,7 @@ fn main() {
     // read by the spawn path when it builds rim/sheen material variants
     // (`SroMaterialVariants`)
     let material_defaults = config.graphics.to_material_defaults();
-    let present_mode = config.window_settings.present_mode.to_present_mode();
+    let present_mode = config.window_settings.present_mode();
     let desired_maximum_frame_latency = config.window_settings.frame_latency();
     let render = render_plugin(
         &config.graphics,
@@ -541,9 +541,7 @@ fn main() {
                 })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        // Both come from `window_settings` and both default to
-                        // what this shipped with (Immediate, and wgpu's own
-                        // swapchain depth). They live here rather than in the
+                        // Both come from `window_settings`. They live here rather than in the
                         // window plugin's later apply because bevy reads
                         // `desired_maximum_frame_latency` once, when it creates
                         // the surface -- setting it afterwards is silently
@@ -557,5 +555,5 @@ fn main() {
         ));
     add_client_plugins(&mut app, dev_tools, diagnostics);
 
-    app.run();
+    app.run()
 }

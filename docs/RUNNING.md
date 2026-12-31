@@ -223,6 +223,11 @@ an older `config.yaml` may still have and which does nothing now.
 1.5 each; the windows and the HUD keep their colours. The Video options have a row for
 each, and they apply at once.
 
+The client waits for the display (VSync, `window_settings.present_mode`) and draws 30
+frames per second in the background. A `config.yaml` copied from an older example sets
+`present_mode: immediate` and `unfocused_fps_limit: 0` itself: delete those lines to get
+this.
+
 The view settings apply while the game runs. So do `window_settings.fps_limit` and
 `unfocused_fps_limit`, which cap the frame rate. An uncapped old laptop runs hot
 until it throttles, so a cap at what it sustains keeps the frame rate steadier.
