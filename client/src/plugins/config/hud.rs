@@ -164,6 +164,9 @@ pub struct HudSettings {
     /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
     /// stays where it is, which off gives back.
     pub window_snap: bool,
+    /// A left click anywhere in a window brings it to the front (`hud::window_order`). In
+    /// the original only its title bar does, which off gives back.
+    pub raise_on_click: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -184,6 +187,7 @@ impl Default for HudSettings {
             quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
             window_snap: true,
+            raise_on_click: true,
             party: PartySettings::default(),
         }
     }

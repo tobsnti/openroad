@@ -180,6 +180,7 @@ mod tests {
             assert_eq!(graphics.fireworks, Fireworks::NewYear, "{name}");
             assert!(config.hud.window_fades, "{name}");
             assert!(config.hud.window_snap, "{name}");
+            assert!(config.hud.raise_on_click, "{name}");
             assert!(!config.hud.toast_original_warning_color, "{name}");
             assert!(config.hud.hide_statup_when_empty, "{name}");
             assert!(config.hud.party.show_masteries, "{name}");
@@ -211,6 +212,7 @@ mod tests {
         assert_eq!(graphics.fireworks, Fireworks::Off);
         assert!(!config.hud.window_fades);
         assert!(!config.hud.window_snap);
+        assert!(!config.hud.raise_on_click);
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);
