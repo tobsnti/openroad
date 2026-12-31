@@ -340,20 +340,23 @@ pub(crate) fn spawn_audio_pane(
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ExtraRow {
     InBackground,
+    Calls,
 }
 
 impl ExtraRow {
-    const ALL: [ExtraRow; 1] = [ExtraRow::InBackground];
+    const ALL: [ExtraRow; 2] = [ExtraRow::InBackground, ExtraRow::Calls];
 
     fn extra(self) -> Extra {
         match self {
             ExtraRow::InBackground => Extra::SoundInBackground,
+            ExtraRow::Calls => Extra::CallSounds,
         }
     }
 
     fn label(self) -> &'static str {
         match self {
             ExtraRow::InBackground => "Sound in Background (openroad)",
+            ExtraRow::Calls => "Call Sounds (openroad)",
         }
     }
 
@@ -362,6 +365,10 @@ impl ExtraRow {
             ExtraRow::InBackground => {
                 "What you hear while another window has the focus: everything, everything at \
                  a quarter of its level, or nothing, as in the original."
+            }
+            ExtraRow::Calls => {
+                "A whisper plays a sound. It and the questions of other players (party, guild, \
+                 trade, friend) are heard even when the background is quiet or muted."
             }
         }
     }
@@ -373,6 +380,8 @@ impl ExtraRow {
                 InBackground::Quiet => "Quiet",
                 InBackground::Mute => "Muted",
             },
+            ExtraRow::Calls if config.audio.call_sounds => "On",
+            ExtraRow::Calls => "Off",
         }
     }
 }

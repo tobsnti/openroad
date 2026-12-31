@@ -826,6 +826,11 @@ selection:
   # quiet: a quarter of every level
   # mute: silence, as in the original
   # in_background: full
+  # A whisper plays a sound, and that and the sound of a question from another
+  # player (party, guild, trade, friend) are heard at full level whatever
+  # in_background says. false: a whisper is silent, as in the original. A style
+  # key.
+  # call_sounds: true
 
 # Mouse scheme for the follow camera.
 input:

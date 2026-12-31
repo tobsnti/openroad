@@ -188,6 +188,7 @@ mod tests {
             assert!(config.hud.hide_statup_when_empty, "{name}");
             assert!(config.hud.party.show_masteries, "{name}");
             assert_eq!(config.audio.in_background, InBackground::Full, "{name}");
+            assert!(config.audio.call_sounds, "{name}");
             assert!(config.scenes.soft_transitions, "{name}");
             assert!(!config.fonts.pk2_faces, "{name}");
         }
@@ -251,6 +252,7 @@ mod tests {
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);
         assert_eq!(config.audio.in_background, InBackground::Mute);
+        assert!(!config.audio.call_sounds);
         assert!(!config.scenes.soft_transitions);
         assert!(config.fonts.pk2_faces);
         // what is no question of style stays the preset's
