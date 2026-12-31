@@ -1,0 +1,39 @@
+# style: modern (the default) — the client's own look. It lies under the quality
+# preset, so a preset can switch off what a weak GPU cannot carry. original.yaml
+# holds the same keys; config.yaml overrides both. See plugins/config/style.rs.
+graphics:
+  # the subtle rim light of the mobile version
+  rim:
+    enabled: true
+  sheen:
+    # a narrower, crisper +N streak
+    shine_pow: 2.0
+  # the curve that bloom needs
+  tonemapping: tony_mc_mapface
+  terrain:
+    # both side projections on steep ground, cross-faded by the normal
+    slope_sampling: full
+  water:
+    # Soft shore and depth absorption. Both measure the water column in the
+    # depth prepass, so without `depth_prepass` they do nothing.
+    shore_fade: 30.0
+    absorption: 1.0
+    underwater_view: true
+  # soft particles; needs `depth_prepass` too
+  effect_soft_fade: 10.0
+  weather:
+    snow_cover: true
+  fireworks: new_year
+hud:
+  window_fades: true
+  # an amber warning, told apart from the quest update
+  toast_original_warning_color: false
+  # the stat-up button appears only when there are points to spend
+  hide_statup_when_empty: true
+  party:
+    show_masteries: true
+scenes:
+  soft_transitions: true
+fonts:
+  # the bundled face
+  pk2_faces: false
