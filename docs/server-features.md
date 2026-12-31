@@ -1079,6 +1079,10 @@ Who may go in is in the world's data too (`entry` and `lock` in `server/src/game
 client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
 restart of the server nobody can go back into its old one.
 
+An NPC in a copy shows the way out, back to where the character came in from
+(`server/src/features/travel/exit.rs`). `options` in `server/src/placed.rs` knows it by its code
+name, so a world whose data has it needs nothing more.
+
 ### A gate that a character opens
 
 `world.add_gate(gate)` sets up a gate anywhere, shows it to whoever sees that place, and gives its

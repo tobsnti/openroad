@@ -239,6 +239,8 @@ pub(crate) const ARENA: u8 = SelectEntityResponse::ARENA;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 /// Leads out of the cave of a fortress.
 pub(crate) const CAVE_EXIT: u8 = 0x28;
+/// Leads out of a part of the Forgotten World.
+pub(crate) const WORLD_EXIT: u8 = 0x29;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
 /// this one has no quest of theirs yet.
@@ -290,6 +292,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if name == "NPC_SIEGE_DUNGEON_TELEPORT" {
         options.push(CAVE_EXIT);
+    }
+    if name.contains("NPC_INS_EXIT_TELEPORT") {
+        options.push(WORLD_EXIT);
     }
     if name.contains("NPC_BATTLE_ARENA_MANAGER") {
         options.push(ARENA);

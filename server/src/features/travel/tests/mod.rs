@@ -1,5 +1,6 @@
 mod copies;
 mod entry;
+mod exit;
 mod gates;
 mod holes;
 mod layers;

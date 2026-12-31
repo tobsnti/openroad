@@ -357,6 +357,8 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x7031` | RecallAnswer | C→S | experimental | both numbers of the question, and `1` yes or `0` no |
 | `0xB030` | RecallFailure | S→C | experimental | `02` + u16 code: why nobody is called |
 | `0xB031` | RecallAnswerAck | S→C | experimental | `01` for a yes and a no alike, or `02` + u16 code |
+| `0x751D` | WorldExitRequest | C→S | experimental | the way out of a part of the Forgotten World, at its NPC |
+| `0xB51D` | WorldExitResponse | S→C | experimental | `01`, or `02` + u16 code |
 | `0x703C` | StorageDataRequest | C→S | wired | NPC storage open |
 | `0xB03C` | StorageDataResponse | S→C | wired | storage-open error ack (repeat 0x703C refused) |
 | `0x3047` | StorageDataBegin | S→C | wired |  |

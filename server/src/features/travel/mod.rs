@@ -4,6 +4,7 @@
 pub(crate) mod api;
 mod copies;
 mod entry;
+mod exit;
 mod gates;
 mod holes;
 mod loading;
@@ -19,6 +20,7 @@ use crate::registrar::Registrar;
 pub(crate) fn register(r: &mut Registrar) {
     copies::register(r);
     entry::register(r);
+    exit::register(r);
     holes::register(r);
     gates::register(r);
     loading::register(r);

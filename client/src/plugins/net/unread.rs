@@ -33,6 +33,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     // The mark of a caught monster, on a body that goes in the same moment. The companion that
     // the monster becomes wears it from the start [F OpenVSRO, e404152d5].
     (0x30DC, "QuestCatchResult"),
+    // The way out of a part of the Forgotten World, which the client does not offer yet.
+    (0xB51D, "WorldExitResponse"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame
