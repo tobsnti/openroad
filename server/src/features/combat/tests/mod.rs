@@ -22,6 +22,7 @@ mod robber;
 mod sight;
 mod skill;
 mod stance;
+mod states;
 mod stone;
 mod stun;
 mod taunt;

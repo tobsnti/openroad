@@ -7,6 +7,8 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use super::super::ailment::bring;
+use super::states::ROOT;
 use crate::features::testing::fight::{
     against, armed, attack, cast, lair, learn, learn_for, learn_one, over, refused, MANGNYANG,
 };
@@ -206,4 +208,21 @@ fn a_leap_is_refused() {
     }
     let at = world.player(hero).unwrap().character.position;
     assert_eq!((at.x, at.z), (919.0, 1419.0));
+}
+
+/// A root holds who would run or charge, but nobody who teleports.
+#[test]
+fn only_a_teleport_leaps_out_of_a_root() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let root = learn(&mut refdata, ROOT)[0];
+    let (mut world, s, hero, mob) = ready(refdata, 919.0);
+    bring(&mut world, mob, hero, root, 1);
+    for (leap, error) in [
+        (to(114, 919, 1479), Some(0x3009)),
+        (charge(mob), Some(0x3009)),
+        (to(10619, 919, 1479), None),
+    ] {
+        assert_eq!(refused(&mut world, s, leap), error);
+    }
+    assert_eq!(world.player(hero).unwrap().character.position.z, 1479.0);
 }

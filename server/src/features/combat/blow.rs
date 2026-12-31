@@ -480,8 +480,8 @@ fn hits_on(
         ..Toll::new(dealt, &hits, shares, skill, had)
     };
     let struck = toll.counted.struck;
-    if dealt > 0 {
-        ailment::rouse(world, target, struck);
+    if walled.is_none() || dealt > 0 {
+        ailment::rouse(world, target, dealt > 0 && skill.magical);
     }
     let (by, own) = (world.master(by), skill.cast.skill);
     let guards = |walled: &wall::Walled| walled.keeps_off(world.refdata(), own);

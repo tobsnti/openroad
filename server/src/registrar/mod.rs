@@ -132,6 +132,7 @@ pub struct Registrar {
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
+    rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     hang_up: Option<fn(&mut World, u32)>,
@@ -956,6 +957,13 @@ impl Registrar {
     pub fn must_walk(&mut self, must_walk: fn(&World, uid: u32) -> bool) {
         let other = self.must_walk.replace(must_walk);
         assert!(other.is_none(), "two modules say who must walk");
+    }
+
+    /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
+    /// character on foot, a mount, a companion or a monster. One module says so.
+    pub fn roots(&mut self, rooted: fn(&World, uid: u32) -> bool) {
+        let other = self.rooted.replace(rooted);
+        assert!(other.is_none(), "two modules say who goes nowhere");
     }
 
     /// `barred` says why the character `by` may not attack the character `target` now, a foe
@@ -1794,6 +1802,12 @@ impl World {
     pub(crate) fn must_walk(&self, uid: u32) -> bool {
         let must_walk = self.registrar().must_walk;
         must_walk.is_some_and(|must_walk| must_walk(self, uid))
+    }
+
+    /// Whether something holds `uid` where it stands ([`Registrar::roots`]).
+    pub(crate) fn rooted(&self, uid: u32) -> bool {
+        let rooted = self.registrar().rooted;
+        rooted.is_some_and(|rooted| rooted(self, uid))
     }
 
     /// Why the character `by` may not attack the character `target` now, if a module minds
