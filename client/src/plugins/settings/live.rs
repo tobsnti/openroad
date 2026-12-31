@@ -239,7 +239,7 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                Next \
                camera spawn, i.e. the next scene: `depth_prepass`, \
                `sky_reflections` (camera::apply_window_camera_msaa on \
-               Added<Camera>, which re-applies `msaa`, `fxaa`, \
+               Added<Camera>, which re-applies `msaa`, `edge_smoothing`, \
                `sharpening` and `picture` on every change, so those four are live), \
                `tonemapping` and `shadows.filtering` (the spawn sites). \
                Every original quality row of the options window except \

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
-use crate::plugins::config::graphics::{FoliageMode, RenderScale};
+use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderScale};
 use crate::plugins::config::ClientConfig;
 
 use super::options::GameOptions;
@@ -44,6 +44,8 @@ pub enum Extra {
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus; 0 is no cap. `plugins::frame_pacing` applies it live.
     FpsLimit,
+    /// `graphics.edge_smoothing`, kept as a number: 0 off, 1 fxaa, 2 smaa. Live.
+    EdgeSmoothing,
     /// `graphics.picture.brightness`, a factor on the world's picture; 1 is neutral.
     /// Read as the value in effect, like the render scale. Live, as the next two.
     PictureBrightness,
@@ -61,12 +63,13 @@ pub enum Extra {
 }
 
 impl Extra {
-    pub const ALL: [Extra; 11] = [
+    pub const ALL: [Extra; 12] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
         Extra::DynamicResolution,
         Extra::FpsLimit,
+        Extra::EdgeSmoothing,
         Extra::PictureBrightness,
         Extra::PictureContrast,
         Extra::PictureSaturation,
@@ -83,6 +86,7 @@ impl Extra {
             Extra::RenderScale => "graphics.render_scale",
             Extra::DynamicResolution => "graphics.dynamic_resolution.enabled",
             Extra::FpsLimit => "window_settings.fps_limit",
+            Extra::EdgeSmoothing => "graphics.edge_smoothing",
             Extra::PictureBrightness => "graphics.picture.brightness",
             Extra::PictureContrast => "graphics.picture.contrast",
             Extra::PictureSaturation => "graphics.picture.saturation",
@@ -104,6 +108,7 @@ impl Extra {
             Extra::DynamicResolution => &[0.0, 1.0],
             // the rates displays run at `[U]`: the original has no cap to copy
             Extra::FpsLimit => &[0.0, 30.0, 60.0, 120.0, 144.0, 240.0],
+            Extra::EdgeSmoothing => &[0.0, 1.0, 2.0],
             // tenths over the whole range the config allows, neutral in the middle
             Extra::PictureBrightness | Extra::PictureContrast | Extra::PictureSaturation => {
                 &[0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
@@ -127,6 +132,7 @@ impl Extra {
             Extra::CautionSound
             | Extra::RenderScale
             | Extra::DynamicResolution
+            | Extra::EdgeSmoothing
             | Extra::PictureBrightness
             | Extra::PictureContrast
             | Extra::PictureSaturation
@@ -156,6 +162,11 @@ impl Extra {
                 }
             }
             Extra::FpsLimit => config.window_settings.fps_limit,
+            Extra::EdgeSmoothing => match config.graphics.edge_smoothing {
+                EdgeSmoothing::Off => 0.0,
+                EdgeSmoothing::Fxaa => 1.0,
+                EdgeSmoothing::Smaa => 2.0,
+            },
             Extra::PictureBrightness => config.graphics.picture.usable().brightness,
             Extra::PictureContrast => config.graphics.picture.usable().contrast,
             Extra::PictureSaturation => config.graphics.picture.usable().saturation,
@@ -177,6 +188,13 @@ impl Extra {
             Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
             Extra::DynamicResolution => config.graphics.dynamic_resolution.enabled = value >= 0.5,
             Extra::FpsLimit => config.window_settings.fps_limit = value,
+            Extra::EdgeSmoothing => {
+                config.graphics.edge_smoothing = match value as usize {
+                    0 => EdgeSmoothing::Off,
+                    1 => EdgeSmoothing::Fxaa,
+                    _ => EdgeSmoothing::Smaa,
+                }
+            }
             Extra::PictureBrightness => config.graphics.picture.brightness = value,
             Extra::PictureContrast => config.graphics.picture.contrast = value,
             Extra::PictureSaturation => config.graphics.picture.saturation = value,

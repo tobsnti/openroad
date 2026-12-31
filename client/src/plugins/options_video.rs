@@ -33,7 +33,7 @@ use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
-use crate::plugins::config::graphics::{FoliageMode, RenderMode, WaterQuality};
+use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderMode, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::style::Style;
 use crate::plugins::config::ClientConfig;
@@ -927,6 +927,8 @@ pub(crate) enum ExtraRow {
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus, 0 for none. Live (`frame_pacing`).
     FpsLimit,
+    /// `graphics.edge_smoothing`: off, FXAA or SMAA. Live.
+    EdgeSmoothing,
     /// `graphics.picture`: the world's picture, not the windows and the HUD. Live.
     PictureBrightness,
     PictureContrast,
@@ -946,12 +948,13 @@ pub(crate) enum ExtraRow {
     Style,
 }
 
-const EXTRA_ROWS: [ExtraRow; 11] = [
+const EXTRA_ROWS: [ExtraRow; 12] = [
     ExtraRow::Preset,
     ExtraRow::Style,
     ExtraRow::RenderScale,
     ExtraRow::DynamicResolution,
     ExtraRow::FpsLimit,
+    ExtraRow::EdgeSmoothing,
     ExtraRow::PictureBrightness,
     ExtraRow::PictureContrast,
     ExtraRow::PictureSaturation,
@@ -992,6 +995,7 @@ impl ExtraRow {
             ExtraRow::RenderScale => "Render Scale (openroad)",
             ExtraRow::DynamicResolution => "Dynamic Resolution (openroad)",
             ExtraRow::FpsLimit => "FPS Limit (openroad)",
+            ExtraRow::EdgeSmoothing => "Edge Smoothing (openroad)",
             ExtraRow::PictureBrightness => "Picture Brightness (openroad)",
             ExtraRow::PictureContrast => "Picture Contrast (openroad)",
             ExtraRow::PictureSaturation => "Picture Saturation (openroad)",
@@ -1007,6 +1011,7 @@ impl ExtraRow {
             ExtraRow::RenderScale => Some(Extra::RenderScale),
             ExtraRow::DynamicResolution => Some(Extra::DynamicResolution),
             ExtraRow::FpsLimit => Some(Extra::FpsLimit),
+            ExtraRow::EdgeSmoothing => Some(Extra::EdgeSmoothing),
             ExtraRow::PictureBrightness => Some(Extra::PictureBrightness),
             ExtraRow::PictureContrast => Some(Extra::PictureContrast),
             ExtraRow::PictureSaturation => Some(Extra::PictureSaturation),
@@ -1042,6 +1047,10 @@ impl ExtraRow {
                 "Caps the frame rate while the window has focus. Unlimited draws as fast as \
                  the graphics card allows, which runs a laptop hot; a cap at or above your \
                  display's refresh rate costs nothing you can see."
+            }
+            ExtraRow::EdgeSmoothing => {
+                "Smooths the jagged edges of the world. FXAA is cheap and blurs textures a \
+                 little; SMAA gives smoother lines and keeps textures sharp, and costs more."
             }
             ExtraRow::PictureBrightness => {
                 "Brightness of the whole picture of the world, sky and effects included. \
@@ -1112,6 +1121,11 @@ impl ExtraRow {
                     "Unlimited".to_string()
                 }
             }
+            ExtraRow::EdgeSmoothing => match config.graphics.edge_smoothing {
+                EdgeSmoothing::Off => "Off".to_string(),
+                EdgeSmoothing::Fxaa => "FXAA".to_string(),
+                EdgeSmoothing::Smaa => "SMAA".to_string(),
+            },
             ExtraRow::PictureBrightness
             | ExtraRow::PictureContrast
             | ExtraRow::PictureSaturation => {

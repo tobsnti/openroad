@@ -1,6 +1,7 @@
 # style: original — the look of the v1.188 client. It lies over the quality preset
 # (it only switches additions off, so it never costs more) and under config.yaml.
-# modern.yaml holds the same keys. See plugins/config/style.rs.
+# modern.yaml holds the same keys and `edge_smoothing`, which stays the preset's
+# here (fxaa where it sets none). See plugins/config/style.rs.
 graphics:
   # the original has no rim light on characters
   rim:

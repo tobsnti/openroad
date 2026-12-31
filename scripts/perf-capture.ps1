@@ -195,13 +195,14 @@ Step "render passes (GPU/CPU ms)" @("snapshot", "--prefix", "render/")
 # the two modes differ by ~11% in fragments before anything else is measured.
 $script:renderPixels = 0
 $script:gpuSumMs = 0.0
-$px = [regex]::Match($script:lastText, 'fxaa/fxaa/fragment_shader_invocations\s+([0-9.]+)')
+# The sharpening pass, because every preset runs it; the smoothing pass differs.
+$px = [regex]::Match($script:lastText, 'contrast_adaptive_sharpening/contrast_adaptive_sharpening/fragment_shader_invocations\s+([0-9.]+)')
 if ($px.Success) { $script:renderPixels = [double]$px.Groups[1].Value }
 foreach ($line in ($script:lastText -split "`n")) {
-    # Second column is `avg`. `fxaa/fxaa` is the pass nested inside the `fxaa`
+    # Second column is `avg`. `cas/cas` is a pass nested inside its `cas`
     # node, so counting both would double-charge it.
     $m = [regex]::Match($line, '^render/(\S+)/elapsed_gpu\s+\S+\s+([0-9.]+)')
-    if ($m.Success -and $m.Groups[1].Value -notlike 'fxaa/fxaa*') {
+    if ($m.Success -and $m.Groups[1].Value -notmatch '^([^/]+)/\1$') {
         $script:gpuSumMs += [double]$m.Groups[2].Value
     }
 }
@@ -299,7 +300,7 @@ try {
                 # Read the pixel count rather than computing it: rounding and a
                 # window that is not what the OS claims both make the arithmetic
                 # wrong, and this pass covers exactly width x height.
-                Step "render size" @("snapshot", "--prefix", "render/fxaa/fxaa/fragment")
+                Step "render size" @("snapshot", "--prefix", "render/contrast_adaptive_sharpening/contrast_adaptive_sharpening/fragment")
                 $m = [regex]::Match($script:lastText, 'fragment_shader_invocations\s+([0-9.]+)')
                 if ($m.Success -and $frameMs -gt 0) {
                     $script:ladderRows.Add([pscustomobject]@{
@@ -356,7 +357,7 @@ finally {
             Emit ""
             Emit ("Resolution ladder: only {0} usable point(s) -- no fit. Either `perf set" -f $script:ladderRows.Count)
             Emit "render_scale` failed (a client built before the field landed), or the"
-            Emit "fxaa fragment count could not be read back at each step."
+            Emit "sharpening fragment count could not be read back at each step (sharpening: 0?)."
         }
         if ($script:ladderRows.Count -ge 2) {
             Emit ""
@@ -410,7 +411,7 @@ finally {
             Emit ""
             Emit "Drift exceeds the deltas this run was trying to resolve, so most rows"
             Emit "above say nothing. On a laptop APU the usual cause is GPU clock ramp."
-            Emit "Cross-check render/fxaa/elapsed_gpu against a previous capture: it is a"
+            Emit "Cross-check render/contrast_adaptive_sharpening/elapsed_gpu against a previous capture: it is a"
             Emit "fixed full-screen workload, so if it moved, the machine did -- not the game."
             Emit "Set the Windows power plan to High performance and re-run."
         }

@@ -11,7 +11,7 @@ graphics:
     # other players, NPCs and monsters drawn this far (0 = all the server sends)
     character_distance: 0.0
   msaa: 4
-  fxaa: true
+  # no `edge_smoothing`, as in high
   # softest: native resolution with MSAA 4 on top leaves the least to recover
   sharpening: 0.5
   texture_detail: full
