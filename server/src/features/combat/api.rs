@@ -1,6 +1,6 @@
 //! What the other modules may use of this feature (ADR 0016).
 
-pub(crate) use super::ailment::{hold, pace};
+pub(crate) use super::ailment::{confused, hold, pace};
 pub(crate) use super::attack::{actions, break_off, casts, held, picked, pickers, slay};
 pub(crate) use super::blow::{cast, choose, draw, forget, help, pause, radius, strike};
 pub(crate) use super::credit::groups;

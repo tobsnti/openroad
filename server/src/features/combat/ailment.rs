@@ -133,6 +133,8 @@ enum Effect {
     /// Any state comes onto it more often, by its value in percent, and as if it had one more
     /// level ([`bring`]).
     Sickens,
+    /// A monster goes for other monsters ([`confused`]).
+    Confuses,
     /// The first value is the most HP or MP it can have, of which it has less, by its value in
     /// percent, and the second one what it regains of them, less by its second one. Every
     /// [`TICK`] it loses a part of the most it can have now, by its third one ([`drain`]).
@@ -155,7 +157,7 @@ enum Effect {
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
 /// value, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 22] = [
+static KINDS: [Kind; 23] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -268,6 +270,13 @@ static KINDS: [Kind; 22] = [
         effect: Effect::Sickens,
     },
     Kind {
+        key: "ca",
+        ailment: Ailment::Confusion,
+        resist: |monster| monster.confusion,
+        runs: Runs::Level,
+        effect: Effect::Confuses,
+    },
+    Kind {
         key: "cspd",
         ailment: Ailment::Decay,
         resist: |monster| monster.decay,
@@ -325,6 +334,9 @@ const TICK: u64 = 21 * STEPS_PER_SECOND / 10;
 /// How long who was frozen still stands when it is frozen no more: 1.5 s
 /// [F OpenVSRO, e404152d5].
 const THAW: u64 = 3 * STEPS_PER_SECOND / 2;
+
+/// The refusal of a skill whose target is not to be confused ([`refused`]).
+const TOO_STRONG: u16 = 0x3033;
 
 /// How often a hit wakes who is stunned, in percent [F OpenVSRO, e404152d5].
 const WAKES: i32 = 25;
@@ -730,6 +742,23 @@ fn rooted(world: &World, uid: u32) -> bool {
 /// Whether `uid` is afraid of `other`: it neither picks nor attacks it [F OpenVSRO, e404152d5].
 pub(super) fn fears(world: &World, uid: u32, other: u32) -> bool {
     running(world, uid).any(|r| matches!(r.kind.effect, Effect::Scares) && r.by == other)
+}
+
+/// Since which step `uid` is confused, and by whom, if it is: a monster lets go of a character
+/// then and goes for the next monster, and what it deals that counts for who confused it
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn confused(world: &World, uid: u32) -> Option<(u64, u32)> {
+    let mut all = running(world, uid);
+    let state = all.find(|r| matches!(r.kind.effect, Effect::Confuses))?;
+    Some((state.ends - steps(state.lasts_ms), state.by))
+}
+
+/// Why `skill` may not be for `target`, if it may not: a champion, a giant or a unique is not
+/// to be confused [F OpenVSRO, e404152d5].
+pub(super) fn refused(world: &World, skill: u32, target: u32) -> Option<u16> {
+    let confuses = world.refdata().skill(skill)?.param("ca").is_some();
+    let is_strong = world.monster(target)?.data.rarity & 0xf != 0;
+    (confuses && is_strong).then_some(TOO_STRONG)
 }
 
 /// Whether `uid` is a zombie: a potion takes the HP off it that it would give, and it regains

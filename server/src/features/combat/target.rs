@@ -128,9 +128,11 @@ fn standing(world: &World, uid: u32) -> Option<(Position, bool)> {
 }
 
 /// Where `uid` is and whether it walks, if the monster `by` strikes it ([`stands`]): no character
-/// that is a stone [F OpenVSRO, e404152d5].
+/// that is a stone, and no monster unless one of both is confused [F OpenVSRO, e404152d5].
 pub(crate) fn exposed(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
-    stands(world, by, uid).filter(|_| !is_statue(world, uid))
+    let confused = |uid| ailment::confused(world, uid).is_some();
+    let is_foe = world.monster(uid).is_none() || confused(by) || confused(uid);
+    stands(world, by, uid).filter(|_| is_foe && !is_statue(world, uid))
 }
 
 fn is_statue(world: &World, uid: u32) -> bool {

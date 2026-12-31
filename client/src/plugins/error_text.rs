@@ -1545,6 +1545,12 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "Can only be used within music play area.",
     },
     ErrorRow {
+        code: 0x3033,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_MONSTER_CLASS",
+        fallback: "The skill can be used on general monsters.",
+    },
+    ErrorRow {
         code: 0x303C,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_BATTLE_ERR_CANT_ATTACK_ALLYGUILD",
