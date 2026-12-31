@@ -567,6 +567,12 @@ pub(crate) fn feed(world: &mut World, uid: u32, took: u32) {
     }
 }
 
+/// The skill on `uid` that may stun who hits it, and from less than how far away
+/// ([`Buff::stuns_within`]).
+pub(crate) fn stuns(world: &World, uid: u32) -> Option<(u32, f32)> {
+    on(world, uid).find_map(|b| Some((b.buff.cast.skill, b.buff.stuns_within?)))
+}
+
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is
 /// not, or whose caster lost it. One that heals gives to who of them has the least of
 /// their HP left; it starts on its caster alone, who so gets the first of it

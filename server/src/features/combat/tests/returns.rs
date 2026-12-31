@@ -1,8 +1,9 @@
-//! Who strikes one that gives back a part of each hit.
+//! Who strikes one that gives back a part of each hit, or that may stun for it.
 
 use packets::agent::ingame::{ActionKind, CharacterDied, ObjectActionUpdate, SkillEvent};
 use packets::Packet;
 
+use super::super::ailment::helpless;
 use super::blow::bite;
 use super::foes::{crowd, hp, BLUE, RED};
 use super::hero;
@@ -10,12 +11,18 @@ use super::kill::levels;
 use crate::features::buff::api as buff;
 use crate::features::combat::blow::give_back;
 use crate::features::movement::api::mount;
-use crate::features::testing::fight::{against, attack, lair, learn_one, over, MANGNYANG};
+use crate::features::testing::fight::{
+    against, attack, lair, learn_aid, learn_one, over, MANGNYANG,
+};
 use crate::features::testing::{frames, horse_row, send, HORSE};
-use crate::world::World;
+use crate::world::{SessionId, World};
 
 /// SKILL_EU_WARLOCK_SOULA_RETURN_A_01, here for every hit and without its weapon.
 const PAIN: &str = "11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 100 30 30 150";
+
+/// SKILL_EU_WARLOCK_SOULA_STUNLINK_A_01, here for every hit and without its weapon.
+const MASK: &str =
+    "11100 710 1 2 0 1166 2000 76 107 lnks 0 1500 2 1 dura 120000 abnb 150 st 5000 100 3";
 
 /// What `told` says of the hits that `uid` got back: whether they killed it, and what each took.
 fn given(told: &[(u64, Packet)], uid: u32) -> Vec<(bool, Vec<u32>)> {
@@ -153,4 +160,56 @@ fn a_character_dies_of_its_own_hits_by_a_monster_or_a_foe_in_free_battle() {
         });
         assert_eq!(died, Some(cause));
     }
+}
+
+/// Characters in `capes`, of whom the last has cast the mask `line` on the one before.
+fn masked(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>) {
+    let mut refdata = levels();
+    refdata.add_characters(&horse_row()).unwrap();
+    let mask = learn_aid(&mut refdata, line, false);
+    let (mut world, all) = crowd(refdata, &[mask], capes);
+    let mask = world.refdata().buff(mask).unwrap();
+    let [.., (_, bearer), (_, by)] = all[..] else {
+        panic!("one casts it on the other");
+    };
+    buff::finish(&mut world, by, &mask, 0, Some(bearer));
+    (world, all)
+}
+
+/// Who kills the bearer of a mask is stunned too, but nobody from as far away as its range,
+/// or by who rides [F OpenVSRO, e404152d5].
+#[test]
+fn a_monster_that_strikes_the_bearer_of_a_mask_is_stunned() {
+    let stuns = |line: &str, before: fn(&mut World, u32)| {
+        let (mut world, all) = masked(line, &[0, 0]);
+        let bearer = all[0].1;
+        before(&mut world, bearer);
+        bite(&mut world, bearer, 40.0, false);
+        world.step();
+        let mob = world.monsters().next().unwrap().0;
+        (helpless(&world, mob), hp(&world, bearer) > 0)
+    };
+    assert_eq!(stuns(MASK, |_, _| {}), (true, true));
+    let weak = |world: &mut World, uid| world.player_mut(uid).unwrap().character.hp = 1;
+    assert_eq!(stuns(MASK, weak), (true, false));
+    let near = MASK.replace("abnb 150", "abnb 1");
+    assert_eq!(stuns(&near, |_, _| {}), (false, true));
+    let rides = |world: &mut World, uid| mount(world, uid, HORSE, 983);
+    assert_eq!(stuns(MASK, rides), (false, true));
+}
+
+/// Its attack is over with that.
+#[test]
+fn a_character_that_strikes_the_bearer_of_a_mask_strikes_no_more() {
+    let (mut world, all) = masked(MASK, &[RED, BLUE, BLUE]);
+    let ((s, uid), (_, bearer)) = (all[0], all[1]);
+    frames(&mut world, s);
+    send(&mut world, s, attack(bearer));
+    let told = over(&mut world, s, 120);
+    let strikes = told.iter().filter(|(_, packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, .. }) => *source == uid,
+        _ => false,
+    });
+    assert_eq!(strikes.count(), 1);
+    assert!(helpless(&world, uid));
 }

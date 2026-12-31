@@ -264,13 +264,26 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
     }
 }
 
-/// What `target` may give back of a hit of `by`, unless that is a structure or too far away. In
-/// the saddle it gives nothing, for the mount takes the hits [F OpenVSRO, e404152d5].
+/// What `target` may give back of a hit of `by`, if it [`answers`] that.
 pub(super) fn returns(world: &World, by: u32, target: u32) -> Option<Returns> {
     let returns = world.boosts(target).returns()?;
-    let (from, _) = standing(world, by)?;
-    let (to, _) = standing(world, target).filter(|_| !world.rides(target))?;
-    (distance(from, to) < returns.range).then_some(returns)
+    answers(world, by, target, returns.range).then_some(returns)
+}
+
+/// The skill on `target` that may stun `by` for a hit, if it [`answers`] that.
+pub(super) fn stuns(world: &World, by: u32, target: u32) -> Option<u32> {
+    let (skill, range) = buff::stuns(world, target)?;
+    answers(world, by, target, range).then_some(skill)
+}
+
+/// Whether a hit of `by` comes back upon it from `target`: not upon a structure, nor from as
+/// far away as `range`, nor in the saddle, for the mount takes the hits [F OpenVSRO,
+/// e404152d5].
+fn answers(world: &World, by: u32, target: u32, range: f32) -> bool {
+    let from = standing(world, by);
+    let to = standing(world, target).filter(|_| !world.rides(target));
+    let places = from.zip(to);
+    places.is_some_and(|((from, _), (to, _))| distance(from, to) < range)
 }
 
 /// How `uid`, or the mount under it, defends itself against `skill`.

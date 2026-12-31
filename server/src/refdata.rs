@@ -575,6 +575,9 @@ pub struct Buff {
     pub draws: Option<u32>,
     /// What its caster gets of each hit of whom it is on.
     pub feeds: Option<Feed>,
+    /// Who hits whom it is on from less far away than this may come into its stun (`'abnb'`)
+    /// [F OpenVSRO, e404152d5].
+    pub stuns_within: Option<f32>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     pub cures: Option<Cure>,
@@ -1553,7 +1556,8 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "dtnt" | "mwdt" => true,
-            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" => true,
+            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" | "abnb" => true,
+            "st" => row.param("abnb").is_some(),
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
             // Only of an attack does the original ask what it says.
@@ -1749,6 +1753,7 @@ impl RefData {
             takes,
             draws: row.param_after("lkag").and_then(whole),
             feeds,
+            stuns_within: row.param_after("abnb").map(|range| range as f32),
             heal,
             revives,
             cures,

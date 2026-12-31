@@ -1212,6 +1212,7 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
     let mut given = Vec::new();
     for (target, mut toll) in tolls {
         given.push((target, mem::take(&mut toll.back)));
+        ailment::answer(world, target, uid, &toll);
         buff::feed(world, uid, toll.took);
         if skill.harmless {
             // It tells the states, which else go with what a hit took.
