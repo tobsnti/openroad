@@ -142,14 +142,11 @@ If you need such material to justify a change, keep it locally and summarise the
 Update `README.md` and `docs/*.md` when behaviour or workflows change. Architecture
 decisions go to `docs/adrs/adr-xxxx-*.md` with Date and Status.
 
-Every merge to `main` that changes the game also renews what a visitor sees first:
+Every merge to `main` that changes the game also renews what a visitor sees first: "What works
+today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
 
-- "What works today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
-- The films and the pictures. They are recorded in play from the merged commit. The
-  pictures are pushed to the branch `media` as its only commit, the films are uploaded as
-  the files of the releases `scenes` and `tour`, and neither goes to the source: they show
-  the player's own PK2 art, and what has no history can be deleted. The `README.md` of the
-  branch names the commit and the date.
+Pictures and films of the game go nowhere in this repository: not to the source, not to a branch,
+a release or a pull request. They show the art of the original and play its music.
 
 ### Citations that point at documents this repository does not carry
 
