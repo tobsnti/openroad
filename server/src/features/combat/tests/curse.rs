@@ -56,8 +56,8 @@ fn ends(told: &[(u64, Packet)]) -> Vec<u64> {
 }
 
 /// The passive skills that a skill names make it last 80 percent longer, so that this curse
-/// hits 11 times, cost 17 percent less MP and reach 40 units further [F OpenVSRO,
-/// e404152d5].
+/// hits 11 times, cost 17 percent less MP and reach 40 units further. Its 0xB0BD says how many
+/// ms longer it lasts [F OpenVSRO, e404152d5].
 #[test]
 fn passive_skills_change_what_a_skill_does() {
     let burn = format!(
@@ -81,6 +81,11 @@ fn passive_skills_change_what_a_skill_does() {
     assert_eq!(mp(&world), had - 17);
     let rest = over(&mut world, a, 900);
     assert_eq!(turns(&first).len() + turns(&rest).len(), 11);
+    let longer = first.into_iter().chain(rest).find_map(|told| match told.1 {
+        Packet::BuffAdd(buff) => Some(buff.skill_fields),
+        _ => None,
+    });
+    assert_eq!(longer.as_deref(), Some(&9600_u32.to_le_bytes()[..]));
 }
 
 /// The cast hits nobody. From there the curse is on its target, which it hits at once and
