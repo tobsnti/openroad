@@ -62,13 +62,15 @@ pub(crate) struct Bodies<'w, 's> {
 }
 
 impl Bodies<'_, '_> {
-    pub(crate) fn show(&mut self, rows: &SkillEntry, who: Entity) {
+    /// What of `rows` lasts.
+    pub(crate) fn show(&mut self, rows: &SkillEntry, who: Entity) -> Vec<Entity> {
         let parts = self.characters.get(who).into_iter().flatten();
         let mut bodies = parts.filter(|part| self.skeletons.contains(**part));
-        if let Some(&body) = bodies.next() {
-            let commands = &mut self.commands;
-            spawn_buff_auras(rows, body, &self.skeletons, &self.asset_server, commands);
-        }
+        let Some(&body) = bodies.next() else {
+            return Vec::new();
+        };
+        let commands = &mut self.commands;
+        spawn_buff_auras(rows, body, &self.skeletons, &self.asset_server, commands)
     }
 }
 

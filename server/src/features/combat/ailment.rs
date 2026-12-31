@@ -368,6 +368,8 @@ struct Ailments {
     /// one for all its skills [F OpenVSRO, e404152d5]. Who is stunned has one for its
     /// waking ([`rouse`]).
     counters: BTreeMap<u32, BTreeMap<&'static str, i32>>,
+    /// What comes back upon who hit somebody, as the arguments of [`bring`] ([`answer`]).
+    answers: Vec<(u32, u32, u32, u32)>,
 }
 
 #[derive(Default)]
@@ -420,13 +422,24 @@ pub(super) fn taken(world: &World, uid: u32, skill: u32) -> u32 {
     }
 }
 
+/// The hits of `by` on `uid` did what `toll` says. What is on that one may stun `by` for it
+/// ([`target::stuns`]), but only in the next [`step`], for `by` is still at what it does
+/// [F OpenVSRO, e404152d5].
+pub(super) fn answer(world: &mut World, uid: u32, by: u32, toll: &blow::Toll) {
+    let stuns = target::stuns(world, by, uid).filter(|_| toll.dealt > 0);
+    if let Some(skill) = stuns {
+        let answers = &mut world.state_mut::<Ailments>().answers;
+        answers.push((uid, by, skill, toll.counted.struck));
+    }
+}
+
 /// `struck` hits of `by` landed on `uid`, or on the mount under it, with the states of
-/// `skill`.
-pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
+/// `skill`. Whether one of them came upon it.
+pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) -> bool {
     let uid = world.mover(uid);
     let names = |row: &SkillDataRow| KINDS.iter().any(|kind| row.param(kind.key).is_some());
     if !lives(world, uid) || !world.refdata().skill(skill).is_some_and(names) {
-        return;
+        return false;
     }
     let resists = target::creature(world, uid).map_or_else(RefObjChar::default, |c| c.resists);
     let bomb = world.refdata().skill(skill).and_then(|row| row.param("tb"));
@@ -539,6 +552,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     if brought {
         tell_board(world, uid);
     }
+    brought
 }
 
 /// How much a state may take off this `defense` of `uid`: 70 percent of what it has now, with
@@ -885,6 +899,12 @@ fn step(world: &mut World) {
     let now = world.steps();
     let ailments = world.state_mut::<Ailments>();
     ailments.still.retain(|_, until| *until > now);
+    for (by, uid, skill, struck) in std::mem::take(&mut ailments.answers) {
+        if bring(world, by, uid, skill, struck) {
+            tell_hp(world, uid, 0);
+        }
+    }
+    let ailments = world.state::<Ailments>();
     for uid in ailments.of.keys().copied().collect::<Vec<_>>() {
         let lives = lives(world, uid);
         if !lives && world.player(uid).is_none() {

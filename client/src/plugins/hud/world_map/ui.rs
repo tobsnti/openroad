@@ -33,7 +33,7 @@ use sro_textdata::media_path;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::worldmap::{
-    dungeon_du, DungeonMapDef, MapDef, PoiKind, DU_PER_REGION,
+    dungeon_du, DungeonMapDef, MapDef, PoiKind, WorldMapTable, DU_PER_REGION,
 };
 use crate::assets::FontAssets;
 use crate::plugins::cursor::TakesWheel;
@@ -42,7 +42,7 @@ use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::hud::world_map::crests::spawn_crests;
 use crate::plugins::hud::world_map::model::{
-    player_global_xz, MapMarkers, MarkerKind, WorldMapFollow, WorldMapState,
+    arrow_turn, player_global_xz, MapMarkers, MarkerKind, WorldMapFollow, WorldMapState,
 };
 use crate::plugins::net::guild::crest::CrestPictures;
 use crate::plugins::net::siege::FortressHolders;
@@ -124,10 +124,31 @@ impl WmCanvas {
     fn size(&self) -> Vec2 {
         self.whole * self.zoom
     }
+
+    /// Where `(gx, gz)`, as [`player_global_xz`] has it, lies on the map, in shares of it, and
+    /// whether the map reaches there.
+    pub fn share(&self, maps: &WorldMapTable, (gx, gz): (f32, f32)) -> Option<(bool, Vec2)> {
+        let (current_map, dungeon_map) = self.shows;
+        // Dungeon floor maps project the raw dungeon-local position through the
+        // 128-centred sector space; overworld maps keep the du projection.
+        if let Some((region, map_id)) = dungeon_map {
+            let floors = maps.dungeon_floors(region);
+            let def = floors.iter().find(|def| def.map_id == map_id)?;
+            let du = dungeon_du(gx, gz);
+            let at = def.project(du.x, du.y) / Vec2::new(def.logical_w, def.logical_h);
+            return Some((def.contains_du(du.x, du.y), at));
+        }
+        let map = maps.map(current_map)?;
+        let (gx, gz) = world_to_du(gx, gz);
+        let is_on_map = (map.left_du()..=map.right_du()).contains(&gx)
+            && (map.bottom_du()..=map.top_du()).contains(&gz);
+        let at = map.project(gx, gz) / Vec2::new(map.logical_w, map.logical_h);
+        Some((is_on_map, at))
+    }
 }
 
 /// A place on the map as `left` and `top` in shares of the `whole` map, both in the same pixels.
-fn on_map(place: Vec2, whole: Vec2) -> (Val, Val) {
+pub fn on_map(place: Vec2, whole: Vec2) -> (Val, Val) {
     let share = place / whole * 100.0;
     (percent(share.x), percent(share.y))
 }
@@ -147,7 +168,7 @@ pub(super) fn map_part(place: Vec2, size: Vec2, whole: Vec2) -> Node {
 }
 
 /// A sign of the size `side` with its middle on a place of the map; it keeps its size.
-fn map_sign((left, top): (Val, Val), side: f32) -> Node {
+pub fn map_sign((left, top): (Val, Val), side: f32) -> Node {
     Node {
         position_type: PositionType::Absolute,
         left,
@@ -955,41 +976,17 @@ pub fn update_world_map_arrow(
     };
     let s = hud_scale();
 
-    let (gx, gz) = player_global_xz(&origin, player_tf);
-    // Dungeon floor maps project the raw dungeon-local position through the
-    // 128-centred sector space; overworld maps keep the du projection.
-    let (is_on_map, at) = if let Some((region, map_id)) = state.dungeon_map {
-        let Some(def) = table
-            .dungeon_floors(region)
-            .iter()
-            .find(|def| def.map_id == map_id)
-        else {
-            return;
-        };
-        let du = dungeon_du(gx, gz);
-        (def.contains_du(du.x, du.y), def.project(du.x, du.y) * s)
-    } else {
-        let Some(map) = table.map(state.current_map) else {
-            return;
-        };
-        let (gx_du, gz_du) = world_to_du(gx, gz);
-        let is_on_map = gx_du >= map.left_du()
-            && gx_du <= map.right_du()
-            && gz_du >= map.bottom_du()
-            && gz_du <= map.top_du();
-        (is_on_map, map.project(gx_du, gz_du) * s)
+    let Some((is_on_map, at)) = canvas.share(table, player_global_xz(&origin, player_tf)) else {
+        return;
     };
     *visibility = if is_on_map {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
-    (arrow_node.left, arrow_node.top) = on_map(at, canvas.whole);
+    (arrow_node.left, arrow_node.top) = on_map(at, Vec2::ONE);
 
-    // same heading math as the minimap arrow (art points east at zero)
-    let facing = player_tf.rotation * Vec3::NEG_Z;
-    let phi = facing.z.atan2(-facing.x);
-    let rotation = Rot2::radians(-phi);
+    let rotation = arrow_turn(player_tf);
     if ui_transform.rotation != rotation {
         ui_transform.rotation = rotation;
     }
@@ -998,7 +995,7 @@ pub fn update_world_map_arrow(
     // `center_on_player` covers open/map-switch jumps while in manual mode
     if follow.0 || state.center_on_player {
         let view = Vec2::new(CONTENT_W, CONTENT_H) * s;
-        apply_pan(canvas, &mut canvas_node, view * 0.5 - at * canvas.zoom);
+        apply_pan(canvas, &mut canvas_node, view * 0.5 - at * canvas.size());
         // bypass_change_detection: this is a render-side one-shot, not a
         // state change the rebuild system should react to
         state.bypass_change_detection().center_on_player = false;

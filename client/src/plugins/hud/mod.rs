@@ -70,6 +70,7 @@ pub mod layer;
 pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
+pub mod marked;
 pub mod market_search;
 pub mod match_clock;
 pub mod message_box;
@@ -298,6 +299,7 @@ impl Plugin for HudPlugin {
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
                 // Puts them on the UI camera and on the layer of their class.
                 crate::core::window_glue::WindowGluePlugin,
+                marked::MarkedPlugin,
             ),
         ));
     }

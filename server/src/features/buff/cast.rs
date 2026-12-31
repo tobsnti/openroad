@@ -21,7 +21,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{ground, hidden, music, scroll, wall};
+use super::{ground, hidden, music, scroll, trace, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -172,14 +172,11 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 
 /// Why `uid` may not hold one end of the link `buff`, to `target` or to what that lays, if it
 /// may not: another link of its kind runs from `uid`, or this one runs to them already or to
-/// as many as it may ([`Link`](crate::refdata::Link)). Curses do not count
-/// [F OpenVSRO, e404152d5].
-fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16> {
+/// as many as it may ([`Link`](crate::refdata::Link)) [F OpenVSRO, e404152d5].
+pub(super) fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16> {
     let link = buff.link?;
-    let links = running(world, uid)
-        .iter()
-        .filter(|b| b.buff.curse.is_none());
-    let ends = links.filter_map(|b| Some((b.buff.link?.kind, b.buff.cast.skill, b.to?)));
+    let ends = running(world, uid).iter();
+    let ends = ends.filter_map(|b| Some((b.buff.link?.kind, b.buff.cast.skill, b.to?)));
     let (same, others): (Vec<_>, Vec<_>) = ends.partition(|end| end.1 == buff.cast.skill);
     let other = link.kind != 0 && others.iter().any(|end| end.0 == link.kind);
     if other || same.iter().any(|end| Some(end.2) == target) {
@@ -301,12 +298,15 @@ pub(crate) fn give(
     let link = buff.link.map(|_| world.next_action());
     let of = aura.or(link).map(|instance| (by, instance));
     let longer = buff.longer_ms.map(u32::to_le_bytes);
+    let baits = buff.curse.is_some_and(|curse| curse.baits);
+    let bait = baits.then_some(by.to_le_bytes());
+    let numbers = [longer, bait].into_iter().flatten().flatten();
     let fields = holder(buff, of).into_iter();
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
-        skill_fields: fields.chain(longer.into_iter().flatten()).collect(),
+        skill_fields: fields.chain(numbers).collect(),
     };
     let chain = buff.area.is_some_and(|area| area.shape == Shape::Chain);
     let idle = buff.revives.is_some() && !world.player(uid).is_some_and(|p| p.dead);
@@ -491,6 +491,7 @@ fn step(world: &mut World) {
     ground::step(world);
     spread(world);
     part(world);
+    trace::step(world);
 }
 
 /// Each step: an end of a link ends once the other one is gone, that of its caster also
@@ -565,6 +566,12 @@ pub(crate) fn feed(world: &mut World, uid: u32, took: u32) {
             values::heal(world, *by, given.into(), SOURCE_HEAL);
         }
     }
+}
+
+/// The skill on `uid` that may stun who hits it, and from less than how far away
+/// ([`Buff::stuns_within`]).
+pub(crate) fn stuns(world: &World, uid: u32) -> Option<(u32, f32)> {
+    on(world, uid).find_map(|b| Some((b.buff.cast.skill, b.buff.stuns_within?)))
 }
 
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is

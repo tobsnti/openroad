@@ -410,6 +410,11 @@ pub struct Curse {
     pub lasts_ms: u32,
     pub turns: Option<Turns>,
     pub stone: Option<Stone>,
+    /// Whom it is on can aim at nobody but its caster (`'hitm'`) [F OpenVSRO, e404152d5].
+    pub baits: bool,
+    /// Its caster hears where whom it is on goes (`'hntp'`), for as long as this ties the two
+    /// [F OpenVSRO, e404152d5].
+    pub traces: Option<Link>,
 }
 
 /// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
@@ -582,6 +587,9 @@ pub struct Buff {
     pub draws: Option<u32>,
     /// What its caster gets of each hit of whom it is on.
     pub feeds: Option<Feed>,
+    /// Who hits whom it is on from less far away than this may come into its stun (`'abnb'`)
+    /// [F OpenVSRO, e404152d5].
+    pub stuns_within: Option<f32>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     pub cures: Option<Cure>,
@@ -1599,7 +1607,8 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "dtnt" | "mwdt" => true,
-            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" => true,
+            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" | "abnb" => true,
+            "st" => row.param("abnb").is_some(),
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
             // Only of an attack does the original ask what it says.
@@ -1711,14 +1720,7 @@ impl RefData {
         };
         // One that keeps to itself: no other has to give way to it, nor it to them.
         let alone = row.carries("lks2");
-        let link = match row.param("lnks") {
-            Some(&[kind, range, most, ..]) => Some(Link {
-                kind: if alone { 0 } else { kind },
-                range: range as f32,
-                most: whole(most)?,
-            }),
-            _ => None,
-        };
+        let link = link(row);
         let takes = match row.param("lkdr") {
             Some(&[kind, percent, 0, ..]) => {
                 let percent = whole(percent)?;
@@ -1796,6 +1798,7 @@ impl RefData {
             takes,
             draws: row.param_after("lkag").and_then(whole),
             feeds,
+            stuns_within: row.param_after("abnb").map(|range| range as f32),
             heal,
             revives,
             cures,
@@ -2574,8 +2577,24 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
         lasts_ms: row.duration_ms()?,
         turns,
         stone: stone(),
+        baits: row.carries("hitm"),
+        traces: link(row).filter(|_| row.carries("hntp")),
     };
-    (takes || curse.turns.is_some() || curse.stone.is_some()).then_some(curse)
+    let ties = curse.turns.is_some() || curse.baits || curse.traces.is_some();
+    (takes || ties || curse.stone.is_some()).then_some(curse)
+}
+
+/// What a buff ties its caster to whom it is on with (`'lnks'`). One that keeps to itself is of
+/// no kind.
+fn link(row: &SkillDataRow) -> Option<Link> {
+    let &[kind, range, most, ..] = row.param("lnks")? else {
+        return None;
+    };
+    Some(Link {
+        kind: if row.carries("lks2") { 0 } else { kind },
+        range: range as f32,
+        most: u32::try_from(most).ok()?,
+    })
 }
 
 /// What a skill lays on the ground for a monster to step into.
