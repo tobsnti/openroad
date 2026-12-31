@@ -53,7 +53,7 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, load_creature, AttachmentRareAura, AttachmentShine, MirroredResource,
+    hang_item, load_creature, Armed, AttachmentRareAura, AttachmentShine, MirroredResource,
     PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
@@ -303,6 +303,7 @@ fn spawn_selected_player(
     let mut player = commands.spawn((
         Name::new(char.name.clone()),
         DisplayName(char.name.clone()),
+        CharacterRef(char.ref_obj_id),
         Player::new(),
         GameCursorTarget::default(),
         // Default stance in case the character carries no weapon; the
@@ -399,10 +400,8 @@ fn attach_character_equipment(
             continue;
         };
         // the equipped weapon decides which animation set the character plays
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(parent)
-                .insert(PreferredAnimationGroup(group.to_string()));
+        if let Some(armed) = Armed::with(item_row) {
+            commands.entity(parent).insert(armed);
         }
         if let Some(job) = item_row.suit().and_then(Job::from_wire) {
             commands.entity(parent).insert(WornSuit(job));

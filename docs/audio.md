@@ -2,7 +2,7 @@
 
 Every sound of the client starts in one function, `audio_events::spawn_sound`
 (`client/src/plugins/audio_events.rs`). Where the file comes from stays with each
-source: a row of `effectsound.txt`, a track of a model's animation, the zone table.
+source: a row of `effectsound.txt` or of `skilleffect.txt`, the zone table.
 The channel and the level are applied in that one place. The ratchet
 `audio_player` (`scripts/ratchets.toml`) counts the places that start a sound;
 besides `spawn_sound` itself, the three that are left are all in the intro scene
@@ -72,17 +72,27 @@ client plays it through `audio_events::play` (see
 
 ### Animations
 
-A model's `.bsr` file carries sound tracks: a file, a keytime in milliseconds, an
-animation group and type ([`formats/bsr-jmxvres.md`](formats/bsr-jmxvres.md)).
-`animation_sounds.rs` reads the playing clip's playhead every frame and plays a
-track when the playhead crosses its keytime (`sound_track_is_due`). So a clip that
-loops, a run or a walk, plays its steps once per lap. A rig that the distance froze
-(`PausedAnimationGraph`) plays nothing. While the effects row is muted the playhead
-mark still moves, so turning it back on does not replay what passed.
+A model's `.bsr` file carries sound tracks: a name such as `SND_RUN1`, a keytime in
+milliseconds, an animation group and type
+([`formats/bsr-jmxvres.md`](formats/bsr-jmxvres.md)). `animation_sounds/tracks.rs` reads
+the playing clip's playhead every frame, and a track is due when the playhead crosses its
+keytime (`sound_track_is_due`). So a clip that loops, a run or a walk, plays its steps
+once per lap. A rig that the distance froze (`PausedAnimationGraph`) plays nothing, nor
+does a body that is not drawn. While the effects row is muted the playhead mark still
+moves, so turning it back on does not replay what passed.
+
+`effectsound.txt` says what the name sounds like for who plays the animation: a player's
+blow goes by the weapon, a monster's by its kind and its attack, a voice by the kind of
+who has it. All addresses are in
+[`formats/textdata-effectsound.md`](formats/textdata-effectsound.md#what-an-animation-sounds-like).
+A name without a row is silent and is said once in the log. Only characters in the game
+have such sounds, those of the lobby and of the windows do not
+[F OpenVSRO, e404152d5].
 
 ### Skills, blows and structures
 
-What something makes and none of its animations holds is a `WorldSound` message:
+A due track is a `WorldSound` message, and so is what something makes and none of its
+animations holds:
 
 - a skill (`skills/sounds.rs`): from the rows of `skilleffect.txt`, one sound when
   what a row shows begins and one when what it sends arrives, all at who uses the
@@ -93,7 +103,7 @@ What something makes and none of its animations holds is a `WorldSound` message:
   shield that blocks and a wall that holds are heard at who is hit.
 - a structure's stage (`player/structure.rs`), from its sound class.
 
-They take a voice like the animations' sounds (below).
+They all take a voice (below).
 
 ### Zones: music and ambience
 
@@ -123,11 +133,12 @@ The sounds of animations, skills, blows and structures are heard from where thei
 entity stands; music, ambience and the UI play at the ear. The ear stands where the
 character stands and turns with the camera (`place_ear`); without a character, at
 login and in the character selection, it is at the camera. The mixer only places a
-sound left or right. How loud it is comes from the distance (`rolloff`): full within
-10 units, then falling as DirectSound's curve falls, faded out between 100 and 200
-units. Beyond 200 no sound starts. A playing sound follows its distance
-(`follow_distance`). At most 32 of these sounds play at once, and the nearest have
-the voices (`MAX_ANIMATION_SOUNDS`). The decision and its deviations are
+sound left or right. How loud it is comes from the distance (`rolloff`), by the
+original's curve: full up to 100 units, then falling in decibels to 30 dB less at 300
+units. From there on no sound starts. A playing sound follows its distance
+(`follow_distance`). A `SoundDistanceFactor` on an entity makes its sounds carry
+farther. At most 32 of these sounds play at once, and the nearest have the voices
+(`MAX_ANIMATION_SOUNDS`). The decision and its deviations are
 [ADR 0021](adrs/adr-0021-positional-sound.md).
 
 ## Deviations from the original
@@ -136,9 +147,8 @@ the voices (`MAX_ANIMATION_SOUNDS`). The decision and its deviations are
 |---|---|---|---|---|
 | Master volume | none | a fourth row, 0–100; 100 plays as the original | one control for all three | the row itself (`master_volume`, saved in `user_settings.yaml` only) |
 | Volume scale | not known; the file stores 30/50/50 | 0–100 percent | fits the stored values; the clamp stops a hand-edited file going past the file's level | none |
-| Several rows at one handle | how the original picks is not known | one at random | the table ships `_a`, `_b`, `_c` files; always the first would leave the others unheard | none |
-| Sound in the room | 533 of 22,051 sound buffers are 3D | every animation sound | ADR 0021 | none |
-| Distance curve | stops falling at 100 units, 20 dB down | fades to nothing at 200 units | ADR 0021 | none |
+| Volume of a sound in the room | squeezes the distance curve above −30 dB | a share of the level at every distance | ADR 0021 | none |
+| A step | sounds like the ground under it | `DIRT` everywhere | the ground is not looked up yet | none |
 | Voices | the sound card's | 32, the nearest | ADR 0021 | none |
 | Zone music changes | the data has no fade | a hard cut | a fade time would be a number of our own | none |
 | Zone without music | not known | the track that plays goes on | silence would look like a fault | none |
@@ -151,7 +161,8 @@ the voices (`MAX_ANIMATION_SOUNDS`). The decision and its deviations are
 | Module | What the tests hold |
 |---|---|
 | `audio_events` | A row's volume scales the channel; a muted row starts no one-shot and a paused loop; a handle without a row is silent; both clicks and all three repairs can be picked; the level-up rows agree; the warning beeps once per drop of each gauge; weapon classes and job suits find their equip row. |
-| `animation_sounds` | A track plays at the clip's start and once per lap; full beside him and falling like DirectSound, faded out before no sound starts; what is on the right is heard on the right; the mixer leaves the level to the distance; the ear is at the character and looks with the camera; a skill keeps its voice while who uses it is there; the nearest sounds have the voices. |
+| `animation_sounds::tracks` | A track plays at the clip's start and once per lap; a player's blow sounds like the weapon, the skill or the berserk, a monster like its kind and its attack; a row rests for everybody; the lobby is silent. |
+| `animation_sounds` | A sound is full up to 100 units and 30 dB down at 300, and none starts from there on but what carries farther; what is on the right is heard on the right; the mixer leaves the level to the distance; the ear is at the character and looks with the camera; a skill keeps its voice while who uses it is there; the nearest sounds have the voices. |
 | `zone_bgm` | A step inside a zone keeps the track, a new zone swaps it; a zone without a track keeps the music. |
 | `zone_ambience` | A bed is never scheduled; a ranged entry is due only inside its window; a new zone and the dawn rebuild, a step does not; day and night follow the sun; a muted environment pauses the bed and drops the one-shots. |
 | `options_audio` | Three channels and no voice channel; each reads and writes its own field; muting one leaves the others playing; the master is a fourth group without a mute. |
