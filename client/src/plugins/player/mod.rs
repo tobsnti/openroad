@@ -460,6 +460,8 @@ impl Plugin for PlayerPlugin {
                     play_mounted_pose,
                     reset_pose_after_dismount,
                     sit::play_postures,
+                    // Before the next swing takes the body.
+                    cancel_swings,
                     play_skill_swings,
                     advance_charging_casts,
                     play_pickup_animations,
@@ -474,7 +476,6 @@ impl Plugin for PlayerPlugin {
                     lay_out_fallen_bodies,
                     revive_player_animation,
                     interrupt_incapacitated_casts,
-                    cancel_swings,
                 )
                     .chain()
                     .run_if(in_playable_world),
@@ -3403,6 +3404,42 @@ mod test {
         }
     }
 
+    /// A cast that comes to nothing lets go of the body, with what was yet to come of it, but
+    /// not of one that was thrown to the ground.
+    #[test]
+    fn a_broken_cast_blends_back_to_standing() {
+        use crate::plugins::skills::cast::CancelSwing;
+
+        let mut app = App::new();
+        app.add_message::<CancelSwing>()
+            .add_systems(Update, cancel_swings);
+        let [stand, clip] = [0, 2].map(AnimationNodeIndex::new);
+        let mut stopped = |plays: ClipPriority| {
+            let world = app.world_mut();
+            let body = world.spawn((striking_body(&[]), OneShotAttack(plays))).id();
+            world.get_mut::<AnimationPlayer>(body).unwrap().play(clip);
+            let to_come = DelayedEffect {
+                handle: Handle::default(),
+                timer: Timer::from_seconds(1.0, TimerMode::Once),
+            };
+            let to_come = world.spawn((to_come, ChildOf(body))).id();
+            let caster = world.spawn_empty().add_child(body).id();
+            world.write_message(CancelSwing(caster));
+            app.update();
+            let world = app.world();
+            let player = world.get::<AnimationPlayer>(body).unwrap();
+            assert_eq!(
+                player.is_playing_animation(stand),
+                !player.is_playing_animation(clip)
+            );
+            assert!(world.get_entity(to_come).is_err());
+            player.is_playing_animation(stand) && !world.entity(body).contains::<OneShotAttack>()
+        };
+        assert!(stopped(ClipPriority::Action));
+        assert!(stopped(ClipPriority::Cast));
+        assert!(!stopped(ClipPriority::Knockdown));
+    }
+
     /// A dead body plays no skill but the one that a monster casts as it dies.
     #[test]
     fn a_dead_body_casts_only_its_last_skill() {
@@ -3538,8 +3575,8 @@ mod test {
     }
 }
 
-/// Retract a swing whose cast the server refused ([`CancelSwing`]): the body
-/// drops back to stand and every not-yet-started emission under it is dropped.
+/// Stop a swing whose cast the server refused or broke off ([`CancelSwing`]): the body
+/// blends back to stand and every not-yet-started emission under it is dropped.
 ///
 /// Same shape as [`interrupt_incapacitated_casts`] minus the dizzy branch —
 /// there is no status to hold here, the cast simply did not happen.
@@ -3565,10 +3602,12 @@ fn cancel_swings(
             let Some(mut movement) = movement else {
                 continue;
             };
-            if dead || running.is_none() {
+            // Whoever was thrown to the ground meanwhile stays there.
+            let swings = running.is_some_and(|running| running.0 != ClipPriority::Knockdown);
+            if dead || !swings {
                 continue;
             }
-            debug!("skills: retracting the swing of a refused cast");
+            debug!("skills: stopping the swing of a cast that comes to nothing");
             anim_player.switch_to(movement.stand).repeat();
             movement.current = ANIM_TYPE_STAND;
             commands
