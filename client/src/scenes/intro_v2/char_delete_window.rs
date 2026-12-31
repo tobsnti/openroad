@@ -1,5 +1,6 @@
 //! The two windows of deleting a character, from the player's own
-//! `pscharacterselect.txt`: section `Warning` asks before the delete, section
+//! `pscharacterselect.txt`: section `Warning` asks before the delete and before
+//! the restore, section
 //! `Remain` shows how long a pending character still has. Both leave their
 //! frame (`GDR_STA_WPOPUP`, `GDR_STA_REMAINTIME`) in section `Select` at `0,0`;
 //! our `or_charselect.txt` brings it in and says where the window stands.
@@ -11,11 +12,12 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Activate;
 use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
+use sro_ui::fade::FadeTo;
 use sro_ui::windows::{WindowRoot, Windows};
 
 use crate::plugins::textdata::ClientUiStrings;
 
-use super::character_select::on_delete_confirm_activate;
+use super::character_select::on_warning_accept_activate;
 use super::chrome::hang_on_lower_bar;
 use super::fill_placeholders;
 use super::scrim::cover_with_scrim;
@@ -33,25 +35,54 @@ const REMAIN_GAUGE: &str = "GDR_REMAING";
 /// promises, and the `10080` minutes a fresh delete carries on the wire [V].
 const KEPT_MINUTES: u32 = 7 * 24 * 60;
 
+/// The warning and the black behind it fade in and out in half a second, the
+/// black to a half [F original client, 1.188].
+const WARNING_FADE_SECS: f32 = 0.5;
+const WARNING_SCRIM: Color = Color::srgba_u8(0, 0, 0, 0x80);
+
 pub struct CharDeleteWindow;
 
-/// The character the warning asks about, and the warning itself.
+/// The character the warning asks about, and what it asks: whether to delete
+/// it, or to restore it.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct DeleteWarning {
     pub name: String,
     pub text: String,
+    /// The word on the button that accepts.
+    pub accept: String,
+    pub restore: bool,
+    /// Accepted, and the answer is still to come. The original takes no input at
+    /// all until then; here only the button that would ask twice waits, so a
+    /// server that never answers leaves a way out.
+    pub waiting: bool,
 }
 
 impl DeleteWarning {
-    pub fn of(name: &str, strings: &ClientUiStrings) -> Self {
+    pub fn of(name: &str, restore: bool, strings: &ClientUiStrings) -> Self {
+        let (question, words, button, word) = if restore {
+            (
+                "UIO_STT_CHAR_RECOVERY_CONFIRM",
+                "The character will be restored.",
+                "UIO_STT_CHAR_RECOVERY",
+                "Restore",
+            )
+        } else {
+            (
+                "UIO_STT_CHAR_DEL_CONFIRM",
+                "The character will be deleted.",
+                "UIO_SELCHAR_CTL_DELETE",
+                "Delete",
+            )
+        };
         // The window would show the data's text key as is, but this row keeps
         // its line breaks as the two characters `\` `n`.
-        let text = strings
-            .get("UIO_STT_CHAR_DEL_CONFIRM")
-            .unwrap_or("The character will be deleted.");
+        let text = strings.get(question).unwrap_or(words);
         Self {
             name: name.to_string(),
             text: super::unescape_newlines(text),
+            accept: strings.get(button).unwrap_or(word).to_string(),
+            restore,
+            waiting: false,
         }
     }
 }
@@ -64,11 +95,14 @@ impl WindowSpec for CharDeleteWindow {
     };
     const PLACES: Option<&'static str> = Some("or_charselect.txt");
     const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const FADE_SECS: Option<f32> = Some(WARNING_FADE_SECS);
     type Zustand = DeleteWarning;
 
     fn bind(z: &DeleteWarning, b: &mut Bind) {
         b.text(WARNING_NAME, z.name.clone());
         b.text(WARNING_TEXT, z.text.clone());
+        b.text(ACCEPT, z.accept.clone());
+        b.enabled(ACCEPT, !z.waiting);
     }
 }
 
@@ -120,7 +154,7 @@ impl WindowSpec for CharRemainWindow {
 }
 
 /// Both windows go onto the intro's camera. The remaining time hangs on the
-/// lower bar; the warning gets its scrim, and its buttons delete or close.
+/// lower bar; the warning gets its scrim, and its buttons accept or close.
 pub fn wire_char_delete(
     add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
@@ -145,14 +179,18 @@ pub fn wire_char_delete(
         }
         return;
     }
-    cover_with_scrim(&mut commands, add.entity, *id, camera);
+    let scrim = cover_with_scrim(&mut commands, add.entity, *id, camera);
+    commands.entity(scrim).insert((
+        BackgroundColor(WARNING_SCRIM),
+        FadeTo::appear(WARNING_FADE_SECS),
+    ));
     for (entity, ctl) in &controls {
         if ctl.0.window != CharDeleteWindow::ID {
             continue;
         }
         match ctl.0.key.0.as_str() {
             ACCEPT => {
-                commands.entity(entity).observe(on_delete_confirm_activate);
+                commands.entity(entity).observe(on_warning_accept_activate);
             }
             CANCEL => {
                 commands
@@ -169,6 +207,7 @@ pub fn wire_char_delete(
 #[cfg(test)]
 mod tests {
     use sro_layout::places::is_placement;
+    use sro_layout::tree::CtlKey;
     use sro_ui::bind::{Op, Target};
 
     use super::super::char_info_window::tests::{our_section, placed_in_the_players_file};
@@ -220,10 +259,26 @@ mod tests {
         let warning = DeleteWarning {
             name: "Gilgamesh".into(),
             text: "a\nb".into(),
+            waiting: true,
+            ..default()
         };
         CharDeleteWindow::bind(&warning, &mut b);
         assert_eq!(named(&b, WARNING_NAME), Some(Op::Text("Gilgamesh".into())));
         assert_eq!(named(&b, WARNING_TEXT), Some(Op::Text("a\nb".into())));
+        let accept = Target::Ctl(CtlKey(ACCEPT.into()));
+        assert!(b.ops().contains(&(accept, Op::Enabled(false))));
+    }
+
+    /// One window asks both questions, each with its own word on the button.
+    #[test]
+    fn the_warning_asks_what_is_to_be_done() {
+        let of = |restore| DeleteWarning::of("Gilgamesh", restore, &ClientUiStrings::default());
+        assert_eq!(
+            (of(false).accept, of(true).accept),
+            ("Delete".into(), "Restore".into())
+        );
+        assert_ne!(of(false).text, of(true).text);
+        assert!(!of(true).waiting);
     }
 
     /// The gauge fills from the delete to the end, and the time runs down by the

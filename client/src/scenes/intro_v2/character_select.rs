@@ -196,6 +196,7 @@ fn send_character_list_request(out: &NetOut) {
 pub fn reset_join_state(mut commands: Commands) {
     commands.remove_resource::<PendingWorldJoin>();
     commands.remove_resource::<Roster>();
+    commands.insert_resource(DeleteWarning::default());
 }
 
 /// The mesh raycast backend runs with `require_markers`, so the char-select
@@ -252,6 +253,9 @@ pub fn on_char_selection_action_response(
     origin: Res<WorldOrigin>,
     time: Res<Time<Real>>,
     existing_characters: Query<Entity, With<SelectableCharacterV2>>,
+    cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    mut warning: ResMut<DeleteWarning>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
 ) {
     let char_data = &tables.character_data;
     for res in reader.read() {
@@ -259,6 +263,12 @@ pub fn on_char_selection_action_response(
             error!("[CharacterSelectionAction] Error : {}", err);
             // A rejected list request carries no roster. Rendering on past it
             // used to build the lineup from whatever the last frame held.
+            if warning.waiting && res.action == CharacterSelectionAction::List {
+                warning.waiting = false;
+                if let Some(line) = lobby_failure_line(&tables.ui_strings, err) {
+                    info_text_writer.write(InfoTextV2Update(line));
+                }
+            }
             continue;
         }
 
@@ -275,6 +285,13 @@ pub fn on_char_selection_action_response(
                 size: characters.characters.len(),
                 at: time.elapsed(),
             });
+            // The list after a delete or a restore: the warning goes with the
+            // selection.
+            if warning.waiting {
+                warning.waiting = false;
+                zoom_out_camera(&cam_query, &char_select_scene, &origin, &mut commands);
+                commands.remove_resource::<SelectedCharacterV2>();
+            }
             // The server sends a list response more than once — a failed
             // action can arrive twice byte-identical, 20 ms apart, and the
             // packet model says so (`CharacterSelectionActionResponse`).
@@ -693,7 +710,7 @@ pub fn on_delete_activate(
     mut warning: ResMut<DeleteWarning>,
     mut windows: Windows,
 ) {
-    if windows.is_open(CharDeleteWindow::ID) {
+    if windows.is_open(CharDeleteWindow::ID) || warning.waiting {
         return;
     }
     let Some(selected) = selected else {
@@ -709,77 +726,69 @@ pub fn on_delete_activate(
         info_text_writer.write(InfoTextV2Update(line));
         return;
     }
-    *warning = DeleteWarning::of(&info.0.name, &tables.ui_strings);
+    // Any other class does nothing [F original client, 1.188].
+    if (info.0.guild_member_class, info.0.academy_member_class) != (0, 0) {
+        return;
+    }
+    *warning = DeleteWarning::of(&info.0.name, false, &tables.ui_strings);
     windows.open(CharDeleteWindow::ID);
 }
 
-/// `Activate` observer of the warning's Delete button: sends the deletion
-/// request and closes the warning; [`on_character_delete_response`] handles
-/// the outcome.
-pub fn on_delete_confirm_activate(
-    _activate: On<Activate>,
-    selected: Option<Res<SelectedCharacterV2>>,
-    info_query: Query<&CharacterInfoV2>,
-    out: NetOut,
-    mut windows: Windows,
-) {
-    windows.close(CharDeleteWindow::ID);
-
-    let Some(selected) = selected else {
-        return;
-    };
-    let Ok(info) = info_query.get(selected.0) else {
-        return;
-    };
-
-    out.send(CharacterSelectionActionRequest {
-        action: CharacterSelectionAction::Delete,
-        name: Some(info.0.name.clone()),
-        create: None,
-    });
-}
-
-/// `Activate` observer of the Restore button shown for a deletion-pending
-/// character: sends action 5 with the character's name (same wire shape as
-/// Delete). [`on_character_delete_response`] handles the outcome.
-///
-/// Restore undoes a destructive action rather than performing one, so it sends
-/// directly. The original does also carry a confirm dialog for it
-/// (`UIO_STT_CHAR_RECOVERY_CONFIRM`) — see the PR for why that is left out here.
+/// `Activate` observer of the Restore button of a character that is to be
+/// deleted: the same warning asks first, with the question of the restore.
 pub fn on_restore_activate(
     _activate: On<Activate>,
     selected: Option<Res<SelectedCharacterV2>>,
     info_query: Query<&CharacterInfoV2>,
-    out: NetOut,
+    tables: Res<Tables>,
+    mut warning: ResMut<DeleteWarning>,
+    mut windows: Windows,
 ) {
-    let Some(selected) = selected else {
+    if windows.is_open(CharDeleteWindow::ID) || warning.waiting {
+        return;
+    }
+    let Some(info) = selected.and_then(|selected| info_query.get(selected.0).ok()) else {
         return;
     };
-    let Ok(info) = info_query.get(selected.0) else {
-        return;
-    };
+    *warning = DeleteWarning::of(&info.0.name, true, &tables.ui_strings);
+    windows.open(CharDeleteWindow::ID);
+}
 
-    out.send(CharacterSelectionActionRequest {
-        action: CharacterSelectionAction::Restore,
-        name: Some(info.0.name.clone()),
+/// `Activate` observer of the button that accepts the warning: sends the delete
+/// or the restore. The warning stays open until the new list is there
+/// [F original client, 1.188]; [`on_character_delete_response`] asks for it.
+pub fn on_warning_accept_activate(
+    _activate: On<Activate>,
+    out: NetOut,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
+    mut warning: ResMut<DeleteWarning>,
+) {
+    if warning.waiting {
+        return;
+    }
+    let action = if warning.restore {
+        // the notice that the character waits to be deleted
+        info_text_writer.write(InfoTextV2Update(String::new()));
+        CharacterSelectionAction::Restore
+    } else {
+        CharacterSelectionAction::Delete
+    };
+    warning.waiting = out.send(CharacterSelectionActionRequest {
+        action,
+        name: Some(warning.name.clone()),
         create: None,
     });
 }
 
-/// Handles the server's answer to a deletion or restore request: on success the
-/// camera flies back out and the lobby is rebuilt from a fresh list request (a
-/// deleted character then shows its deletion countdown state; a restored one is
-/// back to normal).
+/// Handles the server's answer to a deletion or restore request: on success a
+/// fresh list says how the character stands now; on an error the warning stays
+/// open and the notice line says why.
 pub fn on_character_delete_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
-    characters: Query<Entity, With<SelectableCharacterV2>>,
     out: NetOut,
-    cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
-    char_select_scene: Res<ActiveCharSelectSceneV2>,
-    origin: Res<WorldOrigin>,
     tables: Res<Tables>,
-    mut commands: Commands,
+    mut warning: ResMut<DeleteWarning>,
 ) {
     let ui_strings = &tables.ui_strings;
     for res in reader.read() {
@@ -790,13 +799,9 @@ pub fn on_character_delete_response(
         };
 
         if res.result == 1 {
-            zoom_out_camera(&cam_query, &char_select_scene, &origin, &mut commands);
-            commands.remove_resource::<SelectedCharacterV2>();
-            for entity in characters.iter() {
-                commands.entity(entity).despawn();
-            }
             send_character_list_request(&out);
         } else {
+            warning.waiting = false;
             let code = res.error_code.unwrap_or_default();
             warn!("character {action} rejected (error {code})");
             // The original's own row for the code, not a decimal. A code it

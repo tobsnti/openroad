@@ -275,6 +275,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::on_deselect
                         .run_if(resource_removed::<character_select::SelectedCharacterV2>),
                     character_select::on_character_delete_response,
+                    scrim::fade_scrims,
                     character_select::on_character_join_response,
                 )
                     .run_if(in_state(IntroV2State::CharacterList)),
