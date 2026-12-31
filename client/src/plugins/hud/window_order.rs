@@ -13,7 +13,7 @@
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use sro_ui::focus::is_shown;
-use sro_ui::windows::WindowRoot;
+use sro_ui::windows::{WindowClosing, WindowRoot};
 
 use crate::plugins::hud::game_window::{ChromeDragTarget, WindowAnchor};
 use crate::plugins::hud::inventory::ui::InventoryRoot;
@@ -107,15 +107,19 @@ impl WindowOrder {
     }
 }
 
+/// A window that fades out has closed already, so its sound comes at once.
 fn order_windows(
     mut order: ResMut<WindowOrder>,
-    mut windows: Query<(
-        &WindowAnchor,
-        &Node,
-        &Visibility,
-        &mut ZIndex,
-        Has<InventoryRoot>,
-    )>,
+    mut windows: Query<
+        (
+            &WindowAnchor,
+            &Node,
+            &Visibility,
+            &mut ZIndex,
+            Has<InventoryRoot>,
+        ),
+        Without<WindowClosing>,
+    >,
     mut toggled: MessageWriter<WindowToggled>,
 ) {
     let mut open = Vec::new();

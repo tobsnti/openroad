@@ -24,8 +24,8 @@ use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
 use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode};
 
 use self::compose::{compose, Wanted};
-use self::fade::Fading;
 pub use self::fade::{popup_closes, popup_opens, WindowClosing, WindowFades};
+use self::fade::{Fading, OwnFade};
 use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, UiCommandPlugin, UiCtl, UiRef, WindowId};
@@ -69,6 +69,7 @@ struct Spec {
     layout: LayoutRef,
     places: Option<&'static str>,
     register: Option<&'static str>,
+    fade_secs: Option<f32>,
 }
 
 /// The windows that can be opened, by name.
@@ -144,6 +145,7 @@ impl UiAppExt for App {
                 layout: W::LAYOUT,
                 places: W::PLACES,
                 register: W::REGISTER,
+                fade_secs: W::FADE_SECS,
             },
         );
         match W::PLACE {
@@ -337,15 +339,16 @@ fn scale_contained<W: WindowSpec>(
 fn close_windows(
     mut stack: ResMut<WindowStack>,
     fades: Res<WindowFades>,
-    closing: Query<&WindowClosing>,
+    roots: Query<(Option<&WindowClosing>, Has<OwnFade>)>,
     mut commands: Commands,
 ) {
     let WindowStack { wanted, built } = &mut *stack;
     built.retain(|id, root| {
-        match (wanted.contains(id), closing.get(*root).ok()) {
+        let (closing, own_fade) = roots.get(*root).unwrap_or_default();
+        match (wanted.contains(id), closing) {
             (true, Some(closing)) => fade::reopen(&mut commands, *root, *closing),
             (true, None) | (false, Some(_)) => {}
-            (false, None) if fades.0 => fade::close(&mut commands, *root),
+            (false, None) if fades.0 || own_fade => fade::close(&mut commands, *root),
             (false, None) => {
                 commands.entity(*root).despawn();
                 return false;
@@ -457,7 +460,10 @@ fn build_windows<S: UiStringsSource>(
                 close_button: *close,
             });
         }
-        if fades.0 {
+        if let Some(secs) = spec.fade_secs {
+            commands.entity(root).insert(OwnFade(secs));
+        }
+        if fades.0 || spec.fade_secs.is_some() {
             fade::open(&mut commands, root);
         }
         stack.built.insert(id, root);
