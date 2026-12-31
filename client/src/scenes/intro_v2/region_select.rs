@@ -523,7 +523,7 @@ fn stage_idol(scene: &ActiveCharSelectSceneV2, race: Race) -> &StageIdol {
     }
 }
 
-/// Shows the plate of the idol under the pointer, at the idol's top, while the
+/// Shows the plate of the idol under the pointer, at the idol's middle, while the
 /// camera rests at the table.
 pub fn show_plates(
     flight: Option<Res<BoardFlight>>,
@@ -545,17 +545,17 @@ pub fn show_plates(
             continue;
         }
         let (_, min, max) = merged_subtree_bounds(idol, place, &children, &volumes, &aabbs);
-        let top = place.transform_point(((min + max) / 2.0).with_y(max.y));
-        if let Some(top) = project_world_anchor(eye.0, eye.1, top) {
-            move_ui_node(&mut transform, plate_place(top));
+        let middle = place.transform_point((min + max) / 2.0);
+        if let Some(middle) = project_world_anchor(eye.0, eye.1, middle) {
+            move_ui_node(&mut transform, plate_place(middle));
         }
     }
 }
 
-/// The plate hangs centred from the idol's top, at least 5 px from the left
-/// edge [F original client, 1.188].
-fn plate_place(top: Vec2) -> Vec2 {
-    Vec2::new((top.x - PLATE_SIZE.0 / 2.0).max(5.0), top.y)
+/// The plate hangs centred from the middle of the idol, at least 5 px from the
+/// left edge [F OpenVSRO, e404152d5].
+fn plate_place(middle: Vec2) -> Vec2 {
+    Vec2::new((middle.x - PLATE_SIZE.0 / 2.0).max(5.0), middle.y)
 }
 
 /// Click on an idol: data-blocked races only report the gap; otherwise seed the

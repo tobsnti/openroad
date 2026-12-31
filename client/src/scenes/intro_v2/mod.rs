@@ -251,6 +251,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::enable_mesh_picking_camera,
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
+                    fade::brighten,
                     character_select::request_character_list,
                     character_select::open_char_buttons,
                     region_select::spawn_select_title,

@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::f32::consts::PI;
 use std::time::Duration;
 
@@ -108,17 +109,11 @@ fn roster_full(characters: usize) -> bool {
 
 /// Camera flight time when zooming onto or away from a character.
 const CAMERA_ZOOM_SECS: f32 = 0.7;
-
-// Zoom framing, in world units of an (unscaled) ~19-unit-tall character
-// model: the camera stops this far in front of the clicked character at
-// roughly head height, looking at the upper body — the vanilla close-up
-// (torso + head filling the frame at fov 1.0).
-const CAMERA_ZOOM_DISTANCE: f32 = 14.0;
-const CHAR_FOCUS_HEIGHT: f32 = 14.0;
-/// How much lower the camera goes to one that sits, and how long it takes when
-/// the selected one sits down or gets up [F original client, 1.188].
-const SITS_LOWER: f32 = 7.0;
+/// The same when the selected one sits down or gets up [F OpenVSRO, e404152d5].
 const REFRAME_SECS: f32 = 1.0;
+/// How far the camera stops from the clicked character, in world units of an
+/// (unscaled) ~19-unit-tall model: torso and head fill the frame at fov 1.0.
+const CAMERA_ZOOM_DISTANCE: f32 = 14.0;
 
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
@@ -239,6 +234,14 @@ pub fn start_camera_animation(
     }
 }
 
+/// The lineup goes by level and experience, the highest first; of two alike the
+/// later one [F OpenVSRO, e404152d5].
+fn by_rank(characters: &[LobbyCharacter]) -> Vec<&LobbyCharacter> {
+    let mut row: Vec<_> = characters.iter().rev().collect();
+    row.sort_by_key(|character| Reverse((character.level, character.exp_offset)));
+    row
+}
+
 /// Spawns a 3d preview per character from the list response. Port of the
 /// old `on_char_selection_action_response`.
 pub fn on_char_selection_action_response(
@@ -315,7 +318,8 @@ pub fn on_char_selection_action_response(
                     {
                         // the camera stays where it looks from, only the height changes
                         if let Some(mut shot) = camera.goal() {
-                            shot.point.y = place.translation.y + look_height(now, place);
+                            shot.point.y =
+                                place.translation.y + look_height_of(now, place, &tables);
                             camera.fly_to(shot, REFRAME_SECS);
                         }
                     }
@@ -331,7 +335,7 @@ pub fn on_char_selection_action_response(
             for (figure, ..) in &existing_characters {
                 commands.entity(figure).despawn();
             }
-            for (i, char) in characters.characters.iter().enumerate() {
+            for (i, char) in by_rank(&characters.characters).into_iter().enumerate() {
                 // Passive RE evidence (EP-RE #239): log every lobby char's
                 // server-sent scale byte + stats.
                 info!(
@@ -558,6 +562,7 @@ pub fn on_character_clicked(
     selected: Option<Res<SelectedCharacterV2>>,
     state: Option<Res<State<IntroV2State>>>,
     figures: Query<(&Transform, &CharacterInfoV2)>,
+    tables: Res<Tables>,
     mut camera: LobbyCamera,
     mut commands: Commands,
 ) {
@@ -573,7 +578,7 @@ pub fn on_character_clicked(
     };
 
     if let Some(from) = camera.shot() {
-        let height = look_height(&info.0, char_transform);
+        let height = look_height_of(&info.0, char_transform, &tables);
         let shot = close_up(char_transform, from.pose().translation, height);
         camera.fly_to(shot, CAMERA_ZOOM_SECS);
     }
@@ -592,9 +597,23 @@ fn close_up(character: &Transform, camera: Vec3, height: f32) -> CameraShot {
     }
 }
 
-fn look_height(character: &LobbyCharacter, place: &Transform) -> f32 {
-    let lower = [0.0, SITS_LOWER][usize::from(character.is_deleting)];
-    (CHAR_FOCUS_HEIGHT - lower) * place.scale.y
+/// How high over its feet the camera looks at a character, by its race, whether
+/// it sits, and how tall it is [F OpenVSRO, e404152d5]. The numbers there count
+/// from a floor at -27.6.
+fn look_height(european: bool, sits: bool, scale: f32) -> f32 {
+    let (per_scale, offset) = match (european, sits) {
+        (false, false) => (16.0, -28.779),
+        (false, true) => (9.0, -29.0),
+        (true, false) => (15.0, -28.779),
+        (true, true) => (8.5, -30.0),
+    };
+    per_scale * scale + offset + 27.6
+}
+
+fn look_height_of(character: &LobbyCharacter, place: &Transform, tables: &Tables) -> f32 {
+    let row = tables.character_data.get(&(character.ref_obj_id as i32));
+    let european = row.and_then(|row| row.country()) == Some(1);
+    look_height(european, character.is_deleting, place.scale.y)
 }
 
 fn zoom_out_camera(
@@ -665,8 +684,13 @@ pub fn count_down(
 
 /// Tears the selection UI down and brings the Create/Cancel row back once
 /// the selection resource disappears (Cancel or successful deletion).
-pub fn on_deselect(mut row: ResMut<CharButtons>, mut windows: Windows) {
+pub fn on_deselect(
+    mut row: ResMut<CharButtons>,
+    mut windows: Windows,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
+) {
     *row = CharButtons::List;
+    info_text_writer.write(InfoTextV2Update(String::new()));
     for id in [
         CharInfoWindow::ID,
         CharDeleteWindow::ID,
@@ -995,6 +1019,24 @@ mod tests {
     fn a_fifth_character_has_no_place() {
         assert!(!roster_full(3));
         assert!(roster_full(4));
+    }
+
+    /// The camera ends up level, on the side it came from.
+    #[test]
+    fn the_camera_stops_in_front_of_the_character() {
+        let character = Transform::from_xyz(3.0, 5.0, -2.0);
+        let pose = close_up(&character, Vec3::new(13.0, 40.0, -2.0), 15.0).pose();
+        let place = Vec3::new(3.0 + CAMERA_ZOOM_DISTANCE, 20.0, -2.0);
+        assert!(pose.translation.abs_diff_eq(place, 1e-4), "{pose:?}");
+        assert!(pose.forward().abs_diff_eq(Vec3::NEG_X, 1e-4));
+    }
+
+    #[test]
+    fn the_camera_goes_lower_to_one_that_sits() {
+        for (european, lower) in [(false, 7.221), (true, 7.721)] {
+            let [stands, sits] = [false, true].map(|sits| look_height(european, sits, 1.0));
+            assert!((stands - sits - lower).abs() < 1e-3);
+        }
     }
 
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
