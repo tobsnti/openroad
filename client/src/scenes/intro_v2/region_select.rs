@@ -322,8 +322,10 @@ pub fn enter_region_select(
             Node {
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Row,
-                bottom: percent(7.5),
-                right: percent(1),
+                // where Cancel is in the lineup's row [F OpenVSRO, e404152d5]
+                left: percent(100),
+                top: percent(100.0 * super::chrome::LOWER_BAR),
+                margin: {UiRect::new(px(-105), px(0), px(27), px(0))},
             }
             Children [
                 @image_button(main_button_style(&assets), 91.0, 41.0)
