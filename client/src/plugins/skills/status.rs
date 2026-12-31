@@ -27,9 +27,11 @@ use bevy::prelude::*;
 use packets::agent::prelude::BuffRemainTime;
 
 use super::falcon;
+use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
+use crate::plugins::animation_sounds::WorldSound;
 use crate::plugins::combat::{FaceTarget, TimedEffect};
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::effects::spawn::DelayedEffect;
@@ -38,7 +40,7 @@ use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
 use crate::plugins::skills::hold::hold;
-use crate::plugins::skills::sounds::sound_in;
+use crate::plugins::skills::sounds::{sound_in, DelayedSound};
 use crate::plugins::textdata::Tables;
 
 /// Stunned: no movement, no casting, current cast cancelled.
@@ -231,6 +233,29 @@ pub(crate) fn spawn_buff_auras(
     spawn_buff_phase(entry, runs, wrapper, skeletons, asset_server, commands)
 }
 
+/// The phases of a buff as it begins and while it runs. The caster of an aura has others than
+/// whom it reaches: the circle around a bard is around nobody else [F OpenVSRO, e404152d5].
+fn phases(casts_aura: bool) -> [EffectPhase; 2] {
+    match casts_aura {
+        true => [EffectPhase::ActOs, EffectPhase::ActOl],
+        false => [EffectPhase::ActS, EffectPhase::ActL],
+    }
+}
+
+/// The sound that `skill` makes on `body` as it begins, next to those of its rows: hiding has
+/// none there [F OpenVSRO, e404152d5].
+fn sound_begin(skill: &str, tables: &Tables, body: Entity, commands: &mut Commands) {
+    let address = SoundAddress::new("PLAYER", "SND_ACTIVATE").with_skill(skill);
+    if let Some(row) = tables.effect_sounds.sounds(&address).first() {
+        let sound = WorldSound {
+            emitter: body,
+            path: row.path.clone(),
+            volume: row.gain(),
+        };
+        commands.spawn((DelayedSound::new(0.0, sound), ChildOf(body)));
+    }
+}
+
 /// One phase of a buff, and what it spawned. Only loops last.
 pub(crate) fn spawn_buff_phase(
     entry: &SkillEntry,
@@ -256,7 +281,7 @@ pub(crate) fn spawn_buff_phase(
             continue;
         }
         let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
-        if phase != EffectPhase::ActL {
+        if !phase.lasts() {
             spawned.insert((TimedEffect::new(6.0), OneShotEffect));
         }
         effects.push(spawned.id());
@@ -318,13 +343,17 @@ pub fn apply_self_buffs(
             }
         }
 
-        let loop_effects = spawn_buff_auras(
-            entry,
-            swing.wrapper,
-            &skeletons,
-            &asset_server,
-            &mut commands,
-        );
+        sound_begin(&swing.codename, &tables, swing.wrapper, &mut commands);
+        let [_, loop_effects] = phases(buff.param("efta").is_some()).map(|phase| {
+            spawn_buff_phase(
+                entry,
+                phase,
+                swing.wrapper,
+                &skeletons,
+                &asset_server,
+                &mut commands,
+            )
+        });
         info!(
             "skills: buff {} active for {duration:.1}s ({} loop effects)",
             swing.codename,
@@ -429,6 +458,13 @@ fn longer_ms(row: &SkillDataRow, fields: &[u8]) -> u32 {
     number
         .filter(|_| named)
         .map_or(0, |ms| u32::from_le_bytes(*ms))
+}
+
+/// Whether who has a buff of `row` is the caster of an aura, which the first of `fields` says
+/// behind its 0xB0BD and in a spawn record: 1, and 2 on whom it reaches
+/// [F OpenVSRO, e404152d5].
+fn casts_aura(row: &SkillDataRow, fields: &[u8]) -> bool {
+    row.param("efta").is_some() && fields.first() == Some(&1)
 }
 
 /// 0xB0BD/0xB072/0x3206 — server-driven buff add, remove and remaining time
@@ -538,18 +574,23 @@ pub fn apply_network_buffs(
                         .find(|&child| skeletons.contains(child))
                         .unwrap_or(owner);
                     if begins {
-                        spawn_buff_auras(entry, wrapper, &skeletons, &asset_server, &mut commands)
-                    } else {
-                        let runs = EffectPhase::ActL;
+                        sound_begin(&codename, &tables, wrapper, &mut commands);
+                    }
+                    let [begin, runs] = phases(casts_aura(row, fields));
+                    let mut show = |phase| {
                         spawn_buff_phase(
                             entry,
-                            runs,
+                            phase,
                             wrapper,
                             &skeletons,
                             &asset_server,
                             &mut commands,
                         )
+                    };
+                    if begins {
+                        show(begin);
                     }
+                    show(runs)
                 })
                 .unwrap_or_default()
         };
@@ -607,7 +648,7 @@ pub fn apply_network_buffs(
     for (owner, remote) in spawned.iter() {
         for buff in &remote.0 {
             let (skill, instance) = (buff.ref_skill_id, buff.buff_instance_id);
-            adopt(owner, skill, instance, None, false, &[]);
+            adopt(owner, skill, instance, None, false, buff.holder.as_slice());
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No
@@ -837,9 +878,11 @@ mod tests {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::efp::JMXVEFF;
+    use crate::assets::textdata::effectsound::EffectSoundTable;
     use crate::assets::textdata::{test_row, test_skill};
     use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
-    use crate::plugins::textdata::ClientSkillEffects;
+    use crate::plugins::skills::sounds::play_delayed_sounds;
+    use crate::plugins::textdata::{ClientEffectSounds, ClientSkillEffects};
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
@@ -1100,6 +1143,87 @@ mod tests {
         });
         app.update();
         assert_eq!(partners(&app), ["Third"]);
+    }
+
+    /// The circle of an aura is around its caster alone, as it begins and to who sees them
+    /// later. Whom it reaches has what that does to them.
+    #[test]
+    fn the_circle_of_an_aura_is_around_its_caster() {
+        let mut app = app_holding(None);
+        app.init_asset::<SroResource>().init_asset::<JMXVEFF>();
+        let mut tables = app
+            .world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>();
+        let rows = [(5, test_skill(5, "efta 5"))];
+        tables.skill_data = crate::plugins::textdata::ClientSkillData::from_rows(rows);
+        tables.skill_effects = ClientSkillEffects::from_emissions(&[
+            ["0", "ACT_OS", "begins.efp", "none"],
+            ["0", "ACT_OL", "circle.efp", "none"],
+            ["0", "ACT_S", "reached.efp", "none"],
+        ]);
+        let [bard, friend] = [(7, 1), (8, 2)].map(|(uid, holder)| {
+            app.world_mut().write_message(BuffAdd {
+                unique_id: uid,
+                ref_skill_id: 5,
+                buff_instance_id: 100 + uid,
+                skill_fields: vec![holder].into(),
+            });
+            app.world_mut().spawn(NetworkId(uid)).id()
+        });
+        let seen_later = app.world_mut().spawn(RemoteBuffs(vec![ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: 100,
+            holder: Some(1),
+        }]));
+        let seen_later = seen_later.id();
+        app.update();
+        let shown = |on: Entity| {
+            let effects = app.world().get::<Children>(on).unwrap().iter();
+            let effect = |of| app.world().get::<DelayedEffect>(of).unwrap().handle.path();
+            let names = effects.map(|of| effect(of).unwrap().to_string());
+            Vec::from_iter(names.map(|name| name.rsplit(['/', '\\']).next().unwrap().to_owned()))
+        };
+        assert_eq!(shown(bard), ["begins.efp", "circle.efp"]);
+        assert_eq!(shown(friend), ["reached.efp"]);
+        assert_eq!(shown(seen_later), ["circle.efp"]);
+    }
+
+    /// Who hides is heard as it begins, with the sound that another sheet has for it. Who
+    /// comes into view hidden is not.
+    #[test]
+    fn a_buff_is_heard_as_it_begins() {
+        let mut app = app_holding(None);
+        app.add_message::<WorldSound>();
+        let mut hides = vec!["0".to_string(); 119];
+        (hides[1], hides[5]) = ("5".to_string(), "HIDE".to_string());
+        let rows = [(5, test_row(hides))];
+        let sound = "\tPLAYER\tSND_ACTIVATE\tHIDE\t-\t-\t-\t0\tskill\\\thide.wav\t50\t";
+        let mut tables = app
+            .world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>();
+        tables.skill_data = crate::plugins::textdata::ClientSkillData::from_rows(rows);
+        let shows = ["HIDE", "ACT_S", "none", "none"];
+        tables.skill_effects = ClientSkillEffects::from_emissions(&[shows]);
+        tables.effect_sounds =
+            ClientEffectSounds::from_table(EffectSoundTable::parse(sound).unwrap());
+        let rogue = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().spawn(RemoteBuffs(vec![ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: 100,
+            holder: None,
+        }]));
+        app.world_mut().write_message(BuffAdd {
+            unique_id: 7,
+            ref_skill_id: 5,
+            buff_instance_id: 101,
+            skill_fields: Default::default(),
+        });
+        app.update();
+        let world = app.world_mut();
+        world.run_system_once(play_delayed_sounds).unwrap();
+        let mut sounds = world.resource_mut::<Messages<WorldSound>>();
+        let heard = sounds.drain().map(|heard| (heard.emitter, heard.volume));
+        assert_eq!(Vec::from_iter(heard), [(rogue, 0.5)]);
     }
 
     /// Who comes into view with a buff running loses it by the instance its

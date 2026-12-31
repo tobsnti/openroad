@@ -120,8 +120,20 @@ pub enum EffectPhase {
     Deact,
     /// One-shot burst when what the skill left behind goes off (S_RETURN).
     Return,
-    /// ACT_OS / ACT_OL — parsed but not played.
+    /// [`Self::ActS`] on the caster of an aura, which has rows of its own
+    /// `[F OpenVSRO, e404152d5]`.
+    ActOs,
+    /// [`Self::ActL`] on the caster of an aura.
+    ActOl,
+    /// None of these.
     Other,
+}
+
+impl EffectPhase {
+    /// Whether its effects are there as long as the skill or state is.
+    pub fn lasts(self) -> bool {
+        matches!(self, Self::ActL | Self::ActOl)
+    }
 }
 
 /// How an effect goes along with the body it starts on, by the first letter of its `StartBone`.
@@ -337,6 +349,9 @@ pub struct SkillEntry {
     pub changes: Vec<BodyChange>,
     pub shakes: Vec<SkillShake>,
     pub ends: Vec<SkillEnd>,
+    /// Whether a row of its own shows its hits. The turns of such an aura show its shot
+    /// `[F OpenVSRO, e404152d5]`.
+    pub keyed: bool,
 }
 
 impl SkillEntry {
@@ -349,6 +364,7 @@ impl SkillEntry {
             changes: Vec::new(),
             shakes: Vec::new(),
             ends: Vec::new(),
+            keyed: false,
         }
     }
 }
@@ -604,6 +620,8 @@ fn parse_phase(value: &str) -> EffectPhase {
         "WAIT" => EffectPhase::Wait,
         "DEACT" => EffectPhase::Deact,
         "S_RETURN" => EffectPhase::Return,
+        "ACT_OS" => EffectPhase::ActOs,
+        "ACT_OL" => EffectPhase::ActOl,
         _ => EffectPhase::Other,
     }
 }
@@ -751,6 +769,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         let start_event = field(&row, 3).parse().unwrap_or(0);
         let mov_delay_ms = mov_num(1) as u32;
         let skill = &mut table.skills[idx];
+        skill.keyed |= field(&row, 4) == "TRUE";
         if let Some(path) = sound_path(field(&row, 26)) {
             let sound = SkillSound {
                 phase,
