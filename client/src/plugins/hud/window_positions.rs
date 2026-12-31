@@ -19,7 +19,7 @@
 //!   `Added<PersistedWindow>` rather than a load-time latch, so a window that
 //!   opens after the settings file loads still gets its position (#647: the
 //!   apply mechanism is change detection, never `Plugin::build`).
-//! * **record** — when the player lets go of a title bar, copy the anchor of
+//! * **drop** — when the player lets go of a title bar, snap the window and copy the anchor of
 //!   *that* window into [`GameOptions`]. Writing during the drag would push a
 //!   new value every frame, and `persistence::save_on_change` would rewrite
 //!   the settings file every frame with it.
@@ -31,10 +31,15 @@
 
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
+use sro_ui::focus::is_shown;
 use sro_ui::screen::UiScreen;
-use sro_ui::windows::WindowLook;
+use sro_ui::windows::{WindowClosing, WindowLook};
 
-use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget, TITLE_RIGHT_RESERVED};
+use crate::core::keys::{FixedKey, FixedKeys};
+use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::game_window::{
+    anchor_of, ChromeDragTarget, WindowAnchor, TITLE_RIGHT_RESERVED,
+};
 use crate::plugins::hud::minimap::MinimapRoot;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::ui::BAR_H;
@@ -254,18 +259,88 @@ fn restore_window_positions(
     }
 }
 
-/// Record where the player let go of a window. An observer on its title bar: the pages
-/// of the main window share a slot, so the ones that were not dragged must not write it.
-pub(super) fn record_dragged_window(
+/// How near an edge has to be to catch another one, in UI pixels.
+const SNAP: f32 = 8.0;
+
+/// The shortest way that brings an edge of `window` onto one of the screen or of a window
+/// next to it; an axis on which nothing is within [`SNAP`] stays.
+fn snap(window: Rect, screen: Vec2, others: &[Rect]) -> Vec2 {
+    let near = window.inflate(SNAP);
+    let beside: Vec<Rect> = others
+        .iter()
+        .copied()
+        .filter(|other| near.min.cmple(other.max).all() && near.max.cmpge(other.min).all())
+        .collect();
+    let axis = |at: fn(Vec2) -> f32| {
+        let (from, to) = (at(window.min), at(window.max));
+        let mut ways = vec![-from, at(screen) - to];
+        for other in &beside {
+            for line in [at(other.min), at(other.max)] {
+                ways.extend([line - from, line - to]);
+            }
+        }
+        ways.into_iter()
+            .filter(|way| way.abs() <= SNAP)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap_or(0.0)
+    };
+    Vec2::new(axis(|v| v.x), axis(|v| v.y))
+}
+
+/// Settle a window where the player let go of it, and record the place. An observer on its
+/// title bar: the pages of the main window share a slot, so the ones that were not dragged
+/// must not write it.
+///
+/// Its edges snap (`hud.window_snap`) unless Shift is held, so that windows are laid side by
+/// side without a steady hand. The original's stay where they are let go
+/// [F OpenVSRO, e404152d5].
+#[allow(clippy::type_complexity)]
+pub(super) fn drop_window(
     drag: On<PointerDragEnd>,
     targets: Query<&ChromeDragTarget>,
-    windows: Query<(&PersistedWindow, &Node)>,
+    config: Res<ClientConfig>,
+    keys: FixedKeys,
+    (screen, look): (UiScreen, Res<WindowLook>),
+    mut windows: Query<
+        (
+            Entity,
+            &mut Node,
+            &Visibility,
+            Has<WindowAnchor>,
+            Option<&PersistedWindow>,
+        ),
+        (With<InReach>, Without<WindowClosing>),
+    >,
     mut options: ResMut<GameOptions>,
 ) {
-    let Ok(target) = targets.get(drag.entity) else {
+    let Ok(&ChromeDragTarget(root)) = targets.get(drag.entity) else {
         return;
     };
-    let Ok((persisted, node)) = windows.get(target.0) else {
+    if let Some(size) = screen.size() {
+        let rect = |node: &Node| {
+            let (corner, extent) = rect_of(node, size)?;
+            // the last step of the drag has not been held yet
+            Some(in_reach(corner, extent, size, look.scale)).map(|at| (corner, at, at + extent))
+        };
+        let others: Vec<Rect> = windows
+            .iter()
+            .filter(|(window, node, visibility, framed, _)| {
+                *framed && *window != root && is_shown(node, visibility)
+            })
+            .filter_map(|(_, node, ..)| rect(node))
+            .map(|(_, min, max)| Rect::from_corners(min, max))
+            .collect();
+        if let Ok((_, mut node, ..)) = windows.get_mut(root) {
+            if let Some((corner, min, max)) = rect(&node) {
+                let mut by = min - corner;
+                if config.hud.window_snap && !keys.held(FixedKey::Shift) {
+                    by += snap(Rect::from_corners(min, max), size, &others);
+                }
+                move_by(&mut node, by);
+            }
+        }
+    }
+    let Ok((_, node, _, _, Some(persisted))) = windows.get(root) else {
         return;
     };
     let Some(anchor) = anchor_of(node) else {
@@ -531,6 +606,80 @@ mod test {
         app.update();
         assert_eq!(corner(&app, far), Vec2::new(200.0, 100.0));
         assert_eq!(corner(&app, near), Vec2::new(100.0, 100.0));
+    }
+
+    /// Let go within 8 pixels of the edge of the screen or of a window next to it, an edge
+    /// goes onto it, the nearest one first; a window further down catches nothing.
+    #[test]
+    fn an_edge_snaps_to_the_nearest_one() {
+        let at = |x: f32, y: f32| Rect::new(x, y, x + 200.0, y + 100.0);
+        let other = [at(400.0, 200.0)];
+        let cases: [(Rect, &[Rect], Vec2); 5] = [
+            // the corner of the screen
+            (at(7.0, 5.0), &[], Vec2::new(-7.0, -5.0)),
+            (at(592.0, 509.0), &[], Vec2::new(8.0, 0.0)),
+            // side by side, and level with it
+            (at(194.0, 203.0), &other, Vec2::new(6.0, -3.0)),
+            // under it
+            (at(397.0, 305.0), &other, Vec2::new(3.0, -5.0)),
+            // the same column, but far from it
+            (at(397.0, 420.0), &other, Vec2::ZERO),
+        ];
+        for (window, others, want) in cases {
+            assert_eq!(snap(window, SCREEN, others), want, "{window:?}");
+        }
+    }
+
+    /// The drop snaps as `hud.window_snap` says, holds the last step of the drag, and
+    /// records where the window ends up. Shift leaves it where it is.
+    #[test]
+    fn a_dropped_window_snaps_and_is_recorded_there() {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::pointer::{Location, PointerId};
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../config.example");
+        let dropped = |snaps: bool, shift: bool, from: (f32, f32)| {
+            let mut config = ClientConfig::from_file(path).expect("the example loads");
+            config.hud.window_snap = snaps;
+            let (mut app, _, root) = held(shell(from.0, from.1));
+            app.insert_resource(config)
+                .init_resource::<GameOptions>()
+                .init_resource::<ButtonInput<KeyCode>>();
+            if shift {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(KeyCode::ShiftLeft);
+            }
+            let world = app.world_mut();
+            world.entity_mut(root).insert((
+                shell(from.0, from.1),
+                Visibility::Visible,
+                PersistedWindow(WndPosSlot::Store),
+            ));
+            let bar = world
+                .spawn(ChromeDragTarget(root))
+                .observe(drop_window)
+                .id();
+            let somewhere = Location {
+                target: NormalizedRenderTarget::None {
+                    width: 1,
+                    height: 1,
+                },
+                position: Vec2::ZERO,
+            };
+            world.trigger(PointerDragEnd {
+                entity: bar,
+                pointer: Pointer::new(PointerId::Mouse, somewhere),
+                button: PointerButton::Primary,
+                distance: Vec2::ZERO,
+            });
+            let options = app.world().resource::<GameOptions>();
+            options.windows.get(WndPosSlot::Store).unwrap()
+        };
+        assert_eq!(dropped(true, false, (6.0, 100.0)), (0.0, 100.0));
+        assert_eq!(dropped(true, true, (6.0, 100.0)), (6.0, 100.0));
+        assert_eq!(dropped(false, false, (6.0, 100.0)), (6.0, 100.0));
+        assert_eq!(dropped(false, false, (100.0, -40.0)), (100.0, 0.0));
     }
 
     /// A box counts from the middle of the screen.

@@ -151,6 +151,8 @@ and so in `user_settings.yaml`. `wndpos.dat` is never read or written. A window 
 with `PersistedWindow` on its root ([`ui-windows.md`](ui-windows.md#opening-and-closing));
 `hud/window_positions.rs` puts it back when it opens and records where a drag ends. It also
 keeps every window where its title bar can be reached, also when the screen gets smaller.
+A window let go within 8 pixels of the edge of the screen or of another window goes onto
+it (`hud.window_snap`), unless Shift is held.
 
 ## Importing the original's settings
 

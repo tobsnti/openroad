@@ -43,7 +43,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_order::raise_by_title_bar;
-use crate::plugins::hud::window_positions::{record_dragged_window, InReach, Stand};
+use crate::plugins::hud::window_positions::{drop_window, InReach, Stand};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Art extents of the frame pieces.
@@ -516,7 +516,7 @@ pub fn spawn_game_window_with(
             .observe(raise_by_title_bar)
             .observe(on_chrome_drag_start)
             .observe(on_chrome_drag)
-            .observe(record_dragged_window)
+            .observe(drop_window)
             .with_children(|bar| {
                 // an empty caption is real data, not a missing string:
                 // `GDR_MAINPOPUP` declares one, so it gets no text node

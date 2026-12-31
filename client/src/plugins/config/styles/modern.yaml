@@ -26,6 +26,8 @@ graphics:
   fireworks: new_year
 hud:
   window_fades: true
+  # a window let go near an edge goes onto it
+  window_snap: true
   # an amber warning, told apart from the quest update
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend

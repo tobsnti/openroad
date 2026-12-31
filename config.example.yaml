@@ -646,6 +646,10 @@ hud:
   # The original opens and closes them at once; false gives that back. A style
   # key.
   # window_fades: true
+  # A window that is let go within 8 pixels of the edge of the screen or of
+  # another window goes onto it; hold Shift to leave it where it is. The original
+  # has no such thing; false gives that back. A style key.
+  # window_snap: true
   # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
   # original ships the whole 8-frame animation in data but NO trigger threshold,
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.

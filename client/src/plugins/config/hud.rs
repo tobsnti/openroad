@@ -160,6 +160,10 @@ pub struct HudSettings {
     /// (`sro_ui::windows::WindowFades`). The original's appear and vanish at
     /// once, which off gives back; on is what was asked for.
     pub window_fades: bool,
+    /// A window that is let go within 8 pixels of the edge of the screen or of another
+    /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
+    /// stays where it is, which off gives back.
+    pub window_snap: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -179,6 +183,7 @@ impl Default for HudSettings {
             quickslot_arm_hold_seconds: 0.0,
             quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
+            window_snap: true,
             party: PartySettings::default(),
         }
     }
