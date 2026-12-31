@@ -1187,8 +1187,8 @@ const INTERACTION: &[ErrorRow] = &[
 ];
 
 /// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
-/// the application for the war, of the tax, of the gates and of what is built and taken down; the
-/// codes of the other requests come with them.
+/// the application for the war, of the tax, of the gates, of what is built and taken down and of
+/// the cave; the codes of the other requests come with them.
 /// The original's server refuses a request that went to the wrong official with 0x283A, which
 /// the original's client has no text for [F OpenVSRO, e404152d5].
 const FORTRESS: &[ErrorRow] = &[
@@ -1515,6 +1515,66 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL4",
         fallback: "Upgrade is allowed only when the structures are in normal conditions.",
+    },
+    ErrorRow {
+        code: 0x2842,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_FOUND_DUNGEON",
+        fallback: "The fortress instance dungeon information could not be found.",
+    },
+    ErrorRow {
+        code: 0x2843,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_CANT_CREATE_DUNGEON_BY_MAX_COUNT",
+        fallback: "The Cave of Discipline can no longer be generated.",
+    },
+    ErrorRow {
+        code: 0x2844,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_ALREADY_CREATED_DUNGEON",
+        fallback: "The Cave of Discipline has already been generated.",
+    },
+    ErrorRow {
+        code: 0x2845,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_FAILED_CREATE_DUNGEON",
+        fallback: "You have failed to generate the Cave of Discipline.",
+    },
+    ErrorRow {
+        code: 0x2846,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_FAILED_ENTRY_DUNGEON",
+        fallback: "You have failed to enter the Cave of Discipline.",
+    },
+    ErrorRow {
+        code: 0x2847,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_CREATED_DUNGEON",
+        fallback: "The Cave of Discipline has not yet been generated.",
+    },
+    ErrorRow {
+        code: 0x2848,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_IMPOSSIBLE_ENTRY_DUNGEON",
+        fallback: "Cannot enter the Cave of Discipline.",
+    },
+    ErrorRow {
+        code: 0x2849,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_IMPOSSIBLE_ENTRY_DUNGEON_BY_FULL",
+        fallback: "The Cave of Discipline is full.",
+    },
+    ErrorRow {
+        code: 0x284A,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_TIMEDELAY_COOL_TIME",
+        fallback: "Still have time to reuse the skill.",
+    },
+    ErrorRow {
+        code: 0x284B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_CREATED_TIME_DUNGEON",
+        fallback: "You cannot generate the Cave of Discipline at this time.",
     },
 ];
 
