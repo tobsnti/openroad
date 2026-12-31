@@ -51,10 +51,17 @@ pub enum Extra {
     FoliageDensity,
     /// `graphics.foliage.view_distance` in world units; 0 never culls.
     FoliageSightRange,
+    /// `input.camera_sensitivity`: how far a drag turns the camera, 1 as in the
+    /// original.
+    CameraSensitivity,
+    /// `input.camera_invert_y`, kept as 0 or 1.
+    CameraInvertY,
+    /// `input.camera_farthest` in world units.
+    CameraFarthest,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 8] = [
+    pub const ALL: [Extra; 11] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
@@ -63,6 +70,9 @@ impl Extra {
         Extra::FoliageMode,
         Extra::FoliageDensity,
         Extra::FoliageSightRange,
+        Extra::CameraSensitivity,
+        Extra::CameraInvertY,
+        Extra::CameraFarthest,
     ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
@@ -76,6 +86,9 @@ impl Extra {
             Extra::FoliageMode => "graphics.foliage.mode",
             Extra::FoliageDensity => "graphics.foliage.density",
             Extra::FoliageSightRange => "graphics.foliage.view_distance",
+            Extra::CameraSensitivity => "input.camera_sensitivity",
+            Extra::CameraInvertY => "input.camera_invert_y",
+            Extra::CameraFarthest => "input.camera_farthest",
         }
     }
 
@@ -98,6 +111,11 @@ impl Extra {
             // (`camera.rs`: 40..400); 0 never culls, which is what shipped
             // before #366 and is kept reachable
             Extra::FoliageSightRange => &[0.0, 150.0, 300.0, 600.0],
+            // the original's speed in the middle
+            Extra::CameraSensitivity => &[0.5, 0.75, 1.0, 1.5, 2.0],
+            Extra::CameraInvertY => &[0.0, 1.0],
+            // from the original's end to ours (`config::input`)
+            Extra::CameraFarthest => &[150.0, 200.0, 300.0, 400.0],
         }
     }
 
@@ -112,14 +130,20 @@ impl Extra {
             | Extra::DynamicResolution
             | Extra::FoliageMode
             | Extra::FoliageDensity
-            | Extra::FoliageSightRange => "",
+            | Extra::FoliageSightRange
+            | Extra::CameraSensitivity
+            | Extra::CameraInvertY
+            | Extra::CameraFarthest => "",
         }
     }
 
     /// Whether the value is a yes or a no, which a row writes as On or Off
     /// rather than as a number.
     pub fn is_switch(self) -> bool {
-        matches!(self, Extra::CautionSound | Extra::DynamicResolution)
+        matches!(
+            self,
+            Extra::CautionSound | Extra::DynamicResolution | Extra::CameraInvertY
+        )
     }
 
     /// The value in effect.
@@ -144,6 +168,9 @@ impl Extra {
             },
             Extra::FoliageDensity => config.graphics.foliage.density,
             Extra::FoliageSightRange => config.graphics.foliage.view_distance,
+            Extra::CameraSensitivity => config.input.camera_sensitivity,
+            Extra::CameraInvertY => f32::from(u8::from(config.input.camera_invert_y)),
+            Extra::CameraFarthest => config.input.camera_farthest,
         }
     }
 
@@ -164,6 +191,9 @@ impl Extra {
             }
             Extra::FoliageDensity => config.graphics.foliage.density = value,
             Extra::FoliageSightRange => config.graphics.foliage.view_distance = value,
+            Extra::CameraSensitivity => config.input.camera_sensitivity = value,
+            Extra::CameraInvertY => config.input.camera_invert_y = value > 0.0,
+            Extra::CameraFarthest => config.input.camera_farthest = value,
         }
     }
 

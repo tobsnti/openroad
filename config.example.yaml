@@ -814,6 +814,14 @@ input:
   #   the persisted SROptionSet id 3101 — one device changes the view and the
   #   other uses the mouse's quickslot.
   mouse_scheme: zoom_orbit
+  # How the camera answers the mouse; the View tab of the options has a row for each.
+  # How far a drag turns it: 1.0 is the original's, 2.0 twice as far.
+  camera_sensitivity: 1.0
+  # true: a drag down lowers the camera instead of raising it.
+  camera_invert_y: false
+  # How far the wheel lets it go, in world units: 400 (modern) or the original's
+  # 150. A style key.
+  # camera_farthest: 400.0
 
 # fonts:
   # Which face the HUD draws with. A style key.
