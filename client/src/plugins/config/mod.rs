@@ -42,6 +42,7 @@ pub mod performance;
 pub mod preset;
 mod scene;
 pub mod selection;
+pub mod style;
 pub mod window;
 
 pub struct ConfigPlugin;
@@ -79,6 +80,10 @@ impl Plugin for ConfigPlugin {
 
 fn log_startup_config(config: Res<ClientConfig>) {
     info!("initialized network config: {:?}", config.network_settings);
+    info!(
+        "style: {}; keys set in config.yaml override it",
+        config.style.name()
+    );
     if let Some(preset) = &config.graphics.resolved_preset {
         info!(
             "graphics preset: {} (requested {}; {}); keys set in config.yaml override it",
@@ -95,6 +100,10 @@ fn default_true() -> bool {
 
 #[derive(Resource, Deserialize)]
 pub struct ClientConfig {
+    /// The look: the original's or our own (`style.rs`). Restart-only: its layer
+    /// is merged while the file is read.
+    #[serde(default)]
+    pub style: style::Style,
     pub network_settings: NetworkSettings,
     pub window_settings: WindowSettings,
     pub scenes: SceneSettings,
@@ -246,12 +255,12 @@ impl ClientConfig {
     /// preset row (`video.preset_override`) laid over the file's
     /// `graphics.preset`. `None` means "follow the file".
     ///
-    /// Two passes: the first reads only `graphics.preset` (resolving `auto`
-    /// from the probed GPU and the host), the second layers that preset's YAML
-    /// *under* the user's file. config-rs merges sources key by key, so every
-    /// key the user sets wins over the preset (see `preset.rs`). The probe runs
-    /// whatever the preset: plugin registration also depends on the GPU class
-    /// (see [`Self::gpu`]).
+    /// Two passes: the first reads only `style` and `graphics.preset`
+    /// (resolving `auto` from the probed GPU and the host), the second layers
+    /// the YAML of both *under* the user's file, in the order the style asks for
+    /// (`style.rs`). config-rs merges sources key by key, so every key the user
+    /// sets wins (see `preset.rs`). The probe runs whatever the preset: plugin
+    /// registration also depends on the GPU class (see [`Self::gpu`]).
     pub(crate) fn from_file_with_preset(
         name: &str,
         probe: impl FnOnce() -> Option<preset::GpuSummary>,
@@ -260,19 +269,14 @@ impl ClientConfig {
     ) -> Result<Self, config::ConfigError> {
         let gpu = probe();
         let user = config::File::with_name(name);
-        let from_file = || -> Result<preset::QualityPreset, config::ConfigError> {
-            Config::builder()
-                .add_source(user.clone())
-                .build()?
-                .get::<preset::QualityPreset>("graphics.preset")
-                .or_else(|err| match err {
-                    config::ConfigError::NotFound(_) => Ok(preset::QualityPreset::Auto),
-                    err => Err(err),
-                })
-        };
+        let file = Config::builder().add_source(user.clone()).build()?;
+        let style: style::Style = get_or_default(&file, "style")?;
         let (requested, source) = match forced {
             Some(tier) => (tier, "set in the options window"),
-            None => (from_file()?, "set in config.yaml"),
+            None => (
+                get_or_default(&file, "graphics.preset")?,
+                "set in config.yaml",
+            ),
         };
         let resolved = match requested {
             // `tier_for` fills in `requested: Auto` itself, which is what this
@@ -285,7 +289,7 @@ impl ClientConfig {
             },
         };
         let mut builder = Config::builder();
-        if let Some(layer) = resolved.tier.layer() {
+        for layer in style.stack(resolved.tier.layer()) {
             builder = builder.add_source(config::File::from_str(layer, config::FileFormat::Yaml));
         }
         let mut config: Self = deserialize_guarded(builder.add_source(user).build()?)?;
@@ -300,6 +304,17 @@ impl ClientConfig {
     /// itself.
     pub fn gpu_has_compute(&self) -> bool {
         self.gpu.as_ref().is_none_or(|gpu| gpu.compute)
+    }
+}
+
+/// One key of `file`, or its default when the file leaves it out.
+fn get_or_default<'de, T: Deserialize<'de> + Default>(
+    file: &Config,
+    key: &str,
+) -> Result<T, config::ConfigError> {
+    match file.get(key) {
+        Err(config::ConfigError::NotFound(_)) => Ok(T::default()),
+        found => found,
     }
 }
 

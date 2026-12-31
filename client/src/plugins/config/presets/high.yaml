@@ -22,14 +22,8 @@ graphics:
   anisotropy: 4
   bloom:
     enabled: true
-  tonemapping: tony_mc_mapface
   water:
     quality: high
-    # Soft shore and depth absorption. Both need `depth_prepass`, which is
-    # false here today, so they are inert until that switch is measured
-    # (GFX-MODERN-RANGLISTE.md 3.2) - set, not guessed, when it flips.
-    shore_fade: 30.0
-    absorption: 1.0
   objects:
     factor: 150.0
     min_distance: 1200.0
@@ -73,11 +67,6 @@ graphics:
     map_size: 2048
   # particle caps (Effect Quality) and the sun's lens flare
   effect_quality: high
-  # armed, but dormant until depth_prepass is on (ultra-only today)
-  effect_soft_fade: 10.0
   lens_flare: true
   dungeon:
     max_lights: 16
-  # Both side projections on steep ground, cross-faded by the normal.
-  terrain:
-    slope_sampling: full

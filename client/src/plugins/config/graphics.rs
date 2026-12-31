@@ -106,7 +106,7 @@ pub struct GraphicsSettings {
     ///
     /// Not transcribed from the original, which had no such parameter: a
     /// deliberate addition under ADR-0009, so the number is a free choice and
-    /// is anchored rather than measured — the presets use 10, about half the
+    /// is anchored rather than measured — the modern style uses 10, about half the
     /// height of an unscaled ~19-unit character
     /// (`scenes/intro_v2/character_select.rs:110`), which is the scale effect
     /// plates are authored at. Whether that is the *best* band needs a
@@ -1674,28 +1674,6 @@ impl BloomSettings {
 #[cfg(test)]
 mod gpu_option_tests {
     use super::*;
-
-    /// The tiers have to stay ordered in work, and `low` has to stay off:
-    /// it is the preset `auto` picks for a GL-baseline GPU, where two extra
-    /// texture samples per steep fragment are the last thing wanted.
-    #[test]
-    fn slope_sampling_is_off_by_default_and_rises_with_the_tier() {
-        use crate::plugins::config::preset::QualityPreset;
-        let empty: GraphicsSettings = serde_yaml::from_str("{}").unwrap();
-        assert_eq!(empty.terrain.slope_sampling, TerrainSlopeSampling::Off);
-
-        let tier = |preset: QualityPreset| -> TerrainSlopeSampling {
-            let yaml = preset.layer().expect("concrete tiers have a layer");
-            let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
-            let graphics: GraphicsSettings =
-                serde_yaml::from_value(value.as_mapping().unwrap()["graphics"].clone()).unwrap();
-            graphics.terrain.slope_sampling
-        };
-        assert_eq!(tier(QualityPreset::Low), TerrainSlopeSampling::Off);
-        assert_eq!(tier(QualityPreset::Medium), TerrainSlopeSampling::Blend);
-        assert_eq!(tier(QualityPreset::High), TerrainSlopeSampling::Full);
-        assert_eq!(tier(QualityPreset::Ultra), TerrainSlopeSampling::Full);
-    }
 
     /// The key reaches the GPU: `to_render_params` is the only path from this
     /// config to `terrain_params[2].w`.

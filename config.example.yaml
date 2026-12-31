@@ -93,6 +93,19 @@ window_settings:
   # Both apply live. Leave them 0 while measuring (docs/perf-remote.md).
   fps_limit: 0
   unfocused_fps_limit: 0
+# How the client looks: modern | original.
+#
+#   modern    our own look, the default: rim light, tonemapping, soft shores,
+#             snow that settles, windows that fade
+#   original  the v1.188 client's: none of these, and its own UI face from your
+#             Media.pk2
+#
+# Each is a list of keys (client/src/plugins/config/styles/*.yaml). They are
+# commented out below with their modern values, so uncommenting one overrides the
+# style for that key alone. The quality preset below may switch off what costs too
+# much on a weak GPU, in modern; it never adds anything to original.
+# Restart to change it.
+style: modern
 # Render quality. Bloom puts the main cameras on an HDR target, which is what
 # lets emissive props and the +N enhancement shine glow instead of clipping at
 # white. Disabling it restores the original LDR rendering exactly.
@@ -128,10 +141,9 @@ graphics:
   bloom:
     # enabled: true
     intensity: 0.15 # energy-conserving scatter strength, 0.0-1.0
-  # Metallic sheen on weapons/metal armor. Defaults adopt the mobile port's
-  # modernized look; the commented value on each line restores faithful 1.188.
+  # Metallic sheen on weapons/metal armor.
   sheen:
-    shine_pow: 2.0 # +N streak sharpening (streamerPOW); 1.0 = faithful soft streak
+    # shine_pow: 2.0 # style key: +N streak sharpening (streamerPOW); 1.0 = the original's soft streak
     # Brightness of the +N enhancement glow. The per-tier intensities are
     # scene-linear HDR values picked for a bloom-lit pipeline; with bloom off
     # the cameras have no HDR target, tonemapping happens in the forward pass
@@ -149,7 +161,7 @@ graphics:
   # (mobile-port look; the original has none). Selection highlighting is
   # separate and stays available with enabled: false.
   rim:
-    enabled: true
+    # enabled: true # style key; off in the low and minimal presets
     color: "5AFFFFFF" # AARRGGBB; alpha = strength (0x5A ~ mobile's 0.353)
     power: 3.0 # fresnel falloff (mobile ships 3)
     mode: relative # relative = lit x (1 + rim), survives HDR; absolute = plain add
@@ -251,9 +263,9 @@ graphics:
   # Weather looks the original does not have. snow_cover: snow settles on flat
   # ground and on roofs while it snows (the zone's snow or the winter event) and
   # melts within a minute after it stops; false keeps both bare, as v1.188 does.
-  # Live.
-  weather:
-    snow_cover: true
+  # Live. A style key.
+  # weather:
+    # snow_cover: true
   # How far the world is streamed, fogged and drawn, in world units (one region
   # is 1920). The defaults are the distances the client has always used, and
   # like the original they are fog-bound: the fog fades in from 3840 and is
@@ -406,8 +418,9 @@ graphics:
   # Fireworks over the town you stand in: new_year | always | off. new_year
   # launches them from five minutes before to half an hour after midnight on
   # New Year's Eve by the server's clock, always whenever you are in a town, off
-  # never: v1.188 only has the firework items a player fires. Applies live.
-  fireworks: new_year
+  # never: v1.188 only has the firework items a player fires. Applies live. A
+  # style key.
+  # fireworks: new_year
   # Water shader tier: high | low.
   #
   # high (default) is the current look — a transmissive material with real
@@ -505,7 +518,8 @@ graphics:
   # client is fixed-function D3D8 and applies no tonemap curve at all.
   #
   # Keep tony_mc_mapface (Bevy's default, and what this shipped with) if bloom
-  # is on - that is the case the curve exists for.
+  # is on - that is the case the curve exists for. A style key; the presets
+  # without bloom set none.
   # tonemapping: tony_mc_mapface
   # Depth-only prepass on the window cameras, so hidden opaque pixels are
   # rejected before their material runs. Facing the Jangan West waterfall it
@@ -600,14 +614,16 @@ hud:
   # original's 7
   toast_seconds: 7.0
   # true restores the original's warning tint, which is byte-identical to the
-  # quest-update one (255,119,119,251 ARGB) — severity carried by nothing.
-  toast_original_warning_color: false
+  # quest-update one (255,119,119,251 ARGB) — severity carried by nothing. A
+  # style key.
+  # toast_original_warning_color: false
   # Hide the mini-info's stat-up (+) button while there are no points to spend.
   # The original draws it always and greys it (Style=0 plus a _disable art
   # variant); we hide it, so its appearance is itself the "you levelled" cue.
   # Set false for the original's permanently-visible greyed button. The
   # character window's own +STR/+INT buttons are unaffected either way.
-  hide_statup_when_empty: true
+  # A style key.
+  # hide_statup_when_empty: true
   # Milliseconds per frame of the animated item-icon overlays — the sweep on
   # Seal-grade and Nasrun items, and the summoned-COS marker
   # (icon/item/etc/icon_edge_*.ddj). Left out, each runs at the Speed of its
@@ -624,8 +640,9 @@ hud:
   quickslot_arm_hold_seconds: 0.0
   quickslot_arm_fade_seconds: 4.0 # 0 = vanish instantly at the end of the hold
   # Windows fade in (150 ms) when they open and out (100 ms) when they close.
-  # The original opens and closes them at once; false gives that back.
-  window_fades: true
+  # The original opens and closes them at once; false gives that back. A style
+  # key.
+  # window_fades: true
   # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
   # original ships the whole 8-frame animation in data but NO trigger threshold,
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
@@ -649,8 +666,8 @@ hud:
     # Show each member's two mastery icons in the roster. The original's roster
     # has none. Its quick board and the match board's join-request dialog do,
     # and ours show them there whatever this says. The ids are on the wire
-    # already, so nothing is invented.
-    show_masteries: true
+    # already, so nothing is invented. A style key.
+    # show_masteries: true
     # Member portrait source. The original picks this in code and the candidate
     # art is all backdrops and status tints, so there is no original answer to
     # copy. icon = characterdata's own icon column keyed on the member's model
@@ -678,8 +695,8 @@ scenes:
   # The loading picture fades out into the world over 0.5 s, the time the
   # original's own dialogs take to fade, and the names over the heads fade in
   # and out over 0.15 s. The original's loading screen goes in one frame and
-  # its names pop; false gives that back.
-  soft_transitions: true
+  # its names pop; false gives that back. A style key.
+  # soft_transitions: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /
@@ -796,8 +813,8 @@ input:
   #   implement yet, so that device currently does nothing).
   mouse_scheme: zoom_orbit
 
-fonts:
-  # Which face the HUD draws with.
+# fonts:
+  # Which face the HUD draws with. A style key.
   # false (default): the bundled OFL face, Arimo — metric-compatible with
   #   Arial, variable weight, and Regular by default (the HUD used to draw in
   #   Fira Sans *Medium*, which read heavier). Latin only: it has no Hangul.
@@ -808,4 +825,4 @@ fonts:
   #   text never disappears.
   # This repository ships only OFL-licensed fonts; the original's faces are
   # yours to supply, exactly like every other SRO asset.
-  pk2_faces: false
+  # pk2_faces: false

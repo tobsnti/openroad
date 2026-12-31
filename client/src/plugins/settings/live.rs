@@ -129,6 +129,13 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                WindowIntent so a VSync change never re-asserts the size",
     },
     SettingsGroup {
+        field: "style",
+        liveness: Liveness::Restart,
+        note: "decides which built-in layer goes under config.yaml while the \
+               file is read (ClientConfig::from_file_with_preset); nothing \
+               re-reads it later",
+    },
+    SettingsGroup {
         field: "gpu",
         liveness: Liveness::Restart,
         note: "not a setting: the adapter class config::gpu_probe reads while \

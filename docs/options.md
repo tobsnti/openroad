@@ -94,7 +94,7 @@ A row that keeps the player's choice keeps it in one of three ways:
    quality rows keep the chosen step under the row's id. `apply_config_rows` lays it over
    `ClientConfig` on every change of the options, and `main` lays it over before the app
    is built, for the values that are read only then. A saved row wins over
-   `config.yaml`, which wins over the graphics preset. Why a step and not the original's
+   `config.yaml`, which wins over the graphics preset and the style. Why a step and not the original's
    value: [ADR 0012](adrs/adr-0012-graphics-presets-and-view-range.md), point 6.
 3. **In `extras`, as a value of `config.yaml`** (`settings/extras.rs`). This is for a
    value that has no slot in the original's file. A variant of `Extra` names its path in
