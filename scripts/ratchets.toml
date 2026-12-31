@@ -92,9 +92,9 @@ glob = "client/src/**/*.rs"
 regex = '"MsgBoxSimple"'
 ohne = ["client/src/plugins/hud/yes_no.rs"]
 bis_testmodul = true
-grenze = 9
+grenze = 6
 ziel = 2
-herkunft = "9 in 7 files on 01e2f5901 (fork/stamm/zug17); KONZEPT/06 6.6.1"
+herkunft = "9 in 7 files on 01e2f5901, 6 in 6 once the transport asks; KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "const SECTION: &str = \"MsgBoxSimple\";" }
 
 [[ratsche]]
