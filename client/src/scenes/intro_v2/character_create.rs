@@ -519,19 +519,24 @@ fn gender_button_style(assets: &IntroV2Assets, gender: Gender, selected: bool) -
 }
 
 /// `OnEnter(CharacterCreate)`: clears the keep-alive marker and opens the
-/// creation's windows; the preview is spawned by [`update_preview`] on the first
-/// change of the freshly-inserted [`CharCreateSelection`].
+/// creation's windows; the preview is spawned by [`update_preview`] on the
+/// change of the [`CharCreateSelection`] that is told here.
 pub fn enter_character_create(
     mut commands: Commands,
-    selection: Option<Res<CharCreateSelection>>,
+    selection: Option<ResMut<CharCreateSelection>>,
     mut windows: Windows,
 ) {
     commands.remove_resource::<EnteringCharacterCreate>();
-    // The race is picked on the region-select board, which inserts the
-    // resource before the state switch; `init_resource` keeps that choice and
-    // only fills in a default when the screen is entered some other way.
-    let race = selection.map(|s| s.race).unwrap_or_default();
-    commands.init_resource::<CharCreateSelection>();
+    // The race is picked on the region-select board, a flight of the camera
+    // before this state: nobody here saw that change, so it is told again. The
+    // default is for a screen that is entered some other way.
+    let race = if let Some(mut picked) = selection {
+        picked.set_changed();
+        picked.race
+    } else {
+        commands.init_resource::<CharCreateSelection>();
+        Race::default()
+    };
     commands.init_resource::<CharCreatePreviewView>();
     commands.init_resource::<CharCreateFocus>();
     windows.open(CharRotateWindow::ID);
@@ -1119,6 +1124,34 @@ mod tests {
         // unchanged on purpose — these two are correct against the data
         assert_eq!(Garment::Light.label(Race::European).1, "Light Armor");
         assert_eq!(Garment::Heavy.label(Race::European).1, "Heavy Armor");
+    }
+
+    /// The race is picked on the board, and the camera flies to its idol before the
+    /// creation begins. What is drawn on a change of the choice is drawn then.
+    #[test]
+    fn a_race_picked_before_the_flight_is_news_to_the_creation() {
+        use sro_ui::windows::{WindowRegister, WindowStack};
+
+        #[derive(Resource, Default)]
+        struct Drawn(u32);
+
+        let mut app = App::new();
+        app.init_resource::<WindowRegister>()
+            .init_resource::<WindowStack>()
+            .init_resource::<Drawn>()
+            .init_resource::<CharCreateSelection>()
+            .add_systems(
+                Update,
+                (|mut drawn: ResMut<Drawn>| drawn.0 += 1)
+                    .run_if(resource_exists_and_changed::<CharCreateSelection>),
+            );
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 1);
+        let entered = app.world_mut().run_system_cached(enter_character_create);
+        entered.expect("the creation begins");
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 2);
     }
 
     #[test]
