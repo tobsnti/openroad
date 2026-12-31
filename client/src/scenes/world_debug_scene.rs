@@ -64,7 +64,7 @@ pub fn run_terrain_benchmark(
     config: ClientConfig,
     sro_assets: SroAssetPlugin,
     assets_dir: PathBuf,
-) {
+) -> AppExit {
     let material_defaults = config.graphics.to_material_defaults();
     let present_mode = config.window_settings.present_mode.to_present_mode();
     let desired_maximum_frame_latency = config.window_settings.frame_latency();
@@ -116,7 +116,7 @@ pub fn run_terrain_benchmark(
             // `OPENROAD_SCREENSHOT` is set.
             crate::plugins::dev::auto_screenshot::AutoScreenshotPlugin,
         ))
-        .run();
+        .run()
 }
 
 /// The smallest OpenRoad application which still uses its real terrain

@@ -86,7 +86,7 @@ use packets::hexdump;
 use packets::region::{is_dungeon, sector, REGION_SIZE};
 
 /// Build and run the headless net-check app. Blocks until the process is killed.
-pub fn run_headless(config: ClientConfig) {
+pub fn run_headless(config: ClientConfig) -> AppExit {
     App::new()
         .add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_millis(5))))
         .add_plugins(LogPlugin {
@@ -146,7 +146,7 @@ pub fn run_headless(config: ClientConfig) {
                 netcheck_fire_probe,
             ),
         )
-        .run();
+        .run()
 }
 
 /// Name the build in the run's own log: a bench result can only be tied to a

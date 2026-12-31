@@ -412,7 +412,8 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
     app.add_plugins(plugins::dynamic_resolution::DynamicResolutionPlugin);
 }
 
-fn main() {
+/// Returns what the app ended with, so that a script sees the codes of a `SCREENSHOT` run.
+fn main() -> AppExit {
     crash::install(crash::CRASH_DIR.into());
     let working_dir = env::current_dir().unwrap();
     let mut assets_dir = working_dir.clone();
@@ -446,8 +447,7 @@ fn main() {
     // Headless net-check mode: drive the full network roundtrip with no window
     // and dump packets, then exit. Reuses the net stack minus rendering/scenes.
     if env::var("NETCHECK").is_ok() {
-        netcheck::run_headless(config);
-        return;
+        return netcheck::run_headless(config);
     }
 
     let sro_assets = SroAssetPlugin::open(&pk2_dir(), Pk2Key::resolve())
@@ -464,8 +464,7 @@ fn main() {
         .is_some_and(|scene| scene.eq_ignore_ascii_case("world_debug"))
         || (scene_override.is_none() && config.scenes.startup.eq_ignore_ascii_case("world_debug"));
     if run_terrain_benchmark {
-        scenes::world_debug_scene::run_terrain_benchmark(config, sro_assets, assets_dir);
-        return;
+        return scenes::world_debug_scene::run_terrain_benchmark(config, sro_assets, assets_dir);
     }
 
     let dev_tools = config.dev_tools;
@@ -557,5 +556,5 @@ fn main() {
         ));
     add_client_plugins(&mut app, dev_tools, diagnostics);
 
-    app.run();
+    app.run()
 }
