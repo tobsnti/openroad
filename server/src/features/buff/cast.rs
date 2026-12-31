@@ -211,19 +211,18 @@ pub(super) fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<
     instance
 }
 
-/// The cast `instance` of `buff` ends, and `on` gets what it does ([`give`]).
+/// The cast `instance` of `buff` ends, and `on`, or else `uid` itself, gets what it does
+/// ([`give`]).
 /// Who knows `uid` is told of the end (0xB071; a heal's names whom it is on, and
 /// one without a casting time has none [F OpenVSRO, e404152d5]), and `uid` pays
 /// the MP ([`casting::pay`]).
 ///
-/// It fails if `on` is nobody, because who it was for is gone, if `uid` is no
-/// longer able to cast it ([`casting::unable`]) or if another buff holds its
-/// place on `uid`, which who knows `uid` is told (0xB071 `02` without a code),
-/// and `uid` pays nothing. On someone else it is lost if that place is held by now,
-/// and paid for [F OpenVSRO, e404152d5]. The original checks the first two in every
-/// round of the cast, and ends the buff that gives way when the cast begins. Of
-/// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
-/// one that gives way.
+/// It fails ([`casting::fizzle`]) if `uid` is no longer able to cast it
+/// ([`casting::unable`]) or if another buff holds its place on `uid`, which pays
+/// nothing then. On someone else it is lost if that place is held by now, and paid
+/// for [F OpenVSRO, e404152d5]. The original checks the first in every round of the
+/// cast, and ends the buff that gives way when the cast begins. Of the buffs cast
+/// here only FRENZYA_DAMAGE has both a casting time, 500 ms, and one that gives way.
 ///
 /// Whom it was on, for what else it does to them ([`Buff::revives`], [`Buff::cures`]).
 pub(crate) fn finish(
@@ -233,14 +232,13 @@ pub(crate) fn finish(
     instance: u32,
     on: Option<u32>,
 ) -> Vec<u32> {
-    let observers = world.observers(uid);
     let able = casting::unable(world, uid, &buff.cast).is_none();
     let able = able && (buff.targeted || place(world, uid, buff).is_ok());
-    let Some(on) = on.filter(|_| able) else {
-        let failed = SkillEnd::Failure { error: 0, instance };
-        world.broadcast(&observers, Packet::SkillEnd(failed));
+    if !able {
+        casting::fizzle(world, uid, instance);
         return Vec::new();
-    };
+    }
+    let on = on.unwrap_or(uid);
     let heals = !buff.runs();
     if !heals || buff.cast.casting_ms > 0 {
         let ended = SkillEnd::Success {
@@ -248,6 +246,7 @@ pub(crate) fn finish(
             target: if heals && buff.targeted { on } else { 0 },
             kind: ActionKind::None,
         };
+        let observers = world.observers(uid);
         world.broadcast(&observers, Packet::SkillEnd(ended));
     }
     let on = match buff.aura || buff.lies {

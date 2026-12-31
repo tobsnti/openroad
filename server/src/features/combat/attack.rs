@@ -22,6 +22,11 @@
 //! follows that the client did not ask for (7 of 7 casts) [V capture, peer
 //! vSRO].
 //!
+//! A cast whose target dies, hides or leaves before the hits land comes to nothing (0xB071 `02`),
+//! and so does one whose caster is stunned or without its weapon or MP by then; it costs no MP
+//! [F OpenVSRO, e404152d5]. The original ends the attack with it, here that ends when the cast
+//! would have.
+//!
 //! A buff takes its turn among a character's attacks and runs once its casting
 //! time has passed; what it does is [`buff`]'s. One for someone else goes the
 //! same way as an attack: its caster walks into reach first.
@@ -159,10 +164,22 @@ pub(crate) fn casts(world: &World, uid: u32) -> bool {
     attack.hits_at.is_some() || skill.is_some_and(|skill| skill.chain.is_some())
 }
 
-/// Character `uid` does no more what its client asked for, which is not told.
+/// Character `uid` does no more what its client asked for, which is not told but for the cast
+/// that is [`cut`].
 pub(crate) fn stop(world: &mut World, uid: u32) {
+    cut(world, uid);
     let f = fighter(world, uid);
     (f.attack, f.queued, f.pickup) = (None, None, None);
+}
+
+/// The cast of `uid` whose hits are still to land, if it is at one, comes to nothing
+/// ([`casting::fizzle`]) and costs no MP.
+fn cut(world: &mut World, uid: u32) {
+    let attack = fighter(world, uid).attack.as_mut();
+    let Some((instance, _)) = attack.and_then(|attack| attack.hits_at.take()) else {
+        return;
+    };
+    casting::fizzle(world, uid, instance);
 }
 
 /// What the client of `uid` that cancels is answered. The request that waits is
@@ -459,6 +476,11 @@ fn attack(world: &mut World, uid: u32) {
     let Some(mut attack) = fighter(world, uid).attack else {
         return;
     };
+    // The swing goes on to its end, as the next cast has to wait for that anyhow ([`locked`]).
+    if attack.hits_at.is_some() && target_gone(world, uid, session, attack) {
+        attack.hits_at = None;
+        cut(world, uid);
+    }
     if let Some((instance, _)) = attack.hits_at.filter(|&(_, at)| now >= at) {
         attack.hits_at = None;
         fighter(world, uid).attack = Some(attack);
@@ -617,6 +639,14 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     (able && theirs).then_some((character.position, 2.0 * CHARACTER_RADIUS))
 }
 
+/// Whether the target of `uid`'s `attack`, if that has one, is not there for it ([`aim`]). Where
+/// the original wants it near, here the client of `uid` must know it.
+fn target_gone(world: &World, uid: u32, session: SessionId, attack: Attack) -> bool {
+    let known = |target| target == uid || world.knows(session, target);
+    let there = |target| known(target) && aim(world, uid, attack).is_some();
+    attack.target.is_some_and(|target| !there(target))
+}
+
 /// Why `uid` may not cast `buff` now, if it may not ([`buff::refusal`]): nobody hides in a
 /// fight either [F OpenVSRO, e404152d5].
 fn buff_refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
@@ -628,11 +658,10 @@ fn buff_refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 /// Why `uid`'s attack may not start, if it may not. The original checks an
 /// attack when it starts, not only when it is asked for: a skill again as at
 /// its request, a swing the same way ([`casting::refusal`]; it costs nothing, so
-/// only a broken weapon bars it), then the target ([`target::barred`], [`aim`]), and for
-/// a buff what runs on it ([`buff::barred`]) [F OpenVSRO, 3fd41c714]; where the original also
-/// wants it near, here the client must know it. All 38 refusals for the target in
-/// the capture came after the request's `01 01`, or the `02 01` of one that waited;
-/// 33 of the targets were gone before the request [V capture, peer vSRO].
+/// only a broken weapon bars it), then the target ([`target::barred`], [`target_gone`]), and
+/// for a buff what runs on it ([`buff::barred`]) [F OpenVSRO, 3fd41c714]. All 38 refusals for
+/// the target in the capture came after the request's `01 01`, or the `02 01` of one that
+/// waited; 33 of the targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
@@ -646,10 +675,8 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
             })
         }
     };
-    let known = |target| target == uid || world.knows(session, target);
-    let there = |target| known(target) && aim(world, uid, attack).is_some();
-    let lost = attack.target.is_some_and(|target| !there(target));
-    let refusal = refusal.or(lost.then_some(NO_TARGET));
+    let gone = target_gone(world, uid, session, attack);
+    let refusal = refusal.or(gone.then_some(NO_TARGET));
     let barred = || match &buff {
         Some(buff) => buff::barred(world, uid, buff, attack.target?),
         None => {
@@ -673,6 +700,7 @@ fn refuse(world: &mut World, uid: u32, error: u16) {
 /// to start in the next step; the client is told how many remain (`02 n`),
 /// as the original does when its first command ends [F OpenVSRO, 3fd41c714].
 fn end(world: &mut World, uid: u32) {
+    cut(world, uid);
     let f = fighter(world, uid);
     f.attack = f.queued.take();
     let queue_len = u8::from(f.attack.is_some());
@@ -797,13 +825,11 @@ fn cast_buff(world: &mut World, uid: u32, mut attack: Attack, buff: &Buff) {
     occupy(world, uid, attack, &buff.cast);
 }
 
-/// The hits of a cast with a casting time land (0xB071 to who sees both), if
-/// its target is still there, or its buff runs ([`buff::finish`]).
+/// The hits of a cast with a casting time land (0xB071 to who sees both), or its buff runs
+/// ([`buff::finish`]), if `uid` is still able to cast it ([`casting::unable`]).
 fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     if let Some(buff) = buff_of(world, uid, attack) {
-        let there = aim(world, uid, attack).is_some();
-        let on = attack.target.map_or(Some(uid), |t| there.then_some(t));
-        for on in buff::finish(world, uid, &buff, instance, on) {
+        for on in buff::finish(world, uid, &buff, instance, attack.target) {
             if let Some(revival) = &buff.revives {
                 death::offer(world, uid, on, revival);
             }
@@ -813,12 +839,9 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
         }
         return;
     }
-    let aim = |t| target::aim(world, uid, t, attack.skill);
-    let there = |t| world.monster(t).is_some() || aim(t).is_some();
-    let there = |t| there(t) && knockdown::taken(world, uid, t, attack.skill).is_some();
-    let there = attack.target.is_none_or(there);
-    let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
-        return;
+    let able = |skill: &AttackSkill| casting::unable(world, uid, &skill.cast).is_none();
+    let Some(skill) = resolve(world, uid, attack.skill).filter(able) else {
+        return casting::fizzle(world, uid, instance);
     };
     let (kind, tolls) = struck(world, uid, attack, &skill);
     let end = SkillEnd::Success {

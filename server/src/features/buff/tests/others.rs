@@ -270,8 +270,8 @@ fn its_caster_walks_into_reach_first() {
     assert!(of(&mut world, second).hp > 100);
 }
 
-/// Second dies in the middle of the cast, which then fails (0xB071 `02`) and costs
-/// nothing.
+/// Second dies in the middle of the cast, which then fails at once (0xB071 `02`) and
+/// costs nothing.
 #[test]
 fn a_cast_for_who_is_gone_fails() {
     let (mut world, [a, _], [hero, second]) = pair(20.0, None);
@@ -279,9 +279,11 @@ fn a_cast_for_who_is_gone_fails() {
     steps(&mut world, 10);
     let instance = instance_of(&frames(&mut world, a)).to_le_bytes();
     of(&mut world, second).hp = 0;
-    steps(&mut world, 22);
+    world.step();
     let failed = [&[2, 0, 0][..], &instance].concat();
     assert_eq!(frames(&mut world, a), [(0xB071, failed)]);
+    steps(&mut world, 21);
+    assert_eq!(frames(&mut world, a), []);
     assert_eq!(of(&mut world, hero).mp, 239);
 }
 
