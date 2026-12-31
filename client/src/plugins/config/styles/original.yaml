@@ -27,6 +27,9 @@ graphics:
     snow_cover: false
   # only the firework items a player fires
   fireworks: "off"
+combat:
+  # the key for the next enemy finds enemy players only [F OpenVSRO, e404152d5]
+  target_key_finds_monsters: false
 hud:
   # windows open and close in one frame
   window_fades: false

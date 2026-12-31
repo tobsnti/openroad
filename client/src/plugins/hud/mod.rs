@@ -75,6 +75,7 @@ pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
+pub mod next_target;
 pub mod npc_dialog;
 pub mod page_spin;
 pub mod page_strip;

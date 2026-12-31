@@ -182,6 +182,7 @@ mod tests {
             assert_eq!(graphics.sheen.shine_pow, 2.0, "{name}");
             assert!(graphics.weather.snow_cover, "{name}");
             assert_eq!(graphics.fireworks, Fireworks::NewYear, "{name}");
+            assert!(config.combat.target_key_finds_monsters, "{name}");
             assert!(config.hud.window_fades, "{name}");
             assert_eq!(config.input.camera_farthest, 400.0, "{name}");
             assert!(config.hud.target_percent, "{name}");
@@ -248,6 +249,7 @@ mod tests {
         assert_eq!(graphics.effect_soft_fade, 0.0);
         assert!(!graphics.weather.snow_cover);
         assert_eq!(graphics.fireworks, Fireworks::Off);
+        assert!(!config.combat.target_key_finds_monsters);
         assert!(!config.hud.window_fades);
         assert_eq!(config.input.camera_farthest, 150.0);
         assert!(!config.hud.target_percent);
