@@ -271,7 +271,7 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
             ),
             // zone BGM from effectenvsnd.txt, played out of Music.pk2 (#771)
             plugins::zone_ambience::ZoneAmbiencePlugin,
-            plugins::zone_bgm::ZoneBgmPlugin,
+            (plugins::zone_bgm::ZoneBgmPlugin, plugins::presence::plugin),
             // per-texel metallic sheen of EnvMap resources (weapons, armor)
             // Nested as one element: Bevy's `Plugins` tuple impl tops out at
             // 15, and these two custom materials belong together anyway.

@@ -31,6 +31,11 @@ pub struct CharacterInfoRow {
     /// What it gives off when it is hit, such as blood: an `.efp` in `hiteffect` by its
     /// bare name, or `none`.
     pub hit_effect: String,
+    /// What it brings with it for whoever sees it, as numbers that add up: 1 a storm, 2 the
+    /// music of its fight, whose file follows (`2,roc_battle.ogg`), and 4 that it is drawn in
+    /// full detail however far away it is.
+    #[row(skip = 1)]
+    pub presence: String,
 }
 
 impl CharacterInfoRow {
@@ -91,6 +96,7 @@ mod tests {
             death_model: String::new(),
             hit_position: String::new(),
             hit_effect: String::new(),
+            presence: String::new(),
         };
         let wolves = ["COS_P_WOLF_009", "COS_P_WOLF_010", "COS_P_WOLF_011"];
         assert_eq!(row("COS_P_WOLF_009~011").codenames(), wolves);

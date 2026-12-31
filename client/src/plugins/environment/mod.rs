@@ -44,6 +44,7 @@ use crate::plugins::map::terrain::{
 };
 use crate::plugins::map::water_hq_material::HighQualityWaterMaterial;
 use crate::plugins::map::water_material::LowQualityWaterMaterial;
+use crate::plugins::presence::Presence;
 use crate::plugins::skybox::{
     CloudLayerMaterial, CloudMaterial, SkyGradientMaterial, SkyboxMaterial, SKY_COLOR_HEX,
 };
@@ -361,6 +362,28 @@ impl EnvSample {
                 .night_intensity
                 .sample(t)
                 .map_or(0.0, |v| ((v + 1.0) / 2.0).clamp(0.0, 1.0)),
+        }
+    }
+
+    /// The storm that a creature brings, at any hour: a violet sky full of clouds, a red light,
+    /// and a black fog that begins at the eye [F OpenVSRO, e404152d5].
+    fn storm() -> Self {
+        let rgb = |red: f32, green: f32, blue: f32| Vec3::new(red, green, blue) / 255.0;
+        Self {
+            sun_color: rgb(128.0, 49.0, 62.0),
+            sun_disc_color: Vec3::ONE,
+            ambient_color: rgb(117.0, 101.0, 120.0),
+            terrain_ambient_color: rgb(134.0, 139.0, 86.0),
+            // The square root of its color, as the original fogs.
+            fog_color: rgb(11.0, 9.0, 12.0).powf(0.5),
+            fog_near: -1.0,
+            fog_far: 1.0,
+            sky_color: rgb(46.0, 75.0, 156.0),
+            sky_bottom_color: rgb(105.0, 76.0, 138.0),
+            water_color: rgb(88.0, 151.0, 192.0),
+            cloud_color: rgb(104.0, 66.0, 115.0),
+            cloud_alpha: 1.0,
+            night_intensity: 0.0,
         }
     }
 
@@ -875,7 +898,7 @@ const MIN_SUN_ELEVATION: f32 = 10.0 * PI / 180.0;
 fn apply_environment(
     time: Res<Time>,
     // tupled: this system is at Bevy's 16-parameter ceiling
-    (tod, weather): (Res<TimeOfDay>, Res<weather::Weather>),
+    (tod, weather, presence): (Res<TimeOfDay>, Res<weather::Weather>, Res<Presence>),
     settings: Res<EnvironmentSettings>,
     (config, mut view): (
         Res<crate::plugins::config::ClientConfig>,
@@ -936,7 +959,9 @@ fn apply_environment(
     };
 
     let mut target = EnvSample::from_profile(profile, tod.t);
-    if weather.is_overcast() {
+    if presence.storm {
+        target = EnvSample::storm();
+    } else if weather.is_overcast() {
         target = target.overcast();
     }
     let sample = match &smoothing.0 {

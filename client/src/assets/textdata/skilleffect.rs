@@ -20,6 +20,8 @@ use std::collections::{HashMap, HashSet};
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::{LoadError, Table};
 
+use super::zonesound::music_path;
+
 /// One `skillaniset2` row: the animation binding of a skill.
 #[derive(Debug, Clone, Default)]
 pub struct SkillAniSet {
@@ -378,6 +380,10 @@ pub struct CharacterEffects {
     pub hit_reach: f32,
     /// Its rows of what it gives off all the time, as if they were a skill.
     pub keep: String,
+    /// Whether a storm comes with it.
+    pub storm: bool,
+    /// The music of its fight, an asset path.
+    pub music: Option<String>,
 }
 
 impl CharacterEffects {
@@ -632,6 +638,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             "RT_DUMMY" => RideType::Dummy,
             _ => RideType::Saddle,
         };
+        let (brings, music) = row.presence.split_once(',').unwrap_or((&row.presence, ""));
+        let brings: u8 = brings.trim().parse().unwrap_or(0);
         let effects = CharacterEffects {
             sound_class: row.sound_class.clone(),
             height: row.size.map_or(1.0, |size| size / 2.0),
@@ -641,6 +649,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             hit_height: hit.y,
             hit_reach: -hit.z,
             keep: format!("EFFECT_AM_{}", row.codename),
+            storm: brings & 1 != 0,
+            music: (brings & 2 != 0).then(|| music_path(music.trim())),
         };
         let names = row.codenames().into_iter();
         let characters = names.map(|name| (name, effects.clone()));
@@ -1067,7 +1077,12 @@ mod tests {
         let fall = [(5, "res\\mob\\Wolf_die.bsr")];
         let wolves = row(
             &[
-                &[(0, "WOLF_09~10"), (1, "DOG"), (2, "1.5")][..],
+                &[
+                    (0, "WOLF_09~10"),
+                    (1, "DOG"),
+                    (2, "1.5"),
+                    (11, "3,Wolf.ogg"),
+                ][..],
                 &fall,
                 &hit,
             ]
@@ -1107,6 +1122,8 @@ mod tests {
             hit_height: 14.0,
             hit_reach: 3.6,
             keep: "EFFECT_AM_WOLF_09~10".to_string(),
+            storm: true,
+            music: Some("music://wolf.ogg".to_string()),
         };
         assert_eq!(table.characters["WOLF_10"], wolf);
         let skill = &table.skills[0];
