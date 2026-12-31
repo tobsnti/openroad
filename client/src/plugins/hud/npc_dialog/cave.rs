@@ -216,10 +216,8 @@ mod tests {
 
     #[test]
     fn the_cave_that_somebody_leaves_is_of_a_fortress_of_his_guild() {
-        let roster = GuildRoster {
-            data: Some(record()),
-            ..default()
-        };
+        let mut roster = GuildRoster::default();
+        roster.data = Some(record());
         let left = |holder: &str| {
             let holders = FortressHolders::with(1, holder, "Master");
             left_by(&tables(), &holders, &roster)
