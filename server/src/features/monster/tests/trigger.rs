@@ -8,7 +8,7 @@ use super::hero;
 use super::life::die;
 use crate::features::testing::fight::{arena, MANGNYANG};
 use crate::features::testing::{
-    arrive, character, empty_shard, frames, opcodes, row, shard, wire, REGION,
+    arrive, character, empty_shard, frames, opcodes, row, shard, steps, wire, REGION,
 };
 use crate::features::travel::api::{open, start_teleport};
 use crate::gameworld::GameWorld;
@@ -246,6 +246,27 @@ fn what_a_dead_monster_brings_goes_by_its_level_and_its_killers() {
         world.killed(cast[0].1, dead);
         let sent = world.monsters().filter(|(_, m)| m.data.rarity == 6);
         assert_eq!(sent.count(), count, "{asked:?}");
+    }
+}
+
+/// The seven pillars do nothing until somebody destroys them: then four to six ghosts come out,
+/// and one more.
+#[test]
+#[ignore = "needs OPENROAD_TEXTDATA_DIR with the tables of docs/shard-export.md"]
+fn ghosts_come_out_of_a_pillar_that_is_destroyed() {
+    let textdata = std::env::var("OPENROAD_TEXTDATA_DIR").expect("OPENROAD_TEXTDATA_DIR");
+    let mut refdata = RefData::load(Path::new(&textdata)).unwrap();
+    refdata.nests.clear();
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+    let (_, hero) = cast[0];
+    for (pillar, ghost) in (36034..=36040).zip(36048..) {
+        let here = world.player(hero).unwrap().character.position;
+        let pillar = world.place_monster(pillar, here).expect("it has a row");
+        world.monster_mut(pillar).unwrap().hp = 0;
+        world.killed(hero, pillar);
+        steps(&mut world, 2);
+        let ghosts = world.monsters().filter(|(_, m)| m.ref_id == ghost);
+        assert!((5..=7).contains(&ghosts.count()), "{ghost}");
     }
 }
 
