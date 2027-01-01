@@ -10,6 +10,7 @@ use super::structures::{fortress, inside, structure, INSIDE, OUTSIDE, TOWER};
 use super::war::comes_to_war;
 use super::winch::{is, refused as declined, says};
 use super::*;
+use crate::features::siege::guards::{stand, Posted};
 use crate::features::siege::war::end;
 use crate::features::testing::fight::{add_bites, attack, monster_row, refused};
 use crate::features::testing::steps;
@@ -179,6 +180,32 @@ fn a_guard_fights_in_a_war_whoever_may_attack_it() {
     steps(&mut world, 3 * STEPS_PER_SECOND);
     assert_eq!(bitten(&mut world, [kiro, zoe]), [false; 2]);
     assert!(world.monster(guard).unwrap().hp > 0);
+}
+
+/// Kiro's guild is not in the union of Hero's, whose two guards spare each other.
+#[test]
+fn guards_of_foes_fight_each_other() {
+    let (mut world, cast, guard) = guarded();
+    let [reds, blues] = [0, 1].map(|at| world.guild_of(cast[at].1).unwrap());
+    comes_to_war(&mut world, cast);
+    let posted = |world: &mut World, guild, x| {
+        let its = Posted {
+            fortress: 1,
+            guild,
+            model: GUARD,
+            hp: HP,
+            position: inside(x),
+        };
+        stand(world, None, its).unwrap()
+    };
+    let hp = |world: &World, uid| world.monster(uid).map_or(0, |guard| guard.hp);
+    let friend = posted(&mut world, reds, 950.0);
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    assert_eq!([guard, friend].map(|uid| hp(&world, uid)), [HP; 2]);
+    let foe = posted(&mut world, blues, 951.5);
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    assert!(hp(&world, foe) < HP);
+    assert!(hp(&world, guard) + hp(&world, friend) < 2 * HP);
 }
 
 #[test]
