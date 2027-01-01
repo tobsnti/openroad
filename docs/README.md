@@ -22,6 +22,16 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   levels, and where something new goes
 - [`architecture/03-runtime.md`](architecture/03-runtime.md) — what happens between client and
   server at a login, a blow, a purchase and a teleport
+- [`architecture/04-server.md`](architecture/04-server.md) — the inside of the server: its
+  threads, a step of the world, how a feature hangs in, what is stored
+- [`architecture/05-client.md`](architecture/05-client.md) — how the client is built: its
+  crates, the start, the scenes, the way of a packet
+- [`architecture/05b-client-windows.md`](architecture/05b-client-windows.md) — how a window, a
+  key press and a setting travel through the client
+- [`architecture/05c-client-rendering.md`](architecture/05c-client-rendering.md) — how the
+  client draws the world: the way of a frame, light, shadows, effects, shaders
+- [`architecture/06-data.md`](architecture/06-data.md) — what is in which file of the game, and
+  who reads it
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned
