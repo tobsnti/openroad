@@ -1,4 +1,4 @@
-//! What a body plays for what it does, in one place (KONZEPT/06 §6.6.1).
+//! What a body plays for what it does, in one place.
 //!
 //! A body's clips sit in its [`AnimationLibrary`] under the animation group and
 //! the type id its resource gives them. A caller says what the body does

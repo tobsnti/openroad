@@ -1,4 +1,4 @@
-//! The NPC store window as data (KONZEPT/06 §6.4.5): what each control of its layout shows.
+//! The NPC store window as data: what each control of its layout shows.
 //!
 //! Idea: `ifstore.txt` (class `CIFStoreForPackage`) says where every control stands, how large it
 //! is and what it is cut from. This file says only what the store writes onto them: the goods on

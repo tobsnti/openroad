@@ -1,7 +1,7 @@
 Interface Text
-// Our layout of the character selection (KONZEPT/06 §6.4.9). It copies
+// Our layout of the character selection. It copies
 // nothing: each block names a control of the player's pscharacterselect.txt
-// and gives only its rect (a placement, §6.1.6). A section line is where the
+// and gives only its rect (a placement). A section line is where the
 // window stands: how far its upper left corner is from the point of the screen
 // its spec names (WindowPlace::ScreenPoint); for Warning, how far its middle is
 // from the screen's (WindowPlace::ScreenCenter).

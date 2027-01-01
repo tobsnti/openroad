@@ -118,7 +118,7 @@ mod tests {
     }
 
     /// Our layout file builds without the player's data: it only places the
-    /// buttons, three slots from the left, measured at capture-orig.
+    /// buttons, three slots from the left, measured on the original.
     #[test]
     fn our_button_layout_only_places() {
         let section = our_section("Buttons");

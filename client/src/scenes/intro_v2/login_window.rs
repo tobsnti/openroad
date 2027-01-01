@@ -1,5 +1,5 @@
 //! The login form as a window of the window service, built from the player's
-//! own `pstitle.txt` (C Nachtrag 44): section `Login` with the edits, labels and
+//! own `pstitle.txt`: section `Login` with the edits, labels and
 //! the server button, and from section `Title` the window art, Connect, Exit
 //! and the logo, which our `or_login.txt` places. The first real user of
 //! `add_window`.
