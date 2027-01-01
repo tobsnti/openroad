@@ -36,6 +36,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   who reads it
 - [`architecture/07-quality.md`](architecture/07-quality.md) — how we know that it works: the
   gate, the tests, what they need and what they cannot see
+- [`architecture/09-process.md`](architecture/09-process.md) — the way of a change, from the idea
+  to `main`, and how it is taken back
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned
