@@ -188,15 +188,21 @@ impl MapDef {
     pub fn bottom_du(&self) -> f32 {
         self.z2 as f32 * DU_PER_REGION + self.off_bottom
     }
-    /// Map pixels per display unit.
+    /// Map pixels per display unit, from west to east.
     pub fn px_per_du(&self) -> f32 {
         self.logical_w / (self.right_du() - self.left_du())
     }
     /// Project global display-unit coordinates onto the map image (pixels,
-    /// y down from the image's top edge).
+    /// y down from the image's top edge). Each axis has its own scale
+    /// [F OpenVSRO, e404152d5]: the map of the fortress of Jangan is 3.5 % taller.
     pub fn project(&self, gx_du: f32, gz_du: f32) -> Vec2 {
-        let k = self.px_per_du();
-        Vec2::new((gx_du - self.left_du()) * k, (self.top_du() - gz_du) * k)
+        let down = self.logical_h / (self.top_du() - self.bottom_du());
+        let (east, south) = (gx_du - self.left_du(), self.top_du() - gz_du);
+        Vec2::new(east * self.px_per_du(), south * down)
+    }
+    /// The maps of the fortresses have numbers of their own [F OpenVSRO, e404152d5].
+    pub fn is_fortress(&self) -> bool {
+        (1001..2001).contains(&self.id)
     }
     /// The point `offset` map pixels right of and below the NW corner of a region cell, which is
     /// how the tables of the client place what they draw on a map.
@@ -265,11 +271,15 @@ impl WorldMapTable {
         self.maps.iter().find(|map| map.id == id)
     }
 
-    /// The enabled city/area map covering a region, if any.
-    pub fn city_map_for_region(&self, rx: i32, rz: i32) -> Option<&MapDef> {
-        self.maps
-            .iter()
-            .find(|map| !map.tiled && map.enabled && map.contains_region(rx, rz))
+    /// The map of the city, area or fortress covering a region, if any. The rows of the
+    /// fortresses are not marked as enabled, and the original looks at them after the others
+    /// [F OpenVSRO, e404152d5].
+    pub fn local_map_for_region(&self, rx: i32, rz: i32) -> Option<&MapDef> {
+        let mut maps = self.maps.iter();
+        maps.find(|map| {
+            let is_local = !map.tiled && (map.enabled || map.is_fortress());
+            is_local && map.contains_region(rx, rz)
+        })
     }
 
     pub fn pois_for(&self, map_id: u32) -> impl Iterator<Item = &PoiDef> {
@@ -487,6 +497,7 @@ mod test {
     const MAPINFO: &str = "#section\tWLocalmap\t\t\n\
         0\t0\tW\tinterface\\worldmap\\map\\map_world_\t128\t128\t128\t128\t4224\t1408\t46\t113\t177\t70\t0\t192\t192\t0\txxx\tUIIT_PAG_WORLDMAP\t0\t4x4\t\n\
         1\t1\tJ\tinterface\\worldmap\\map\\map_jangan.ddj\t1024\t1024\t1024\t768\t1024\t768\t166\t99\t170\t96\t96\t96\t96\t96\txxx\tUIIT_STT_JANGAN\t1\txxx\t\n\
+        1001\t1\tF\tinterface\\worldmap\\map\\map_fort_jangan.ddj\t1024\t1024\t1024\t819\t1024\t819\t69\t71\t74\t67\t-48\t48\t48\t0\tINS_FORT_JA\tSN_FORTRESS_JANGAN\t0\txxx\t\n\
         #section\tDungeonmap\t\t\n\
         2001\tKR\tF\t1\t4\t32769\t3\t3\t768\t768\t127\t128\t129\t126\t1.0\tinterface\\worldmap\\dungeon\\map_world_donf01_\t1\tDH_A01_FLOOR01\t1\t0\t0\t0\t0\n\
         2002\tKR\tF\t2\t4\t32769\t3\t3\t768\t768\t127\t128\t129\t126\t1.0\tinterface\\worldmap\\dungeon\\map_world_donf02_\t1\tDH_A01_FLOOR02\t0\t0\t0\t0\t0\n";
@@ -507,7 +518,7 @@ mod test {
     #[test]
     fn parses_maps_and_projects() {
         let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
-        assert_eq!(table.maps.len(), 2);
+        assert_eq!(table.maps.len(), 3);
 
         let world = table.map(0).unwrap();
         assert!(world.tiled);
@@ -521,7 +532,7 @@ mod test {
         // Jangan region 168x97 is inside the city rect, 150x97 is not
         assert!(jangan.contains_region(168, 97));
         assert!(!jangan.contains_region(150, 97));
-        assert_eq!(table.city_map_for_region(168, 97).unwrap().id, 1);
+        assert_eq!(table.local_map_for_region(168, 97).unwrap().id, 1);
 
         // the city rect center projects into the image
         let center_du = (jangan.left_du() + jangan.right_du()) / 2.0;
@@ -530,11 +541,22 @@ mod test {
         assert!((center.y - 384.0).abs() < 1.0);
     }
 
+    /// The land of the fortresses lies at the lower edge of the map of the world, which shows
+    /// nothing there. Who is in one sees its own map, though the row is not enabled.
+    #[test]
+    fn a_fortress_has_a_map_of_its_own_that_fills_its_picture() {
+        let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
+        let map = table.local_map_for_region(71, 69).unwrap();
+        assert_eq!((map.id, map.is_fortress()), (1001, true));
+        let corner = map.project(map.right_du(), map.bottom_du());
+        assert!(corner.distance(Vec2::new(1024.0, 819.0)) < 0.01);
+    }
+
     #[test]
     fn parses_dungeonmap_rows() {
         let table = WorldMapTable::parse(MAPINFO, LOCALINFO).unwrap();
         // Dungeonmap rows never leak into the WLocalmap set.
-        assert_eq!(table.maps.len(), 2);
+        assert_eq!(table.maps.len(), 3);
 
         // Donwhang region 0x8001: floor 1 enabled, floor 2's disabled row
         // dropped.

@@ -1129,6 +1129,26 @@ mod tests {
         assert!(end.is_err());
     }
 
+    /// A barricade may begin a hair before the stairs to it end. When it is shut, nobody gets
+    /// through from there either.
+    #[test]
+    fn a_shut_gate_holds_who_comes_up_the_stairs() {
+        let on_floor = |x| Position {
+            y: 40.0,
+            ..at(x, 900.0)
+        };
+        let (stairs, gate) = (on_floor(460.0), on_floor(499.0));
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let ground = land.with_floor(stairs, 40.0, 0).with_floor(gate, 40.0, 0);
+        let mut ground = ground.with_named_floor("gate", gate);
+        let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
+        let beyond = at(600.0, 900.0);
+        assert!(is_free(&ground, stairs, beyond));
+        ground.shut("gate", true);
+        assert!(!is_free(&ground, stairs, beyond));
+        assert!(is_free(&ground, gate, stairs) && is_free(&ground, gate, beyond));
+    }
+
     /// The world ends where no region is known, but where there never was one,
     /// as without the user's archive, every way is free and flat.
     #[test]

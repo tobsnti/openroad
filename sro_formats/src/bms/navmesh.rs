@@ -284,6 +284,11 @@ impl BmsNavMesh {
         ways.filter_map(|(zone, cell)| Some((zone?, cell?)))
     }
 
+    /// The zone that the cell is in. A mesh that names no zone is one itself, the first.
+    pub fn zone_of(&self, cell: &NavCell) -> Option<u8> {
+        cell.zone().or(self.events.is_empty().then_some(0))
+    }
+
     /// Object-local corner positions of a cell's triangle.
     pub fn cell_triangle(&self, cell: &NavCell) -> (Vec3, Vec3, Vec3) {
         (
