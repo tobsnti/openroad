@@ -5,6 +5,8 @@ you see the repository for the first time.
 
 ## The way in
 
+A word you do not know is in the [glossary](08-glossary.md), the German ones in the code too.
+
 1. [Context](01-context.md): what the project is, what stands around it, what it needs from the
    player and what it does not do.
 
@@ -29,7 +31,8 @@ you see the repository for the first time.
      [`formats/`](../formats/README.md) what the bytes mean.
 
 5. Before the first change: [`AGENTS.md`](../../AGENTS.md) has the commands and the rules in
-   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green.
+   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green, and
+   [Quality](07-quality.md) which check shows what.
 
 ## The decisions behind it
 

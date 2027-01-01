@@ -16,6 +16,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 ## Architecture
 - [`architecture/README.md`](architecture/README.md) — the way in for somebody who sees the
   repository for the first time, and how these pages are kept
+- [`architecture/08-glossary.md`](architecture/08-glossary.md) — the words in the code, those of
+  the game and the German ones too
 - [`architecture/01-context.md`](architecture/01-context.md) — what the project is, what stands
   around it, what it needs from the player and what it does not do
 - [`architecture/02-building-blocks.md`](architecture/02-building-blocks.md) — the crates, their
@@ -32,6 +34,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   client draws the world: the way of a frame, light, shadows, effects, shaders
 - [`architecture/06-data.md`](architecture/06-data.md) — what is in which file of the game, and
   who reads it
+- [`architecture/07-quality.md`](architecture/07-quality.md) — how we know that it works: the
+  gate, the tests, what they need and what they cannot see
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned
