@@ -26,7 +26,6 @@ const CONFIRMATION: UiText = (
 const SCROLL_BARS: [i32; 2] = [6, 7];
 pub(super) const REGISTER: i32 = 8;
 pub(super) const CANCEL: i32 = 9;
-pub(super) const FIRST_ROW: i32 = 10;
 pub(super) const DESCRIPTION: i32 = 30;
 // The controls of a row.
 pub(super) const PLATE: i32 = 27;
