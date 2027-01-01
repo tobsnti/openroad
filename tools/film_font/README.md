@@ -36,5 +36,3 @@ always a change of the script: commit both together.
 - **Spacing:** `GAP` is the white between two upright stems, `SPACE` the word space. The rest is
   measured: `fit` makes the white between every two letters look equal.
 - **A new sign:** a function `g_<name>` that returns its parts, and an entry in `SIGNS` or `COUNTS`.
-
-Licence: GPL-3.0-or-later, like the rest of the repository.

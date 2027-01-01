@@ -7,6 +7,12 @@ the resolved dependency tree.
 
 OpenRoad itself is **GPL-3.0-or-later** throughout; see `LICENSE`.
 
+Copyright (C) 2026 The OpenRoad Authors. This program is distributed in the hope that it
+will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+more details. Unless you state otherwise, a contribution you submit for inclusion is
+licensed under the same terms.
+
 ## Vendored source
 
 | Component | Path | Upstream | Licence |
@@ -62,10 +68,13 @@ client renders from the game — models, textures, UI art, sounds, text data —
 read at runtime from PK2 archives the user supplies themselves. See
 `assets/PLACE_SILKROAD_ASSETS_HERE`.
 
-## Documentation sources
+## Taking something from another project
 
-Format and protocol documentation under `docs/` cites its sources per file.
-`CONTRIBUTING.md` lists each source's licence class and what that class permits — most
-importantly that sources with no declared licence are all-rights-reserved by
-default, so facts and field layouts may be learned from them but their text and
-code may not be copied.
+- **Facts** (opcodes, field orders, formulas, behaviour) may come from anywhere. The page or
+  the comment names the source.
+- **Code** may come from a project under MIT, Apache-2.0, DBAD, GPL-3.0 or AGPL-3.0, with the
+  header line that `CONTRIBUTING.md` describes and an entry above. Not from a source without a
+  licence, under GPL-2.0-only, or decompiled.
+- **AGPL-3.0 code** stays in `server/` and `tools/`. Its file starts with
+  `// SPDX-License-Identifier: AGPL-3.0-only` (or the source's version), its crate declares
+  `license = "GPL-3.0-or-later AND AGPL-3.0-only"`, and `deny.toml` allows that licence.

@@ -1,14 +1,7 @@
 # Contributing to OpenRoad
 
-OpenRoad is a cross-platform Rust/Bevy **clone** of the Silkroad Online v1.188 client.
-Every crate is **GPL-3.0-or-later** (`LICENSE`); a crate with ported AGPL code adds
-AGPL-3.0 (see below). That licence is why the table below
-is a merge gate rather than tribal knowledge: one copy-paste from a source without a
-licence puts the whole tree at risk, and ported code has to say where it came from.
-
-Third-party material carries its own obligations regardless — record it in
-`THIRD-PARTY.md`, keep the upstream notice with the code, and put the licence text in
-`licenses/`.
+OpenRoad is a cross-platform Rust/Bevy **clone** of the Silkroad Online v1.188 client, with a
+server of its own.
 
 > **Clone predating 2026-09-01?** The history was rewritten then — every commit
 > hash changed. Re-clone and cherry-pick your work onto the new `main` before
@@ -49,87 +42,48 @@ workflow owns it. See the README's *Releases* section.
   state either a value's origin (which data file or measurement it came from) or its rationale. When a change
   departs from the original on purpose, say so in one line in the PR body.
 - **Wire compatibility with a real vSRO server is non-negotiable.**
-- **No SRO assets.** Never add, link, commit or redistribute game data; users supply
-  their own PK2 files. `packet_dump/` stays gitignored, and credentials/session tokens
+- **No game files in the repository.** The client reads everything of the game from the
+  player's own PK2 files. `packet_dump/` stays gitignored, and credentials/session tokens
   are redacted before a dump is quoted.
 - **Never execute an SRO-scene binary.** Clients, server files and tools from the scene
   are treated as trojaned: static analysis only, inside the quarantine sandbox
   (`scripts/re/safe-analyze.sh`). Never download binaries or archives during research —
   catalog the link instead.
-- **Network testing only against your own local stub or private server**, never against
-  a live official server.
+- **Network testing only against your own local stub or private server.**
 
-## External sources and their licence classes (merge gate)
+## External sources
 
-If a change was informed by anything outside this repository, **cite the source and its
-class in the PR**. The class decides what you are allowed to do with it:
-
-| Class | Sources | Allowed use |
-|---|---|---|
-| **MIT** | Veykril/pk2 crate, JMX-File-Editor (C# — structures portable), NVMTerrainExtractor, SRO-2DT-Editor, SR_Db2Media (skilldata cipher), JellyBitz/SilkroadLauncher (C# — launcher opcode names and download flow) | Depend on / port code and structures |
-| **GPL-3.0 / GPL-3.0-or-later** | lobot (GitLab, vSRO 1.188 bot), Mgunbatti/xSilkroad-blender-plugin | Depend on / port code and structures; name the source and its licence in the PR |
-| **GPL-2.0-only** | *(none catalogued yet)* | Treat as **No license** below: GPL-2.0-only cannot be combined into a GPL-3.0 work, so facts and field layouts only |
-| **DBAD** | florian0/SRO_DevKit, go-sro, kahme247/AegisCore-SRO | Port code and structures, with the origin header line below |
-| **No license** (all-rights-reserved by default) | SilkroadDoc wiki, sr_formats, Silkroad-Effect-Viewer, both Blender importers, NVMEditor, threejs-pyside6, srodevs-docs, devtekve Security.cs | Use its facts (opcodes, field orders, enums, constants, formulas, behaviour), marked as below; **never copy code or text** |
-| **AGPL-3.0** | skrillax (server), RSBot, OasisBot | Port code and structures, with the origin header line below. GPL-3.0 §13 permits the combination; the AGPL's network clause then applies to it |
-| **Same-owner workspace** | sibling `sro-rs-client` docs, scripts, stub server | Adopt freely (verify headers when porting code) |
-| **Proprietary** | "Silkroad Origin" mobile remake data | Static inspection of a user-supplied install only; never redistribute, never commit; **not** v1.188 ground truth |
-
-This table is the source of truth for source classes; the same table appears in
-`AGENTS.md` for agent sessions.
-
-**Ported code says where it came from.** A file that takes code from another project
-opens with a header line naming the repository, the commit, the file and the licence, and
-the source is recorded in `THIRD-PARTY.md` as above.
-The line reads `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>`
-(`#` in scripts); `scripts/check_provenance.py` fails a file that says it is
-ported without it, and AGPL text outside `server/` and `tools/`. Ported code follows "What this
-repository does not publish" like our own: the original's addresses, hooks and decompiled
-text do not come along with it, SRO_DevKit's included (`make addresses` counts the
-addresses). A header line that names a class of the original, as SRO_DevKit's file names
-do, takes a deliberate line in `FOREIGN_SOURCES` of `scripts/check_re_addresses.py`.
-
-**AGPL code changes its crate's licence.** A file with ported AGPL-3.0 code starts with
-`// SPDX-License-Identifier: AGPL-3.0-only` (or the source's version), its crate declares
-`license = "GPL-3.0-or-later AND AGPL-3.0-only"`, and `deny.toml` allows that licence.
-Every other crate stays GPL-3.0-or-later.
+If a change was informed by anything outside this repository, name the source in the PR.
 
 **A fact from outside is a basis, not proof.** Opcodes, field orders, enums, constants,
-formulas and behaviour may be taken from any source, one without a licence included. Mark
-such a fact `[F <source>, <version>]` until a capture or the original client confirms it:
-sources written for 1.150 are often off for 1.188.
+formulas and behaviour may be taken from any source. Mark such a fact
+`[F <source>, <version>]` until a capture or the original client confirms it: sources
+written for 1.150 are often off for 1.188.
 
-**One limit stays: code that no licence allows in a GPL-3.0 work is never copied** — code
-from a source **without a licence**, under **GPL-2.0-only**, or decompiled from the
-original. Its facts may be used; its text may not, and the public repository would
-otherwise risk a takedown.
+**Ported code says where it came from.** A file that takes code from another project opens
+with the line `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>` (`#` in
+scripts) and has an entry in `THIRD-PARTY.md`, which also says what may be taken;
+`scripts/check_provenance.py` checks the line. Ported code follows "What this repository
+does not publish" like our own (`make addresses` counts the addresses). A header line that
+names a class of the original takes a deliberate line in `FOREIGN_SOURCES` of
+`scripts/check_re_addresses.py`.
 
 ## What this repository does not publish
 
-OpenRoad is written for **interoperability**: an independently written client that
-speaks the same file formats and wire protocol, so that data a user already owns stays
-usable. Studying the original client for that purpose is one thing; republishing what
-was found is another, and we keep the two apart.
+The repository holds what somebody needs to run, understand and change OpenRoad. Out of it
+stay:
 
-Out of the repository, by policy:
-
-- **Decompiler output and everything derived from its form** — pseudocode, function
-  addresses, and the internal source-file names and assert strings the original binary
-  happens to embed. A wire layout, an opcode number or a field order is a fact and may
-  be written down; the decompiled evidence behind it may not. `make ci` counts the
-  decompiler names, addresses and source-file names the tree still carries from before
-  this rule, per directory, and the counts may only go down
-  (`scripts/check_re_addresses.py`; another project's source file is listed there with
-  its licence class).
-- **Verbatim copies of the original's data files** — `resinfo` UI trees, `textdata`
-  strings, 2DT tables. Cite the handful of values a change actually needs, do not
-  transcribe the file.
-- **Circumvention detail** — key material, key-derivation walkthroughs, anti-cheat
-  challenge internals, second-password/passcode mechanics. openroad implements the
-  handshake it needs to talk to a server the user owns (ADR 0003) and documents its own
-  code; it does not publish a guide to defeating a protection measure.
-- **Third-party proprietary data**, including extracts from or comparisons against the
-  "Silkroad Origin" mobile remake.
+- **Decompiler output and everything shaped by it**: pseudocode, function addresses, the
+  original's internal source-file names and assert strings. A wire layout, an opcode number
+  or a field order is a fact and may be written down. `make ci` counts the names and
+  addresses the tree still carries, per directory, and the counts may only go down
+  (`scripts/check_re_addresses.py`).
+- **Copies of the game's data files**: `resinfo` UI trees, `textdata` strings, 2DT tables.
+  Cite the handful of values a change actually needs, do not transcribe the file.
+- **Keys and the inside of protections**: key material, anti-cheat internals, the mechanics
+  of the second password. The handshake the client needs is documented with its code.
+- **Data of other versions**, such as the "Silkroad Origin" mobile remake.
+- **Pictures and films of the game.** They are kept locally.
 - **Working process** — roadmaps, dashboards, backlogs, session reports and
   reverse-engineering worklogs. They age badly, they are noise for a reader, and the
   issue tracker already carries what is actually planned.
@@ -144,9 +98,6 @@ decisions go to `docs/adrs/adr-xxxx-*.md` with Date and Status.
 
 Every merge to `main` that changes the game also renews what a visitor sees first: "What works
 today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
-
-Pictures and films of the game go nowhere in this repository: not to the source, not to a branch,
-a release or a pull request. They show the art of the original and play its music.
 
 ### Citations that point at documents this repository does not carry
 
