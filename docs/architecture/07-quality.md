@@ -5,7 +5,8 @@ shows what answers them, what each answer needs, and what no check can see.
 
 No service checks a push. The checks run on the machine of whoever makes the change. `make ci` is
 all that needs nothing but the repository, and it has to be green before a pull request
-([`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-gate)).
+([`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-gate)). When each check has its turn is in
+[the way of a change](09-process.md).
 
 ## The picture
 
