@@ -315,6 +315,9 @@ const STORE: u8 = 1;
 const WAREHOUSE: u8 = 3;
 /// How far from a merchant one still trades.
 const REACH: f64 = 300.0;
+/// Too far to trade, but never so far that the merchant is not seen, which is refused with
+/// another code.
+const IN_SIGHT: f64 = 310.0;
 /// So many sold items can be bought back.
 const MOST_SOLD: usize = 5;
 /// The most that the warehouse asks for one item.
@@ -442,6 +445,8 @@ struct Book {
     selected: Option<Stop>,
     /// Whether a merchant's menu is open.
     talking: bool,
+    /// Whether it selected a merchant and no close has ended that yet.
+    greeted: bool,
     gold: u64,
     /// What it wears and the bag, by slot.
     items: BTreeMap<u8, InventoryItem>,
@@ -790,16 +795,25 @@ impl Book {
                 storage.items = by_slot(section.items);
             }
             CHARACTER_DATA => {
-                let info = parse_character_info(body, Some(self.uid), town);
+                // Whoever comes into the world anew has a new number.
+                let info = parse_character_info(body, None, town);
                 let stage = info.failed_stage;
-                let (Some(stats), Some(size), Some(items), None) = (
+                let (Some(stats), Some(size), Some(items), None, Some(spawn)) = (
                     info.stats,
                     info.inventory_size,
                     info.inventory,
                     info.item_stop,
+                    info.spawn,
                 ) else {
                     return Err(unread(&stage));
                 };
+                self.uid = spawn.unique_id;
+                self.at = Some(Place {
+                    region: spawn.region,
+                    x: spawn.x.into(),
+                    y: spawn.y.into(),
+                    z: spawn.z.into(),
+                });
                 (self.gold, self.size) = (stats.gold, size);
                 self.items = by_slot(items);
                 self.speed = info.state.map_or(self.speed, |state| state.run_speed);
@@ -1011,7 +1025,7 @@ impl Step {
         match self {
             Step::Read => {
                 let data = [CHARACTER_DATA_BEGIN, CHARACTER_DATA, CHARACTER_DATA_END];
-                (book.selected, book.talking) = (None, false);
+                (book.selected, book.talking, book.greeted) = (None, false, false);
                 Exchange {
                     request: None,
                     answers: data.map(|opcode| Answer::Begins(opcode, Vec::new())).into(),
@@ -1036,7 +1050,7 @@ impl Step {
                 }
             }
             Step::Select(stop) => {
-                book.selected = Some(stop);
+                (book.selected, book.greeted) = (Some(stop), true);
                 let unique_id = uid(stop);
                 let selected = [&[1][..], &unique_id.to_le_bytes()].concat();
                 let request = SelectEntityRequest { unique_id };
@@ -1059,7 +1073,8 @@ impl Step {
             Step::Close(stop) => {
                 let unique_id = uid(stop);
                 let request = CloseTalkRequest { unique_id };
-                if std::mem::take(&mut book.talking) {
+                // The first close ends the menu, the next the selection before it.
+                if std::mem::take(&mut book.talking) || std::mem::take(&mut book.greeted) {
                     let answer = Answer::Is(frame(CloseTalkResponse::Success));
                     return Exchange::new(request, [answer]);
                 }
@@ -1214,9 +1229,18 @@ impl Errand<'_> {
         if self.book.at != Some(self.home) {
             self.then(Step::Walk(self.home));
         }
+        self.approach(stop, self.gap());
+    }
+
+    /// Where it stops before a merchant.
+    fn gap(&self) -> f64 {
+        40.0 + 12.0 * (self.number % 10) as f64
+    }
+
+    /// Goes straight towards a merchant until `gap` is left.
+    fn approach(&mut self, stop: Stop, gap: f64) {
         let to = self.town.merchant(stop).at;
         let (dx, dz) = self.book.at.map_or((0.0, 0.0), |at| way(at, to));
-        let gap = 40.0 + 12.0 * (self.number % 10) as f64;
         let left = (gap / dx.hypot(dz).max(1.0)).min(1.0);
         self.then(Step::Walk(Place {
             x: to.x - dx * left,
@@ -1305,8 +1329,9 @@ fn store(errand: &mut Errand) {
     for index in [1, 0, 0] {
         errand.then(Step::BuyBack { at, index });
     }
-    errand.then(Step::Close(at));
-    errand.then(Step::Close(at));
+    for _ in 0..3 {
+        errand.then(Step::Close(at));
+    }
 }
 
 /// Has one piece repaired and then all, fills the bag with weapons, tries what a full bag
@@ -1357,8 +1382,9 @@ fn smith(errand: &mut Errand) {
 fn open_warehouse(errand: &mut Errand) {
     let at = Stop::Warehouse;
     errand.then(Step::Walk(errand.home));
+    errand.approach(at, IN_SIGHT);
     errand.then(Step::OpenStorage(at));
-    errand.go_to(at);
+    errand.approach(at, errand.gap());
     errand.then(Step::PutGold(1));
     errand.then(Step::OpenStorage(at));
     errand.then(Step::PutGold(1));
@@ -1520,7 +1546,10 @@ impl Shopper {
         let before = std::mem::replace(&mut self.book, after);
         if step == Step::Read {
             let known = !std::mem::take(&mut self.lost);
-            self.first.get_or_insert_with(|| self.book.clone());
+            if self.first.is_none() {
+                self.home = self.book.at.unwrap_or(self.home);
+                self.first = Some(self.book.clone());
+            }
             if let Some(why) = known.then(|| before.differs_from(&self.book)).flatten() {
                 return Err(format!("the bill: the server says {why}"));
             }
