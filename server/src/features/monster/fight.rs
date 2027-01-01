@@ -368,6 +368,16 @@ pub(super) fn sees(
         let is_monster = |uid| world.monster(uid).is_some_and(|m| m.structure.is_none());
         let others = placed.filter(|other| *other != uid && is_monster(*other));
         others.collect()
+    } else if monster.guard.is_some() {
+        // No pet, but the guards of other guilds too [F OpenVSRO, e404152d5].
+        let near: Vec<Square> = near.collect();
+        let placed = near.iter().flat_map(|square| world.placed_in(*square));
+        let is_guard = |uid: &&u32| world.monster(**uid).is_some_and(|m| m.guard.is_some());
+        let characters = near
+            .iter()
+            .flat_map(|square| characters_in(characters, *square));
+        let players = characters.filter(|uid| world.player(*uid).is_some());
+        players.chain(placed.filter(is_guard).copied()).collect()
     } else {
         let characters = near.flat_map(|square| characters_in(characters, square));
         characters.collect()

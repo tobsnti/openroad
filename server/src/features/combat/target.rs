@@ -141,16 +141,17 @@ pub(crate) fn exposed(world: &World, by: u32, uid: u32) -> Option<(Position, boo
     stands(world, by, uid).filter(|_| !is_statue(world, uid) && is_foe(world, by, uid))
 }
 
-/// Whether the monster `by` would strike `uid`: another monster only if one of both is confused,
-/// and a guard of a fortress only a character that may strike it too, or a companion of such a
-/// one.
+/// Whether the monster `by` would strike `uid`: another monster if one of both is confused or
+/// both are guards of a fortress that may strike each other, and a guard only a character that
+/// may strike it too, or a companion of such a one.
 fn is_foe(world: &World, by: u32, uid: u32) -> bool {
+    let is_guard = |uid| world.monster(uid).is_some_and(|its| its.guard.is_some());
+    let may_strike = || world.structure_barred(world.master(uid), by).is_none();
     if world.monster(uid).is_some() {
-        let confused = |uid| ailment::confused(world, uid).is_some();
-        return confused(by) || confused(uid);
+        let confused = |uid| confused(world, uid).is_some();
+        return confused(by) || confused(uid) || is_guard(by) && is_guard(uid) && may_strike();
     }
-    let is_guard = world.monster(by).is_some_and(|its| its.guard.is_some());
-    !is_guard || world.structure_barred(world.master(uid), by).is_none()
+    !is_guard(by) || may_strike()
 }
 
 fn is_statue(world: &World, uid: u32) -> bool {

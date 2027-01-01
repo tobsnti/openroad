@@ -203,8 +203,8 @@ fn tick(world: &mut World) {
     }
 }
 
-/// Why the character `uid` may not attack `target`, a structure or a guard, if it may not. A
-/// guard is the foe of everybody who is not of its guild or its union, of no guild at all too
+/// Why `uid`, a character or a guard, may not attack `target`, a structure or a guard, if it may
+/// not. A guard is the foe of everybody who is not of its guild or its union, of no guild at all too
 /// [F OpenVSRO, e404152d5].
 fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
     if !is_on(world) {
@@ -212,10 +212,10 @@ fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
     }
     let monster = world.monster(target)?;
     if let Some(guard) = monster.guard {
-        let own = world
-            .guild_of(uid)
-            .is_some_and(|own| kin(world, own, guard.guild));
-        return own.then_some(KIN);
+        let posted = world.monster(uid).and_then(|its| its.guard);
+        let own = posted.map_or_else(|| world.guild_of(uid), |its| Some(its.guild));
+        let is_own = own.is_some_and(|own| kin(world, own, guard.guild));
+        return is_own.then_some(KIN);
     }
     let structure = monster.structure?;
     let own = defends(world, uid, structure.fortress);
