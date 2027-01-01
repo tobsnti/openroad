@@ -274,15 +274,15 @@ pub struct Map {
     monsters: bool,
     /// Each a region and x, y and z in it: first where the two teams come in, then where they
     /// meet, then the others.
-    points: Vec<(u16, f64, f64, f64)>,
+    pub points: Vec<(u16, f64, f64, f64)>,
     /// Between which two points the straight way is free.
-    links: Vec<[usize; 2]>,
+    pub links: Vec<[usize; 2]>,
 }
 
 impl Map {
     const MEETS: usize = 2;
 
-    fn at(&self, point: usize) -> At {
+    pub fn at(&self, point: usize) -> At {
         let (region, x, y, z) = self.points[point];
         let [x, z] = place(region, x, z);
         [x, y, z]

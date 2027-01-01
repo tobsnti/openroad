@@ -7,7 +7,7 @@
 //! who is in the fortress. Each place where a bot did not get on is in the account at the end, so
 //! that a wall that the original does not have shows by where it is.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -26,7 +26,7 @@ use serde_json::Value;
 use crate::ablauf::{refusal, Board, Count, WITHIN};
 use crate::fight::{ask, place};
 use crate::groups::{refused, sends, Goes, WAITS};
-use crate::matches::{apart, foot, nearest, At, Does, Map, Walk, LEVEL, NEAR, REACHED};
+use crate::matches::{apart, foot, nearest, At, Map, LEVEL, NEAR, REACHED};
 
 /// How often a bot looks where it is and what it does next. Where everybody is, is a second old.
 const LOOKS: Duration = Duration::from_secs(2);
@@ -46,6 +46,10 @@ const FAR: f64 = 3000.0;
 const AGAINST: Duration = Duration::from_secs(6);
 /// Who is so near to the middle of a barricade strikes it, others go before its middle first.
 const STRIKES_IN: f64 = 60.0;
+/// So near it has come to a point of the ways. Some of them are in narrow places.
+const AT_POINT: f64 = 3.0;
+/// So often it tries the same way again that it did not get on.
+const TRIES: usize = 2;
 /// The bit of the war aide among the helpers that a fortress hires.
 const AIDE: u8 = 1;
 /// How long a dead bot lies there.
@@ -98,8 +102,9 @@ pub struct Target {
     pub place: u32,
     pub name: String,
     pub at: (u16, f64, f64, f64),
-    /// A place before it and one behind it, for a barricade that a bot walks over or against.
-    pub sides: Option<[(u16, f64, f64, f64); 2]>,
+    /// From where it is struck. Of a gate and a barricade one is before it and one behind it.
+    #[serde(default)]
+    pub sides: Vec<(u16, f64, f64, f64)>,
     /// Half of its length.
     #[serde(default)]
     pub wide: f64,
@@ -153,6 +158,17 @@ fn at((region, x, y, z): (u16, f64, f64, f64)) -> At {
     [x, y, z]
 }
 
+impl Target {
+    fn spots(&self) -> Vec<At> {
+        let spots = self.sides.iter().copied().map(at).collect::<Vec<At>>();
+        if spots.is_empty() {
+            vec![at(self.at)]
+        } else {
+            spots
+        }
+    }
+}
+
 impl Rules {
     pub fn check(&self) -> Result<(), String> {
         let is_whole = self.guild > 0 && !self.doors.is_empty() && !self.targets.is_empty();
@@ -187,9 +203,10 @@ impl Rules {
     /// Before and behind what is at `place`.
     fn sides(&self, place: u32) -> Result<[At; 2], String> {
         let its = self.all().find(|its| its.place == place);
-        let sides = its.and_then(|its| its.sides);
-        let sides = sides.ok_or_else(|| format!("the scene has no sides of {place}"))?;
-        Ok(sides.map(at))
+        match its.map(|its| &its.sides[..]) {
+            Some(&[before, behind]) => Ok([at(before), at(behind)]),
+            _ => Err(format!("the scene has no two sides of {place}")),
+        }
     }
 }
 
@@ -444,9 +461,8 @@ impl Known {
     /// The barricade that stands and can hold who is `here`.
     fn bars(&self, rules: &Rules, here: At) -> Option<u32> {
         let stand = rules.barricades.iter();
-        let stand = stand.filter(|its| {
-            its.sides.is_some() && self.stands.get(&its.place) == Some(&true)
-        });
+        let stand =
+            stand.filter(|its| its.sides.len() == 2 && self.stands.get(&its.place) == Some(&true));
         let can = stand.filter(|its| {
             let middle = at(its.at);
             let is_near = apart(here, middle) <= its.wide + 2.0 * REACHED;
@@ -465,8 +481,9 @@ fn rows(command: &str, mut answer: Value) -> Result<Vec<Row>, String> {
 fn passes(was: At, now: At, its: &Target) -> bool {
     let middle = at(its.at);
     let is_step = (20.0..250.0).contains(&apart(was, now));
-    let on = match its.sides.map(|sides| sides.map(at)) {
-        Some([before, behind]) => {
+    let on = match its.sides[..] {
+        [before, behind] => {
+            let (before, behind) = (at(before), at(behind));
             let (x, z) = (behind[0] - before[0], behind[2] - before[2]);
             let over = |to: At| ((to[0] - middle[0]) * x + (to[2] - middle[2]) * z) / x.hypot(z);
             let (from, to) = (over(was), over(now));
@@ -476,7 +493,7 @@ fn passes(was: At, now: At, its: &Target) -> bool {
             let part = from / (from - to);
             [0, 1, 2].map(|axis| was[axis] + (now[axis] - was[axis]) * part)
         }
-        None => foot(was, now, middle),
+        _ => foot(was, now, middle),
     };
     let is_between = apart(was, on) > 8.0 && apart(now, on) > 8.0;
     let is_on = apart(on, middle) < its.wide.max(10.0) && (on[1] - middle[1]).abs() < LEVEL;
@@ -531,12 +548,89 @@ fn structure(data: &[u8], its: &Target) -> Option<u32> {
     })
 }
 
+/// The way of a bot to one of some places.
+#[derive(Default)]
+struct Route {
+    /// The points that it has not come to yet.
+    points: VecDeque<At>,
+    spots: Vec<At>,
+    /// How far it is from the last point to the nearest of the places.
+    rest: f64,
+    /// Where it was when it was last asked for, and how often it has not got on since.
+    was: Option<At>,
+    tries: usize,
+}
+
+impl Route {
+    /// Where who is `here` goes next on the way along `map` to the nearest of `spots`, `None` once
+    /// it is there.
+    fn next(&mut self, map: &Map, here: At, spots: &[At]) -> Option<At> {
+        let was = self.was.replace(here);
+        let is_held = !self.points.is_empty() && was.is_some_and(|was| apart(was, here) < 1.0);
+        self.tries = if is_held { self.tries + 1 } else { 0 };
+        let short = |from: At| {
+            spots
+                .iter()
+                .map(|spot| apart(from, *spot))
+                .fold(f64::MAX, f64::min)
+        };
+        let strays = self.points.is_empty() && short(here) > self.rest + WALLS;
+        if self.spots != spots || strays || is_held {
+            self.points = plan(map, here, spots, self.tries);
+            self.spots = spots.to_vec();
+            self.rest = self.points.back().map_or(0.0, |last| short(*last));
+        }
+        while (self.points.front()).is_some_and(|point| apart(*point, here) <= AT_POINT) {
+            self.points.pop_front();
+        }
+        self.points.front().copied()
+    }
+}
+
+/// The points of `map` on the shortest way from `here` to one of `spots`. Who has not got on
+/// `tries` times goes to one after another of the points around it first.
+fn plan(map: &Map, here: At, spots: &[At], tries: usize) -> VecDeque<At> {
+    let points: Vec<At> = (0..map.points.len()).map(|point| map.at(point)).collect();
+    let off = |a: At, b: At| apart(a, b) + (a[1] - b[1]).abs();
+    let mut far = vec![f64::MAX; points.len()];
+    let mut next = vec![None; points.len()];
+    for spot in spots {
+        let ends = 0..points.len();
+        if let Some(end) = nearest(ends, |point| off(points[*point], *spot)) {
+            far[end] = off(points[end], *spot);
+        }
+    }
+    for _ in &points {
+        for &[a, b] in &map.links {
+            let long = apart(points[a], points[b]);
+            for (from, to) in [(a, b), (b, a)] {
+                if far[to] + long < far[from] {
+                    (far[from], next[from]) = (far[to] + long, Some(to));
+                }
+            }
+        }
+    }
+    let first = if tries < TRIES {
+        let beside = |link: &&[usize; 2]| off(foot(points[link[0]], points[link[1]], here), here);
+        let link = nearest(map.links.iter(), beside).into_iter().flatten();
+        nearest(link.copied(), |end| apart(here, points[*end]) + far[*end])
+    } else {
+        let others = (0..points.len()).filter(|point| apart(points[*point], here) > REACHED);
+        let mut others: Vec<usize> = others.collect();
+        others.sort_by(|a, b| off(points[*a], here).total_cmp(&off(points[*b], here)));
+        let turn = (tries - TRIES) % others.len().max(1);
+        others.get(turn).copied()
+    };
+    let way = std::iter::successors(first, |point| next[*point]);
+    way.map(|point| points[point]).collect()
+}
+
 /// One bot in the siege.
 pub struct Siege {
     me: usize,
     board: Arc<Board>,
     doing: Option<SiegeStep>,
-    walk: Walk,
+    route: Route,
     /// When it looks again.
     again: Option<Instant>,
     /// Since when it is dead.
@@ -568,7 +662,7 @@ impl Siege {
             me,
             board: Arc::clone(board),
             doing: None,
-            walk: Walk::default(),
+            route: Route::default(),
             again: None,
             died: None,
             sent: None,
@@ -860,7 +954,10 @@ impl Siege {
             return Goes::Done;
         };
         let known = self.board.siege.known();
-        let is_crossed = works.places.iter().all(|place| known.crossed.contains(place));
+        let is_crossed = works
+            .places
+            .iter()
+            .all(|place| known.crossed.contains(place));
         drop(known);
         if !is_crossed {
             return WAITS;
@@ -932,17 +1029,21 @@ impl Siege {
         self.goes(rules, here, to, &format!("the gate {}", door.model))
     }
 
+    /// It goes on along the ways to the nearest of `spots`, `None` once it is there.
+    fn walks(&mut self, rules: &Rules, here: At, spots: &[At], whither: &str) -> Option<Goes> {
+        let map = rules.ways(here);
+        let next = self.route.next(map, here, spots)?;
+        self.sent = Some((here, next, whither.to_owned()));
+        Some(sends(map.request(next)))
+    }
+
     /// It goes on to `to`, and straight to it on the last part of the way.
     fn goes(&mut self, rules: &Rules, here: At, to: At, whither: &str) -> Goes {
-        let map = rules.ways(here);
-        let straight = Does::Goes(map.request(to));
-        match map.leads(&mut self.walk, here, to, straight) {
-            Does::Goes(request) => {
-                self.sent = Some((here, to, whither.to_owned()));
-                sends(request)
-            }
-            _ => WAITS,
+        if let Some(goes) = self.walks(rules, here, &[to], whither) {
+            return goes;
         }
+        self.sent = Some((here, to, whither.to_owned()));
+        sends(rules.ways(here).request(to))
     }
 
     fn wars(&mut self, now: Instant, rules: &Rules, here: At) -> Goes {
@@ -1033,7 +1134,7 @@ impl Siege {
     fn storms(&mut self, now: Instant, rules: &Rules, here: At, guild: usize) -> Goes {
         let near = self.near(rules, here, guild);
         if !near.is_empty() {
-            self.walk = Walk::default();
+            self.route = Route::default();
             self.foes = near;
             return WAITS;
         }
@@ -1049,31 +1150,24 @@ impl Siege {
         let uid = known.uids.get(&target.place).copied();
         drop(known);
         let (to, whither) = (at(target.at), format!("{} {}", target.name, target.place));
-        let map = rules.ways(here);
-        // The server walks the last part of the way to who is struck.
-        let strikes = Does::Strikes(uid.map(|uid| (uid, apart(here, to))).into_iter().collect());
-        match map.leads(&mut self.walk, here, to, strikes) {
-            Does::Goes(request) => {
-                self.sent = Some((here, to, whither));
-                sends(request)
-            }
-            Does::Strikes(foes) if guild != 0 && foes.is_empty() => {
-                // It has not seen it yet: nearer.
-                self.sent = Some((here, to, whither));
-                sends(map.request(to))
-            }
-            Does::Strikes(foes) if guild != 0 => {
-                let is_heart = target.place == heart.place;
-                if !(is_heart && is_sealed) {
-                    self.foes = foes;
-                }
-                if apart(here, to) > WALLS {
-                    self.sent = Some((here, to, format!("{whither}, which it strikes")));
-                }
-                WAITS
-            }
-            _ => WAITS,
+        if let Some(goes) = self.walks(rules, here, &target.spots(), &whither) {
+            return goes;
         }
+        if guild == 0 {
+            return WAITS;
+        }
+        if uid.is_none() || apart(here, to) > WALLS {
+            self.sent = Some((here, to, format!("{whither}, which it strikes")));
+        }
+        let Some(uid) = uid else {
+            // It has not seen it yet: nearer.
+            return sends(rules.ways(here).request(to));
+        };
+        // The server walks the last part of the way to who is struck.
+        if target.place != heart.place || !is_sealed {
+            self.foes = vec![(uid, apart(here, to))];
+        }
+        WAITS
     }
 
     /// A barricade that stands has stopped it: who attacks goes before its middle and strikes it.
@@ -1083,7 +1177,7 @@ impl Siege {
         let stands = known.stands.get(&place) == Some(&true);
         let uid = known.uids.get(&place).copied();
         drop(known);
-        self.walk = Walk::default();
+        self.route = Route::default();
         if !stands {
             self.barred = None;
             return None;
