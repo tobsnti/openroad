@@ -79,7 +79,10 @@ mod tests {
     fn a_bubble_is_as_high_as_its_text() {
         let word = "colour ";
         let [one, two] = [word.repeat(5), word.repeat(15)].map(|text| bubble_of(&text));
-        assert!(two[1].y > 1.5 * one[1].y, "more than one line: {two:?} {one:?}");
+        assert!(
+            two[1].y > 1.5 * one[1].y,
+            "more than one line: {two:?} {one:?}"
+        );
         assert!(two[0].x <= 400.0, "{two:?}");
         for [bubble, line] in [one, two] {
             assert_eq!(bubble, line + 12.0, "six pixels on each side");
