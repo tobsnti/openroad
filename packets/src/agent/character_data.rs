@@ -3,8 +3,8 @@
 //!
 //! Idea: the blob is one large record whose layout is transcribed from the
 //! go-sro server's write calls (`char_selection_join_handler.go`,
-//! `packetutils_item.go`); see `docs/net-character-data-0x3013.md`. Every
-//! section that is expressible on wire data alone is a derive-based struct
+//! `packetutils_item.go`). Every section that is
+//! expressible on wire data alone is a derive-based struct
 //! (`when`-conditionals for rent info / transport, `break`-lists for
 //! masteries/skills, `by-size-field` for quests). The one thing the derives
 //! cannot express is the inventory: an item's sub-record shape depends on its

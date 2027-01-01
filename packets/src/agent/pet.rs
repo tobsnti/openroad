@@ -6,10 +6,8 @@
 //!
 //! **Binary-derived.** Every layout here is read off the original 1.188 client's
 //! own parser/builder functions and, where one exists, cross-checked against the
-//! vSRO server's writer — `docs/re/net/inbound/pet-cos.md` and
-//! `docs/re/net/outbound/pet-cos.md` carry the per-field evidence, the handler
-//! and builder VAs, and the evidence tags. Those two supersede the older
-//! xBot-derived `docs/net-pet-0x30C8.md`, which is wrong in four places this
+//! vSRO server's writer. That supersedes an
+//! older xBot-derived layout, which is wrong in four places this
 //! module used to inherit (0x30C9's missing arms, 0xB0CB's conditional riding
 //! uid, 0xB420's conditional settings word, 0x70CB's body).
 //!
@@ -72,8 +70,8 @@ use sro_macro_derive::*;
 ///
 /// The variant docs carry both numbers because the recovered evidence uses
 /// both: `TypeID4` is the refdata nibble, `kind` is the client's internal byte.
-/// Source: `docs/re/net/inbound/pet-cos.md` §0x30C8, and for what each of them is [F OpenVSRO,
-/// e404152d5: CCOSDataMgr::ReadCosInfo]. The last three have no such byte: a
+/// What each of them is: [F OpenVSRO, e404152d5:
+/// CCOSDataMgr::ReadCosInfo]. The last three have no such byte: a
 /// quest gives them to a character, and no 0x30C8 tells it of them [F OpenVSRO, e404152d5:
 /// CGObjPC_COSManager::AddMonster].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,8 +120,7 @@ impl CosKind {
     }
 
     /// Whether the local player can board this COS. The two transport kinds
-    /// are the rideable ones — pets and the mercenary follow on foot
-    /// (`docs/re/systems/mount.md`).
+    /// are the rideable ones — pets and the mercenary follow on foot.
     pub fn is_rideable(self) -> bool {
         matches!(self, CosKind::Vehicle | CosKind::Transport)
     }
@@ -166,8 +163,8 @@ pub const COS_INVENTORY_PAGE_SLOTS: u8 = 28;
 /// `UIIT_MSG_COSPETERR_HGP_30LOW` warning.
 pub const COS_HGP_FULL: u16 = 10_000;
 
-/// 0x30C9 update discriminators — the seven arms of the original's own switch
-/// (`docs/re/net/inbound/pet-cos.md` §0x30C9). [V original handler]
+/// 0x30C9 update discriminators — the seven arms of the original's own switch.
+/// [V original handler]
 pub const PET_UPDATE_UNSUMMONED: u8 = 1;
 pub const PET_UPDATE_BAG: u8 = 2;
 pub const PET_UPDATE_EXP: u8 = 3;
@@ -251,11 +248,10 @@ impl PickPetSettings {
 /// `unk_c`/`unk_d`/`scale_e`, because the binary-derived doc recovered the
 /// widths and the gates but left the meanings `[U]`. Three sources close it:
 ///
-/// 1. **xBot's attack-pet tail** (`docs/net-pet-0x30C8.md:118-128`) names off 16
+/// 1. **xBot's attack-pet tail** names off 16
 ///    `Exp u64`, off 24 `Level u8`, off 25 `HGP u16` — exactly this
-///    u64/u8/u16 triple. That file carries a `SUPERSEDED` banner for five
-///    *layout* errors, but its own closing line reserves its field names, and
-///    they are what settle this.
+///    u64/u8/u16 triple. Its layout is wrong in five
+///    places, but its field names are what settle this.
 /// 2. **The offsets, cross-matched between the two handlers.** The 0x30C8 one
 ///    stores these at `record[0x14]/[0x15]` (= byte `+0x50`), `record+0x12` and
 ///    `record+0x10`. The 0x30C9 one adds arm 3's exp delta to
@@ -288,7 +284,7 @@ struct CosName {
 /// The 0x30C8 body behind the two header fields — the grammar the original
 /// actually reads, with every optional part carrying the gate that produces it.
 ///
-/// The widths and the gates are `[V]` (`docs/re/net/inbound/pet-cos.md` §0x30C8), and
+/// The widths and the gates are `[V]`, and
 /// what the fields are for is [F OpenVSRO, e404152d5: CInstanceCOS::Write].
 #[derive(Clone, Debug, PartialEq)]
 pub struct CosBody {
@@ -543,8 +539,7 @@ pub enum PetUpdatePayload {
     Unknown { tail: Bytes },
 }
 
-/// 0x30C9 — server → client cos delta, discriminated by `update_type`
-/// (`docs/re/net/inbound/pet-cos.md` §0x30C9).
+/// 0x30C9 — server → client cos delta, discriminated by `update_type`.
 ///
 /// Hand-written rather than derived for the same reason [`PetData`] is: arm 2
 /// carries item records whose shape depends on the loaded itemdata, which
@@ -678,8 +673,7 @@ impl From<PetUpdate> for Bytes {
     }
 }
 
-/// 0xB0CB — server → client mount/dismount ack
-/// (`docs/re/net/inbound/pet-cos.md` §0xB0CB). 10 bytes on success, 3 on error.
+/// 0xB0CB — server → client mount/dismount ack. 10 bytes on success, 3 on error.
 ///
 /// `riding_unique_id` is **unconditional**: the original's three reads happen
 /// back-to-back before any branch, and both vSRO server writers — `004ec640`
@@ -705,8 +699,8 @@ pub struct PetPlayerMounted {
     pub error_code: Option<u16>,
 }
 
-/// 0xB420 — server → client settings-change ack
-/// (`docs/re/net/inbound/pet-cos.md` §0xB420). 10 bytes on success, 3 on error.
+/// 0xB420 — server → client settings-change ack.
+/// 10 bytes on success, 3 on error.
 ///
 /// `settings` is **unconditional** on the success path — the original's three
 /// reads are not branched, and its two asserts name the `settings_type` arms
@@ -733,12 +727,11 @@ pub struct PetSettingsChangeResponse {
 /// 0x7420 — client → server: change a COS's settings.
 ///
 /// The original sends it from the setup page of the pet window and from the pet bar, and its
-/// server reads `u32, u8, u32` in that order (`docs/re/net/inbound/pet-cos.md:741`)
-/// [F OpenVSRO, e404152d5].
+/// server reads `u32, u8, u32` in that order [F OpenVSRO, e404152d5].
 ///
 /// `settings_type` is **not** an "attack pet vs other" discriminator — per the
 /// server's own asserts it selects gold pet (1) vs cash pet (2), and both write
-/// the same settings field (`pet-cos.md:739-740`). The bit layout of `settings`
+/// the same settings field. The bit layout of `settings`
 /// is [`PickPetSettings`] / [`AttackPetSettings`] depending on the COS.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetSettingsChangeRequest {
@@ -748,8 +741,7 @@ pub struct PetSettingsChangeRequest {
 }
 
 /// The `settings_type` of a pet that is sold for gold, which is a growth pet, and
-/// of one from the item mall, a grab pet (`docs/re/net/inbound/pet-cos.md:739-740`)
-/// [F OpenVSRO, e404152d5].
+/// of one from the item mall, a grab pet [F OpenVSRO, e404152d5].
 pub const PET_SETTINGS_TYPE_GOLD: u8 = 1;
 pub const PET_SETTINGS_TYPE_CASH: u8 = 2;
 
@@ -817,8 +809,7 @@ pub struct PetRenameResponse {
     pub error_code: Option<u16>,
 }
 
-/// 0xB0C5 — the ack for a 0x70C5 COS command
-/// (`docs/re/net/inbound/pet-cos.md` §0xB0C5). 6 / 10 bytes, 8 / 12 with a code.
+/// 0xB0C5 — the ack for a 0x70C5 COS command. 6 / 10 bytes, 8 / 12 with a code.
 ///
 /// Note the field order: the error code sits **between** the action echo and
 /// the cos uid, so `unique_id` is at offset 2 on success and 4 on failure.
@@ -850,7 +841,7 @@ pub struct PetActionResponse {
 /// not wire fields.
 ///
 /// Not COS-only despite living here: reason 1 is the job trade cart, reason 2
-/// is a quest monster (`docs/re/systems/job.md`). Reasons other than those two
+/// is a quest monster. Reasons other than those two
 /// are ignored by the original. [V]
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct StuckDistanceWarning {
@@ -875,7 +866,7 @@ pub struct MonsterCaught {
 /// 0x70CB — client → server mount/dismount toggle.
 ///
 /// The original writes `b1 b4` — a **byte first**, then the uid
-/// (`docs/re/net/outbound/pet-cos.md` §0x70CB, [V original builder]).
+/// ([V original builder]).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PetMountRequest {
     /// 1 = board, 0 = dismount, and any other is refused [F OpenVSRO, e404152d5].
@@ -897,7 +888,7 @@ pub struct PetMountRequest {
 pub enum PetActionRequest {
     /// `action = 1`. `x`/`y`/`z` are raw region-local units in **wire order**,
     /// i.e. `y` is the height component — the same field naming as
-    /// [`crate::agent::ingame::MovementRequest`]. The doc's "X, Z, Y" is xBot's
+    /// [`crate::agent::ingame::MovementRequest`]. xBot's "X, Z, Y" is its
     /// Z-up axis naming for that identical order, not a different order.
     Movement {
         pet_unique_id: u32,

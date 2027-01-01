@@ -660,9 +660,9 @@ pub struct EntityGuildRemove {
 
 /// 0x70F0 — client → server: create a guild.
 ///
-/// The original's builder writes one `b4` then an ASCII string
-/// (`docs/re/net/outbound/guild-union.md`). The leading `u32` is the guild
-/// NPC's unique id: a vSRO server refused the request without a talk to that
+/// The original's builder writes one `b4` then an ASCII string.
+/// The leading `u32` is the guild NPC's unique id: a vSRO
+/// server refused the request without a talk to that
 /// NPC and took it with one (`gf_admin5/c2s/0x70F0.log`, 2026-08-24)
 /// `[V capture, peer vSRO]`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
