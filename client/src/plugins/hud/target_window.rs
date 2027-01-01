@@ -1399,10 +1399,12 @@ mod tests {
         let fortress_gate = (NetworkId(2), RemoteEntity::Monster, fortress_gate);
         let fortress_gate = app.world_mut().spawn(fortress_gate).id();
         let has_window = |app: &mut App, target| {
-            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
-            app.update();
+            let world = app.world_mut();
+            world.resource_mut::<SelectedEntity>().0 = Some(target);
+            // no whole frame: without the file of its layout the window would close in it
+            world.run_system_once(open_target_window).unwrap();
             let asked = |windows: Windows| windows.is_open(TargetWindow::ID);
-            app.world_mut().run_system_once(asked).unwrap()
+            world.run_system_once(asked).unwrap()
         };
         assert!(!has_window(&mut app, town_gate));
         assert!(has_window(&mut app, fortress_gate));

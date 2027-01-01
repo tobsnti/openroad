@@ -195,6 +195,7 @@ mod tests {
         app.world_mut().resource_mut::<SelectedEntity>().0 = Some(gate);
         assert_eq!(lies(&mut app), None);
         app.world_mut().resource_mut::<SelectedEntity>().0 = Some(own);
+        assert_eq!(lies(&mut app), Some((5.0, 3)));
 
         app.insert_resource(Ring::Goal(Vec3::X * 9.0));
         assert_eq!(lies(&mut app), Some((9.0, 1)));
