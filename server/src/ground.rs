@@ -1214,7 +1214,10 @@ mod tests {
         let table = refdata.teleports();
         let mut gates = BTreeSet::new();
         for (region, zone) in &ground.zones {
-            for Zone { name, triangles, .. } in zone {
+            for Zone {
+                name, triangles, ..
+            } in zone
+            {
                 let mut points = table.info.iter();
                 let point = points.find(|(_, point)| point.codename.eq_ignore_ascii_case(name));
                 let links = point.and_then(|(id, _)| table.links.get(id));
