@@ -30,7 +30,7 @@ const HUNTERS: (&str, &str) = ("UIIT_PAG_COMPANY_HENTER", "Hunter Guild");
 const THIEVES: (&str, &str) = ("UIIT_PAG_COMPANY_THIEF", "Thief Guild");
 const INSIDE: (&str, &str) = (
     "UIIT_STT_EGYPT_SHRINE_SETH_ENTRANCE_NUMBER",
-    "[number of people inside] %d / %d",
+    "[players inside] %d / %d",
 );
 
 /// What the gates told last. A gate that has not told anything has told zeros.

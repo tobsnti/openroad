@@ -11,8 +11,8 @@
 //!    only as a diff against the item that was in the slot, which is why the
 //!    handler below reads the old item out of [`Inventory`] **before** it stores
 //!    the new one.
-//! 2. **Every line here is the archive's own**, keyed exactly as the archive
-//!    keys it. A code that the archive has no line for is shown as its number
+//! 2. **Every line here goes by the archive's key**, and the English beside it is
+//!    ours. A code that the archive has no line for is shown as its number
 //!    instead of an invented sentence.
 //!
 //! The visual half of the presenter (the window animation and its sounds) is not
@@ -45,32 +45,29 @@ pub type Row = (&'static str, &'static str);
 /// `[F OpenVSRO, 3fd41c714]`.
 const MSG_SUCCESS: Row = (
     "UIIT_MSG_REINFORCERR_SUCCESS",
-    "Success! Endurability has been changed to [%d].",
+    "It worked! The durability is now [%d].",
 );
 /// The plain failure.
-const MSG_FAIL: Row = (
-    "UIIT_MSG_REINFORCERR_FAIL",
-    "The alchemy enhancement has failed.",
-);
+const MSG_FAIL: Row = ("UIIT_MSG_REINFORCERR_FAIL", "The enhancement failed.");
 /// A failure that took the last enhancement level.
 const MSG_FAIL_OPTLV_ZERO: Row = (
     "UIIT_MSG_REINFORCERR_FAIL_RESULT_OPTLV_ZERO",
-    "The enhancement level on the equipment is gone, because the alchemy enhancement failed.",
+    "The enhancement failed and the item lost its enhancement level.",
 );
 /// `%d` = the new level, `%d` = how far it dropped.
 const MSG_FAIL_OPTLV_DOWN: Row = (
     "UIIT_MSG_REINFORCERR_FAIL_RESULT_OPTLV_DOWN",
-    "The enhanced level on the equipment has changed to [%d]because the alchemy enhancement failed.(enhanced level %d decreased)",
+    "The enhancement failed. The item's level is now [%d]. (%d lower)",
 );
 /// `%d` = the new durability, `%d` = how much was lost.
 const MSG_FAIL_DURABILITY: Row = (
     "UIIT_MSG_REINFORCERR_FAILDOWN_DURABILITY",
-    "The endurability has been changed to [%d]because the alchemy enhancement failed. (Endurability %d reduced)",
+    "The enhancement failed. The durability is now [%d]. (%d lower)",
 );
 /// The item is gone.
 const MSG_BREAKDOWN: Row = (
     "UIIT_MSG_REINFORCERR_BREAKDOWN",
-    "The item has been destroyed because the alchemy enhancement failed.",
+    "The enhancement failed and the item broke.",
 );
 /// The cancel ack's own line.
 pub(super) const MSG_CANCELLED: Row = (
@@ -79,32 +76,26 @@ pub(super) const MSG_CANCELLED: Row = (
 );
 /// What a stone changed: the value, the item, and what it was and is. The
 /// original names the item first, which the English does not fit.
-const MSG_CHANGED: Row = (
-    "UIIT_MSG_ALCHEMY_CHANGE_CATTR",
-    "[%s]attribute of %s has been changed to [%s].",
-);
+const MSG_CHANGED: Row = ("UIIT_MSG_ALCHEMY_CHANGE_CATTR", "[%s] of %s is now [%s].");
 /// A blue value that a stone gave: the value and the item, in the order that fits the
 /// English like [`MSG_CHANGED`].
-const MSG_GRANTED: Row = (
-    "UIIT_MSG_ALCHEMY_APPEND_ATTR",
-    "[%s]attribute has been granted on %s.",
-);
+const MSG_GRANTED: Row = ("UIIT_MSG_ALCHEMY_APPEND_ATTR", "[%s] is now on %s.");
 /// What a stone changed that it is not for, filled like [`MSG_CHANGED`].
 const MSG_ASSIMILATED: Row = (
     "UIIT_MSG_ALCHEMY_ATTR_ASSIMILATION",
-    "[Attribute Assimilation][%s]attribute of %s has been changed to [%s].",
+    "[Attribute Assimilation] [%s] of %s is now [%s].",
 );
 /// A stone would have done so, but for a blue value that guards against it.
 const MSG_GUARDED: Row = (
     "UIIT_MSG_ALCHEMY_ASSIMILATION_PREVENTION_SUCCESS",
-    "Property Assimilation has been prevented.",
+    "You held off a Property Assimilation.",
 );
 /// A stone that took and changed nothing that can be read.
 const MSG_FUSED: Row = ("UIIT_MSG_ENCHANT_SUCCEED", "Fusing is successful.");
 /// A stone that did not take.
 pub(super) const MSG_NOT_FUSED: Row = ("UIIT_MSG_ENCHANT_FAILED", "Fusing has failed.");
 
-/// The original's line for a code that a fuse is refused with, or `None` for one
+/// The original's row for a code that a fuse is refused with, or `None` for one
 /// it has none for `[F OpenVSRO, 3fd41c714]`.
 pub fn refusal(code: u16) -> Option<Row> {
     let row = match code {
@@ -112,11 +103,11 @@ pub fn refusal(code: u16) -> Option<Row> {
         // its line for an avatar that is full.
         2 => (
             "UIIT_MSG_AVATAR_MAGICOPTION_ADD_ERORR",
-            "Additional magic options cannot be granted.",
+            "No more magic options fit on this item.",
         ),
         0x5406 => (
             "UIIT_MSG_REINFORCERR_TARGET_EQUIP_NOT_LOADED",
-            "Cannot reinforce because an equipment item is missing.",
+            "Put in a piece of equipment to reinforce.",
         ),
         0x5407 => (
             "UIIT_MSG_REINFORCERR_RECIPE_NOT_LOADED",
@@ -124,52 +115,51 @@ pub fn refusal(code: u16) -> Option<Row> {
         ),
         0x5408 => (
             "UIIT_MSG_REINFORCERR_ONLY_EQUIPITEM_CAN_BE_REINFORCED",
-            "Items that are not equipments can not be reinforced.",
+            "Only equipment can be reinforced.",
         ),
         0x5409 => (
             "UIIT_MSG_REINFORCERR_RECIPE_MISMATCH",
-            "Cannot use a Elixir that is different from equipment's type.",
+            "This elixir is for another type of equipment.",
         ),
         0x540A => (
             "UIIT_MSG_REINFORCERR_EQUIPCLASS_MISMATCH_PROB_UP",
-            "The level of the powder of luck and the equipment is different.",
+            "The lucky powder's level does not match the equipment.",
         ),
         0x540F => (
             "UIIT_MSG_REINFORCERR_TARGETEQUIP_CANT_BE_REINFORCED",
-            "The selected equiptment cannot be reinforced.",
+            "This equipment can't be reinforced.",
         ),
         0x5410 => (
             "UIIT_MSG_REINFORCERR_IS_NOT_REINFORCE_STUFF",
-            "The selected item is not usable for equipment enhancement.",
+            "This item is no use for enhancing equipment.",
         ),
         0x5412 => (
             "UIIT_MSG_REINFORCERR_STUFF_CANT_BE_LOADED_MULTIPLE_TIME",
-            "Cannot put the item because the same one already exsists.",
+            "There is already one of these in here.",
         ),
         0x5413 => (
             "UIIT_MSG_REINFORCERR_NO_ITEM_LOADED",
-            "Cannot reinforce without the specified item.",
+            "The item needed to reinforce is missing.",
         ),
         0x5414 => (
             "UIIT_MSG_REINFORCERR_INVALID_ITEM_SLOT",
-            "Cannot reinforce because the item is wrong.",
+            "That is the wrong item to reinforce.",
         ),
         0x5421 => (
             "UIIT_MSG_ENCHANT_EQUIPCLASS_MISMATCH",
-            "The degree does not match the corresponding item.",
+            "The item has another degree.",
         ),
         0x5422 => (
             "UIIT_MSG_STRGERR_MAGICSTONE2_MAX",
-            "The maximum value that this stat can increase to is 6.",
+            "This stat can't go above 6.",
         ),
         0x5424 => (
             "UIIT_MSG_STRGERR_ASTRAL",
-            "Can only be used when number of astral is lower than immortal.",
+            "This needs fewer astral than immortal on the item.",
         ),
         0x5425 => (
             "UIIT_MSG_TC_ERROR_ENCHANT_HONOR_ITEM",
-            "This is not an honor item. Available Repair Frequency magic option can only be \
-             enchanted on an honor item.",
+            "This is no honor item. Only honor items take the Available Repair Frequency option.",
         ),
         ALCHEMY_ERROR_STONE_FAILED => MSG_NOT_FUSED,
         _ => return None,
@@ -454,12 +444,12 @@ mod test {
         let success = AlchemyOutcome::Success;
         assert_eq!(
             lines(success, piece(3, 40), piece(4, 55)),
-            ["Success! Endurability has been changed to [4]."]
+            ["It worked! The durability is now [4]."]
         );
         // no parsable record: the outcome still reads, the number does not lie
         assert_eq!(
             lines(success, piece(3, 40), None),
-            ["Success! Endurability has been changed to [?]."]
+            ["It worked! The durability is now [?]."]
         );
     }
 
@@ -468,12 +458,9 @@ mod test {
     #[test]
     fn a_failure_tells_all_that_it_took() {
         let failure = AlchemyOutcome::Failure;
-        let gone = "The enhancement level on the equipment is gone, because the alchemy \
-                    enhancement failed.";
-        let down = "The enhanced level on the equipment has changed to [3]because the alchemy \
-                    enhancement failed.(enhanced level 2 decreased)";
-        let worn = "The endurability has been changed to [31]because the alchemy enhancement \
-                    failed. (Endurability 9 reduced)";
+        let gone = "The enhancement failed and the item lost its enhancement level.";
+        let down = "The enhancement failed. The item's level is now [3]. (2 lower)";
+        let worn = "The enhancement failed. The durability is now [31]. (9 lower)";
         assert_eq!(lines(failure, piece(1, 40), piece(0, 40)), [gone]);
         assert_eq!(lines(failure, piece(5, 40), piece(3, 40)), [down]);
         assert_eq!(lines(failure, piece(5, 40), piece(5, 31)), [worn]);
@@ -484,10 +471,7 @@ mod test {
             (piece(5, 40), None),
             (None, piece(5, 40)),
         ] {
-            assert_eq!(
-                lines(failure, before, after),
-                ["The alchemy enhancement has failed."]
-            );
+            assert_eq!(lines(failure, before, after), ["The enhancement failed."]);
         }
     }
 
@@ -495,7 +479,7 @@ mod test {
     /// line must not depend on it.
     #[test]
     fn breakdown_needs_no_item() {
-        let expected = ["The item has been destroyed because the alchemy enhancement failed."];
+        let expected = ["The enhancement failed and the item broke."];
         let breakdown = AlchemyOutcome::Breakdown;
         assert_eq!(lines(breakdown, piece(5, 40), None), expected);
         assert_eq!(lines(breakdown, None, None), expected);
@@ -589,7 +573,7 @@ mod test {
         });
         assert_eq!(
             told(&app),
-            ["[Phy. def. pwr.]attribute of #1403 has been changed to [2.6 -> 3.1]."]
+            ["[Phy. def. pwr.] of #1403 is now [2.6 -> 3.1]."]
         );
         assert_eq!(bag(&mut app).get(13), Some(&made));
         assert!(!app.world().resource::<AlchemyState>().pending);
@@ -613,8 +597,8 @@ mod test {
         assert_eq!(
             told(&app),
             [
-                "[STR +2]attribute has been granted on #1403.",
-                "[STR]attribute of #1403 has been changed to [2 -> 3].",
+                "[STR +2] is now on #1403.",
+                "[STR] of #1403 is now [2 -> 3].",
                 "Fusing is successful."
             ]
         );
@@ -660,12 +644,11 @@ mod test {
             armour.mag_params = blue(&[(11, 5), (12, 1)]);
         });
         let expected = [
-            "[Attribute Assimilation][Phy. def. pwr.]attribute of #1403 has been changed to \
-             [2.6 -> 3.1].",
-            "[STR]attribute of #1403 has been changed to [2 -> 4].",
-            "[Attribute Assimilation][INT]attribute of #1403 has been changed to [3 -> 1].",
-            "[STR]attribute of #1403 has been changed to [4 -> 5].",
-            "Property Assimilation has been prevented.",
+            "[Attribute Assimilation] [Phy. def. pwr.] of #1403 is now [2.6 -> 3.1].",
+            "[STR] of #1403 is now [2 -> 4].",
+            "[Attribute Assimilation] [INT] of #1403 is now [3 -> 1].",
+            "[STR] of #1403 is now [4 -> 5].",
+            "You held off a Property Assimilation.",
         ];
         assert_eq!(told(&app), expected);
     }
@@ -683,14 +666,14 @@ mod test {
         app.world_mut().write_message(ack);
         app.update();
         let expected = [
-            "Success! Endurability has been changed to [2].",
-            "[Lucky]attribute of #1403 has been changed to [1 -> 0].",
+            "It worked! The durability is now [2].",
+            "[Lucky] of #1403 is now [1 -> 0].",
         ];
         assert_eq!(told(&app), expected);
     }
 
-    /// A refusal is told with the original's line for its code, one without a line
-    /// with the number, and the page can be fused again at once.
+    /// A refusal is told with the row of its code, one without a row with the
+    /// number, and the page can be fused again at once.
     #[test]
     fn a_refusal_says_why() {
         let mut app = app_with_a_fuse();
@@ -702,8 +685,8 @@ mod test {
         assert_eq!(
             told(&app),
             [
-                "The degree does not match the corresponding item.",
-                "The alchemy enhancement has failed. (code 0x5499)"
+                "The item has another degree.",
+                "The enhancement failed. (code 0x5499)"
             ]
         );
         assert!(!app.world().resource::<AlchemyState>().pending);

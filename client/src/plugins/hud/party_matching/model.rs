@@ -66,12 +66,12 @@ pub const WRONG_LEVELS: Text = (
 );
 pub const IN_PARTY: Text = (
     "UIIT_MSG_PARTYMATCH_JOIN_ERROR_PARTY",
-    "You are already in a party.",
+    "You have a party already.",
 );
 
 const REFUSED: Text = (
     "UIIT_MSG_PARTYERR_CREATE_PARTY_REFUSED",
-    "The request for the party denied.",
+    "Your party request was turned down.",
 );
 pub const NO_REPLY: Text = (
     "UIIT_MSG_PARTYMATCH_JOIN_NOREPLY",

@@ -45,11 +45,11 @@ const GUILD: Owner = Owner {
     deleted: Row(
         Shown::Confirmation,
         "UIIT_MSG_GUILD_CREST_DELETE_COMPLETE",
-        "Guild emblem has been deleted.",
+        "The guild emblem is gone.",
     ),
     nothing_to_delete: (
         "UIIT_MSG_GUILD_DELETE_ERROR",
-        "No guild emblem to be deleted.",
+        "There is no guild emblem to delete.",
     ),
 };
 const UNION: Owner = Owner {
@@ -65,25 +65,25 @@ const UNION: Owner = Owner {
     deleted: Row(
         Shown::Confirmation,
         "UIIT_MSG_UNION_CREST_DELETE_COMPLETE",
-        "Union emblem has been deleted.",
+        "The union emblem is gone.",
     ),
     nothing_to_delete: (
         "UIIT_MSG_UNION_DELETE_ERROR",
-        "No union emblem to be deleted.",
+        "There is no union emblem to delete.",
     ),
 };
 
 const HAS_ONE: Words = (
     "UIIT_MSG_CREST_REGISTER_OVERLAP",
-    "Emblem is already registered. Please delete the existing emblem and register a new one.",
+    "There is already an emblem. Delete it before you register a new one.",
 );
 const NO_FILE: Words = (
     "UIIT_MSG_CREST_REGISTER_FAIL",
-    "There is no file. Please check the install path and file name.",
+    "The file was not found. Check the folder and the name.",
 );
 const WRONG_FORMAT: Words = (
     "UIIT_MSG_CREST_REGISTER_ERROR",
-    "The file does not follow the format. Please check the size and format.",
+    "The file has the wrong size or format.",
 );
 
 /// What one of the four scrolls does to a crest.

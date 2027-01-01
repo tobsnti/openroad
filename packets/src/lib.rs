@@ -537,6 +537,9 @@ packets! {
     // that allows one every few hours (agent/wait.rs).
     0x320C => WaitUpdate { s2c },
 
+    // A door of the Forgotten World opens or shuts (agent/structure.rs).
+    0x351E => StructureUpdate { s2c },
+
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
     0xB010 => GmResponse { s2c },

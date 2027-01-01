@@ -387,8 +387,8 @@ fn on_slot_activate(
     state.selected = Some(*index);
 }
 
-/// Accept the reward. After a choice the original asks "Will you take this
-/// reward?" first (`corfim.2dt`, its own root id 189 and its own module, #663).
+/// Accept the reward. After a choice the original asks once more first
+/// (`corfim.2dt`, its own root id 189 and its own module, #663).
 /// The picker's state is left untouched so Cancel can come back to it with the
 /// selection intact.
 fn on_reward_activate(

@@ -4,9 +4,8 @@
 //! and the step is blocked when the two properly cross.
 //!
 //! The flag byte's two block bits name a direction relative to the edge's own
-//! `src`->`dst` sense. Acting on that direction turns out to buy nothing here,
-//! and the attempt actively broke movement. Measured over the whole v1.188
-//! corpus:
+//! `src`->`dst` sense. Here either of them is a wall. Measured over the whole
+//! v1.188 corpus, the direction counts almost nowhere:
 //!
 //! - All 1,586,920 blocked terrain edges carry `BlockSrc2Dst` only, and all of
 //!   them have `assoc_cell.1 == -1`. A blocked terrain edge separates a
@@ -15,6 +14,8 @@
 //!   the same as [`NavMeshEdgeFlag::is_blocked`].
 //! - Object nav meshes have no one-way outline edges at all (all 71,395 blocked
 //!   ones are blocked both ways), and 26 one-way inline edges out of 209,000.
+//!   Those do count: [`Walk`](super::Walk), which knows the cells beside an edge,
+//!   asks for their direction (`lets_through`).
 //!
 //! Blocking *at this level* is therefore the plain, non-directional
 //! [`NavMeshEdgeFlag::is_blocked`] — the two block bits only.

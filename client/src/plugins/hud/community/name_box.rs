@@ -45,12 +45,9 @@ pub fn open_name_box(what: NameBox, name: &str, boxes: &BoxBuilder, commands: &m
     let (key, english) = match what {
         NameBox::Friend => (
             "UIIT_MSG_FRIEND_IDINPUT",
-            "Type character name that you want to add.",
+            "Enter the name of your new friend.",
         ),
-        NameBox::Blocked(_) => (
-            "UIIT_STT_BLOCKMAN_ENTRY_WND",
-            "Enter the character name you wish to block.",
-        ),
+        NameBox::Blocked(_) => ("UIIT_STT_BLOCKMAN_ENTRY_WND", "Enter the name to block."),
     };
     let root = (what, Name::from("Name of a character"));
     boxes.open(commands, root, &PLAN, on_name_button, |plate| {

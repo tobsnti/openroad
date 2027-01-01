@@ -42,6 +42,12 @@ number of its own (95 of the 189 rows of the user's file `[V PK2]`): which regio
 its offsets count from is only in `XSec` and `YSec`, where the original reads it for
 every row `[F OpenVSRO, e404152d5]`. In the other 94 rows the two say the same.
 
+What no `.nvm` file holds can still have a mesh. Of those 95 rows, 70 are places for
+the structures of a fortress (Hotan 37, Bijeokdan 27, Jangan 6), and each is a
+[zone](bms-jmxvbms.md#zones) in the mesh of the floor it lies on. The zone has the name
+of the place in lower case and behind it the turn in degrees, such as
+`structure_pos_ht_gate_01_r90` `[V PK2]`.
+
 ## objext.ifo
 
 Extension records attaching an extra string to an object instance.

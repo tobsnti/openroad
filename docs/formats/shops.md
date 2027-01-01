@@ -42,9 +42,8 @@ their prices (400 and 20 gold), but none of the 1,166 goods rows names either, s
 would sell them. `ShopTable` puts both behind the last good of each tab that is called
 `SN_TAB_ALCHEMY`: the accessory shops of Jangan, Donwhang, Hotan, Constantinople and
 Samarkand, and `STORE_SD_ACCESSORY`, which has no NPC. That is where the alchemy window
-sends the player: "Destroyer Rondo can be purchase at the Grocery shop."
-(`UIIT_STT_ALCHEMYBOX_TIP_DISMANTLING_MAIN_SLOT`) and "Void Rondo can be purchased at the
-Grocery shop." (`UIIT_STT_ALCHEMYBOX_TIP_DISJOINTING_MAIN_SLOT`). These NPCs are the
+sends the player: its tips (`UIIT_STT_ALCHEMYBOX_TIP_DISMANTLING_MAIN_SLOT` and
+`UIIT_STT_ALCHEMYBOX_TIP_DISJOINTING_MAIN_SLOT`) name the grocery. These NPCs are the
 grocery traders, but for Hotan's lapidary. Client and server read the same table, so they
 agree on the slots. Media that sell one somewhere are left alone with it. On a server that
 does not know them the client shows them too, and that server refuses to sell them.

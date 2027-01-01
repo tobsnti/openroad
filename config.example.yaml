@@ -1,10 +1,9 @@
 # PK2 archive key. REQUIRED — there is no built-in default, and the client
 # refuses to start without one.
 #
-# The archives you point SRO_PATH at are encrypted, so reading them means
-# holding the key that opens them. OpenRoad does not ship that key: it belongs
-# with the game data it decrypts, which is yours, not ours. Supply it here (this
-# file is gitignored) or through the environment, which takes precedence:
+# The archives you point SRO_PATH at are encrypted, and their key is not
+# included. Supply it here (config.yaml is gitignored) or through the
+# environment, which takes precedence:
 #
 #   SRO_PK2_KEY / SRO_PK2_SALT     archive key  (used by client, launcher, tools)
 #   SRO_SVT_KEY / SRO_SVT_SALT     launcher's SV.T version-file key
@@ -13,9 +12,7 @@
 # YAML spelling. Both entries of a pair are required — a key without its salt
 # derives a different cipher and will fail to open the archive.
 #
-# The values for a stock v1.188 client are widely documented; this project does
-# not distribute them. See docs/formats/pk2-jmxpack.md for where the key enters
-# the format.
+# docs/formats/pk2-jmxpack.md says where the key enters the format.
 #pk2:
 #  key: ""
 #  salt: ""
@@ -704,7 +701,8 @@ hud:
   low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
-  # a modern display. 1.0 gives the original's own pixel sizes.
+  # a modern display. 1.0 gives the original's own pixel sizes. In a
+  # small window it is less: 800x600 of the original's pixels always fit.
   hud_scale: 1.5
   party:
     # Interpolate member HP/MP from nearby spawned entities instead of the
@@ -746,6 +744,12 @@ scenes:
   # and out over 0.15 s. The original's loading screen goes in one frame and
   # its names pop; false gives that back. A style key.
   # soft_transitions: true
+  # The character creation shows the whole figure between its two bars. In the
+  # original the upper bar covers the crown; false gives that back. A style key.
+  # whole_figure: true
+  # A round shadow under the character of the creation, where the round shadows
+  # are on. The original has none there. A style key.
+  # creation_shadow: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /
@@ -903,7 +907,7 @@ input:
 
 # fonts:
   # Which face the HUD draws with. A style key.
-  # false (default): the bundled OFL face, Arimo — metric-compatible with
+  # false (default): the bundled face, Arimo — metric-compatible with
   #   Arial, variable weight, and Regular by default (the HUD used to draw in
   #   Fira Sans *Medium*, which read heavier). Latin only: it has no Hangul.
   # true: load the original's UI face from your own Media.pk2
@@ -911,6 +915,4 @@ input:
   #   when your server's item and NPC names are Korean. If the archive has no
   #   such file, or no PK2 is configured, the bundled face keeps rendering —
   #   text never disappears.
-  # This repository ships only OFL-licensed fonts; the original's faces are
-  # yours to supply, exactly like every other SRO asset.
   # pk2_faces: false

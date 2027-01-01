@@ -57,13 +57,10 @@ fn reads(app: &mut App, update: FlagWarUpdate) -> Vec<String> {
 fn who_asked_reads_what_the_yes_is_for() {
     let mut app = red_player();
     for (offer, words) in [
-        (
-            FlagWarOffer::Register,
-            "Match registration has been accepted.",
-        ),
+        (FlagWarOffer::Register, "You are signed up for the match."),
         (
             FlagWarOffer::Withdraw,
-            "Match registration has been cancelled.",
+            "You are no longer signed up for the match.",
         ),
     ] {
         app.world_mut().write_message(ChooseFlagWar(offer));
@@ -86,15 +83,11 @@ fn each_side_reads_of_the_flag_and_the_key_what_is_for_it() {
         side,
         by: "Hero".into(),
     };
-    let lost = "Opponent team has attached the flag to the flagpole. You need to bring back the \
-                flag from the opponent camp.";
-    let opened = "[Hero] has obtained the key and the door has opened. Please obtain the flag.";
+    let lost = "The other team put the flag on its pole. Get it back from their camp.";
+    let opened = "[Hero] has the key and the door is open. Go and get the flag.";
     let [red, blue] = [ArenaSide::A, ArenaSide::B];
     for (notice, words) in [
-        (
-            placed(red),
-            Some("[Hero] has attached the flag to the flagpole."),
-        ),
+        (placed(red), Some("[Hero] put the flag on the pole.")),
         (placed(blue), Some(lost)),
         (found(red), Some(opened)),
         (found(blue), None),

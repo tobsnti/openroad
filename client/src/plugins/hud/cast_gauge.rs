@@ -2,8 +2,9 @@
 //! for a quest, the call of its guild's leader. The original's `CIFDelayGaugeBoard`
 //! `[F OpenVSRO, e404152d5: CIFDelayGaugeBoard, CIFDelayInfo]`.
 //!
-//! The server counts the seconds too, and says when a cast breaks off. A gauge only shows them. One
-//! of each kind can run, the newest at the bottom.
+//! The server counts the seconds too, and says when a cast breaks off. A gauge only shows them. Of
+//! the building in a fortress alone the server hears when the gauge is full. One of each kind can
+//! run, the newest at the bottom.
 
 use std::mem::discriminant;
 use std::time::Duration;
@@ -63,6 +64,7 @@ pub enum CastKind {
     Scroll,
     Gathering { quest: u32 },
     Recall,
+    Building,
 }
 
 /// A gauge that runs.
@@ -76,8 +78,8 @@ pub struct Cast {
 impl Cast {
     /// Whether it keeps the hands busy. The character uses nothing but potions and cures
     /// meanwhile.
-    pub fn is_gathering(&self) -> bool {
-        matches!(self.kind, CastKind::Gathering { .. })
+    pub fn holds_hands(&self) -> bool {
+        matches!(self.kind, CastKind::Gathering { .. } | CastKind::Building)
     }
 }
 
@@ -116,6 +118,13 @@ impl CastGauge<'_, '_> {
         ));
     }
 
+    /// Whether the gauge of this kind is full. `None` if none runs.
+    pub fn is_full(&self, kind: CastKind) -> Option<bool> {
+        let mut casts = self.casts.iter();
+        let (_, cast) = casts.find(|(_, cast)| cast.kind == kind)?;
+        Some(cast.timer.is_finished())
+    }
+
     /// Take the gauges of `these` kinds away. `false` if none ran.
     pub fn stop(&mut self, these: impl Fn(CastKind) -> bool) -> bool {
         let mut stopped = false;
@@ -138,7 +147,7 @@ impl Plugin for CastGaugePlugin {
             stop_gathering,
             clear,
         );
-        app.hold_hands_while(|casts: Query<&Cast>| casts.iter().any(Cast::is_gathering))
+        app.hold_hands_while(|casts: Query<&Cast>| casts.iter().any(Cast::holds_hands))
             .add_systems(OnEnter(SceneState::GameWorld), spawn_board)
             .add_systems(
                 Update,
@@ -225,7 +234,7 @@ fn break_off(
         if gauges.stop(|kind| matches!(kind, CastKind::Scroll | CastKind::Recall)) {
             log.tell(tables.ui_strings.get_message_or(
                 "UIIT_MSG_TRANSITION_CANCEL_RESULT",
-                "The teleportation has been cancelled.",
+                "The teleport was called off.",
             ));
         }
     }
@@ -256,7 +265,10 @@ fn stop_gathering(
         match *answer {
             QuestGatheringCancelResponse::Cancelled { quest } => {
                 if gauges.stop(|kind| kind == CastKind::Gathering { quest }) {
-                    let failed = word("UIIT_MSG_QUEST_GET_ITEM_FAILURE", "Fail to obtain item(s).");
+                    let failed = word(
+                        "UIIT_MSG_QUEST_GET_ITEM_FAILURE",
+                        "You did not get the item(s).",
+                    );
                     toasts.write(ShowToast::new(ToastKind::Warning, failed));
                 }
             }
@@ -281,7 +293,7 @@ fn draw_gauges(casts: Query<(Entity, &Cast), Without<Fill>>, mut boxes: MessageB
             return;
         };
         let art = match cast.kind {
-            CastKind::Scroll | CastKind::Recall => "com_casting_gauge_return",
+            CastKind::Scroll | CastKind::Recall | CastKind::Building => "com_casting_gauge_return",
             CastKind::Gathering { .. } => "com_casting_gauge_collection",
         };
         let art = Value::Str(format!("interface\\ifcommon\\{art}.ddj"));
@@ -293,12 +305,13 @@ fn draw_gauges(casts: Query<(Entity, &Cast), Without<Fill>>, mut boxes: MessageB
         let kind = cast.kind;
         boxes
             .button(drawn.by_id[&CANCEL], "ifcommon/com_casting_cancel")
-            .observe(move |_: On<Activate>, out: NetOut| {
+            .observe(move |_: On<Activate>, out: NetOut, mut gauges: CastGauge| {
                 match kind {
                     CastKind::Scroll | CastKind::Recall => out.send(TransitionCastingCancelRequest),
                     CastKind::Gathering { quest } => {
                         out.send(QuestGatheringCancelRequest { quest })
                     }
+                    CastKind::Building => gauges.stop(|old| old == kind),
                 };
             });
         let fill = drawn.by_id[&FILL];

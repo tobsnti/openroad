@@ -25,6 +25,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{UiGlobalTransform, UiTransform};
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::fit::FitText;
 use sro_ui::screen::UiScreen;
 use sro_ui::scroll_bar::notches;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
@@ -200,8 +201,18 @@ pub struct WmMarkerLabel;
 #[derive(Component)]
 struct WmPanStart(Vec2);
 
+/// One of the tiles the map is made of, and the part of the map it covers, in shares of it.
 #[derive(Component)]
-pub struct WmTile;
+pub struct WmTile(Rect);
+
+/// The tile at `place`, both in the same pixels as the `whole` map. [`lay_tiles`] lays it.
+fn map_tile(place: Vec2, size: Vec2, whole: Vec2) -> impl Bundle {
+    let covers = Rect::from_corners(place / whole, (place + size) / whole);
+    let exact = LayoutConfig {
+        use_rounding: false,
+    };
+    (WmTile(covers), map_part(place, size, whole), exact)
+}
 
 #[derive(Component)]
 pub struct WmArrow;
@@ -534,8 +545,8 @@ pub fn sync_world_map_window(
             .with_children(|button| {
                 button.spawn((
                     WmFollowLabel,
-                    // the original's 12 would not fit: our font is wider
                     Text::new(follow_label(&ui_strings, follow.0)),
+                    FitText::default(),
                     TextColor(Color::srgb(0.92, 0.92, 0.92)),
                     button_label(),
                 ));
@@ -601,8 +612,7 @@ fn spawn_map_images(
                 let origin =
                     map.project(tx as f32 * DU_PER_REGION, (tz + 1) as f32 * DU_PER_REGION);
                 canvas.spawn((
-                    WmTile,
-                    map_part(origin, tile, whole),
+                    map_tile(origin, tile, whole),
                     ImageNode {
                         image: asset_server
                             .load(media_path(&format!("{}{}x{}.ddj", map.texture, tx, tz))),
@@ -648,8 +658,7 @@ fn spawn_dungeon_map_images(
         for tx in def.x1..=def.x2 {
             let origin = def.project(tx as f32 * DU_PER_REGION, (tz + 1) as f32 * DU_PER_REGION);
             canvas.spawn((
-                WmTile,
-                map_part(origin, tile, whole),
+                map_tile(origin, tile, whole),
                 ImageNode {
                     image: asset_server
                         .load(media_path(&format!("{}{}x{}.ddj", def.tile_prefix, tx, tz))),
@@ -1005,6 +1014,42 @@ pub fn update_world_map_arrow(
     }
 }
 
+/// The pixels of the screen that a tile covers on a canvas of `size`. Two tiles side by side have
+/// their common edge at the same one.
+fn on_whole_pixels(covers: Rect, size: Vec2) -> Rect {
+    Rect::from_corners((covers.min * size).round(), (covers.max * size).round())
+}
+
+/// Lays the tiles without a seam. The original draws them on whole pixels in their own size
+/// [F OpenVSRO, e404152d5]; ours grow with the map, where two things draw a line between them.
+/// The layout rounds the place of a node in its parent, but its size by its place on the screen,
+/// which can leave a pixel free: so the tiles are rounded here. And at the edge of a picture the
+/// filter mixes in the opposite one: so half a pixel of the picture is left out all around.
+pub fn lay_tiles(
+    canvases: Query<(&WmCanvas, &ComputedNode)>,
+    images: Res<Assets<Image>>,
+    mut tiles: Query<(&WmTile, &mut Node, &mut ImageNode)>,
+) {
+    let Ok((canvas, laid_out)) = canvases.single() else {
+        return;
+    };
+    let pixel = laid_out.inverse_scale_factor();
+    for (tile, mut node, mut image) in &mut tiles {
+        let at = on_whole_pixels(tile.0, canvas.size() / pixel);
+        let [left, top] = (at.min * pixel).to_array().map(px);
+        let [width, height] = (at.size() * pixel).to_array().map(px);
+        if [node.left, node.top, node.width, node.height] != [left, top, width, height] {
+            (node.left, node.top) = (left, top);
+            (node.width, node.height) = (width, height);
+        }
+        if image.rect.is_none() {
+            if let Some(picture) = images.get(&image.image) {
+                image.rect = Some(Rect::from_corners(Vec2::ZERO, picture.size_f32()).inflate(-0.5));
+            }
+        }
+    }
+}
+
 /// Hide world-map tiles whose file doesn't exist (the 33x11 grid has gaps).
 pub fn hide_failed_tiles(
     asset_server: Res<AssetServer>,
@@ -1043,6 +1088,26 @@ mod test {
     use sro_textdata::Table;
 
     use super::*;
+
+    /// Side by side at every size of the map, also where a tile is no whole number of pixels.
+    #[test]
+    fn two_tiles_share_their_edge() {
+        let whole = Vec2::new(4224.0, 1408.0);
+        let tile = |nth: f32| {
+            let corner = Vec2::new(nth * 128.0, 0.0);
+            Rect::from_corners(corner / whole, (corner + 128.0) / whole)
+        };
+        for zoom in [1.25, 1.5, 1.871, 3.3, 7.77] {
+            for nth in 0..32 {
+                let [this, next] = [nth, nth + 1].map(|nth| {
+                    let at = on_whole_pixels(tile(nth as f32), whole * zoom);
+                    assert_eq!(at, Rect::from_corners(at.min.round(), at.max.round()));
+                    at
+                });
+                assert_eq!(this.max.x, next.min.x, "{nth} at {zoom}");
+            }
+        }
+    }
 
     /// The names are the rows' own words where the texts are missing, as here.
     #[test]

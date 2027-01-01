@@ -6,7 +6,8 @@
 //! guild, its wars or the view of them changes.
 //!
 //! The list goes by the numbers of the wars until a press on its head sorts it by the name.
-//! A press on a row picks the war that the left box and "Request to end the war" are about.
+//! A press on a row picks the war that the left box and the button under it
+//! (`UIIT_CTL_GUILDWAR_WARCONCLUSION`, which asks to end a war) are about.
 //! No packet says who leads the other guild and how many it has, nor its level
 //! [F OpenVSRO, e404152d5].
 

@@ -65,15 +65,12 @@ mod test {
         rows.rows()[0].entry().unwrap().1.to_owned()
     }
 
-    /// The first row is verbatim from `textuisystem.txt`, the second is
-    /// shortened from `UIIS_STT_MSG_ERROR_INSTALL_CAPACITY_INSUFFICIENCY`.
+    /// The tables write a break as `\n` or as `\r\n`, the second in
+    /// `UIIS_STT_MSG_ERROR_INSTALL_CAPACITY_INSUFFICIENCY`.
     #[test]
     fn a_line_break_of_the_table_is_one_in_the_text() {
-        let row = "1\tUIIS_MSG_UNPACK_ZIP\t\t\t\t\t\t\t\tCannot unzip Silkroad Online. \\nZip file is damaged.\r\n";
-        assert_eq!(
-            text_of(row),
-            "Cannot unzip Silkroad Online. \nZip file is damaged."
-        );
+        let row = "1\tUIIS_X\t\t\t\t\t\t\t\tThe package does not open. \\nIt is damaged.\r\n";
+        assert_eq!(text_of(row), "The package does not open. \nIt is damaged.");
         let row = "1\tUIIS_X\t\t\t\t\t\t\t\tCannot unzip.\\r\\nInsufficient space.\r\n";
         assert_eq!(text_of(row), "Cannot unzip.\nInsufficient space.");
     }

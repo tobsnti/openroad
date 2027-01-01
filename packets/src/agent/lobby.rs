@@ -208,9 +208,9 @@ pub struct CharacterJoinResponse {
 /// dispatcher serves the whole lobby in the original — login, select and the
 /// create screen all hand their error code to the same jump table. A
 /// per-screen copy would drift. The mapping returns only `(textuisystem key,
-/// shipped English fallback)`; resolving the key against the loaded
-/// `textuisystem.txt` stays in the client, so `packets` keeps no dependency on
-/// client string tables.
+/// English fallback)`; resolving the key against the loaded `textuisystem.txt`
+/// stays in the client, so `packets` keeps no dependency on client string
+/// tables.
 ///
 /// Shape of the table, read from the original's dispatcher: `0x0401` returns
 /// before selecting any string ([`LobbyErrorText::Silent`]); otherwise
@@ -240,7 +240,7 @@ pub fn lobby_error_text(code: u16) -> LobbyErrorText {
     // The in-range default; it is *not* what out-of-range codes get.
     let generic = LobbyErrorText::Text {
         key: "UIO_MSG_ERROR_SEVER_CONNECT",
-        fallback: "Failed to connect to server.",
+        fallback: "No connection to the server.",
         code_suffix: true,
     };
     // `keyed!(key, fallback, suffix)` keeps the 13 arms one line each, so the
@@ -259,7 +259,7 @@ pub fn lobby_error_text(code: u16) -> LobbyErrorText {
         // jt[1], appending helper
         0x0403 => keyed!(
             "UIO_SMERR_INVALID_CHARGEN_INFO",
-            "Failed to create a character. Please try to connect again.",
+            "The character was not created. Log in and try again.",
             true
         ),
         // jt[2], plain helper
@@ -271,25 +271,25 @@ pub fn lobby_error_text(code: u16) -> LobbyErrorText {
         // jt[3], plain helper
         0x0405 => keyed!(
             "UIO_MSG_ERROR_CHARACTER_OVER_3",
-            "A maximum of %d characters can be created.",
+            "You can have up to %d characters.",
             false
         ),
         // jt[4], appending helper
         0x0406 => keyed!(
             "UIO_SMERR_FAILED_TO_CREATE_CHARACTER",
-            "Failed to create a character. Please try to connect again.",
+            "The character was not created. Log in and try again.",
             true
         ),
         // jt[5], appending helper
         0x0409 => keyed!(
             "UIO_SMERR_CANT_FIND_GAMESERVER",
-            "The server is not running.. Please try to connect again later.",
+            "The server is down. Try again later.",
             true
         ),
         // jt[6], plain helper
         0x040c => keyed!(
             "UIO_MSG_ERROR_CHARACTER_NAME_STRING",
-            "Exceeded the letter limit. \nOnly 12 English letters are available.[Min., Max.]",
+            "This name is too long. \nUse at most 12 English letters.",
             false
         ),
         // jt[7], plain helper
@@ -301,7 +301,7 @@ pub fn lobby_error_text(code: u16) -> LobbyErrorText {
         // jt[8], appending helper
         0x040f => keyed!(
             "UIO_SMERR_CANT_ACCESS_PARENT_SERVER",
-            "The server is not running.. Please try to connect again later.",
+            "The server is down. Try again later.",
             true
         ),
         // jt[9], plain helper.
@@ -312,25 +312,22 @@ pub fn lobby_error_text(code: u16) -> LobbyErrorText {
         // `0x0403` = `UIO_SMERR_INVALID_CHARGEN_INFO`, a *content* rejection of
         // the Create body, two arms above in this same table.
         0x0410 => keyed!("UIO_MSG_ERROR_ID", "This ID already exists.", false),
-        // jt[10], plain helper.
-        // The full shipped text, not a shortened form.
+        // jt[10], plain helper
         0x0411 => keyed!(
             "UIO_MSG_ERROR_OVERLAP",
-            "This user is already connected. The user may still be connected \
-             because of an error that forced the game to close. Please try \
-             again in 5 minutes.",
+            "This account is already online, maybe because the game crashed. Try again in 5 minutes.",
             false
         ),
         // jt[11], appending helper
         0x0412 => keyed!(
             "UIO_SMERR_FAILED_TO_CREATE_NEW_USER",
-            "Failed to create a character. Please try to connect again.",
+            "The character was not created. Log in and try again.",
             true
         ),
         // jt[12], plain helper
         0x0414 => keyed!(
             "UIO_SMERR_MAX_USER_EXCEEDED",
-            "Cannot connect to the server because the server reached its capacity.",
+            "The server has no room for another player.",
             false
         ),
         // jt[13], appending helper
@@ -771,7 +768,7 @@ mod tests {
                 lobby_error_text(code),
                 LobbyErrorText::Text {
                     key: "UIO_MSG_ERROR_SEVER_CONNECT",
-                    fallback: "Failed to connect to server.",
+                    fallback: "No connection to the server.",
                     code_suffix: true,
                 },
                 "{code:#06x} is an in-range hole and must keep the generic row"

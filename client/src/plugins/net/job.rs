@@ -78,13 +78,10 @@ const JOINED: (&str, &str) = ("UIIT_MSG_JOBGUILD_JOIN_COMPELET", "Joined the job
 const LEFT: (&str, &str) = ("UIIT_MSG_JOBGUILD_WITHD_COMPELET", "Left the job league.");
 const FIRST_ALIAS: (&str, &str) = ("UIIT_MSG_ALIAS_CREATE_COMPLETE", "Alias has been created.");
 const NEW_ALIAS: (&str, &str) = ("UIIT_MSG_ALIAS_MODIFY_COMPLETE", "Alias has been changed.");
-const REWARDED: (&str, &str) = (
-    "UIIT_MSG_OUTCOM_COMPLETE",
-    "A reward of [%s]gold has been received.",
-);
+const REWARDED: (&str, &str) = ("UIIT_MSG_OUTCOM_COMPLETE", "You got [%s] gold as a reward.");
 const SAFE_TRADE: (&str, &str) = (
     "UIIT_MSG_SAFETRADE_PROGRESS",
-    "Safe trade will begin.[%d]/[%d]",
+    "A safe trade starts. [%d]/[%d]",
 );
 const NO_MORE_SAFE_TRADES: (&str, &str) = (
     "UIIT_MSG_SAFETRADE_NUMBER_ERR_LIMIT",
@@ -508,7 +505,7 @@ mod tests {
             app.world_mut()
                 .write_message(JobRewardResponse::Known { kind, gold });
             app.update();
-            assert_eq!(told(&app), "A reward of [1,234]gold has been received.");
+            assert_eq!(told(&app), "You got [1,234] gold as a reward.");
         }
     }
 

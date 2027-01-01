@@ -239,12 +239,12 @@ pub fn apply_guild_notice_write(
                     plate.spawn(line(TITLE_RECT, head));
                     let ask = ui_strings.get_or(
                         "UIIT_MSG_GUILD_COMMON_KNOW_TITLE_REMIND",
-                        "Please enter the title of the note.",
+                        "The note needs a title.",
                     );
                     plate.spawn(line(STA_SUBJECT_RECT, ask));
                     let count = ui_strings.get_or(
                         "UIIT_MSG_GUILD_COMMON_KNOW_REMIND",
-                        "Please enter the contents of the note.(%d/Max.%d)",
+                        "Write your note here. (%d of %d)",
                     );
                     plate.spawn((NoticeCount(count.into()), line(STA_CONTENTS_RECT, "")));
 
@@ -524,7 +524,7 @@ mod test {
         world.run_system_cached(count_notice).expect("the count");
         let mut lines = world.query::<(&NoticeCount, &Text)>();
         let (_, line) = lines.single(world).expect("one line that counts");
-        assert_eq!(line.0, "Please enter the contents of the note.(7/Max.1023)");
+        assert_eq!(line.0, "Write your note here. (7 of 1023)");
 
         world.resource_mut::<CommunityState>().open = false;
         world

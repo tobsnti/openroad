@@ -23,27 +23,27 @@ const DESTROYED: u16 = 1;
 const BEFORE_BEGIN: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_WAR_BEFOREBEGIN",
-    "It is [%d] minutes before start of the fortress war.",
+    "The fortress war starts in [%d] minutes.",
 );
 const BEGAN: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_WAR_BEGIN",
-    "The fortress war has just started.",
+    "The fortress war begins now.",
 );
 const BEFORE_END: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_WAR_BEFOREEND",
-    "It is [%d] minutes before end of the fortress war.",
+    "The fortress war ends in [%d] minutes.",
 );
 const ENDED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_WAR_END",
-    "The fortress war has just ended.",
+    "The fortress war is over.",
 );
 const SEAL_BROKEN: Row = Row(
     Shown::Notice,
     "UIIT_MSG_FORT_STRUCTURE_STATUS_CANCEL",
-    "All of the seals protecting Fortress Heart is now being removed. You can attack Fortress Heart in a minute.",
+    "The seals on the fortress heart are opening. You can attack it in a minute.",
 );
 const STRUCTURE_DESTROYED: Row = Row(
     Shown::Both,
@@ -58,22 +58,22 @@ const REMOVED: Row = Row(
 const RATE_SET: Row = Row(
     Shown::Line,
     "UIIT_MSG_FORT_MANAGER_TAXCHANGE_COMPLETE",
-    "Tax rate of [%s] has been changed to [%d]%%.",
+    "[%s] now takes [%d]%% tax.",
 );
 const GREETING_SET: Row = Row(
     Shown::Line,
     "UIIT_MSG_GUILD_INTRODUCE_CHANGE",
-    "About Guild has been updated.",
+    "The guild's text is saved.",
 );
 const TAXES_TAKEN: Row = Row(
     Shown::Line,
     "UIIT_MSG_FORT_MANAGER_TAXLEVY_COMPLETE",
-    "[%s] gold was levied as the tax.",
+    "You collected [%s] gold in taxes.",
 );
 const CAMP_DESTROYED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_CAMP_STATUS_DESTROY",
-    "[%s] of Guild [%s] is destroyed.",
+    "[%s] of the guild [%s] was destroyed.",
 );
 const BUILT: Row = Row(
     Shown::Both,
@@ -96,23 +96,23 @@ const REPAIRED: Row = Row(
 const REWARDED: Row = Row(
     Shown::Both,
     "UIIT_STT_FORT_REWARD_MESSAGE_MASTER",
-    "Reward item has been given out to you.",
+    "You got the reward item.",
 );
 const REWARD_LOST: Row = Row(
     Shown::Both,
     "UIIT_STT_FORT_REWARD_MESSAGE_MASTER_ERR",
-    "Unable to give reward item, because inventory has no empty space.",
+    "Your bag is full, so you did not get the reward item.",
 );
 
 const CAVE_OPENED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORTRESS_DUNGEON_CREATE_COMPLATE_MSG",
-    "Fortress Instance Dungeon has been generated.",
+    "The fortress dungeon is open.",
 );
 const CAVE_CLOSED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORTRESS_DUNGEON_CLOSE_COMPLATE_MSG",
-    "Fortress Instance Dungeon has been removed.",
+    "The fortress dungeon is gone.",
 );
 
 /// The texts of an application that was made or taken back, to attack and to defend. The
@@ -124,24 +124,24 @@ const APPLIED: [Row; 2] = [
     Row(
         Shown::Both,
         "UIIT_MSG_FORT_OFFICIAL_WARAPPLY_COMPLETE",
-        "[%s] Your application for occupation is completed.",
+        "[%s] You are signed up to attack.",
     ),
     Row(
         Shown::Both,
         "UIIT_MSG_FORT_OFFICIAL_UNIONAPPLY_COMPLETE",
-        "[%s] Your application for defending is completed.",
+        "[%s] You are signed up to defend.",
     ),
 ];
 const WITHDRAWN: [Row; 2] = [
     Row(
         Shown::Both,
         "UIIT_MSG_FORT_OFFICIAL_WARAPPLY_CANCEL",
-        "[%s] The application for occupation is cancelled.",
+        "[%s] You are no longer signed up to attack.",
     ),
     Row(
         Shown::Both,
         "UIIT_MSG_FORT_OFFICIAL_UNIONAPPLY_CANCEL",
-        "[%s] The application for defending is cancelled.",
+        "[%s] You are no longer signed up to defend.",
     ),
 ];
 
@@ -431,6 +431,7 @@ mod tests {
             shows: "GATE_ONE".to_owned(),
             region: 0x4548,
             at: [0.0; 3],
+            yaw: 0.0,
         };
         let index = [("GATE_ONE".to_owned(), GATE as i32)];
         let tables = Tables {

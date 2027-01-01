@@ -19,11 +19,11 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - `--verhalten NAME` takes a scene that comes with the program (`szenen/`), `--scene FILE` one of your own.
 - `--pause-ms` (default 50 = 20 log-ins a second) spaces the log-ins: the handshake has a time limit. `--hold` is how long the last bot acts.
 - One line a second: `t=… in_world=… failed=… packets_in=… packets_out=… bytes_in=… bytes_out=…` (bytes on the wire of the agent connections, since the start), and in a fight `standing=[…]`, how many of each side live. At the end the first failures, how often each reason came (`failures <count>: <why>`; a failure in the log-in names its part, `probe`, `gateway`, `agent` or `join`, and one that ends a bot in the world starts with `in the world`), the actions drawn and the log-in times (min/median/p99/max).
-- If the admin socket fails during the run, one line says why at once (`the monsters: …` or `the jobs: …`) and `failed` goes up by one: from then on the bots go by what it said last.
+- If the admin socket fails during the run, one line says why at once (`the monsters: …`, `the jobs: …` or `the skills: …`) and `failed` goes up by one: from then on the bots go by what it said last.
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file
-Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Five things may stand in it, alone or together:
+Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Seven things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
@@ -45,13 +45,15 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Five things
   - A bot takes its next step once the answer to the last one came, or 35 seconds went by, 300 where monsters have to fall and 100 where a war has to end. Asked into a party, an academy, a guild, a union or a war it says yes, to any other question no.
   - At the end one line per step: `ablauf <role> step <i>: done <n> (ms p50 … p99 …) not done {…}`. Not done counts the server's refusals by their code, the steps without an answer and those that name a bot that is not in the world.
 - **Jobs:** `[jobs]`, bots with a job (section »Jobs«).
+- **Skills:** `[skills]`, bots that cast every skill (section »Skills«).
+- **Shops:** `[shops]`, the code names of the merchants all bots go to: `store` (sells what stacks), `smith` (sells weapons and repairs) and `warehouse` (`szenen/laden.toml`, section »Shops«).
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
 
 `swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json` makes one for N bots: the accounts `schwarm001`, … (as many digits as N has, three at least) with the characters `Bot001`, …, laid over the `konto` and `charakter` of the template. Without `--vorlage` that is the bench's (`server/tests/bench.rs`): `test`/`test` with a character of model 1907 at level 10 on Jangan's square. The bots stand in the squares of the server's sight (320 units a side), `--per-square` to a square, the squares in a block around the template's character; the same numbers give the same file. Two to a square is a town spread out (scene `verteilt`); as many to a square as there are bots is a crowd in which everyone sees everyone (scene `menge`). Where the bots are not to be alike, the template has a list `reihe`: the bots take its entries by turns, each laid over the bot's own `charakter` (`szenen/akademie.json`).
 
-`swarm welt --scene FILE [--vorlage FILE] > world.json` makes the characters of a scene with `[jobs]`, as many as it says.
+`swarm welt --scene FILE [--vorlage FILE] > world.json` makes the characters of a scene with `[jobs]` or `[skills]`, as many as it says.
 
 ## Matches
 Any number of matches at a time: the server makes them of all who registered. A round of the Battle Arena for 320 bots, who are twenty matches:
@@ -82,6 +84,32 @@ How many bots there are, what their accounts are called and what they wear and c
 - A bot takes its next step once the server's answer came; after a refusal it waits 6 seconds, and without an answer it tries again after 10. Who gets no farther goes a little aside first.
 - The program asks the admin socket every second where the characters are and what lies on the ground.
 - At the end one line per job and step: `jobs <Job> <Step>: done <n> (ms p50 … p99 …) not done {…}`, with the refusals by their code. `Deliver` is a whole load, from where its first piece came until its last one is sold; `its animal is gone` counts the loads that got lost.
+
+## Skills
+Three bots for each mastery cast every skill that a character of the level can have from it, and the program lists what the server made of it (`szenen/faehigkeiten.toml`, all seven masteries of the Chinese and all six of the Europeans):
+```
+swarm welt --scene szenen/faehigkeiten.toml > world.json
+swarm run --welt world.json --scene szenen/faehigkeiten.toml --admin <BENCH_ADMIN of the server> --hold 1800
+```
+Which skills those are and what each needs the program reads from the game's own data, where the server reads it too: `OPENROAD_TEXTDATA_DIR`. Nothing of that stands in the scene.
+- `[skills]`: `level`, `strength` and `intellect` of all, `potion` (the row of a potion that gives a share of the MP), `monster` and `monsters` (the row of a monster, and how many of them stand at each school).
+- `[[skills.school]]`: `mastery`, `model`, `at` (`[region, x, y, z]`, where free battle is allowed) and `weapon`, a list with one weapon of each kind: `kind` as the skill data number them, `item`, and with it `shield` or `arrows`.
+- The bot `skill<mastery>a` casts, `…b` is its friend, in its party and with little HP, and `…c` a foe with another cape. `--prefix skill257,skill513 --bots 6` takes two of the schools.
+- Each skill is tried without the MP, with a wrong weapon, without a target, on the bot itself, its friend, a monster and the foe in a free battle, on a place on the ground if it leaps, again while it rests, and on the friend after it died if it is for the dead.
+- A try counts once the server has answered and the bot has seen what came of it: HP that somebody lost or got, a buff, a bad state, a leap, or the code of the refusal. What does not come out as the data ask for is tried up to three times.
+- At the end one line per skill: `skills <mastery> <id> <name>: Poor refused 3004; Monster hurts 5120; …`, with a `!` before what came out otherwise, `no answer` where the server said nothing, and `?` before what was not tried; and one per mastery with the numbers.
+
+## Shops
+Every bot goes to the potion merchant, the smith and the warehouse of Jangan, all of them at the same time:
+```
+swarm welt --bots 50 --vorlage szenen/laden.json > world.json
+OPENROAD_TEXTDATA_DIR=<the server's> swarm run --welt world.json --bots 50 --verhalten laden --admin <BENCH_ADMIN of the server> --hold 180
+```
+- It buys one piece, a whole stack and as many shields as its bag holds, sells, buys back what it sold, has one thing and then all repaired, and puts things and gold into the warehouse, moves them there and takes them out. In between it asks for what the server has to refuse: a ware it has too little gold for, a thing too many for a full bag, a merchant too far away and so on.
+- It keeps a book of its gold, its bag and its warehouse, reckoned from the tables in `OPENROAD_TEXTDATA_DIR`. A step is done when exactly those packets came that the book expects, a refusal with its code. Any other packet, or none for ten seconds, is a fault. The program names the step and the packet, the bot has its character sent anew and goes on with the next part.
+- Before the first step the server puts every bot on a place of its own near the scene's centre, and after the last one where it stands (`teleport` of the admin socket). Each time it sends all that the character has, and at the end that has to be what the book says.
+- At the end one line per step and answer (`shops buy: refused 0x180F 50 (ms p50 … p99 …)`), one per bot with its bill (`bill of …`) and the number of bots whose bill is right. If one has none or a step went wrong, the program ends with 1.
+- What a repair costs is only checked to lie within bounds. A store that takes a tax, or a server with other sell prices than the tables, makes the bills wrong.
 
 ## Probe
 A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:

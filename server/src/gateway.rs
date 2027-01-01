@@ -39,7 +39,7 @@ use crate::world::{reason_of, NotAdmitted, Reason, World};
 /// it and closes the connection.
 const LOGIN_ATTEMPTS: u32 = 6;
 
-/// The client words code 3 as "This user is already connected" [V original
+/// The client tells code 3 as an account that is online already [V original
 /// handler].
 const ALREADY_CONNECTED: u8 = 3;
 

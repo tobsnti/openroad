@@ -61,8 +61,7 @@ fn on_turn(
     if !state.turn_to(turn.page) {
         log.tell(tables.ui_strings.get_or(
             "UIIT_STT_OPEN_MARKET_ENTER_PAGE_ERROR",
-            "Item registration is done by page.  Please register your items from a previous page \
-             first.",
+            "Items are registered page by page. Finish the earlier page first.",
         ));
     }
 }
@@ -152,7 +151,7 @@ pub fn put_drop_on_page(
         Ok(offer) => *question = Question::Price(offer),
         Err(No::Full) => log.tell(tables.ui_strings.get_or(
             "UIIT_STT_OPEN_MARKET_ADD_ENTERD_ERROR",
-            "The number of registered items allowed on this page has been exceeded.",
+            "This page has no room for more items.",
         )),
         Err(No::Untradable) => {
             refusals.write(Refusal::ItemOperation(0x183A));

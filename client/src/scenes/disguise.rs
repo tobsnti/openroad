@@ -68,7 +68,7 @@ enum Change {
 const CHANGED: Row = Row(
     Shown::Line,
     "UIIT_MSG_CHAR_SKIN_CHANGE_SUCCESS",
-    "Your external shape has been successfully changed.",
+    "Your character has a new look.",
 );
 
 pub(super) fn plugin(app: &mut App) {

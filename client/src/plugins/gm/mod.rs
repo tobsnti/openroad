@@ -580,7 +580,7 @@ fn body_state_from_updates(
 /// The queries the ghost recipe reads, bundled so the two policies that use it
 /// can pass them along without eleven arguments each.
 #[derive(SystemParam)]
-struct GhostMaterials<'w, 's> {
+pub(crate) struct GhostMaterials<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     std_meshes: Query<'w, 's, &'static MeshMaterial3d<StandardMaterial>>,
     rim_meshes: Query<'w, 's, &'static MeshMaterial3d<SroRimMaterial>>,
@@ -591,69 +591,112 @@ struct GhostMaterials<'w, 's> {
     sheen_assets: ResMut<'w, Assets<SroSheenMaterial>>,
 }
 
-/// A copy of the material `original` that `fade` made translucent, if it is
-/// loaded.
-fn ghost_of<M: Material>(
+/// A material that can be drawn translucent.
+trait Fades: Material {
+    fn opacity(&self) -> f32;
+    fn fade(&mut self, opacity: f32);
+}
+
+impl Fades for StandardMaterial {
+    fn opacity(&self) -> f32 {
+        self.base_color.alpha()
+    }
+
+    fn fade(&mut self, opacity: f32) {
+        self.base_color = self.base_color.with_alpha(opacity);
+        self.alpha_mode = AlphaMode::Blend;
+    }
+}
+
+impl Fades for SroRimMaterial {
+    fn opacity(&self) -> f32 {
+        self.base.opacity()
+    }
+
+    fn fade(&mut self, opacity: f32) {
+        self.base.fade(opacity);
+    }
+}
+
+/// The alpha of its texture is the mask of the metal, so how opaque it is is a setting of its own.
+impl Fades for SroSheenMaterial {
+    fn opacity(&self) -> f32 {
+        self.extension.settings.opacity
+    }
+
+    fn fade(&mut self, opacity: f32) {
+        self.base.alpha_mode = AlphaMode::Blend;
+        self.extension.settings.opacity = opacity;
+    }
+}
+
+/// A copy of the material `worn` that is as opaque as `opacity`, if it is loaded. What is such a
+/// copy already stays, and only its opacity changes.
+fn ghost_of<M: Fades>(
     assets: &mut Assets<M>,
-    original: &Handle<M>,
-    fade: impl FnOnce(&mut M),
+    worn: &Handle<M>,
+    is_ghost: bool,
+    opacity: f32,
 ) -> Option<MeshMaterial3d<M>> {
-    let mut ghost = assets.get(original)?.clone();
-    fade(&mut ghost);
+    let mut ghost = assets
+        .get(worn)
+        .filter(|worn| !is_ghost || worn.opacity() != opacity)?
+        .clone();
+    ghost.fade(opacity);
+    if is_ghost {
+        // The handle is of a material that is there.
+        let _ = assets.insert(worn, ghost);
+        return None;
+    }
     Some(MeshMaterial3d(assets.add(ghost)))
 }
 
-fn fade(material: &mut StandardMaterial) {
-    material.base_color = material.base_color.with_alpha(GHOST_ALPHA);
-    material.alpha_mode = AlphaMode::Blend;
-}
-
-/// Make every mesh under `root` translucent, or restore it.
+/// Make every mesh under `root` translucent, as opaque as `ghost` says, or restore it.
 ///
-/// One recipe for both the local `/invisible` toggle and another GM's
-/// invisibility: the material swap is fiddly (three material types, a remembered
-/// original, and meshes that stream in *after* the state changed), and two
-/// copies of it would drift. Idempotent per mesh — `GhostOriginal` is both the
-/// restore record and the "already handled" mark — which is what lets this run
-/// every frame and still catch late-loading body parts.
-fn set_ghosted(mats: &mut GhostMaterials, commands: &mut Commands, root: Entity, ghost: bool) {
+/// One recipe for the local `/invisible` toggle, another GM's invisibility and what only might
+/// be built: the material swap is fiddly (three material types, a remembered original, and
+/// meshes that stream in *after* the state changed), and copies of it would drift. Idempotent
+/// per mesh — `GhostOriginal` is both the restore record and the "already handled" mark — which
+/// is what lets this run every frame and still catch late-loading body parts.
+pub(crate) fn set_ghosted(
+    mats: &mut GhostMaterials,
+    commands: &mut Commands,
+    root: Entity,
+    ghost: Option<f32>,
+) {
     // Nobody is a ghost, as good as always: spare a crowd the walk over all its bones and parts.
-    if !ghost && mats.ghosted.is_empty() {
+    if ghost.is_none() && mats.ghosted.is_empty() {
         return;
     }
     let descendants: Vec<Entity> = mats.children.iter_descendants(root).collect();
     for entity in descendants {
         let is_ghosted = mats.ghosted.contains(entity);
-        if ghost && !is_ghosted {
+        if let Some(opacity) = ghost {
             // Swap this mesh's material for a translucent clone, remembering
             // the original so it can be restored.
             if let Ok(mat) = mats.std_meshes.get(entity) {
-                if let Some(ghost) = ghost_of(&mut mats.std_assets, &mat.0, fade) {
+                let ghost = ghost_of(&mut mats.std_assets, &mat.0, is_ghosted, opacity);
+                if let Some(ghost) = ghost {
                     commands
                         .entity(entity)
                         .try_insert((ghost, GhostOriginal::Standard(mat.0.clone())));
                 }
             } else if let Ok(mat) = mats.rim_meshes.get(entity) {
-                let ghost = ghost_of(&mut mats.rim_assets, &mat.0, |rim| fade(&mut rim.base));
+                let ghost = ghost_of(&mut mats.rim_assets, &mat.0, is_ghosted, opacity);
                 if let Some(ghost) = ghost {
                     commands
                         .entity(entity)
                         .try_insert((ghost, GhostOriginal::Rim(mat.0.clone())));
                 }
             } else if let Ok(mat) = mats.sheen_meshes.get(entity) {
-                // The alpha of its texture is the mask of the metal, so how
-                // opaque it is is a setting of its own.
-                let ghost = ghost_of(&mut mats.sheen_assets, &mat.0, |sheen| {
-                    sheen.base.alpha_mode = AlphaMode::Blend;
-                    sheen.extension.settings.opacity = GHOST_ALPHA;
-                });
+                let ghost = ghost_of(&mut mats.sheen_assets, &mat.0, is_ghosted, opacity);
                 if let Some(ghost) = ghost {
                     commands
                         .entity(entity)
                         .try_insert((ghost, GhostOriginal::Sheen(mat.0.clone())));
                 }
             }
-        } else if !ghost && is_ghosted {
+        } else if is_ghosted {
             // Restore the original material; the translucent clone is dropped.
             match mats.ghosted.get(entity) {
                 Ok(GhostOriginal::Standard(handle)) => {
@@ -694,7 +737,12 @@ fn render_invisibility(
     let Ok(root) = player.single() else {
         return;
     };
-    set_ghosted(&mut mats, &mut commands, root, gm.invisible);
+    set_ghosted(
+        &mut mats,
+        &mut commands,
+        root,
+        gm.invisible.then_some(GHOST_ALPHA),
+    );
 }
 
 /// Draws the others that the player sees as ghosts so, those of the last run whole again who are
@@ -709,10 +757,10 @@ fn render_ghosts(
     let is_ghost = |who: &Entity| stealth.look(*who) == Look::Ghost;
     let now: Vec<Entity> = others.iter().filter(is_ghost).collect();
     for who in ghosts.iter().filter(|who| !now.contains(who)) {
-        set_ghosted(&mut mats, &mut commands, *who, false);
+        set_ghosted(&mut mats, &mut commands, *who, None);
     }
     for who in &now {
-        set_ghosted(&mut mats, &mut commands, *who, true);
+        set_ghosted(&mut mats, &mut commands, *who, Some(GHOST_ALPHA));
     }
     *ghosts = now;
 }
@@ -837,6 +885,32 @@ mod test {
         assert_eq!(worn::<StandardMaterial>(&world, skin), plain);
         assert_eq!(worn::<SroRimMaterial>(&world, cloth), rim);
         assert_eq!(worn::<SroSheenMaterial>(&world, blade), sheen);
+    }
+
+    /// An offer to build pulses: a step of that changes the copy, and makes no other one.
+    #[test]
+    fn a_ghost_that_grows_clearer_keeps_its_material() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<SroRimMaterial>>();
+        world.init_resource::<Assets<SroSheenMaterial>>();
+        let skin = StandardMaterial::default();
+        let skin = world.resource_mut::<Assets<StandardMaterial>>().add(skin);
+        let body = world.spawn_empty().id();
+        let mesh = world.spawn((MeshMaterial3d(skin), ChildOf(body))).id();
+        let faded = |opacity: f32| {
+            let fade = move |mut mats: GhostMaterials, mut commands: Commands| {
+                set_ghosted(&mut mats, &mut commands, body, Some(opacity));
+            };
+            world.run_system_once(fade).unwrap();
+            let worn = world.get::<MeshMaterial3d<StandardMaterial>>(mesh);
+            let materials = world.resource::<Assets<StandardMaterial>>();
+            let worn = materials.get(&worn.unwrap().0).unwrap();
+            (materials.len(), worn.base_color.alpha())
+        };
+        assert_eq!([0.5, 0.7].map(faded), [(2, 0.5), (2, 0.7)]);
     }
 
     /// Whom the player sees as a ghost is drawn as one until he is none.

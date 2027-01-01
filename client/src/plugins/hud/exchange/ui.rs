@@ -410,7 +410,7 @@ pub fn sync_exchange_window(
                 body.spawn((
                     Text::new(ui_strings.get_plain_or(
                         "UIIT_MSG_EXCHANGE_AGREEMENT_WAIT",
-                        "Waiting for other player's approval.",
+                        "The other player has yet to agree.",
                     )),
                     TextColor(GOLD_TEXT),
                     text_line(&fonts, 0, Justify::Center, (9.0, 312.0, 236.0, 12.0)),

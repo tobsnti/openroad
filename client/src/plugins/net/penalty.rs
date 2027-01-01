@@ -11,12 +11,12 @@ use crate::plugins::error_text::Shown;
 const SPEECH: Row = Row(
     Shown::Both,
     "UIIT_MSG_GM_PUNISHMENT_CHAT_BLOCK",
-    "Chat restricted by GM. Can chat from %dyear %dmonth %ddate %s %dhour %dminute(s).",
+    "A GM has blocked your chat until %d-%d-%d, %s %d:%d.",
 );
 const TRADE: Row = Row(
     Shown::Both,
     "UIIT_MSG_GM_PUNISHMENT_TRADE_BLOCK",
-    "Trading restricted by GM. Can trade from %dyear %dmonth %ddate %s %dhour %dminute(s).",
+    "A GM has blocked your trading until %d-%d-%d, %s %d:%d.",
 );
 
 pub struct PenaltyPlugin;
@@ -85,9 +85,9 @@ mod tests {
         assert_eq!(
             told,
             [
-                "Chat restricted by GM. Can chat from 2026year 12month 31date Forenoon 0hour 5minute(s).",
-                "Chat restricted by GM. Can chat from 2026year 12month 31date Afternoon 12hour 5minute(s).",
-                "Trading restricted by GM. Can trade from 2026year 12month 31date Afternoon 6hour 5minute(s).",
+                "A GM has blocked your chat until 2026-12-31, Forenoon 0:5.",
+                "A GM has blocked your chat until 2026-12-31, Afternoon 12:5.",
+                "A GM has blocked your trading until 2026-12-31, Afternoon 6:5.",
             ]
         );
         assert_eq!(app.world().resource::<Messages<ShowToast>>().len(), 3);

@@ -35,7 +35,7 @@ const FULL: u16 = 0x6408;
 const FRIENDS_ALREADY: u16 = 0x6409;
 const NOT_THERE: u16 = 0x640D;
 /// The original answers with [`NOBODY`], for which its client has no text. This
-/// is the code to the text it has, "You have already proposed to add friend.".
+/// is the code to the text it has (`UIIT_MSG_FRIEND_SYSPROGRESS`).
 const ASKED_ALREADY: u16 = 0x640E;
 const OTHER_FULL: u16 = 0x640F;
 

@@ -1,0 +1,10 @@
+{
+  "konto": {"name": "test", "passwort": "test"},
+  "charakter": {
+    "name": "Gilgamesh", "ref": 1907, "level": 10, "exp": 0, "gold": 100000,
+    "hp": 1000, "mp": 1000, "str": 20, "int": 20, "statuspunkte": 0,
+    "steht": {"region": 25000, "x": 930, "y": 0, "z": 1640},
+    "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_01_A", "abnutzung": 20}],
+    "tasche": [{"fach": 0, "ref": 7490, "anzahl": 1}]
+  }
+}

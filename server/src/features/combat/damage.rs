@@ -358,11 +358,26 @@ fn effect(value: DamageValue, guard: &Guard, dice: &mut Dice, rng: &mut Rng) -> 
         Some(Fall { arm, to, .. }) => HitEffect::Displaced {
             arm,
             value,
-            unknown: 0,
+            states: 0,
             pos: leap::told(to),
         },
-        None => HitEffect::Damage { value, unknown: 0 },
+        None => HitEffect::Damage { value, states: 0 },
     }
+}
+
+/// The `hits`, which brought the states of the mask `drawn` upon their target. The original
+/// tells each hit what came up for it [F OpenVSRO, e404152d5]; here they draw together, and
+/// all say the same.
+pub(super) fn with_states(mut hits: Vec<SkillPartDamage>, drawn: u32) -> Vec<SkillPartDamage> {
+    for hit in &mut hits {
+        match &mut hit.effect {
+            HitEffect::Damage { states, .. } | HitEffect::Displaced { states, .. } => {
+                *states = drawn;
+            }
+            HitEffect::Walled { .. } | HitEffect::NoPayload { .. } => {}
+        }
+    }
+    hits
 }
 
 /// What `h` gets back of its hit, if anything: a share of its `own` part, but not of what a

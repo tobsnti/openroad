@@ -551,9 +551,7 @@ pub struct PartyMatchListResponse {
 // SilkroadDoc-wiki documents `0xB060`, `0xB062`, `0xB06D` and `0x3068` field by
 // field, and go-sro's opcode table names three of them the same way
 // (`network/opcode/party.go:7,20` — `PartyCreateResponse`,
-// `PartyMemberCountResponse`). Only field *layouts* are taken from the wiki —
-// it carries no licence, so it is read for facts and never for code or text
-// (AGENTS.md, licence table).
+// `PartyMemberCountResponse`). Only field *layouts* are taken from the wiki.
 //
 // **Attribution correction, stated because it contradicts a merged doc.**
 // `docs/net-invite-0x3080.md:100,146` files `0xB060` as the *party-invite* ack

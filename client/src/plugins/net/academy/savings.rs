@@ -264,7 +264,7 @@ mod tests {
         app.world_mut().write_message(AcademyGifts::Given { gifts });
         app.world_mut().write_message(a_kill(None, Some((2, 30))));
         app.update();
-        assert_eq!(told(&app), ["Received accumulated buff from [Kid]."]);
+        assert_eq!(told(&app), ["You got the saved buff of [Kid]."]);
         assert_eq!(all(&app), [(PointsFrom::Gift(2), 30, 1440)]);
 
         app.world_mut().write_message(AcademyGiftTime {
