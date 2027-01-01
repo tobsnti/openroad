@@ -7,9 +7,9 @@
 
 use bevy::input_focus::{AutoFocus, InputFocus};
 use bevy::prelude::*;
-use bevy::text::{EditableText, TextCursorStyle};
+use bevy::text::{EditableText, LineHeight, TextCursorStyle};
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, TextInput};
+use bevy::ui_widgets::Activate;
 use packets::agent::guild::GuildMember;
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeRequest, SiegeResponse};
 
@@ -65,15 +65,6 @@ fn counted(words: &str, text: &str) -> String {
     format_template(words, &[&count, &LONGEST.to_string()])
 }
 
-/// As large as the control that it is in.
-fn whole() -> Node {
-    Node {
-        width: percent(100),
-        height: percent(100),
-        ..default()
-    }
-}
-
 /// Another answer of the manager opens the window anew.
 pub fn show_window(
     mut answers: MessageReader<SiegeResponse>,
@@ -118,11 +109,16 @@ pub fn show_window(
             TIP => Some(tip.clone()),
             COUNT => Some(counted(&count, &text)),
             CONFIRM => Some(confirm.clone()),
+            FIELD if !is_master => Some(text.clone()),
             _ => None,
         };
+        // Ours: the count has two lines, one would run under the button.
+        if control.id == COUNT || (control.id == FIELD && !is_master) {
+            control.class = String::from("CIFTextBox");
+        }
         let (entity, words) = files.spawn(&control, window);
         match (control.id, words) {
-            (FIELD, _) if is_master => {
+            (FIELD, Some(field)) if is_master => {
                 let written = EditableText {
                     max_characters: Some(LONGEST),
                     visible_lines: None,
@@ -133,14 +129,9 @@ pub fn show_window(
                     color: Color::WHITE,
                     ..default()
                 };
-                let field = (GreetingField, TextInput, written, cursor, AutoFocus);
-                let words = (files.font(), TextColor(Color::WHITE), whole());
-                files.commands.entity(entity).with_child((field, words));
-            }
-            (FIELD, _) => {
-                let read = (Text::new(&text), Pickable::IGNORE);
-                let words = (files.font(), TextColor(Color::WHITE), whole());
-                files.commands.entity(entity).with_child((read, words));
+                let lines = (LineHeight::default(), TextLayout::default());
+                let parts = (GreetingField, written, cursor, AutoFocus, lines);
+                files.commands.entity(field).insert(parts);
             }
             (COUNT, Some(words)) => {
                 let count = LetterCount(count.clone());
@@ -271,16 +262,26 @@ mod tests {
         app
     }
 
-    /// Everything that can be read in the window.
-    fn words(app: &mut App) -> Vec<String> {
+    fn parts(app: &mut App) -> Vec<Entity> {
         let world = app.world_mut();
         let mut windows = world.query_filtered::<Entity, With<GreetingWindow>>();
         let window = windows.single(world).expect("the window");
         let mut children = world.query::<&Children>();
-        let children = children.query(world);
-        let words = children.iter_descendants(window);
-        let words = words.filter_map(|part| world.get::<Text>(part));
+        children.query(world).iter_descendants(window).collect()
+    }
+
+    /// Everything that can be read in the window.
+    fn words(app: &mut App) -> Vec<String> {
+        let parts = parts(app).into_iter();
+        let words = parts.filter_map(|part| app.world().get::<Text>(part));
         words.map(|text| text.0.clone()).collect()
+    }
+
+    /// Where one can write in the window.
+    fn fields(app: &mut App) -> Vec<Entity> {
+        let mut parts = parts(app);
+        parts.retain(|part| app.world().get::<EditableText>(*part).is_some());
+        parts
     }
 
     /// The button below the field.
@@ -306,9 +307,12 @@ mod tests {
                 format!("Letters used ({count}/120)")
             };
             assert!(words(&mut app).contains(&limit(GREETING)));
+            let fields = fields(&mut app);
             let world = app.world_mut();
-            let mut fields = world.query_filtered::<(Entity, &EditableText), With<GreetingField>>();
-            let (field, text) = fields.single(world).expect("the field");
+            let mut written =
+                world.query_filtered::<(Entity, &EditableText), With<GreetingField>>();
+            let (field, text) = written.single(world).expect("the field");
+            assert_eq!(fields, [field]);
             assert_eq!(text.value().to_string(), GREETING);
             world.entity_mut(field).insert(EditableText::new(typed));
             app.update();
@@ -334,10 +338,9 @@ mod tests {
     fn the_others_only_read_the_greeting() {
         let mut app = talk("Grunt");
         assert!(words(&mut app).contains(&GREETING.to_owned()));
+        assert!(fields(&mut app).is_empty());
         let button = button(&mut app);
-        let world = app.world_mut();
-        assert!(world.get::<InteractionDisabled>(button).is_some());
-        assert_eq!(world.query::<&GreetingField>().iter(world).count(), 0);
+        assert!(app.world().get::<InteractionDisabled>(button).is_some());
 
         app.insert_resource(NpcDialogState::Closed);
         app.update();

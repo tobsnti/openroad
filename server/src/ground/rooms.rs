@@ -117,8 +117,11 @@ impl View<'_> {
         for (edge, is_outline) in mesh.edges_near(a.min(b).min(c), a.max(b).max(c)) {
             let sides = [edge.src_cell, edge.dst_cell];
             let corners = (edge.src_vertex, edge.dst_vertex);
-            // As in `sro_nav`, nobody steps off the outline where it is an underpass.
-            let shut = edge.flag.is_blocked() || is_outline && edge.flag.is_underpass();
+            // As in `sro_nav`, each block bit shuts one direction, and nobody steps off
+            // the outline where it is an underpass.
+            let shut = cell == edge.src_cell && edge.flag.is_blocked_src_to_dst()
+                || cell == edge.dst_cell && edge.flag.is_blocked_dst_to_src()
+                || is_outline && edge.flag.is_underpass();
             if shut || !sides.contains(&cell) || seen.contains(&corners) {
                 continue;
             }

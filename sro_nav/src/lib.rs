@@ -341,8 +341,8 @@ impl<M: NavMeshes> Walk<'_, M> {
                     flag: &edge.flag,
                 };
                 let is_stopped = match classify_crossing(a, b, &probe) {
-                    Some(EdgeCross::Blocked) => true,
-                    Some(EdgeCross::Passable) => enters_shut(nav, edge, &probe, a, shut),
+                    Some(EdgeCross::Blocked) if !lets_through(nav, edge, &probe, a) => true,
+                    Some(_) => enters_shut(nav, edge, &probe, a, shut),
                     None => false,
                 };
                 // A wall inside an object holds only on the mover's own storey,
@@ -472,8 +472,10 @@ impl<M: NavMeshes> Walk<'_, M> {
                     continue;
                 }
                 match crossing {
-                    Some(EdgeCross::Blocked) => return Some(ObjectCrossing::Blocked),
-                    Some(EdgeCross::Passable) if enters_shut(nav, edge, &probe, a, shut) => {
+                    Some(EdgeCross::Blocked) if !lets_through(nav, edge, &probe, a) => {
+                        return Some(ObjectCrossing::Blocked)
+                    }
+                    Some(_) if enters_shut(nav, edge, &probe, a, shut) => {
                         return Some(ObjectCrossing::Blocked);
                     }
                     // Crossing the border of the walkable area outwards.
@@ -546,9 +548,7 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// A passable outline crossing alone isn't enough to conclude the mover
     /// went *in*: the same edge is crossed on the way out, and a segment can
     /// clip a corner. Asking whether a walkable triangle covers the
-    /// destination settles it, and avoids leaning on `NavEdge::src_cell` /
-    /// `dst_cell` side semantics — the same reasoning that made blocking
-    /// non-directional (see [`edges`]).
+    /// destination settles it.
     ///
     /// Ranking matches [`best_object_surface`](Self::best_object_surface): an
     /// object whose outline meets the seam just walked off wins outright,
@@ -907,6 +907,19 @@ fn on_movers_storey(
     (edge_y - mover_y).abs() <= OBJECT_BLOCK_Y_BAND
 }
 
+/// Whether a blocked `edge`, `probe` in the plane, holds back only who comes from its other
+/// side than `a`: each of the two block bits shuts one direction. Just 26 edges have only
+/// one of them, among them the rims of the start places in the arenas, which let out and
+/// not back in [V PK2].
+fn lets_through(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2) -> bool {
+    let Some(cell) = nav.cells.get(usize::from(edge.src_cell)) else {
+        return false;
+    };
+    let side = side_of_cell(nav, cell, probe, a);
+    side > 0.0 && !edge.flag.is_blocked_src_to_dst()
+        || side < 0.0 && !edge.flag.is_blocked_dst_to_src()
+}
+
 /// Whether a step from `a` over `edge`, `probe` in the plane, comes into one of the zones `shut`
 /// from beside it.
 fn enters_shut(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2, shut: u64) -> bool {
@@ -914,17 +927,17 @@ fn enters_shut(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2, shu
         return false;
     }
     let mut ways = nav.ways_in(edge);
-    ways.any(|(zone, cell)| (shut >> zone) & 1 != 0 && is_beyond(nav, cell, probe, a))
+    ways.any(|(zone, cell)| (shut >> zone) & 1 != 0 && side_of_cell(nav, cell, probe, a) < 0.0)
 }
 
-/// Whether `a` lies on the other side of an edge, `probe` in the plane, than its `cell`, whose
-/// corners the line of the edge does not part.
-fn is_beyond(nav: &BmsNavMesh, cell: &NavCell, probe: &EdgeProbe, a: Vec2) -> bool {
+/// Positive if `a` lies on the same side of an edge, `probe` in the plane, as its `cell`,
+/// negative if on the other. The line of the edge does not part the corners of the cell.
+fn side_of_cell(nav: &BmsNavMesh, cell: &NavCell, probe: &EdgeProbe, a: Vec2) -> f32 {
     let side = |at: Vec2| side_of(probe.src, probe.dst, at);
     let corner = |vertex: u16| nav.vertices[usize::from(vertex)].position.xz();
     // The two corners on the edge itself count nothing.
     let inner = cell.vertices.map(corner).map(side).iter().sum::<f32>();
-    inner * side(a) < 0.0
+    inner * side(a)
 }
 
 /// The triangles a downward probe from `origin` along `dir` (object-local)

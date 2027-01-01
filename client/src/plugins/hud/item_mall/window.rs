@@ -247,6 +247,10 @@ pub fn fill_window(
     }
     if let Some(control) = parts.by_id.get(&SEARCH_FIELD) {
         let hint = parts.text_by_id.get(&SEARCH_FIELD).copied();
+        if let Some(hint) = hint {
+            // The file makes an edit of it, and one writes in ours.
+            commands.entity(hint).insert(Pickable::IGNORE);
+        }
         commands.spawn((
             SearchField { hint },
             TextInput,
