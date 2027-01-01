@@ -1,20 +1,20 @@
 ---
 name: Feature / ticket
-about: A scoped unit of client work (use the BACKLOG.md ticket shape)
+about: One piece of work - why, what, what not, and how one sees that it is done
 labels: ''
 ---
 
 ## Context
 
-<!-- Why this, why now. Link the epic: Part of EP-XX (#NN). -->
+<!-- Why this, why now. Is it a part of something larger? Part of #NN. -->
 
 ## Scope
 
-<!-- What this ticket delivers. -->
+<!-- What is there when this is done. -->
 
 ## Out of scope
 
-<!-- Explicitly deferred pieces, with the ticket/epic they move to. -->
+<!-- What is left for later, and the issue it moves to. -->
 
 ## Acceptance criteria
 
@@ -22,4 +22,4 @@ labels: ''
 
 ## Evidence & pointers
 
-<!-- File paths, opcodes, docs/formats or docs/net-*.md refs, RESOURCES.md entries. -->
+<!-- File paths, opcodes, docs/formats or docs/net-*.md refs, sources from outside by name. -->

@@ -9,9 +9,9 @@ page puts them in the order in which you meet them and says why they are there.
 ```mermaid
 flowchart TB
     idea["an idea or a fault"]
-    idea -- "large, or a new way<br/>to build things" --> issue["an issue first:<br/>agree on the scope"]
+    idea -- "large, or a new way<br/>to build things" --> draft["a draft pull request first:<br/>agree on the scope"]
     idea -- "small" --> work["a branch from main,<br/>the smallest change that is right"]
-    issue --> work
+    draft --> work
     work --> small["make gate small<br/>for each commit"]
     small -- "more to do" --> work
     small -- "done" --> big["make ci, and what shows<br/>that it is right"]
@@ -30,8 +30,8 @@ flowchart TB
 2. **Look at what the original does.** Your own files of the game and recorded packets come first,
    sources from outside after them. What you take from there gets
    [its mark](07-quality.md#how-sure-is-a-fact).
-3. **Is it large? Open an issue**, so that scope and direction are clear before the work. There are
-   forms for a bug, for a feature and for something unknown in the original.
+3. **Is it large? Open a draft pull request first** that says what you want to do and how, so that
+   scope and direction are clear before the work.
 4. **Is it a new way to build things?** Then a [decision record](#a-decision-has-a-record) comes
    with it.
 
@@ -118,8 +118,8 @@ out waits for the next time and does not hold up the others.
 ## Taking it back
 
 - **Revert the merge and say why, in one sentence:** it has a fault, it does not look right, it only
-  shared a commit with something else, or it is a precaution. Open the issue again that it had
-  closed. Without the reason, the next one has to find out everything a second time
+  shared a commit with something else, or it is a precaution. If it had closed an issue, open that
+  again. Without the reason, the next one has to find out everything a second time
   ([ADR 0010](../adrs/adr-0010-revert-rationale.md)).
 - **What is stored does not go back by itself.** The server applies each step of its migrations to
   a database once and compares it at every start. If a step with that number says something else
