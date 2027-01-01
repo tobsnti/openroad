@@ -187,6 +187,11 @@ pub trait UiStringsSource: Resource {
     fn ui_strings(&self) -> &dyn UiStrings;
 }
 
+/// Here, in `Update`, the windows no longer wanted go. What writes to a part of a window by a
+/// command runs after it, or it writes to one that has just gone.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CloseWindows;
+
 /// The window service; `S` holds the client's text table.
 pub struct WindowServicePlugin<S>(PhantomData<S>);
 
@@ -204,7 +209,10 @@ impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
             .init_resource::<WindowLook>()
             .init_resource::<WindowFades>()
             .add_observer(close_by_its_button)
-            .add_systems(Update, (close_windows, build_windows::<S>).chain())
+            .add_systems(
+                Update,
+                (close_windows.in_set(CloseWindows), build_windows::<S>).chain(),
+            )
             .add_systems(
                 PostUpdate,
                 fade::fade_windows

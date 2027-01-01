@@ -47,25 +47,26 @@
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
 //! at `72,99,76,24` and No at `152,99,76,24` (both `com_button.ddj`, native
-//! 76x24) with the message textbox at `0,52,240,14`, over the family's
-//! `Section = Create` interior `16,40,284,122`. That interior is what fixes
-//! the plate size: [`crate::plugins::hud::modal_dialog::modal_interior`]
-//! inverts to exactly **316x178**, which is a second, independent confirmation
-//! of the shared `msgbox2_window_` insets (16/40/16) — see the test.
+//! 76x24) with the message textbox at `0,52,240,14`, in a box of
+//! [`QUESTION_BOX`].
 //!
 //! **One stated deviation.** The authored message box is `0,52,240,14`, i.e.
-//! x = 0 with width 240 inside a 316-wide plate; its `HAlign=1` centres the
-//! text, which would land it 38px left of the plate's centre. The authored x is
+//! x = 0 with width 240 inside a 308-wide plate; its `HAlign=1` centres the
+//! text, which would land it 34px left of the plate's centre. The authored x is
 //! a host-relative artifact (a `CIFTextBox` whose content the original feeds in
 //! code), so the **width 240 is kept and centred**, and the box grows downward
-//! for the extra lines the party arm needs. The y, the height per line and both
-//! button rects are verbatim.
+//! for the lines that do not fit. The y, the height per line and the buttons'
+//! y and size are verbatim; the pair of buttons is centred like the text.
+//!
+//! An invitation into a party has a box of its own, with what the party shares on two plates
+//! ([`INVITE_BOX`]).
 
 use std::mem::discriminant;
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
@@ -81,10 +82,12 @@ use packets::agent::ingame::{
     PETITION_PARTY_INVITATION, PETITION_REBIRTH, PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
+use packets::agent::party::PartySetup;
 use packets::agent::pet::PetRenameRequest;
 use packets::agent::quest::QuestAbandonRequest;
 use packets::agent::siege_request::SiegeRequest;
 use packets::agent::spawn_reader::GuildTag;
+use sro_ui::fit::FitText;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -99,9 +102,10 @@ use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{box_ground, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, QUESTION_BOX,
 };
 use crate::plugins::hud::npc_dialog::guild::{name_question, question};
+use crate::plugins::hud::party_matching::dialogs::sharing_labels;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
@@ -114,15 +118,8 @@ use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{plain_text, ClientUiStrings, Tables};
 
-/// `Section = Create` authors the family's interior as `16,40,284,122`; the
-/// shared plate insets are 16/40/16, so the plate is 316x178. Derived rather
-/// than measured — the art has no single "plate" file to read a size off.
-pub const PLATE: (f32, f32) = (316.0, 178.0);
-
 const ART: &str = "media://interface/";
 
-/// `GDR_MSGBOX_BG` — `com_bg_tile_b.ddj` over the interior (`Section = Create`).
-const BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 284.0, 122.0);
 /// `GDR_SIMPLE_TEXTBOX_MESSAGE` `0,52,240,14` — see the module's deviation note.
 const MESSAGE_Y: f32 = 52.0;
 const MESSAGE_W: f32 = 240.0;
@@ -136,7 +133,7 @@ const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 /// [F OpenVSRO, e404152d5].
 const FOUNDING_WIDER: f32 = 132.0;
 /// And the one that asks a guild into a union.
-const UNION_WIDER: f32 = 154.0;
+const UNION_WIDER: f32 = 162.0;
 /// And the one that asks whether to give a war up. **Ours**, for the longest of its lines.
 const END_WAR_WIDER: f32 = 100.0;
 /// And the one about a job. **Ours**: the original's is as wide as its text.
@@ -234,11 +231,23 @@ const ABANDON_FOR_GOOD_ASK: (&str, &str) = (
     "UIIT_MSG_QUEST_GIVEUP_WINDOW_1",
     "You can't take this quest again later. Give it up anyway?",
 );
-/// The share-mode pairs the petition's `setup` byte selects, L502-L505.
-const EXP_SHARE: (&str, &str) = ("UIIT_STT_PARTY_EXP_SHARE", "Exp Auto Share");
-const EXP_SELF: (&str, &str) = ("UIIT_STT_PARTY_EXP_SELF", "Exp Free-For-All");
-const ITEM_SHARE: (&str, &str) = ("UIIT_STT_PARTY_ITEM_SHARE", "Item Auto Share");
-const ITEM_SELF: (&str, &str) = ("UIIT_STT_PARTY_ITEM_SELF", "Item Free-For-All");
+/// The box of an invitation into a party [F OpenVSRO, e404152d5]: its size, where its two lines
+/// stand, the two plates with what the party shares, the line under them and the buttons. The
+/// original's lines are as wide as its box and 16 pixels right of its middle; **ours** are in it.
+const INVITE_BOX: (f32, f32) = (300.0, 176.0);
+const INVITE_LINES_Y: [f32; 2] = [48.0, 64.0];
+const INVITE_LINE_H: f32 = 12.0;
+const INVITE_PLATES_X: [f32; 2] = [44.0, 156.0];
+const INVITE_PLATES_Y: f32 = 93.0;
+/// The size of its picture, and what its text leaves free at the left, top, right and bottom.
+const INVITE_PLATE: (f32, f32) = (100.0, 24.0);
+const INVITE_PLATE_PADDING: [f32; 4] = [3.0, 7.0, 3.0, 6.0];
+const INVITE_ANYONE_Y: f32 = 121.0;
+const INVITE_BUTTONS_Y: f32 = 139.0;
+const PARTY_ANYONE: (&str, &str) = (
+    "UIIT_STT_PARTY_JOIN_ANYONE",
+    "Invitation of party member available",
+);
 /// Shown in place of the inviter's name when their spawn id is not on screen.
 /// **Ours**: the original always has the entity (it renders the inviter), and
 /// no `UIIT_*` key covers "some player we cannot see".
@@ -322,6 +331,19 @@ impl Question {
                 _ => (CONFIRMATION, YES_OR_NO),
             },
             _ => (CONFIRMATION, YES_OR_NO),
+        }
+    }
+
+    /// How the party is set up that it invites into.
+    fn party_setup(&self) -> Option<PartySetup> {
+        match self {
+            Question::Invite(petition) => match petition.petition {
+                PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION => {
+                    petition.setup.map(PartySetup)
+                }
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -532,37 +554,61 @@ fn rows(rows: &[(&str, &str)], ui: &ClientUiStrings) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
 
-/// The party arm's body, as the lines the box stacks.
-///
-/// Three lines when the petition carries its `setup` byte (both party arms do):
-/// who is asking, the share modes that party runs on, and the question. The
-/// share line is the point of showing `setup` at all — `EXP_SHARED` also
-/// decides whether the party holds 4 or 8, so accepting blind hides a real
-/// difference.
-fn party_body(petition: &InvitePetition, inviter: &str, ui: &ClientUiStrings) -> Vec<String> {
-    let mut lines = vec![format_template(
-        ui.get_or(PARTY_WHO.0, PARTY_WHO.1),
-        &[inviter],
-    )];
-    if let Some(setup) = petition.setup {
-        let exp = if setup & packets::agent::party::PartySetup::EXP_SHARED != 0 {
-            EXP_SHARE
-        } else {
-            EXP_SELF
+/// Who invites into a party, and the question.
+fn party_body(inviter: &str, ui: &ClientUiStrings) -> Vec<String> {
+    vec![
+        format_template(ui.get_or(PARTY_WHO.0, PARTY_WHO.1), &[inviter]),
+        ui.get_or(PARTY_ASK.0, PARTY_ASK.1).to_string(),
+    ]
+}
+
+/// What the party of an invitation shares, on two dark plates, and under them whether each of its
+/// members may invite.
+fn spawn_party_setup(
+    plate: &mut ChildSpawnerCommands,
+    setup: PartySetup,
+    ui: &ClientUiStrings,
+    fonts: &FontAssets,
+    asset_server: &AssetServer,
+) {
+    let s = hud_scale();
+    for (x, (key, english)) in INVITE_PLATES_X.into_iter().zip(sharing_labels(setup.0)) {
+        let (w, h) = INVITE_PLATE;
+        let [left, top, right, bottom] = INVITE_PLATE_PADDING.map(|side| px(side * s));
+        let ground = Node {
+            padding: UiRect::new(left, right, top, bottom),
+            justify_content: JustifyContent::Center,
+            ..plate_node((x, INVITE_PLATES_Y, w, h))
         };
-        let item = if setup & packets::agent::party::PartySetup::ITEM_SHARED != 0 {
-            ITEM_SHARE
-        } else {
-            ITEM_SELF
+        let art = ImageNode {
+            image: asset_server.load(format!("{ART}messagebox/msgbox_blackbox.ddj")),
+            image_mode: NodeImageMode::Stretch,
+            ..default()
         };
-        lines.push(format!(
-            "{} / {}",
-            ui.get_or(exp.0, exp.1),
-            ui.get_or(item.0, item.1)
+        let font = TextFont {
+            font: fonts.two.clone().into(),
+            font_size: FontSize::Px(text_px(font_index_px(0), s)),
+            ..default()
+        };
+        let text = (
+            Text::new(ui.get_or(key, english).to_string()),
+            TextColor(Color::WHITE),
+            font,
+            LineHeight::Px(INVITE_LINE_H * s),
+            TextLayout::no_wrap(),
+            FitText::default(),
+            Pickable::IGNORE,
+        );
+        plate.spawn((ground, art, Pickable::IGNORE, children![text]));
+    }
+    if setup.anyone_can_invite() {
+        let line = (0.0, INVITE_ANYONE_Y, INVITE_BOX.0, INVITE_LINE_H);
+        plate.spawn((
+            Text::new(ui.get_or(PARTY_ANYONE.0, PARTY_ANYONE.1).to_string()),
+            TextColor(Color::WHITE),
+            text_line(fonts, 0, Justify::Center, line),
         ));
     }
-    lines.push(ui.get_or(PARTY_ASK.0, PARTY_ASK.1).to_string());
-    lines
 }
 
 fn guild_body(asker: &str, guild: &str, ui: &ClientUiStrings) -> Vec<String> {
@@ -633,7 +679,7 @@ pub fn sync_petition_dialog(
                         let ask = ui_strings.get_or(UNION_ASK.0, UNION_ASK.1);
                         vec![format_template(ask, &[guild.name.as_str()])]
                     }
-                    _ => party_body(petition, inviter, ui_strings),
+                    _ => party_body(inviter, ui_strings),
                 }
             }
         },
@@ -666,16 +712,24 @@ pub fn sync_petition_dialog(
         }
     };
     let (title, [yes, no]) = asked.head();
+    let party = asked.party_setup();
     let wider = asked.wider();
-    let width = PLATE.0 + wider;
     // As the original's, which grows to its text as well [F OpenVSRO, e404152d5].
     let taller = MESSAGE_LINE_H * lines.len().saturating_sub(LINES_THAT_FIT) as f32;
-    let height = PLATE.1 + taller;
-    let (bg_x, bg_y, bg_w, bg_h) = BG_RECT;
+    let (width, height, buttons_y) = match party {
+        Some(_) => (INVITE_BOX.0, INVITE_BOX.1, INVITE_BUTTONS_Y),
+        None => (
+            QUESTION_BOX.0 + wider,
+            QUESTION_BOX.1 + taller,
+            YES_RECT.1 + taller,
+        ),
+    };
+    let pair_middle = (YES_RECT.0 + NO_RECT.0 + NO_RECT.2) / 2.0;
 
+    let s = hud_scale();
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(font_index_px(0), hud_scale())),
+        font_size: FontSize::Px(text_px(font_index_px(0), s)),
         ..default()
     };
     // Captured out of the button loop so the root can point Enter and Escape at
@@ -692,17 +746,24 @@ pub fn sync_petition_dialog(
         ))
         .with_children(|scrim| {
             scrim
-                .spawn((modal_plate_node(width, height, hud_scale()),))
+                .spawn((modal_plate_node(width, height, s),))
                 .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, width, height, hud_scale());
-                    let ground = (bg_x, bg_y, bg_w + wider, bg_h + taller);
-                    plate.spawn(box_ground(&asset_server, ground, hud_scale()));
+                    spawn_modal_frame(plate, &asset_server, width, height, s);
+                    let ground = modal_interior(width, height);
+                    plate.spawn(box_ground(&asset_server, ground, s));
 
+                    if let Some(setup) = party {
+                        spawn_party_setup(plate, setup, ui_strings, &fonts, &asset_server);
+                    }
                     for (index, line) in lines.iter().enumerate() {
+                        let rect = match party.and(INVITE_LINES_Y.get(index)) {
+                            Some(&y) => (0.0, y, width, INVITE_LINE_H),
+                            None => message_rect(index, wider),
+                        };
                         plate.spawn((
                             Text::new(line.clone()),
                             TextColor(Color::WHITE),
-                            text_line(&fonts, 0, Justify::Center, message_rect(index, wider)),
+                            text_line(&fonts, 0, Justify::Center, rect),
                         ));
                     }
 
@@ -718,12 +779,12 @@ pub fn sync_petition_dialog(
                         (NO_RECT, no, PetitionAnswer::Decline),
                     ] {
                         let is_accept = matches!(answer, PetitionAnswer::Accept);
-                        let (x, y, w, h) = rect;
+                        let (x, _, w, h) = rect;
                         let mut button = plate.spawn((
                             Button,
                             Hovered::default(),
                             answer,
-                            plate_node((x + wider / 2.0, y + taller, w, h)),
+                            plate_node((x + width / 2.0 - pair_middle, buttons_y, w, h)),
                             ImageNode {
                                 image: asset_server.load(format!("{ART}ifcommon/com_button.ddj")),
                                 image_mode: NodeImageMode::Stretch,
@@ -770,7 +831,7 @@ pub fn sync_petition_dialog(
 /// as much `wider` as the plate.
 fn message_rect(index: usize, wider: f32) -> (f32, f32, f32, f32) {
     (
-        (PLATE.0 - MESSAGE_W) / 2.0,
+        (QUESTION_BOX.0 - MESSAGE_W) / 2.0,
         MESSAGE_Y + MESSAGE_LINE_H * index as f32,
         MESSAGE_W + wider,
         MESSAGE_LINE_H,
@@ -1008,11 +1069,10 @@ mod test {
     // warnings` rejects.
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::chat::blocked::BlockList;
-    use crate::plugins::hud::modal_dialog::{modal_interior, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
+    use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
     use crate::plugins::net::entities::NetworkId;
     use packets::agent::chat::WhisperBlockAction;
     use packets::agent::friend::FRIEND_DECLINED;
-    use packets::agent::party::PartySetup;
     use packets::Packet;
     use std::time::Duration;
 
@@ -1023,14 +1083,6 @@ mod test {
         }
     }
 
-    /// `Section = Create`'s interior `16,40,284,122` is the only size the
-    /// family authors, and it inverts through the shared insets to exactly
-    /// 316x178 — an independent second confirmation of 16/40/16.
-    #[test]
-    fn the_plate_size_is_derived_from_the_authored_interior() {
-        assert_eq!(modal_interior(PLATE.0, PLATE.1), BG_RECT);
-    }
-
     /// Both button rects are verbatim from `MsgBoxSimple`, sit inside the
     /// interior, and are the art's native 76x24 (not a rescale).
     #[test]
@@ -1038,24 +1090,24 @@ mod test {
         assert_eq!(YES_RECT, (72.0, 99.0, 76.0, 24.0));
         assert_eq!(NO_RECT, (152.0, 99.0, 76.0, 24.0));
         for (x, y, w, h) in [YES_RECT, NO_RECT] {
-            assert!(x >= MODAL_SIDE && x + w <= PLATE.0 - MODAL_SIDE);
-            assert!(y >= MODAL_TOP && y + h <= PLATE.1 - MODAL_BOTTOM);
+            assert!(x >= MODAL_SIDE && x + w <= QUESTION_BOX.0 - MODAL_SIDE);
+            assert!(y >= MODAL_TOP && y + h <= QUESTION_BOX.1 - MODAL_BOTTOM);
         }
         // and they do not overlap: 72 + 76 == 148 < 152
         assert!(YES_RECT.0 + YES_RECT.2 <= NO_RECT.0);
     }
 
     /// The stated deviation: the authored width survives, the authored x does
-    /// not (it would sit 38px off-centre), and the lines stack above the
+    /// not (it would sit 34px off-centre), and the lines stack above the
     /// buttons rather than into them.
     #[test]
     fn the_message_box_keeps_its_width_and_is_centred() {
         let (x, y, w, h) = message_rect(0, 0.0);
         assert_eq!((w, h), (MESSAGE_W, MESSAGE_LINE_H));
         assert_eq!(y, MESSAGE_Y);
-        assert_eq!(x + w / 2.0, PLATE.0 / 2.0);
+        assert_eq!(x + w / 2.0, QUESTION_BOX.0 / 2.0);
         assert_ne!(x, 0.0);
-        // three lines is the party arm's maximum and still clears the buttons
+        // three lines still clear the buttons
         let (_, last_y, _, last_h) = message_rect(2, 0.0);
         assert!(last_y + last_h <= YES_RECT.1);
     }
@@ -1744,30 +1796,35 @@ mod test {
         }
     }
 
-    /// The `setup` byte must reach the UI (§8 fidelity checklist): it is the
-    /// difference between a 4-person free-for-all and an 8-person share party.
+    /// What the party shares decides whether it holds four or eight, so the box tells it, and it
+    /// has the size and the buttons of the original's.
     #[test]
-    fn the_setup_byte_reaches_the_body() {
-        let ui = ClientUiStrings::default();
-        let shared = party_body(
-            &petition(
-                PETITION_PARTY_INVITATION,
-                Some(PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED),
-            ),
-            "Alice",
-            &ui,
-        );
-        assert_eq!(shared.len(), 3);
-        assert!(shared[0].contains("Alice"), "{:?}", shared[0]);
-        assert!(shared[1].contains("Auto Share"), "{:?}", shared[1]);
-        assert_eq!(shared[2], PARTY_ASK.1);
-
-        let solo = party_body(&petition(PETITION_PARTY_INVITATION, Some(0)), "Alice", &ui);
-        assert!(solo[1].contains("Free-For-All"), "{:?}", solo[1]);
-
-        // an arm without a setup byte drops the share line rather than
-        // inventing one
-        let bare = party_body(&petition(PETITION_PARTY_INVITATION, None), "Alice", &ui);
-        assert_eq!(bare.len(), 2);
+    fn an_invitation_into_a_party_tells_what_the_party_shares() {
+        let all = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED | PartySetup::ANYONE_CAN_INVITE;
+        let [shared, own] = [all, 0].map(sharing_labels);
+        for (setup, shares, anyone) in [(all, shared, true), (0, own, false)] {
+            let mut app = petition_app();
+            app.world_mut()
+                .write_message(petition(PETITION_PARTY_INVITATION, Some(setup)));
+            app.update();
+            let world = app.world_mut();
+            let mut texts = world.query::<&Text>();
+            let said: Vec<String> = texts.iter(world).map(|text| text.0.clone()).collect();
+            let says = |line: &str| said.iter().any(|text| text == line);
+            assert!(says("[Someone] sent you  party invite."), "{said:?}");
+            assert!(says(PARTY_ASK.1), "{said:?}");
+            assert!(shares.iter().all(|(_, line)| says(line)), "{said:?}");
+            assert_eq!(says(PARTY_ANYONE.1), anyone, "{said:?}");
+            let mut buttons = world.query_filtered::<&Node, With<PetitionAnswer>>();
+            let at: Vec<_> = buttons
+                .iter(world)
+                .map(|node| (node.left, node.top))
+                .collect();
+            let s = hud_scale();
+            for x in [72.0, 152.0] {
+                let place = (px(x * s), px(INVITE_BUTTONS_Y * s));
+                assert!(at.contains(&place), "{at:?}");
+            }
+        }
     }
 }

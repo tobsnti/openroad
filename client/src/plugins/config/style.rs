@@ -203,6 +203,8 @@ mod tests {
             assert!(config.audio.ambience_fades, "{name}");
             assert!(config.audio.own_cues, "{name}");
             assert!(config.scenes.soft_transitions, "{name}");
+            assert!(config.scenes.whole_figure, "{name}");
+            assert!(config.scenes.creation_shadow, "{name}");
             assert!(!config.fonts.pk2_faces, "{name}");
         }
     }
@@ -280,6 +282,8 @@ mod tests {
         assert!(!config.audio.ambience_fades);
         assert!(!config.audio.own_cues);
         assert!(!config.scenes.soft_transitions);
+        assert!(!config.scenes.whole_figure);
+        assert!(!config.scenes.creation_shadow);
         assert!(config.fonts.pk2_faces);
         // what is no question of style stays the preset's
         assert_eq!(graphics.msaa.0, 4);

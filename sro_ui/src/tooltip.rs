@@ -195,7 +195,6 @@ fn build_bubble<S: UiStringsSource>(
         Name::new("Tooltip"),
         Node {
             position_type: PositionType::Absolute,
-            max_width: Val::Px(WIDEST),
             flex_direction: FlexDirection::Column,
             padding: UiRect::all(Val::Px(INSET)),
             ..default()
@@ -208,9 +207,17 @@ fn build_bubble<S: UiStringsSource>(
     if let Some(camera) = camera.and_then(ComputedUiTargetCamera::get) {
         bubble.insert(UiTargetCamera(camera));
     }
+    // The width ends at each line, not at the bubble: a column measures the height of its
+    // children in the room it is given, here the whole screen, and only then takes its own
+    // `max_width`. A sentence of two lines would get a bubble of one.
+    let line = Node {
+        max_width: Val::Px(WIDEST - 2.0 * INSET),
+        ..default()
+    };
     bubble.with_children(|bubble| {
         for (text, color) in texts.into_iter().zip(colors) {
-            bubble.spawn((Text::new(text), look.font.clone(), TextColor(color)));
+            let look = (look.font.clone(), TextColor(color));
+            bubble.spawn((Text::new(text), look, line.clone()));
         }
     });
     let bubble = bubble.id();

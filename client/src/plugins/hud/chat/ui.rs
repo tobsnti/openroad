@@ -28,6 +28,7 @@ use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, VisualBox};
 use bevy::ui_widgets::{Activate, Button};
 use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
+use sro_ui::fit::FitText;
 use sro_ui::screen::UiScreen;
 use sro_ui::windows::{WindowLook, WindowRoot, Windows};
 
@@ -133,8 +134,10 @@ const TAB_BG: &str = "media://interface/chattingwnd/chat_tab.ddj";
 const MESSAGE_FONT_SIZE: f32 = font_index_px(0);
 const TAB_FONT_SIZE: f32 = 11.0;
 /// The names on the tabs: our face is wider than the original's, and the
-/// longest, "&Academy", has 41 px beside its lamp. Ours.
+/// longest, "&Academy", has 38 px beside its lamp ([`FitText`] does the rest). Ours.
 const TAB_NAME_SIZE: f32 = 8.5;
+/// Room between a name and its lamp, and the edge of its tab. Ours.
+const TAB_NAME_GAP: f32 = 2.0;
 
 /// The arrows and the thumb of a `CIFVerticalScroll` are square, 16x16 drawn
 /// 1:1, with no track between them (`resinfo/ifverticalscroll.txt`).
@@ -801,6 +804,7 @@ fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> imp
     let text = tab.label();
 
     let art_crop = Rect::new(0.0, 0.0, TAB_ART.0, TAB_ART.1);
+    let s = hud_scale();
 
     bsn! {
         ChatTabCell { tab: {tab} }
@@ -813,9 +817,13 @@ fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> imp
             visual_box: {VisualBox::BorderBox},
         }
         Node {
-            width: px(TAB_W * hud_scale()),
+            width: px(TAB_W * s),
             height: percent(100),
-            padding: {UiRect::left(px((LAMP_OFFSET.0 + LAMP_SIZE.0 + 1.0) * hud_scale()))},
+            padding: {UiRect {
+                left: px((LAMP_OFFSET.0 + LAMP_SIZE.0 + TAB_NAME_GAP) * s),
+                right: px(TAB_NAME_GAP * s),
+                ..default()
+            }},
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
         }
@@ -835,7 +843,8 @@ fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> imp
         })
         Children [
             ChatTabLabel { tab: {tab} }
-            @label(text, font, TAB_NAME_SIZE * hud_scale())
+            FitText
+            @label(text, font, TAB_NAME_SIZE * s)
     ]
     }
 }

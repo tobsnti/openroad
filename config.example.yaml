@@ -701,7 +701,8 @@ hud:
   low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
-  # a modern display. 1.0 gives the original's own pixel sizes.
+  # a modern display. 1.0 gives the original's own pixel sizes. In a
+  # small window it is less: 800x600 of the original's pixels always fit.
   hud_scale: 1.5
   party:
     # Interpolate member HP/MP from nearby spawned entities instead of the
@@ -743,6 +744,12 @@ scenes:
   # and out over 0.15 s. The original's loading screen goes in one frame and
   # its names pop; false gives that back. A style key.
   # soft_transitions: true
+  # The character creation shows the whole figure between its two bars. In the
+  # original the upper bar covers the crown; false gives that back. A style key.
+  # whole_figure: true
+  # A round shadow under the character of the creation, where the round shadows
+  # are on. The original has none there. A style key.
+  # creation_shadow: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /
