@@ -1,0 +1,168 @@
+# Two guilds of 15 bots at the fortress of Hotan: the first holds it, the second comes from the town, goes in through a
+# gate before the fortress, strikes down the outer gate, the three towers and the heart, and has the fortress. Each
+# place where a bot did not get on is in the account at the end (`siege 3 halt: ...`), and the last line says whether
+# the fortress was taken; if not, the swarm ends with 1.
+# It needs `--admin SOCKET`, the text data of the game (fortresses, NPCs) and its Data.pk2 (ground, walls, gates), and
+# the world of `swarm welt --bots 30 --per-square 15 --vorlage szenen/festung_hotan.json`.
+name = "festung_hotan"
+region = 24199
+x = 1146
+y = 268
+z = 605
+
+[fight]
+at = 0.4
+spread = 0.8
+beat_ms = [1500, 2500]
+
+[[fight.side]]
+prefix = "schwarm"
+
+# The master of the guild that holds the fortress; he begins the war when all are where it finds them.
+[[ablauf]]
+name = "holder"
+who = [0]
+steps = [
+    { guild = { found = 9274 } },
+    { guild = { invite = 1 } },
+    { guild = { invite = 2 } },
+    { guild = { invite = 3 } },
+    { guild = { invite = 4 } },
+    { guild = { invite = 5 } },
+    { guild = { invite = 6 } },
+    { guild = { invite = 7 } },
+    { guild = { invite = 8 } },
+    { guild = { invite = 9 } },
+    { guild = { invite = 10 } },
+    { guild = { invite = 11 } },
+    { guild = { invite = 12 } },
+    { guild = { invite = 13 } },
+    { guild = { invite = 14 } },
+    { siege = "holds" },
+    { siege = "returns" },
+    { siege = { begins = 40 } },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "garrison"
+who = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+steps = [
+    { pause = 30.0 },
+    { siege = "returns" },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+# A guild has to be of level 3 for the war: 5400 and 50400 points of its members, 3 and 9 million gold.
+[[ablauf]]
+name = "attacker"
+who = [15]
+steps = [
+    { guild = { found = 9274 } },
+    { guild = { invite = 1 } },
+    { guild = { invite = 2 } },
+    { guild = { invite = 3 } },
+    { guild = { invite = 4 } },
+    { guild = { invite = 5 } },
+    { guild = { invite = 6 } },
+    { guild = { invite = 7 } },
+    { guild = { invite = 8 } },
+    { guild = { invite = 9 } },
+    { guild = { invite = 10 } },
+    { guild = { invite = 11 } },
+    { guild = { invite = 12 } },
+    { guild = { invite = 13 } },
+    { guild = { invite = 14 } },
+    { pause = 10.0 },
+    { guild = { donate = 3720 } },
+    { guild = { sees = { members = 15, points = 55800 } } },
+    { guild = { rise = 9274 } },
+    { pause = 2.0 },
+    { guild = { rise = 9274 } },
+    { siege = "applies" },
+    { siege = "goes" },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "attackers"
+who = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+steps = [
+    { pause = 25.0 },
+    { guild = { donate = 3720 } },
+    { guild = { sees = { level = 3 } } },
+    { siege = "goes" },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+[siege]
+fortress = 3
+guild = 15
+official = 22672
+doors = [
+    { model = 24286, to = 153, at = [24710, 579, -39, 345] },
+    { model = 24287, to = 154, at = [24711, 386, 43, 694] },
+    { model = 24288, to = 156, at = [24711, 1691, 33, 1072] },
+]
+targets = [
+    { place = 184, name = "the outer gate", at = [15174, 1134, 13, 397] },
+    { place = 181, name = "the south tower", at = [15430, 1140, 245, 494] },
+    { place = 182, name = "the west tower", at = [16197, 1068, 14, 55] },
+    { place = 183, name = "the east tower", at = [16199, 1210, 14, 53] },
+    { place = 180, name = "the heart", at = [16454, 1137, 308, 441] },
+]
+barricades = [
+    { place = 185, name = "the west gate", at = [15429, 1086, 13, 466] },
+    { place = 186, name = "the east gate", at = [15431, 1197, 13, 484] },
+]
+
+# From the town to the gate in the west, and from where who died comes back.
+[[siege.ways]]
+points = [
+    [24199, 1150, 275, 630], [24199, 910, 294, 650], [24199, 650, 244, 810],
+    [24199, 470, 246, 810], [24199, 170, 146, 810], [23687, 1130, 244, 150],
+    [23687, 410, 245, 170], [23687, 90, 244, 470], [23686, 810, 12, 470], [23686, 10, 12, 490],
+    [23685, 1810, 37, 630], [23685, 1710, 85, 1810], [23941, 1710, -61, 1090],
+    [24197, 1710, -73, 370], [24197, 1710, -56, 1570], [24453, 1410, -104, 630],
+    [24453, 1510, -112, 930], [24710, 210, -51, 10], [24710, 570, -39, 370],
+    [23943, 1150, 147, 1350], [23943, 1130, 147, 170], [23687, 1130, 211, 1790],
+    [23687, 1130, 244, 1550], [23687, 310, 244, 690], [23687, 110, 244, 490],
+    [23686, 850, 12, 470], [23687, 1130, 244, 1350], [23687, 1130, 244, 1510],
+    [23943, 1150, 147, 770], [24199, 1150, 191, 50], [24199, 1170, 244, 510],
+]
+links = [
+    [0, 1], [0, 19], [0, 30], [1, 2], [2, 3], [3, 4], [5, 6], [5, 26], [6, 7], [7, 8], [8, 9],
+    [9, 10], [9, 25], [10, 11], [11, 12], [12, 13], [13, 14], [14, 15], [15, 16], [16, 17],
+    [17, 18], [19, 20], [20, 21], [21, 22], [22, 23], [23, 24], [24, 25], [26, 27], [27, 28],
+    [28, 29], [29, 30],
+]
+
+# In the fortress.
+[[siege.ways]]
+points = [
+    [14661, 10, -90, 1570], [14661, 1190, -89, 1750], [14918, 310, -47, 410],
+    [14918, 690, -2, 490], [14918, 1130, 13, 1230], [15174, 1130, 13, 310],
+    [14662, 30, -75, 1470], [14918, 750, -1, 510], [14918, 1110, 12, 1150],
+    [14664, 230, 80, 1110], [14663, 1270, 62, 1910], [14919, 250, 123, 590],
+    [14918, 1350, 17, 910], [14918, 1150, 13, 1170], [15174, 1130, 11, 570],
+    [15174, 1130, 6, 690], [15174, 1130, 30, 730], [15174, 1130, 212, 1090],
+    [15430, 1130, 245, 250], [15430, 1150, 245, 390], [15430, 1130, 243, 1510],
+    [15686, 1130, 12, 790], [15686, 1130, 24, 1330], [15942, 1130, 24, 610],
+    [15942, 1130, 12, 1250], [15942, 1070, 14, 1410], [15942, 490, 14, 1910],
+    [16197, 1830, 12, 50], [15941, 1070, 14, 1870], [16198, 150, 12, 50], [16198, 1350, 14, 50],
+    [16199, 630, 14, 50], [15943, 1210, 14, 1870], [16199, 210, 12, 50], [16198, 1830, 14, 50],
+    [16198, 1170, 14, 670], [16198, 1130, 308, 1730], [16454, 1130, 308, 330],
+    [15942, 1130, 14, 1810], [16198, 1130, 163, 1090], [16198, 1130, 210, 1410],
+    [16198, 470, 14, 50], [16198, 1090, 14, 630], [16198, 1130, 116, 910],
+]
+links = [
+    [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 8], [5, 13], [5, 14], [6, 7], [7, 8], [9, 10],
+    [10, 11], [11, 12], [12, 13], [14, 15], [15, 16], [16, 17], [17, 18], [18, 19], [19, 20],
+    [20, 21], [21, 22], [22, 23], [23, 24], [23, 38], [24, 25], [25, 26], [26, 27], [27, 28],
+    [28, 29], [29, 30], [29, 41], [30, 31], [31, 32], [32, 33], [33, 34], [34, 35], [35, 36],
+    [36, 37], [37, 40], [38, 39], [39, 40], [40, 43], [41, 42], [42, 43],
+]

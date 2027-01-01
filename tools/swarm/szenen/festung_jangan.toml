@@ -1,0 +1,173 @@
+# Two guilds of 15 bots at the fortress of Jangan: the first holds it, the second comes from the town, goes in through a
+# gate before the fortress, strikes down the south gate, the three towers and the heart, and has the fortress. Each
+# place where a bot did not get on is in the account at the end (`siege 1 halt: ...`), and the last line says whether
+# the fortress was taken; if not, the swarm ends with 1.
+# It needs `--admin SOCKET`, the text data of the game (fortresses, NPCs) and its Data.pk2 (ground, walls, gates), and
+# the world of `swarm welt --bots 30 --per-square 15 --vorlage szenen/festung_jangan.json`.
+name = "festung_jangan"
+region = 25255
+x = 1025
+y = 0
+z = 590
+
+[fight]
+at = 0.4
+spread = 0.8
+beat_ms = [1500, 2500]
+
+[[fight.side]]
+prefix = "schwarm"
+
+# The master of the guild that holds the fortress; he begins the war when all are where it finds them.
+[[ablauf]]
+name = "holder"
+who = [0]
+steps = [
+    { guild = { found = 2021 } },
+    { guild = { invite = 1 } },
+    { guild = { invite = 2 } },
+    { guild = { invite = 3 } },
+    { guild = { invite = 4 } },
+    { guild = { invite = 5 } },
+    { guild = { invite = 6 } },
+    { guild = { invite = 7 } },
+    { guild = { invite = 8 } },
+    { guild = { invite = 9 } },
+    { guild = { invite = 10 } },
+    { guild = { invite = 11 } },
+    { guild = { invite = 12 } },
+    { guild = { invite = 13 } },
+    { guild = { invite = 14 } },
+    { siege = "holds" },
+    { siege = "returns" },
+    { siege = { begins = 40 } },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "garrison"
+who = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+steps = [
+    { pause = 30.0 },
+    { siege = "returns" },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+# A guild has to be of level 3 for the war: 5400 and 50400 points of its members, 3 and 9 million gold.
+[[ablauf]]
+name = "attacker"
+who = [15]
+steps = [
+    { guild = { found = 2021 } },
+    { guild = { invite = 1 } },
+    { guild = { invite = 2 } },
+    { guild = { invite = 3 } },
+    { guild = { invite = 4 } },
+    { guild = { invite = 5 } },
+    { guild = { invite = 6 } },
+    { guild = { invite = 7 } },
+    { guild = { invite = 8 } },
+    { guild = { invite = 9 } },
+    { guild = { invite = 10 } },
+    { guild = { invite = 11 } },
+    { guild = { invite = 12 } },
+    { guild = { invite = 13 } },
+    { guild = { invite = 14 } },
+    { pause = 10.0 },
+    { guild = { donate = 3720 } },
+    { guild = { sees = { members = 15, points = 55800 } } },
+    { guild = { rise = 2021 } },
+    { pause = 2.0 },
+    { guild = { rise = 2021 } },
+    { siege = "applies" },
+    { siege = "goes" },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "attackers"
+who = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+steps = [
+    { pause = 25.0 },
+    { guild = { donate = 3720 } },
+    { guild = { sees = { level = 3 } } },
+    { siege = "goes" },
+    { siege = "war" },
+    { pause = 86400.0 },
+]
+
+[siege]
+fortress = 1
+guild = 15
+official = 19498
+doors = [
+    { model = 23269, to = 49, at = [23719, 465, 145, 363] },
+]
+targets = [
+    { place = 88, name = "the south gate", at = [17479, 962, 0, 1916] },
+    { place = 85, name = "the south tower", at = [17735, 798, 0, 1089] },
+    { place = 86, name = "the west tower", at = [17990, 1160, 0, 431] },
+    { place = 87, name = "the east tower", at = [17992, 725, 0, 396] },
+    { place = 126, name = "the barricade on the stairs", at = [17992, 35, 39, 1050] },
+    { place = 84, name = "the heart", at = [17991, 849, 3, 1065] },
+]
+barricades = [
+    { place = 89, name = "the west gate", at = [17989, 1806, 30, 21] },
+    { place = 90, name = "the east gate", at = [17993, 114, 30, 21] },
+    { place = 109, name = "a barricade", at = [17733, 1028, 30, 312] },
+    { place = 110, name = "a barricade", at = [17737, 902, 30, 312] },
+    { place = 111, name = "a barricade", at = [17734, 950, 40, 970] },
+    { place = 112, name = "a barricade", at = [17734, 1065, 0, 971] },
+    { place = 113, name = "a barricade", at = [17736, 855, 0, 954] },
+    { place = 114, name = "a barricade", at = [17736, 971, 40, 954] },
+    { place = 115, name = "a barricade", at = [17991, 482, 40, 220] },
+    { place = 116, name = "a barricade", at = [17991, 1445, 40, 220] },
+    { place = 117, name = "a barricade", at = [17991, 957, 40, 409] },
+    { place = 118, name = "a barricade", at = [17991, 957, 0, 525] },
+    { place = 119, name = "a barricade", at = [17990, 1137, 0, 281] },
+    { place = 120, name = "a barricade", at = [17990, 1284, 1, 441] },
+    { place = 121, name = "a barricade", at = [17992, 529, -1, 413] },
+    { place = 122, name = "a barricade", at = [17992, 736, -1, 220] },
+    { place = 123, name = "a barricade", at = [17991, 205, 40, 632] },
+    { place = 124, name = "a barricade", at = [17991, 1716, 40, 641] },
+]
+
+# From the town to the gate in the south, and from where who died comes back.
+[[siege.ways]]
+points = [
+    [25255, 1030, 0, 610], [24999, 1870, -6, 1810], [25000, 870, -6, 1830],
+    [25256, 970, 0, 150], [25256, 990, 40, 830], [25256, 1470, 40, 1110],
+    [25256, 1590, 70, 1110], [25256, 1270, 40, 1110], [25256, 1010, 40, 850],
+    [25256, 970, 27, 510], [25256, 970, 20, 330], [25000, 950, -33, 1070],
+    [24744, 930, 0, 1810], [24744, 930, -48, 610], [24488, 930, -68, 1330],
+    [24488, 910, 23, 270], [24232, 830, 44, 1730], [24232, 830, 87, 530],
+    [23976, 830, 119, 1250], [23976, 270, 155, 190], [23719, 1350, 8, 1270],
+    [23719, 510, 145, 430], [23719, 470, 145, 390], [25000, 970, -33, 1370],
+    [25000, 970, -33, 1090], [24744, 850, -48, 650], [24488, 850, -48, 1370],
+    [24488, 850, 22, 170], [24232, 830, 60, 910], [23976, 830, 100, 1630],
+    [23976, 550, 210, 470], [23719, 1630, 25, 1550], [23719, 790, 113, 710],
+]
+links = [
+    [0, 1], [1, 2], [2, 3], [3, 4], [3, 23], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10],
+    [10, 11], [11, 12], [12, 13], [12, 24], [12, 25], [13, 14], [14, 15], [15, 16], [16, 17],
+    [17, 18], [18, 19], [19, 20], [20, 21], [21, 22], [22, 32], [23, 24], [25, 26], [26, 27],
+    [27, 28], [28, 29], [29, 30], [30, 31], [31, 32],
+]
+
+# In the fortress.
+[[siege.ways]]
+points = [
+    [17221, 830, 31, 670], [17221, 1710, 35, 1470], [17478, 810, 13, 150],
+    [17478, 1530, 20, 790], [17479, 610, 0, 1450], [17479, 990, 0, 1830], [17735, 790, 0, 1070],
+    [17734, 1750, 0, 1750], [17990, 1190, 0, 390], [17735, 1850, 0, 1590], [17992, 750, 0, 350],
+    [17734, 1890, 7, 1790], [17735, 150, 0, 1670], [17735, 1330, 11, 1790],
+    [17736, 270, 0, 1790], [17992, 590, 0, 510], [17992, 70, 40, 1050], [17991, 1530, 40, 1050],
+    [17991, 870, 0, 1030],
+]
+links = [
+    [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [6, 9], [7, 8], [8, 11], [9, 10],
+    [10, 14], [10, 15], [11, 12], [12, 13], [13, 14], [15, 16], [16, 17], [17, 18],
+]

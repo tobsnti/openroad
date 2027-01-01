@@ -38,6 +38,8 @@ const SEALED: Duration = Duration::from_secs(181);
 const ASKS_IN: f64 = 200.0;
 /// How far from the middle of a structure its walls may still hold a bot.
 const WALLS: f64 = 150.0;
+/// From this far off every way nobody walks to the fortress: it is set down before it again.
+const FAR: f64 = 3000.0;
 /// How long a dead bot lies there.
 const LIES: Duration = Duration::from_secs(4);
 
@@ -757,6 +759,11 @@ impl Siege {
         let is_open = began.is_some_and(|began| now >= began + OUSTED);
         if !is_open {
             return WAITS;
+        }
+        let door = at(rules.doors[0].at);
+        if apart(here, door) > FAR && rules.ways.iter().all(|map| map.off(door) > FAR) {
+            let set_down = self.asks(SiegeStep::SetDown);
+            return set_down.map_or_else(Goes::Not, |_| WAITS);
         }
         self.goes_in(now, rules, here)
     }
