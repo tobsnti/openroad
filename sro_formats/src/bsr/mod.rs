@@ -784,9 +784,8 @@ const MAX_SOUND_KEY_TIME_MS: u32 = 60_000;
 /// Scans the mod palette for the sound tracks of `0x0005 0000` Sound entries.
 ///
 /// Idea: a Sound ModData entry is a nested container
-/// (`i32 nSndSetNum | 11 config dwords | per set {name, i32 nTrackNum, tracks}`,
-/// `docs/re/formats/moddata-unhandled.md` §3), and the only part the client
-/// needs to make noise is the innermost track:
+/// (`i32 nSndSetNum | 11 config dwords | per set {name, i32 nTrackNum, tracks}`),
+/// and the only part the client needs to make noise is the innermost track:
 /// `u32 hasValue | u32 pathLen | path(.wav) | i32 keyTimeMs | u32 eventLen | event`.
 /// So — like [`parse_particle_mods`] with `.efp` — this anchors on the `.wav`
 /// suffix and validates the record around it instead of walking the whole
@@ -875,7 +874,7 @@ pub fn parse_sound_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawSoundM
 }
 
 /// The DyVertex tag (`0x0006 0000`) — the soft-body / wind-driven vertex
-/// simulation flag (`docs/re/formats/moddata-unhandled.md` §3).
+/// simulation flag.
 const MOD_DATA_DYVERTEX: u32 = 0x0006_0000;
 
 /// A soft-body (cloth/wind) flag scanned from the mod palette
@@ -901,9 +900,9 @@ pub struct RawDyVertexMod {
 ///
 /// Idea: this is the *smallest* ModData type — "no additional data"
 /// (`ModDataDyVertex.cs:3-8`), corpus-proved as **every one of the 1,015
-/// entries is exactly 32 B and the file still ends EOF-exact**
-/// (`docs/re/formats/moddata-unhandled.md` §3). There is nothing to anchor on
-/// the way [`parse_particle_mods`] anchors on `.efp` and [`parse_sound_mods`]
+/// entries is exactly 32 B and the file still ends EOF-exact**.
+/// There is nothing to anchor on the way [`parse_particle_mods`]
+/// anchors on `.efp` and [`parse_sound_mods`]
 /// on `.wav`, so the candidate test *is* the base header, and it is tight
 /// enough to carry the scan: the exact tag, `Float0 == 0.5` (100 % of all
 /// target entries in the census), the four base fields that are zero in every
@@ -1230,8 +1229,7 @@ pub fn parse_material_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawMat
 /// (`unkUInt0 == 1`, no trailing `nComboNum`) and the *character* form
 /// (`unkUInt0 == 0` plus `nComboNum`). Which one a file uses is decided by its
 /// object type, and the source of truth is the EOF-exact mod-palette walk
-/// censused in `docs/re/formats/moddata-unhandled.md` §6 over the user's 7,715-file
-/// 1.188 corpus:
+/// over the user's 7,715-file 1.188 corpus:
 ///
 /// | object type | census | form |
 /// |---|---|---|

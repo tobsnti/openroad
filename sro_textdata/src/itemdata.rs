@@ -138,8 +138,7 @@ pub struct ItemDataRow {
     ///
     /// On COS summon items: Param1 = rent duration in minutes
     /// (0/-1 = permanent), Desc1_128 = the summoned character's code name
-    /// (`ITEM_COS_T_HORSE1` → `COS_T_HORSE1`). Corpus-verified 2026-08-14,
-    /// docs/re/systems/mount.md / pet-pick-cos.md.
+    /// (`ITEM_COS_T_HORSE1` → `COS_T_HORSE1`). Corpus-verified 2026-08-14.
     ///
     /// Desc2_128: on laddered mount scrolls the comma-separated level-tier
     /// list (`COS_C_OSTRICH` scroll → `5,10,20,...,120`).
@@ -787,8 +786,8 @@ impl ItemDataRow {
     /// Items whose `0x704C` body carries a `u8 targetSlot` — they act on
     /// **another inventory item** rather than on the user or a world entity.
     ///
-    /// Six TIDs share the tail (`docs/re/notes/item-use.md` §1.2): COS revive
-    /// ("Grass of life", `3,3,1,6`), plus transgender, reinforce, COS
+    /// Six TIDs share the tail: COS revive ("Grass of
+    /// life", `3,3,1,6`), plus transgender, reinforce, COS
     /// extension, pet helper and nasrun extension under `3,3,13,*`. One
     /// predicate rather than a revive special-case, because the wire shape is
     /// what they have in common.

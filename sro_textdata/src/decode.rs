@@ -2,9 +2,9 @@
 //! (C-BESCHLUSS E-06). The tables of the v1.188 `textdata` folder are UTF-16LE
 //! behind a byte-order mark (142 of 154 files); a few older KSRO-era tables
 //! (`regioninfo.txt`, `effectsound.txt`, `effectenvsnd.txt`, `regioncode.txt`,
-//! `dungeoninfo.txt`) are CP949 without one. See
-//! `docs/formats/textdata-encoding.md`. The encrypted `skilldata_*enc.txt`
-//! (`0xE2 0xB0` header) are no text and stay out of scope (EP-09).
+//! `dungeoninfo.txt`) are CP949 without one.
+//! The encrypted `skilldata_*enc.txt` (`0xE2 0xB0`
+//! header) are no text and stay out of scope (EP-09).
 
 use encoding_rs::{EUC_KR, UTF_16BE, UTF_16LE, UTF_8};
 
