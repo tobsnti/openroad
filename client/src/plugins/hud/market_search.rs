@@ -20,7 +20,7 @@ pub const SEARCH_REST: u64 = 10;
 /// merchant `[F OpenVSRO, e404152d5: CNIFOpenMarketSearchWnd::OnSearchClicked]`.
 const NOTHING_PICKED: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_FIND_ERROR",
-    "Invalid search criteria.  Cannot search items.",
+    "These search terms don't work.",
 );
 /// And when a search finds nothing. The original leaves the list empty without a word, though its
 /// files have this line.

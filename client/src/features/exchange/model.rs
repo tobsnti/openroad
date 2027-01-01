@@ -42,7 +42,7 @@ pub const EXCHANGE_SLOTS: usize = 12;
 /// `UIIT_MSG_DEAL_ASKING`, textuisystem L1714 — the inviter's own "waiting for
 /// an answer" line, with `%s` for the target. The invitee's side of the same
 /// exchange is `UIIT_MSG_DEAL_ASK` (L1713), which `hud::petition` uses.
-pub const DEAL_ASKING: (&str, &str) = ("UIIT_MSG_DEAL_ASKING", "Applying for a trade to [%s].");
+pub const DEAL_ASKING: (&str, &str) = ("UIIT_MSG_DEAL_ASKING", "You ask [%s] for a trade.");
 
 /// The open trade, or `None` when no window is up.
 #[derive(Resource, Default)]
@@ -130,7 +130,7 @@ pub struct TradeNames {
 
 /// `[F OpenVSRO, e404152d5: CIFExchange::BuildNameLine]`
 pub fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> String {
-    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Did not join any guild");
+    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Not in a guild");
     ui_strings
         .get_or("UIIT_STT_SOMEONESITEM_GUILD", "[%s - %s]'s item")
         .replacen("%s", name, 1)
@@ -473,7 +473,7 @@ pub(crate) mod test {
         assert_eq!(
             session.names,
             TradeNames {
-                own_line: String::from("[Ann - Did not join any guild]'s item"),
+                own_line: String::from("[Ann - Not in a guild]'s item"),
                 partner_line: String::from("[Bob - Foxes]'s item"),
             }
         );
@@ -495,7 +495,7 @@ pub(crate) mod test {
         let strings = ClientUiStrings::default();
         let ann = |guild| owner_line("Ann", guild, &strings);
         assert_eq!(ann(Some("Foxes")), "[Ann - Foxes]'s item");
-        assert_eq!(ann(None), "[Ann - Did not join any guild]'s item");
+        assert_eq!(ann(None), "[Ann - Not in a guild]'s item");
     }
 
     /// The anti-scam gate is the whole point of the two-stage lock: approve

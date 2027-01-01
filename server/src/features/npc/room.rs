@@ -21,7 +21,7 @@ pub(super) fn register(r: &mut Registrar) {
 const MOST: u8 = 210;
 
 const NOT_THIS: u16 = 3;
-/// "Limit is reached, unable to use it."
+/// It can't grow any more (`UIIT_STT_STORAGE_EXPANSION_USE_ERORR`).
 const NO_MORE: u16 = 0x18FE;
 
 /// How many slots the storages have more than at first, by the numbers of their accounts.

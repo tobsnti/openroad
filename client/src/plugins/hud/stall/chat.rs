@@ -156,7 +156,7 @@ pub fn on_lines(
             let (key, fallback) = match by_network {
                 true => (
                     "UIIT_MSG_WARENETWORK_BUY_SUCCESS",
-                    "[%s] has purchased [%s] through stall network.",
+                    "[%s] bought [%s] on the stall network.",
                 ),
                 false => (
                     "UIIT_MSG_STREET_STORE_SELL_COMMODITY",
@@ -168,7 +168,7 @@ pub fn on_lines(
             if *by_network && stall.owner && row.price > 0 {
                 let template = texts.get_or(
                     "UIIT_MSG_WARENETWORK_CHARGE",
-                    "[%s]gold has been paid as commission.",
+                    "You paid [%s] gold in commission.",
                 );
                 let fee = format_thousands(stall_network_fee(row.price));
                 lines.tell(format_template(template, &[&fee]), TOLD);
@@ -185,14 +185,14 @@ pub fn on_lines(
                 1 => ("UIIT_STT_STALL_CONDITION_START", "The stall is open."),
                 _ => (
                     "UIIT_STT_STALL_CONDITION_END",
-                    "The stall is being modified.",
+                    "The owner is changing the stall.",
                 ),
             };
             lines.tell(texts.get_or(key, fallback).to_string(), TOLD);
             if *is_open == 1 && *stall_network_result == stall_network_entry::JOINED {
                 let joined = texts.get_or(
                     "UIIT_MSG_WARENETWORK_REGIST_SUCCESS",
-                    "Registering of stall items at stall network is successful.",
+                    "Your stall's items are on the stall network.",
                 );
                 lines.tell(joined.to_string(), TOLD);
             }
@@ -469,7 +469,7 @@ mod tests {
     /// said to the owner alone.
     #[test]
     fn what_is_said_and_done_at_the_stall_becomes_a_line() {
-        const JOINED: &str = "Registering of stall items at stall network is successful.";
+        const JOINED: &str = "Your stall's items are on the stall network.";
         let mut stall = StallState {
             owner: true,
             ..default()
@@ -507,14 +507,14 @@ mod tests {
 
         let lines = app.world().resource::<StallLines>().0.iter();
         let lines: Vec<_> = lines.map(|(line, color)| (line.as_str(), *color)).collect();
-        let sold = "[Bo] has purchased [Potion] through stall network.";
+        let sold = "[Bo] bought [Potion] on the stall network.";
         let expected = [
             ("Bo:Two for one", Color::WHITE),
             ("[Bo]bought item [Potion].", TOLD),
             (sold, TOLD),
-            ("[2,500]gold has been paid as commission.", TOLD),
+            ("You paid [2,500] gold in commission.", TOLD),
             ("The stall is open.", TOLD),
-            ("The stall is being modified.", TOLD),
+            ("The owner is changing the stall.", TOLD),
             ("The stall is open.", TOLD),
             (JOINED, TOLD),
         ];

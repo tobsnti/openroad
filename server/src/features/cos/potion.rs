@@ -75,7 +75,7 @@ fn percent_of(refdata: &RefData, id: u32) -> Option<u64> {
 const NOT_IN_BAG: u16 = 3;
 const NO_GROWTH_PET: u16 = 3;
 const NO_PET_OUT: u16 = 0x18B8;
-/// "The selected item cannot be used together or the skill is already in use."
+/// One of its kind works already (`UIIT_SKILL_USE_FAIL_OVERLAP`).
 const WORKS_YET: u16 = 0x1894;
 /// "Cannot be used", for what this server does not carry out [U].
 const UNKNOWN: u16 = 0x183E;

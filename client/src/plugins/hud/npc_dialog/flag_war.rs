@@ -18,11 +18,11 @@ pub fn label(offer: FlagWarOffer) -> (&'static str, &'static str) {
     match offer {
         FlagWarOffer::Register => (
             "UIIT_MSG_FLAGWAR_GAME_JOIN_REQ",
-            "Capture the Flag Match Registration",
+            "Sign up for Capture the Flag",
         ),
         FlagWarOffer::Withdraw => (
             "UIIT_MSG_FLAGWAR_GAME_JOIN_REQ_CANCEL",
-            "Cancel \"Capture the Flag\" Match Registration",
+            "Sign off from Capture the Flag",
         ),
     }
 }

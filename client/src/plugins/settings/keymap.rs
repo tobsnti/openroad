@@ -927,7 +927,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The shipped set must not collide with itself: 26 bound actions, 26
+    /// The shipped set must not collide with itself: 27 bound actions, 27
     /// distinct keys. A silent duplicate would make two windows fight over one
     /// key straight out of the box.
     #[test]
@@ -942,7 +942,7 @@ pub(crate) mod tests {
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), before, "two actions ship on the same key");
-        assert_eq!(before, 26);
+        assert_eq!(before, 27);
     }
 
     /// The defaults the string table names in its own label text, pinned against

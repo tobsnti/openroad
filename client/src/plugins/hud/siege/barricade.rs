@@ -31,10 +31,7 @@ use super::{on_press, Ask, UiText};
 const BUTTON: (f32, f32, f32, f32) = (216.0, 29.0, 16.0, 16.0);
 const ART: &str = "ifcommon/com_d_windowclose";
 
-const QUESTION: UiText = (
-    "UIIT_MSG_FORT_STRUCTURE_DELETE_WINDOW",
-    "Do you want to remove [%s]?",
-);
+const QUESTION: UiText = ("UIIT_MSG_FORT_STRUCTURE_DELETE_WINDOW", "Remove [%s] now?");
 
 /// On the button.
 #[derive(Component)]
@@ -216,7 +213,7 @@ mod tests {
                 panic!("{name}: a press asks");
             };
             assert_eq!(request, SiegeRequest { target, ask });
-            assert_eq!(lines, [format!("Do you want to remove [{name}]?")]);
+            assert_eq!(lines, [format!("Remove [{name}] now?")]);
         }
     }
 

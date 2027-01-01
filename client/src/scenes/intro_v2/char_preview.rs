@@ -12,6 +12,7 @@ use std::f32::consts::FRAC_PI_4;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::RenderTarget;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, BlendState, RenderPipelineDescriptor, TextureFormat,
@@ -25,16 +26,21 @@ use crate::plugins::camera::{main_view_render_settings, retarget_notify, CameraL
 use crate::plugins::config::ClientConfig;
 use crate::plugins::environment::reflections::sky_reflection_env_light;
 use crate::plugins::hud::layer;
+use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::shadow_circle;
 use crate::plugins::world_origin::WorldOrigin;
 
 use super::camera_flight::set_off;
 use super::character_create::{
     creation_place, CharCreatePreview, CharCreateSelection, Gender, Race,
 };
+use super::chrome::{LOWER_BAR, UPPER_BAR_END};
 use super::scene_data::ActiveCharSelectSceneV2;
 
 /// Where the character stands.
 const FEET: Vec3 = Vec3::new(3.0, 0.5, 0.0);
+/// The BCRadius of the player characters of China in `characterdata`, for the shadow.
+const RADIUS: u32 = 4;
 /// What the camera looks at, and from how far, with all of the character in the
 /// picture and close to its face. The face is that much higher on a taller one.
 const REST: (Vec3, f32) = (Vec3::new(0.5, 9.8, 0.0), 28.5);
@@ -43,6 +49,12 @@ const WOMAN_FACE: Vec3 = Vec3::new(2.0, 14.0, 0.0);
 const FACE_DISTANCE: f32 = 11.0;
 const PITCH: f32 = 0.2;
 const FOV: f32 = FRAC_PI_4;
+/// How high the highest head of hair reaches, on the men of China: measured in the
+/// hair meshes of the user's `Data.pk2`.
+const TALLEST: f32 = 19.3;
+/// Ours: what [`whole_figure`] leaves free at each bar, as a share of the screen's
+/// height.
+const AIR: f32 = 0.025;
 /// How long the camera takes from one to the other.
 const ZOOM_SECS: f32 = 1.0;
 
@@ -54,6 +66,28 @@ pub struct CharCreatePreviewView {
     yaw: f32,
     speed: f32,
     pub zoomed_in: bool,
+}
+
+/// Ours (`scenes.whole_figure`): the look of [`REST`] from so far that the tallest
+/// character fits between the bars; at the original's distance the upper one covers
+/// the crown. It is the same for all, or the height slider would seem to do nothing.
+fn whole_figure() -> (Vec3, f32) {
+    // How much a line of sight rises over one unit of ground, at a share of the
+    // screen's height.
+    let rise = |share: f32| (((1.0 - 2.0 * share) * (FOV / 2.0).tan()).atan() - PITCH).tan();
+    let (upper, lower) = (rise(UPPER_BAR_END + AIR), rise(LOWER_BAR - AIR));
+    let top = FEET.y + TALLEST * BodyShape(4).height();
+    // The toes stand in front of the heels, so the ground counts from 0.
+    let ground = top / (upper - lower);
+    let distance = ground / PITCH.cos();
+    let (rest, rest_distance) = REST;
+    let point = Vec3::new(
+        // as far right of the middle as from there
+        FEET.x - (FEET.x - rest.x) * distance / rest_distance,
+        top - ground * (upper + PITCH.tan()),
+        rest.z,
+    );
+    (point, distance)
 }
 
 impl CharCreatePreviewView {
@@ -77,8 +111,8 @@ impl CharCreatePreviewView {
         }
     }
 
-    /// Where the camera goes on `stage`.
-    fn shot(&self, selection: &CharCreateSelection, stage: &CameraShot) -> CameraShot {
+    /// Where the camera goes on `stage`; `whole` is `scenes.whole_figure`.
+    fn shot(&self, selection: &CharCreateSelection, stage: &CameraShot, whole: bool) -> CameraShot {
         let (point, distance) = if self.zoomed_in {
             let face = match selection.gender {
                 Gender::Male => MAN_FACE,
@@ -86,6 +120,8 @@ impl CharCreatePreviewView {
             };
             let taller = Vec3::new(1.0, selection.shape.height(), 1.0);
             (face * taller, FACE_DISTANCE)
+        } else if whole {
+            whole_figure()
         } else {
             REST
         };
@@ -183,7 +219,7 @@ pub fn open_preview(
         return;
     };
     let picture = new_picture(&mut images, window.physical_size());
-    let shot = view.shot(&selection, &stage);
+    let shot = view.shot(&selection, &stage, config.scenes.whole_figure);
     let mut camera = commands.spawn((
         PreviewPart,
         PreviewCamera(shot),
@@ -223,6 +259,39 @@ pub fn open_preview(
         },
         MaterialNode(pictures.add(PreviewPicture { picture })),
         Pickable::IGNORE,
+    ));
+}
+
+/// Ours (`scenes.creation_shadow`): the round shadow of the game under the
+/// character, which would seem to float over the world behind it.
+/// `OnEnter(CharacterCreate)`, after [`open_preview`].
+#[allow(clippy::too_many_arguments)]
+pub fn lay_shadow(
+    selection: Res<CharCreateSelection>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    origin: Res<WorldOrigin>,
+    config: Res<ClientConfig>,
+    asset_server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    if !(config.scenes.creation_shadow && config.graphics.shadows.circle) {
+        return;
+    }
+    let Some(stage) = stage(&scene, &origin, selection.race) else {
+        return;
+    };
+    let edge = shadow_circle::edge(RADIUS);
+    commands.spawn((
+        PreviewPart,
+        Name::from("Character Create Shadow"),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(edge, edge))),
+        MeshMaterial3d(materials.add(shadow_circle::shade(&asset_server))),
+        Transform::from_translation(on_stage(&stage, FEET)),
+        RenderLayers::layer(CameraLayers::Creation.into()),
+        NotShadowCaster,
+        NotShadowReceiver,
     ));
 }
 
@@ -284,6 +353,7 @@ pub fn aim_preview(
     selection: Res<CharCreateSelection>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
+    config: Res<ClientConfig>,
     mut camera: Query<(Entity, &CameraShot, &mut PreviewCamera)>,
     mut commands: Commands,
 ) {
@@ -292,7 +362,7 @@ pub fn aim_preview(
     else {
         return;
     };
-    let shot = view.shot(&selection, &stage);
+    let shot = view.shot(&selection, &stage, config.scenes.whole_figure);
     if goal.0 != shot {
         goal.0 = shot;
         let keys = [(0.0, *here), (ZOOM_SECS, shot)];
@@ -304,7 +374,6 @@ pub fn aim_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::player::body_shape::BodyShape;
 
     const STAGE: CameraShot = CameraShot {
         point: Vec3::new(100.0, 50.0, -20.0),
@@ -318,12 +387,41 @@ mod tests {
     #[test]
     fn the_character_stands_on_the_right_and_faces_the_camera() {
         let view = CharCreatePreviewView::default();
-        let camera = view.shot(&CharCreateSelection::default(), &STAGE).pose();
+        let camera = view
+            .shot(&CharCreateSelection::default(), &STAGE, false)
+            .pose();
         let figure = view.figure(&STAGE);
         let there = figure.translation - camera.translation;
         assert!((there.dot(*camera.right()) - 2.5).abs() < 1e-3);
         assert!(there.dot(*camera.forward()) > 20.0);
         assert!(figure.forward().dot(*camera.forward()) < -0.9);
+    }
+
+    /// Where a place of the stage is on the screen, as shares of its height: to the
+    /// right of the middle, and down from the top.
+    fn on_screen(whole: bool, place: Vec3) -> (f32, f32) {
+        let view = CharCreatePreviewView::default();
+        let camera = view.shot(&CharCreateSelection::default(), &STAGE, whole);
+        let seen = camera.pose().to_matrix().inverse();
+        let seen = seen.transform_point3(on_stage(&STAGE, place));
+        let half = -seen.z * (FOV / 2.0).tan();
+        (seen.x / half / 2.0, (1.0 - seen.y / half) / 2.0)
+    }
+
+    #[test]
+    fn the_whole_figure_stands_between_the_bars() {
+        let crown = FEET + Vec3::Y * TALLEST * BodyShape(4).height();
+        let (_, top) = on_screen(true, crown);
+        assert!((top - UPPER_BAR_END - AIR).abs() < 1e-3, "{top}");
+        let (x, heels) = on_screen(true, FEET);
+        assert!(
+            heels < LOWER_BAR - AIR && heels > LOWER_BAR - 2.0 * AIR,
+            "{heels}"
+        );
+        let (_, original) = on_screen(false, crown);
+        assert!(original < UPPER_BAR_END, "the original covers the crown");
+        let (original, _) = on_screen(false, FEET);
+        assert!((x - original).abs() < 0.01, "{x} {original}");
     }
 
     #[test]
@@ -356,7 +454,7 @@ mod tests {
                 shape: BodyShape(shape),
                 ..default()
             };
-            view.shot(&selection, &STAGE).point.y - STAGE.point.y
+            view.shot(&selection, &STAGE, true).point.y - STAGE.point.y
         };
         assert!(height(0x24) > height(0x20), "a taller one has it higher");
         assert!((height(0x22) - 15.0).abs() < 2.0);

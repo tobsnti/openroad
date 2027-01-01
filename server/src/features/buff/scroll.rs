@@ -33,10 +33,9 @@ pub(super) fn register(r: &mut Registrar) {
 /// "Cannot be used", for a scroll whose buff this server does not know [U].
 const UNKNOWN: u16 = 0x183E;
 const LEVEL_TOO_LOW: u16 = 0x186C;
-/// "The selected item cannot be used together or the skill is already in use."
-/// The original refuses the buff with this text (0xB070 `02`, 0x300C) and then
-/// the scroll with a code that has none [F OpenVSRO, e404152d5]. This one stands
-/// for both.
+/// One of its kind works already (`UIIT_SKILL_USE_FAIL_OVERLAP`). The original
+/// refuses the buff with this text (0xB070 `02`, 0x300C) and then the scroll
+/// with a code that has none [F OpenVSRO, e404152d5]. This one stands for both.
 const OVERLAPS: u16 = 0x1894;
 
 /// The scrolls' buffs of the characters, by their ids in the store.

@@ -99,8 +99,8 @@ impl SroAssetPlugin {
             ));
         }
 
-        // The archive key is the user's, not ours: it is not compiled in, so a
-        // missing one is a configuration error rather than a fallback.
+        // The archive key is not compiled in, so a missing one is a configuration
+        // error rather than a fallback.
         let key = key.map_err(|why| StartError {
             what: match why {
                 ResolveError::NotConfigured { .. } => {

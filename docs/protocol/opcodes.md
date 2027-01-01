@@ -92,8 +92,8 @@ implements none of it: its own launcher does an `SV.T` preflight. So the rows
 below are a reading, not a wiring.
 
 The original's own names for the chain, and the order it runs in, come from
-**JellyBitz/SilkroadLauncher** (MIT — portable; names, field order and control
-flow read, no code copied), `SilkroadLauncher/Network/DownloadModule.cs` and
+**JellyBitz/SilkroadLauncher** (names, field order and control flow read, no code
+copied), `SilkroadLauncher/Network/DownloadModule.cs` and
 `GatewayModule.cs`:
 
 `0x6005 SERVER_READY` → per file `0x6004 CLIENT_FILE_REQUEST` → n×
@@ -131,7 +131,7 @@ positive control for the search itself. Why they are absent is measured too: all
 **2,831** captured `0xA100` frames carry the body `0100` — result 1, up to date —
 so no recorded session ever had a file to fetch. The widths below therefore come
 from the user's own binaries (read statically, nothing executed) and the meanings
-from the MIT source; each row says which claim rests on which. The two binary
+from that source; each row says which claim rests on which. The two binary
 idioms are `MOV WORD PTR [reg], <opcode>` into the packet's opcode slot at
 `+0x1050` followed by payload writes, and `CMP WORD PTR [reg], <opcode>` in a
 dispatcher.
@@ -270,7 +270,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 |---|---|---|---|---|
 | `0x7074` | ObjectActionRequest | C→S | wired | `01 05 u32 skill, 00` ends a buff; for a link (`'lnks'`) its `u32` instance comes before the `00` |
 | `0xB074` | ObjectActionResponse | S→C | wired |  |
-| `0xB070` | ObjectActionUpdate | S→C | wired | The start of a cast with `'fitp'` has an f32 behind kind 0: the way its caster looks from then on, in radians from x to z, and its line goes there [F OpenVSRO, e404152d5] |
+| `0xB070` | ObjectActionUpdate | S→C | wired | A hit, here and in `0xB071`, has behind its damage a `u32` of the states it brought, a bit for each (`BadStatus`). Flag `0x10` stands on the hits of a skill that has states and no damage: where such a hit brought none, the client writes "resist" over the target [F OpenVSRO, e404152d5]. The start of a cast with `'fitp'` has an f32 behind kind 0: the way its caster looks from then on, in radians from x to z, and its line goes there [F OpenVSRO, e404152d5] |
 | `0xB071` | SkillEnd | S→C | wired |  |
 | `0x70A1` | SkillLearnRequest | C→S | wired | AGENT_SKILL_LEARN |
 | `0xB0A1` | SkillLearnResponse | S→C | wired |  |
@@ -289,6 +289,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0x3207` | DisguiseStarted | S→C | wired | `u32` unique id of a character and `u32` the model it has from now on because of `'msch'`: a monster's, or a player's with `u8` scale, `u8` count and that many `u32` items behind it. Who sees the character later finds the same in its record of the spawn, after the avatar items. From OpenVSRO, no capture |
 | `0x3208` | DisguiseEnded | S→C | experimental | no body. The original server sends it as such a look ends, the original client has no reader for it: it goes by the end of the skill (`0xB072`). Our server does not send it. From OpenVSRO, no capture |
 | `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`: 3 for the scroll that calls a guild together, 4 for that of its mercenaries, 5 for the way back to the fortress of its guild), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
+| `0x351E` | StructureUpdate | S→C | experimental | something that a world has set up has changed: its unique id, then a `u8` for what. The original has only 16, the door that opens (`1`) or shuts (`0`). A door comes with its own spawn record. No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
 

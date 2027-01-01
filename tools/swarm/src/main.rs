@@ -16,8 +16,10 @@
 //! act for `--hold` seconds after the last one and prints one line a second:
 //! bots in the world, failures, packets and bytes in and out, and in a fight how
 //! many of each side stand. Bots that hunt learn from the server's admin socket
-//! where the monsters are, those that play a match who is in which team, and
-//! those that have a job where they are themselves. A SIGTERM ends it.
+//! where the monsters are, those that play a match who is in which team, those
+//! that have a job or cast every skill where they are themselves, and shoppers
+//! where the merchants stand. What merchants sell and what a skill needs is read
+//! from the textdata folder in `OPENROAD_TEXTDATA_DIR`. A SIGTERM ends it.
 
 mod ablauf;
 mod academies;
@@ -31,11 +33,13 @@ mod link;
 mod matches;
 mod probe;
 mod scene;
+mod shops;
 mod skills;
 mod welt;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -47,10 +51,11 @@ use bot::{Bot, Timings};
 use fight::{Field, Fighter, Rules};
 use jobs::{Jobs, Worker};
 use scene::Scene;
+use shops::{Shopper, Town};
 use skills::{Pupil, Skills};
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 10] = [
+const SCENES: [(&str, &str); 11] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),
@@ -61,6 +66,7 @@ const SCENES: [(&str, &str); 10] = [
     ("akademie", include_str!("../szenen/akademie.toml")),
     ("gilde", include_str!("../szenen/gilde.toml")),
     ("faehigkeiten", include_str!("../szenen/faehigkeiten.toml")),
+    ("laden", include_str!("../szenen/laden.toml")),
 ];
 
 #[derive(Default)]
@@ -94,6 +100,8 @@ struct Options {
     /// What the bots with a job share.
     jobs: Option<Arc<Jobs>>,
     skills: Option<Arc<Skills>>,
+    /// Where the bots go shopping.
+    town: Option<Arc<Town>>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -164,6 +172,14 @@ fn options(args: &[String]) -> Result<Options, String> {
     if admin.is_none() && (scene.jobs.is_some() || scene.skills.is_some()) {
         return Err("--admin <socket> is needed: it knows where everybody is".to_owned());
     }
+    let town = scene.shops.as_ref().map(|rules| {
+        let admin = admin.as_ref();
+        let admin = admin.ok_or("--admin <socket> is needed: it knows where the merchants are")?;
+        let textdata = std::env::var("OPENROAD_TEXTDATA_DIR");
+        let textdata = textdata.map_err(|e| format!("OPENROAD_TEXTDATA_DIR, the prices: {e}"))?;
+        Town::new(rules, Path::new(&textdata), admin)
+    });
+    let town = town.transpose()?.map(Arc::new);
     let field = scene.fight.as_ref();
     let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));
     let board = (!scene.ablauf.is_empty()).then(|| {
@@ -187,6 +203,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         board,
         jobs,
         skills,
+        town,
     })
 }
 
@@ -245,6 +262,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     bot.worker = jobs.and_then(|jobs| Worker::new(jobs, number, account));
     let skills = options.skills.as_ref();
     bot.pupil = skills.and_then(|skills| Pupil::new(skills, account));
+    let town = options.town.as_ref();
+    bot.shopper = town.map(|town| Shopper::new(town, scene, number, &bot.name));
     if let Err(why) = bot.start(scene) {
         fail(stats, &bot.name, why);
     }
@@ -259,6 +278,7 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
             .and_then(|()| bot.play_script(now, scene, ready))
             .and_then(|()| bot.fight(now, scene, ready))
             .and_then(|()| bot.play_ablauf(now, scene, ready))
+            .and_then(|()| bot.shop(now, scene, ready))
         {
             fail(stats, &bot.name, why);
         }
@@ -371,7 +391,9 @@ fn run(options: Options) {
     };
     let (g, a, j) = (ms(|t| t.gateway), ms(|t| t.agent), ms(|t| t.join));
     println!("log-in ms (min/median/p99/max): gateway {g:?} agent {a:?} join {j:?}");
-    std::process::exit(i32::from(stats.failed.load(Ordering::Relaxed) > 0));
+    let shopped = options.town.as_ref().is_none_or(|town| town.print(bots));
+    let all_in = stats.failed.load(Ordering::Relaxed) == 0;
+    std::process::exit(i32::from(!(all_in && shopped)));
 }
 
 /// How often each reason stands in `failures` ("who: why"), the most frequent first.

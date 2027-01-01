@@ -386,7 +386,7 @@ fn a_touch_deals_nothing_but_brings_its_state_and_a_threat() {
     send(&mut world, a, skill::cast(96, mob));
     steps(&mut world, 2);
     let seen = frames(&mut world, b);
-    let nothing = [&[1, 1][..], &of(mob, &[0, 0x11, 0, 0, 0, 0, 0, 0, 0])].concat();
+    let nothing = [&[1, 1][..], &of(mob, &[0, 0x11, 0, 0, 0, 2, 0, 0, 0])].concat();
     let touch = |(opcode, body): &(u16, Vec<u8>)| *opcode == 0xB070 && body.ends_with(&nothing);
     assert!(seen.iter().any(touch), "{seen:x?}");
     assert!(seen.contains(&(0x3057, of(mob, &[1, 1, 4, 2, 0, 0, 0]))));
@@ -404,6 +404,35 @@ fn a_touch_deals_nothing_but_brings_its_state_and_a_threat() {
     let bitten: Vec<u32> = over(&mut world, b, 150).iter().filter_map(bitten).collect();
     assert!(!bitten.is_empty() && bitten.iter().all(|uid| *uid == hero));
     assert!(world.monster(mob).unwrap().hp < hp);
+}
+
+/// A hit tells which states it brought. One that deals nothing and tells of none is resisted:
+/// the client writes that over who keeps the state off [F OpenVSRO, e404152d5].
+#[test]
+fn a_hit_tells_which_states_it_brought() {
+    let told = |percent: &str| {
+        let mut refdata = arena(TIGER);
+        let resists = row(81, &[(0, "7"), (6, percent)]);
+        let text = |file: &str| match file {
+            "refobjchar.tsv" => resists.as_str(),
+            _ => "1954\t7",
+        };
+        refdata.add_resists(text).unwrap();
+        let skills = learn(&mut refdata, TOUCHES);
+        let hero = Character { skills, ..novice() };
+        let (mut world, session, _, tiger) = against(refdata, hero);
+        send(&mut world, session, skill::cast(96, tiger));
+        steps(&mut world, 60);
+        let hit = of(tiger, &[0, 0x11, 0, 0, 0]);
+        let states = |(opcode, body): (u16, Vec<u8>)| {
+            let (head, states) = body.split_last_chunk()?;
+            let told = opcode == 0xB070 && head.ends_with(&hit);
+            told.then(|| u32::from_le_bytes(*states))
+        };
+        frames(&mut world, session).into_iter().find_map(states)
+    };
+    assert_eq!(told("40"), Some(2));
+    assert_eq!(told("100"), Some(0));
 }
 
 /// An attack brings the states of its own row besides those of the imbue

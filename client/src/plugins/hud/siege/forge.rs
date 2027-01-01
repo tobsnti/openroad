@@ -78,13 +78,10 @@ const HOURS: UiText = ("UIIT_STT_HOUR", "Hours");
 const MINUTES: UiText = ("UIIT_STT_MINUTE", "Minutes");
 const SECONDS: UiText = ("PARAM_SECOND", "Second");
 
-const ASK_MAKE: UiText = (
-    "UIIT_MSG_FORT_SMITH_PRODUCT_WINDOW",
-    "Do you want to produce [%s]?",
-);
+const ASK_MAKE: UiText = ("UIIT_MSG_FORT_SMITH_PRODUCT_WINDOW", "Make [%s] now?");
 const ASK_CANCEL: UiText = (
     "UIIT_MSG_FORT_SMITH_PRODUCT_CANCEL_WINDOW",
-    "Do you want to cancel production of [%s]?",
+    "Stop making [%s]?",
 );
 
 /// The box that asks how many: its section of `ifmessagebox.txt`, its size, and its question, its

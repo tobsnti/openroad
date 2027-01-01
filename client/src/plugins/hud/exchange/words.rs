@@ -16,25 +16,19 @@ use crate::plugins::net::friend::FriendRoster;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::textdata::Tables;
 
-const BEGAN: (&str, &str) = (
-    "UIIT_MSG_EXCHANGE_START",
-    "You started to exchange with [%s].",
-);
+const BEGAN: (&str, &str) = ("UIIT_MSG_EXCHANGE_START", "Your trade with [%s] begins.");
 const STRANGER: (&str, &str) = (
     "UIIT_MSG_EXCHANGE_DECEPTION_COMPARE",
-    "Opponent user is not listed in your Guild/Union/Friend",
+    "This player is not in your guild, union or friends list",
 );
 const CHECK: (&str, &str) = (
     "UIIT_MSG_EXCHANGE_DECEPTION_REAFFIRM",
-    "Please check opponet user's ID, Gold, and detail information about equipment",
+    "Check the player's name, the gold and the details of the items",
 );
-const DONE: (&str, &str) = (
-    "UIIT_MSG_EXCHANGE_END",
-    "Exchanging with [%s] is completed.",
-);
+const DONE: (&str, &str) = ("UIIT_MSG_EXCHANGE_END", "Your trade with [%s] is done.");
 const DONE_TOAST: (&str, &str) = (
     "UIIT_MSG_STGRERR_ITEM_EXCHANGE_SUCCEED",
-    "Exchange of the selected item(s) succeeded.",
+    "The chosen items changed hands.",
 );
 
 /// Tells of the trade as [`ExchangeState`] has it. `partner` is whose trade was
@@ -183,14 +177,14 @@ mod test {
             };
             trade(&mut app, Some(ExchangeSession::new(PARTNER)));
             let warning = warns.then_some(STRANGER.1);
-            let mut told = vec!["You started to exchange with [Gilgamesh]."];
+            let mut told = vec!["Your trade with [Gilgamesh] begins."];
             told.extend(warning);
             assert_eq!(lines(&app), told);
             assert_eq!(toasts(&mut app), Vec::from_iter(warning));
 
             app.world_mut().write_message(ExchangeCompleted);
             trade(&mut app, None);
-            told.push("Exchanging with [Gilgamesh] is completed.");
+            told.push("Your trade with [Gilgamesh] is done.");
             assert_eq!(lines(&app), told);
             assert_eq!(toasts(&mut app), [DONE_TOAST.1]);
 

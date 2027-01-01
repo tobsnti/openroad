@@ -107,7 +107,7 @@ const MODE_STRINGS: [ModeStrings; 3] = [
             ("UIIT_STT_SIGHT_FREE_DESC1", "Mouse oriented camera control"),
             (
                 "UIIT_STT_SIGHT_FREE_DESC2",
-                "Operates on multidirectional angle control and mouse movement",
+                "The mouse turns the camera in every direction",
             ),
         ],
     },
@@ -123,7 +123,7 @@ const MODE_STRINGS: [ModeStrings; 3] = [
             ),
             (
                 "UIIT_STT_SIGHT_THIRD_PERSON_DESC2",
-                "Camera angle is fixed behind the character",
+                "The camera stays behind your character",
             ),
         ],
     },
@@ -132,11 +132,11 @@ const MODE_STRINGS: [ModeStrings; 3] = [
         desc: [
             (
                 "UIIT_STT_SIGHT_QUATER_VIEW_DESC1",
-                "The height is fixed to this perspective.",
+                "The camera keeps its height.",
             ),
             (
                 "UIIT_STT_SIGHT_QUATER_VIEW_DESC2",
-                "This service is provided for those inconvenienced by 3D motion",
+                "For players who feel unwell with 3D motion",
             ),
         ],
     },
@@ -154,15 +154,15 @@ const MODE_STRINGS: [ModeStrings; 3] = [
 const MODE_TOOLTIPS: [(&str, &str); 3] = [
     (
         "UIIT_STT_VIEW_TTDESC_01",
-        "Change to free viewpoint using the wheel freely.",
+        "Free view. The wheel moves the camera as you like.",
     ),
     (
         "UIIT_STT_VIEW_TTDESC_02",
-        "Change to third party view point like the camera is on your back.",
+        "Third-person view. The camera follows behind you.",
     ),
     (
         "UIIT_STT_VIEW_TTDESC_03",
-        "Change to Quarter view(Isolation), condition of not changing high and low of screen.",
+        "Quarter view. The camera does not move up or down.",
     ),
 ];
 

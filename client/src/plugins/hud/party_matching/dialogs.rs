@@ -490,7 +490,7 @@ pub fn refresh_join_progress(
 /// way. Section 3 stays read-only, which is what the data declares; read-only
 /// is not the same as fixed, and hardcoding the `_SHARE` half made it read
 /// "Auto Share" whatever had been chosen.
-fn sharing_labels(setup: u8) -> [(&'static str, &'static str); 2] {
+pub(in crate::plugins::hud) fn sharing_labels(setup: u8) -> [(&'static str, &'static str); 2] {
     let setup = PartySetup(setup);
     [
         if setup.is_exp_shared() {
@@ -851,7 +851,7 @@ fn build_reqjoin(
     let description = ui_strings
         .get_plain_or(
             "UIIT_STT_PARTYMATCH_JOIN_REQUEST",
-            "[%s] has requested to join this party. Confirm?",
+            "[%s] wants to join this party. Let them in?",
         )
         .replace("%s", &name);
     plate.spawn((

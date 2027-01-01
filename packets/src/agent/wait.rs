@@ -18,7 +18,7 @@ pub enum WaitUpdate {
     /// `penalty` is its number in the original's table, as [`WaitUpdate::FORTRESS`].
     #[sro_packet(value = 2)]
     Penalty { penalty: u8, seconds: i32 },
-    /// So the original's server has it; its client bars the chat meanwhile.
+    /// Until the character may buy special goods again. The client shows it among the buffs.
     #[sro_packet(value = 7)]
     SpecialTrade { seconds: i32 },
     /// Until the character may go into another copy of the worlds of `group`. The client shows

@@ -29,6 +29,7 @@ use crate::jobs::Worker;
 use crate::link::{Link, LinkError};
 use crate::probe::{self, Probe};
 use crate::scene::{Action, CueAction, Rng, Scene, Start};
+use crate::shops::Shopper;
 use crate::skills::Pupil;
 
 /// The opcodes a bot in the world reacts to; every other packet is only counted.
@@ -69,6 +70,8 @@ pub struct Bot {
     pub worker: Option<Worker>,
     /// Its part among those who cast every skill.
     pub pupil: Option<Pupil>,
+    /// Its shopping.
+    pub shopper: Option<Shopper>,
     rng: Rng,
     sitting: bool,
     chat_index: u8,
@@ -273,6 +276,7 @@ impl Bot {
             ablauf: None,
             worker: None,
             pupil: None,
+            shopper: None,
             timings: Timings {
                 gateway: gateway_time,
                 agent: agent_time,
@@ -309,6 +313,9 @@ impl Bot {
                     }
                     if let Some(pupil) = &mut self.pupil {
                         pupil.hear(Instant::now(), opcode, &data);
+                    }
+                    if let Some(shopper) = &mut self.shopper {
+                        shopper.hear(Instant::now(), opcode, &data);
                     }
                     match opcode {
                         PET_DATA if data.len() >= 4 => {
@@ -428,6 +435,24 @@ impl Bot {
         Ok(())
     }
 
+    /// The step of its shopping that is due.
+    pub fn shop(
+        &mut self,
+        now: Instant,
+        scene: &Scene,
+        ready: Option<Instant>,
+    ) -> Result<(), String> {
+        let signal = self.signal(scene, ready);
+        let Some(shopper) = &mut self.shopper else {
+            return Ok(());
+        };
+        if let Some((opcode, body)) = shopper.act(now, signal)? {
+            let sent = self.link.send_frame(opcode, body);
+            sent.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// The cues of the script that are due, `start` seconds after which the clock runs.
     pub fn play_script(
         &mut self,
@@ -515,7 +540,11 @@ impl Bot {
 /// Where a walk of the beat goes: a spot within the radius of the scene's centre
 /// or, when the scene says `own_place`, of the bot's own place; that one stays in
 /// the place's region.
-fn walk_target(rng: &mut Rng, place: Option<Place>, scene: &Scene) -> (u16, i32, i32, i32) {
+pub(crate) fn walk_target(
+    rng: &mut Rng,
+    place: Option<Place>,
+    scene: &Scene,
+) -> (u16, i32, i32, i32) {
     let dx = rng.between(-scene.radius, scene.radius);
     let radius_z = scene.radius_z.unwrap_or(scene.radius);
     let dz = rng.between(-radius_z, radius_z);

@@ -53,7 +53,7 @@ const ELECTION: Look = Look {
     size: (274.0, 315.0),
     title: (
         "UIIT_CTL_MRELEASE_PROGRESSWINDOW",
-        "Participated in selection of leader",
+        "Took part in the election",
     ),
     tick: (14.0, 7.0, 12.0, 12.0),
     member: (43.0, 8.0, 127.0, 15.0),

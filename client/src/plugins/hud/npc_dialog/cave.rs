@@ -21,7 +21,7 @@ type UiText = (&'static str, &'static str);
 /// The line of the manager.
 pub const CAVE: UiText = (
     "UIIT_STT_FORTRESS_DUNGEON",
-    "Cave of Discipline (Fortress Instance Dungeon)",
+    "Cave of Discipline (fortress dungeon)",
 );
 /// The line of the teleporter in the cave.
 pub const EXIT: UiText = (
@@ -31,28 +31,27 @@ pub const EXIT: UiText = (
 
 const SPEECH: UiText = (
     "UIIT_MSG_FORTRESS_DUNGEON_INTRODUCE",
-    "Number of Generation Available Today - %d %s",
+    "Caves left for today - %d %s",
 );
 const IS_OPEN: UiText = (
     "UIIT_MSG_FORTRESS_DUNGEON_INTRODUCE_CREATED",
-    "The fortress instance dungeon has been created.",
+    "The fortress dungeon is ready.",
 );
 const IS_SHUT: UiText = (
     "UIIT_MSG_FORTRESS_DUNGEON_INTRODUCE_NOT_CREATED",
-    "No fortress instance dungeon has been created.",
+    "There is no fortress dungeon yet.",
 );
 const OPEN: UiText = (
     "UIIT_STT_FORTRESS_DUNGEON_CREATE",
-    "Generate Cave of Discipline (Fortress Instance Dungeon)",
+    "Make a Cave of Discipline (fortress dungeon)",
 );
 const ENTER: UiText = (
     "UIIT_STT_FORTRESS_DUNGEON_ENTER",
-    "Enter Cave of Discipline (Fortress Instance Dungeon) (%d/%d)",
+    "Go into the Cave of Discipline (fortress dungeon) (%d/%d)",
 );
 const QUESTION: UiText = (
     "UIIT_STT_GUILD_DUNGEON_CREATE_GP_GOLD_CONSUME",
-    "Will you enter the Cave of Discipline (Fortress Instance Dungeon)?  [%d] Gold and [%d] GP are \
-     required to enter.",
+    "Go into the Cave of Discipline (fortress dungeon)?  It costs [%d] gold and [%d] GP.",
 );
 
 /// How often somebody goes into a cave before it is full [V Shard].
@@ -205,9 +204,9 @@ mod tests {
             enter
         };
         let first = enter(false);
-        let label = "Enter Cave of Discipline (Fortress Instance Dungeon) (4/30)";
+        let label = "Go into the Cave of Discipline (fortress dungeon) (4/30)";
         assert_eq!(first.label, label);
-        let price = "[600,000] Gold and [3000] GP are required to enter.";
+        let price = "It costs [600,000] gold and [3000] GP.";
         assert_eq!(first.question.unwrap()[1], price);
         assert_eq!(enter(true).question, None);
         let [_, shut] = lines(&tables(), 1, cave(1, None, false), false);
@@ -241,9 +240,7 @@ mod tests {
         assert_eq!(page(&SiegeDone::CaveOpened, &DialogPage::Options), None);
 
         let said = speech(&tables(), 1, cave(1, None, false));
-        let left =
-            "Number of Generation Available Today - 1 No fortress instance dungeon has been \
-                    created.";
+        let left = "Caves left for today - 1 There is no fortress dungeon yet.";
         assert_eq!(said, left);
     }
 }

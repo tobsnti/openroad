@@ -1,9 +1,9 @@
 //! What a window takes from its register block in `ginterface.txt`: its size,
-//! a frame over all of it, and a title.
+//! a frame over all of it, a title and the (X) that closes it.
 //!
 //! Idea: the block is a window of the register with the art and the text of its
-//! frame. It is not drawn by itself. [`compose`] writes the frame and the title
-//! as two controls in front of the window's own, so the renderer builds them
+//! frame. It is not drawn by itself. [`compose`] writes the frame, the title and
+//! the (X) as controls in front of the window's own, so the renderer builds them
 //! like every other control and no layout file has to say them.
 
 use bevy::prelude::*;
@@ -15,19 +15,23 @@ use super::{place, REGISTER_FILE};
 use crate::bind::WindowPlace;
 use crate::command::WindowId;
 
-/// The two controls a register block adds to its window: the frame, and the
-/// title over it.
+/// The controls a register block adds to its window: the frame, the title over
+/// it, and the (X) beside the title.
 const REGISTER_FRAME: &str = "REGISTER_FRAME";
 const REGISTER_TITLE: &str = "REGISTER_TITLE";
+const REGISTER_CLOSE: &str = "REGISTER_CLOSE";
 
-/// Where a register frame's title lies, in design pixels: its distance from
-/// either side (the width of the corner pieces), its top and its height, as
-/// `game_window.rs` has measured them on the art of `mframe_wnd_`
-/// (`CHROME_SIDE`, `TITLE_Y`, `TITLE_H`). They are not derived from the sizes of
-/// the pieces, because the title bar lies inside the 68 px top strip and the
-/// middle of that strip would miss it. `[U]` for the other frame families of
-/// the register.
-const TITLE_BAND: (i32, i32, i32) = (40, 6, 22);
+/// Where the original's main frame puts its title and its (X), in design pixels
+/// [F OpenVSRO, e404152d5]: the title's left, its top, by how much it is
+/// narrower than the window, and its height; the (X)'s distance from the
+/// window's right side to its left one, its top and its side.
+const TITLE_BAND: (i32, i32, i32, i32) = (10, 12, 21, 12);
+const CLOSE_SQUARE: (i32, i32, i32) = (26, 10, 16);
+const CLOSE_ART: &str = "interface\\ifcommon\\com_windowclose.ddj";
+/// The title stands in the middle of its band. The block's own `HAlign` and
+/// `VAlign` are the window's and do not move it (0 and 0 in `GDR_SYSTEM`, whose
+/// title the original centres).
+const CENTRED: i32 = 1;
 
 /// A window the service is to build, as far as its layout and its frame go.
 #[derive(Clone, Copy)]
@@ -103,8 +107,8 @@ pub(super) fn compose(
 }
 
 /// What a register block adds in front of its window's own controls: its frame
-/// over the whole window, and its title. A block whose art is no frame (an
-/// image, or none) adds nothing; its window's layout draws what it draws.
+/// over the whole window, its title and its (X). A block whose art is no frame
+/// (an image, or none) adds nothing; its window's layout draws what it draws.
 fn register_nodes(block: &RegisterEntry, window: IRect) -> Vec<LayoutNode> {
     if !matches!(block.frame, Art::Frame { .. }) {
         return Vec::new();
@@ -139,16 +143,29 @@ fn register_nodes(block: &RegisterEntry, window: IRect) -> Vec<LayoutNode> {
     };
     let mut nodes = vec![frame];
     if let Some(title) = &block.title_key {
-        let (inset, y, h) = TITLE_BAND;
+        let (x, y, narrower, h) = TITLE_BAND;
         let band = IRect {
-            x: inset,
+            x,
             y,
-            w: window.w - 2 * inset,
+            w: window.w - narrower,
             h,
         };
         nodes.push(LayoutNode {
             text_key: Some(title.clone()),
+            halign: CENTRED,
+            valign: CENTRED,
             ..control(REGISTER_TITLE, "CIFStatic", band)
+        });
+        let (from_right, y, side) = CLOSE_SQUARE;
+        let corner = IRect {
+            x: window.w - from_right,
+            y,
+            w: side,
+            h: side,
+        };
+        nodes.push(LayoutNode {
+            art: Art::Image(CLOSE_ART.into()),
+            ..control(REGISTER_CLOSE, "CIFCloseButton", corner)
         });
     }
     nodes
@@ -161,11 +178,12 @@ mod tests {
     use super::*;
     use crate::bind::{Bind, LayoutRef, WindowSpec};
     use crate::command::{UiCtl, UiRef};
+    use crate::focus::HudWindow;
     use crate::loader::InterfaceTextAsset;
     use crate::strings::UiStrings;
     use crate::windows::{
-        UiAppExt, UiStringsSource, WindowRegister, WindowRoot, WindowServicePlugin, WindowStack,
-        Windows,
+        ClosesWindow, UiAppExt, UiStringsSource, WindowRegister, WindowRoot, WindowServicePlugin,
+        WindowStack, Windows,
     };
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> IRect {
@@ -175,7 +193,7 @@ mod tests {
     const FRAME: &str = "interface\\\\frame\\\\mframe_wnd_";
 
     /// One block of a resinfo file; `title` is a text key, or none. The title is
-    /// set in font 2, colour `255,10,20,30`, centred.
+    /// set in font 2, colour `255,10,20,30`; the block says nothing of its place.
     fn block(name: &str, class: &str, rect: &str, ddj: &str, title: &str) -> String {
         let title = match title {
             "" => String::new(),
@@ -183,8 +201,8 @@ mod tests {
         };
         format!(
             "{name}:{class}\n{{\nRect=RECT,\"{rect}\"\nDDJ=STRING,\"{ddj}\"\n\
-             FontColor=COLOR,\"255,10,20,30\"\nFontIndex=INTEGER,\"2\"\nHAlign=INTEGER,\"1\"\n\
-             VAlign=INTEGER,\"1\"\n{title}}}\n"
+             FontColor=COLOR,\"255,10,20,30\"\nFontIndex=INTEGER,\"2\"\nHAlign=INTEGER,\"0\"\n\
+             VAlign=INTEGER,\"0\"\n{title}}}\n"
         )
     }
 
@@ -269,8 +287,9 @@ mod tests {
         }
     }
 
-    /// The block gives the window its size, a frame over all of it and its title
-    /// in front of the window's own controls, and its name to the root.
+    /// The block gives the window its size, a frame over all of it, its title in
+    /// the middle and its (X) in front of the window's own controls, and its name
+    /// to the root.
     #[test]
     fn a_register_block_sizes_and_frames_its_window() {
         let register = ginterface();
@@ -287,7 +306,8 @@ mod tests {
             parts,
             [
                 (REGISTER_FRAME, rect(0, 0, 260, 320)),
-                (REGISTER_TITLE, rect(40, 6, 180, 22)),
+                (REGISTER_TITLE, rect(10, 12, 239, 12)),
+                (REGISTER_CLOSE, rect(234, 10, 16, 16)),
                 ("GDR_STORAGE_LABEL", rect(12, 40, 50, 12)),
             ]
         );
@@ -408,7 +428,8 @@ mod tests {
 
     /// A window of a class with two register blocks is built from the one it
     /// names: sized by it, framed and titled, addressed by its name, and the
-    /// pointer over its frame is the window's.
+    /// pointer over its frame is the window's. Its (X) closes it, and Escape
+    /// finds that (X).
     #[test]
     fn a_window_is_built_with_the_frame_of_its_register_block() {
         let mut app = crate::build::test::ui_app();
@@ -454,5 +475,12 @@ mod tests {
             app.world().get::<Text>(line).unwrap().0,
             "UIIT_STT_GUILD_WAREHOUSE"
         );
+        let close = named(&mut app, REGISTER_CLOSE);
+        let world = app.world();
+        assert_eq!(
+            world.get::<ClosesWindow>(close),
+            Some(&ClosesWindow(GuildStorage::ID))
+        );
+        assert_eq!(world.get::<HudWindow>(root).unwrap().close_button, close);
     }
 }

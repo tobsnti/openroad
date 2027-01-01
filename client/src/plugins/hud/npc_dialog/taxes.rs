@@ -14,10 +14,7 @@ use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::textdata::Tables;
 
-pub const SHOP_TAX: (&str, &str) = (
-    "SN_FORTRESS_SHOP_TAX",
-    "The current tax rate of %s is %d%%.",
-);
+pub const SHOP_TAX: (&str, &str) = ("SN_FORTRESS_SHOP_TAX", "%s takes %d%% tax now.");
 /// The line of the manager of a fortress that asks for its taxes.
 pub const MANAGEMENT: (&str, &str) = ("SN_FORTRESS_MANAGER_TAX", "Tax management");
 
@@ -103,7 +100,7 @@ pub mod test {
             let note = world.run_system_once(|tax: TownTax| tax.note(&jangan()));
             note.expect("it runs")
         };
-        let said = "The current tax rate of Jangan Fortress is -5%.";
+        let said = "Jangan Fortress takes -5% tax now.";
         assert_eq!(note(Some((1, -5))).as_deref(), Some(said));
         assert_eq!(note(None), None);
     }

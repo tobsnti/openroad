@@ -24,10 +24,7 @@ const SECTION: &str = "Create";
 /// As `ginterface.txt` has it.
 const SIZE: (f32, f32) = (433.0, 239.0);
 const TITLE: (&str, &str) = ("UIIT_STT_WHOLECHAT", "Chat");
-const NOTHING_WRITTEN: (&str, &str) = (
-    "UIIT_STT_WHOLECHAT_INPUTMSG",
-    "Send your message to all players",
-);
+const NOTHING_WRITTEN: (&str, &str) = ("UIIT_STT_WHOLECHAT_INPUTMSG", "Your message to everyone");
 
 // The controls of the file, by their `ID`. The ground is the one of every box.
 const GROUND: i32 = 1;

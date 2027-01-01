@@ -103,6 +103,7 @@ pub(super) fn send(
             amount: u32::from(told.damage & !FalconStrike::KILLS),
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow: told.damage & FalconStrike::KILLS != 0,
             set: HitcountSet::of(own, player.contains(target)),
             knockdown: None,

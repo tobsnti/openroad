@@ -69,7 +69,7 @@ help:
 	@echo "  opcodes         Check the opcode ledger against the packets! macro"
 	@echo "  addresses       Hold the original's addresses and source-file names per directory at their ceiling"
 	@echo "  ratchets        Count the patterns in scripts/ratchets.toml; a count above its ceiling fails"
-	@echo "  provenance      Check that ported files name their origin and AGPL text stays in server/ and tools/"
+	@echo "  provenance      Check that ported files name their origin"
 	@echo "  layers          Check the crate layers and the bevy-free crates (xtask/layers.toml)"
 	@echo "  features        Check what the server's features use of each other (xtask/src/features.rs)"
 	@echo "  reference-data  Check textdata column indices against SR_Db2Media (SRO_REFS_PATH)"
@@ -336,7 +336,7 @@ addresses:
 ratchets:
 	python3 scripts/ratchets.py
 
-# Ported code names its origin; AGPL text stays in server/ and tools/ (CONTRIBUTING.md).
+# Ported code names its origin, and where it may go (THIRD-PARTY.md).
 provenance:
 	python3 scripts/check_provenance.py
 

@@ -124,13 +124,13 @@ impl CapeWish {
     /// The first one says the opposite of what happened, in the original too.
     fn broken_off(&self, worn: Option<Cape>) -> (&'static str, &'static str) {
         if self.taking_off {
-            let text = "You have exited the Free PvP mode.";
+            let text = "Free PvP is off.";
             ("UIIT_MGS_ERR_FRPVP_OFF_CANCEL", text)
         } else if worn.is_some() {
             let text = "Team change cancelled.";
             ("UIIT_MGS_ERR_FRPVP_CANCEL_CHANGE_TEAM", text)
         } else {
-            let text = "Free PvP mode change aborted.";
+            let text = "Your Free PvP mode stays as it was.";
             ("UIIT_MGS_ERR_FRPVP_ON_CANCEL", text)
         }
     }
@@ -139,7 +139,7 @@ impl CapeWish {
 /// What the dead read, whatever they click.
 const DEAD: (&str, &str) = (
     "UIIT_MGS_ERR_CHAR_DEATH_CANT_ANITHING",
-    "Cannot take this action while character is dead.",
+    "You can't do this while you are dead.",
 );
 const STRIP_CANCEL: (&str, &str) = ("UIIT_MSG_STRIP_CANCEL", "Unequiping item cancelled.");
 

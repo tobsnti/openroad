@@ -52,7 +52,8 @@
 //! - **Text.** `Text` is a `textuisystem` key, drawn in the control's
 //!   `FontColor` with its `HAlign`/`VAlign`, inside the margins its
 //!   `ClientRect` gives (left, top, right, bottom)
-//!   [F OpenVSRO, e404152d5: `SetClientMargins`].
+//!   [F OpenVSRO, e404152d5: `SetClientMargins`]. A line wider than that gets a
+//!   smaller font ([`crate::fit`]).
 //! - **Art-sized controls.** A `Rect` with a zero width or height (`0,299,0,0`
 //!   for the skill window's SP box, `56,339,0,0` for every party button) means
 //!   "as big as the art": the size is taken from the image (or its UV cut)
@@ -72,11 +73,13 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight};
+use bevy::ui::UiSystems;
 use bevy::ui_widgets::TextInput;
 use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
+use crate::fit::{fit_texts, FitText};
 use crate::flipbook::{turn_pages, LayoutFlipbook};
 use crate::gauge::{fill_gauges, insert_gauge};
 use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
@@ -89,25 +92,27 @@ use crate::widget::insert_widget;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
 /// controls (atlas cut-outs, frames, slot grids) once their images have loaded,
-/// the paging of sprite sheets, and the one system that shows each button's
-/// state image, in every scene.
+/// the paging of sprite sheets, the one system that shows each button's state
+/// image, and the one that fits texts into their controls, in every scene.
 pub struct HudLayoutPlugin;
 
 impl Plugin for HudLayoutPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HudLayouts>().add_systems(
-            Update,
-            (
-                resolve_layout_art,
-                // over the cut `resolve_layout_art` writes once the art has loaded
-                turn_pages.after(resolve_layout_art),
-                resolve_layout_frames,
-                resolve_layout_lattices,
-                fill_gauges,
-                update_image_button_visuals,
-                update_button_labels,
-            ),
-        );
+        app.init_resource::<HudLayouts>()
+            .add_systems(
+                Update,
+                (
+                    resolve_layout_art,
+                    // over the cut `resolve_layout_art` writes once the art has loaded
+                    turn_pages.after(resolve_layout_art),
+                    resolve_layout_frames,
+                    resolve_layout_lattices,
+                    fill_gauges,
+                    update_image_button_visuals,
+                    update_button_labels,
+                ),
+            )
+            .add_systems(PostUpdate, fit_texts.after(UiSystems::PostLayout));
     }
 }
 
@@ -570,7 +575,12 @@ pub fn spawn_node(
             };
             child.spawn((TextInput, typed, whole, look))
         } else {
-            child.spawn((Text::new(text), look, Pickable::IGNORE))
+            let mut child = child.spawn((Text::new(text), look, Pickable::IGNORE));
+            // the caption of a box stands beside it, not in it
+            if !has_lines(node) && kind_of(&node.class) != Some(Kind::Check) {
+                child.insert(FitText::default());
+            }
+            child
         };
         text_entity = Some(child.id());
         let mut ui = abs_node(rect, s);
@@ -634,8 +644,8 @@ fn spawn_bar(parent: &mut ChildSpawnerCommands, [left, mid, right]: [Handle<Imag
         });
 }
 
-/// Whether the control breaks its text into lines. All others write one, which stands over a box
-/// that is too narrow for it `[F OpenVSRO, e404152d5: CIFStatic]`.
+/// Whether the control breaks its text into lines. All others write one
+/// `[F OpenVSRO, e404152d5: CIFStatic]`, and [`FitText`] keeps it in its control.
 fn has_lines(node: &LayoutNode) -> bool {
     is_a(node, "CIFTextBox") || is_a(node, "CIFPML")
 }

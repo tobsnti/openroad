@@ -23,9 +23,9 @@ use crate::world::World;
 const NO_MP: u16 = 0x3004;
 const COOLING: u16 = 0x3005;
 const WRONG_WEAPON: u16 = 0x300D;
-/// "Insufficient arrows."
+/// Nothing to shoot with.
 pub(crate) const NO_AMMO: u16 = 0x300E;
-/// "Cannot attack because the weapon is broken."
+/// The weapon is broken.
 pub(crate) const BROKEN_WEAPON: u16 = 0x300F;
 
 /// The 0xB074 code that comes with a request refused on arrival [V original

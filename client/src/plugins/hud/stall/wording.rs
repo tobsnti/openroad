@@ -41,7 +41,7 @@ struct Question {
 
 // The game moves the controls itself [F OpenVSRO, e404152d5: `CIFStall`].
 const TITLE: Question = Question {
-    words: ("UIIT_STT_INSERT_STALL_NAME", "Enter the name of the stall."),
+    words: ("UIIT_STT_INSERT_STALL_NAME", "Name your stall."),
     size: (280.0, 144.0),
     longest: 40,
     moved: &[
@@ -56,7 +56,7 @@ const TITLE: Question = Question {
 const GREETING: Question = Question {
     words: (
         "UIIT_STT_INSERT_OWNER_MESSAGE",
-        "Enter the owner's greeting for the stall.",
+        "Write a greeting for your visitors.",
     ),
     size: (420.0, 144.0),
     longest: 64,

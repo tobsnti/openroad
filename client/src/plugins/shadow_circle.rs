@@ -85,19 +85,29 @@ struct Candidate {
     radius: u32,
 }
 
+/// The look of a round shadow.
+pub fn shade(asset_server: &AssetServer) -> StandardMaterial {
+    StandardMaterial {
+        base_color: SHADE,
+        base_color_texture: Some(asset_server.load("map://skybox/shadowsphere.ddj")),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    }
+}
+
+/// How wide the shadow of a character with this BCRadius is.
+pub fn edge(radius: u32) -> f32 {
+    (radius + MARGIN) as f32
+}
+
 fn spawn_circles(
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let material = materials.add(StandardMaterial {
-        base_color: SHADE,
-        base_color_texture: Some(asset_server.load("map://skybox/shadowsphere.ddj")),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
+    let material = materials.add(shade(&asset_server));
     for _ in 0..CIRCLES {
         commands.spawn((
             Name::from("Shadow Circle"),
@@ -172,7 +182,7 @@ fn place_circles(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let edge = (character.radius + MARGIN) as f32;
+        let edge = edge(character.radius);
         if circle.0 != Some(character.entity)
             || decal.size != edge
             || transform.translation.distance_squared(character.at) > FOLLOW_EPSILON.powi(2)

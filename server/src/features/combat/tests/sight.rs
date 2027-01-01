@@ -26,7 +26,7 @@ fn walled(wall: f32, mob: f32) -> (World, SessionId, u32) {
     (world, s, mob)
 }
 
-/// "Cannot attack due to an obstacle.", and the attack is over.
+/// Something stands between the two, and the attack is over.
 fn barred() -> [(u16, Vec<u8>); 2] {
     [(0xB070, vec![2, 0x10, 0x30]), (0xB074, vec![2, 0])]
 }

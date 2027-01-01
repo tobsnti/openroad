@@ -24,11 +24,11 @@ const SIZE: (f32, f32) = (400.0, 144.0);
 const TITLE: (&str, &str) = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
 const MORE_BAG: (&str, &str) = (
     "UIIT_STT_STORAGE_EXPANSION_INVENTORY_ADDITION_ITEM_USE",
-    "Inventory will be expended to 32 rooms permanently. Do you want to use it now?",
+    "Your bag grows to 32 slots for good. Use it now?",
 );
 const MORE_STORAGE: (&str, &str) = (
     "UIIT_STT_STORAGE_EXPANSION_WAREHOUSE_ADDITION_ITEM_USE",
-    "Personal Storage will be expended to 30 rooms permanently. Do you want to use it now?",
+    "Your storage grows to 30 slots for good. Use it now?",
 );
 
 // The controls of the section, by their `ID`.
@@ -221,9 +221,9 @@ mod tests {
     #[test]
     fn only_a_yes_uses_the_item() {
         for (param2, asks, answer, uses) in [
-            ("0", "Inventory will be", YES, 1),
-            ("1", "Personal Storage will be", YES, 1),
-            ("1", "Personal Storage will be", NO, 0),
+            ("0", "Your bag grows", YES, 1),
+            ("1", "Your storage grows", YES, 1),
+            ("1", "Your storage grows", NO, 0),
         ] {
             let mut app = asked(param2);
             assert_eq!(sent(&mut app), []);

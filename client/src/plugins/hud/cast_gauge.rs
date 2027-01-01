@@ -225,7 +225,7 @@ fn break_off(
         if gauges.stop(|kind| matches!(kind, CastKind::Scroll | CastKind::Recall)) {
             log.tell(tables.ui_strings.get_message_or(
                 "UIIT_MSG_TRANSITION_CANCEL_RESULT",
-                "The teleportation has been cancelled.",
+                "The teleport was called off.",
             ));
         }
     }
@@ -256,7 +256,10 @@ fn stop_gathering(
         match *answer {
             QuestGatheringCancelResponse::Cancelled { quest } => {
                 if gauges.stop(|kind| kind == CastKind::Gathering { quest }) {
-                    let failed = word("UIIT_MSG_QUEST_GET_ITEM_FAILURE", "Fail to obtain item(s).");
+                    let failed = word(
+                        "UIIT_MSG_QUEST_GET_ITEM_FAILURE",
+                        "You did not get the item(s).",
+                    );
                     toasts.write(ShowToast::new(ToastKind::Warning, failed));
                 }
             }

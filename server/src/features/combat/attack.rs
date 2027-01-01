@@ -236,7 +236,7 @@ const IN_A_FIGHT: u16 = 0x3028;
 /// [F OpenVSRO, e404152d5].
 const AS_A_MONSTER: u16 = 0x3030;
 
-/// "Cannot attack due to an obstacle." [V capture, peer vSRO].
+/// Something stands between the two [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
 /// Why an attack and any skill of who is frozen or stunned is refused [F OpenVSRO,
@@ -1188,12 +1188,14 @@ fn strike(
         ailment::rouse(world, target, dealt > 0 && magical);
     }
     let imbue = imbue.map(|imbue| imbue.skill);
+    let mut drawn = 0;
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         let walled = walled.as_ref();
         if !walled.is_some_and(|walled| walled.keeps_off(world.refdata(), skill)) {
-            ailment::bring(world, uid, target, skill, struck);
+            drawn |= ailment::bring(world, uid, target, skill, struck);
         }
     }
+    let hits = damage::with_states(hits, drawn);
     knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }

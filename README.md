@@ -3,11 +3,7 @@
 Rust-based, cross-platform **clone** of the Silkroad Online client, built with Bevy,
 and a server of its own to play on.
 
-[What is new](CHANGELOG.md) · [How it is built](docs/README.md) · [Why it is built that way](docs/adrs/)
-
-There are no pictures and no films of the game here. They would show the art and play the music of
-the original, and those belong to their owners. Openroad reads both out of the player's own files,
-see [Assets and Legal](#assets-and-legal).
+[What is new](CHANGELOG.md) · [How it is built](docs/architecture/README.md) · [Why it is built that way](docs/adrs/)
 
 ## What works today
 
@@ -41,11 +37,11 @@ in a document.
   tie-breaker for every value we cannot otherwise derive — but where a modern engine can
   do better (rendering, UX, accessibility, portability, testability), we deliberately do,
   and say so. Wire compatibility with a real vSRO server is not negotiable.
-- SRO is a great game. We are big fans. This project is a fan project and does not aim to harm SRO. The goal is a cross-platform version of the game.
-- To access the structures without actively reverse engineering ourselves, we build on v1.188. There is enough publicly available material to read PK2 files. Network communication is designed accordingly, based on existing solutions. The goal is not to bypass protections of active SRO server operations.
-- The long-term goal is compatibility with other versions as well. v1.188 is only the first plugin.
-- This Rust-based client aims to work by simply being placed inside the Silkroad folder.
-- Users are responsible for downloading an appropriate SRO client version themselves. We do not provide links or downloads.
+- SRO is a great game, and we are big fans. The goal is a cross-platform version of it.
+- We build on v1.188, because its archives and its protocol are well documented in public.
+- The long-term goal is compatibility with other versions as well.
+- The client aims to work by simply being placed inside the Silkroad folder. It needs the files of an
+  installed v1.188 client, see [Game files](#game-files).
 
 ## Running a release build
 
@@ -91,12 +87,12 @@ of [`server/src/main.rs`](server/src/main.rs); how a feature is built is in
 - `tools/` Command-line tools; `tools/shard_export/` writes tables of your own vSRO database.
 - `xtask/` Checks of the crate layers and the server's features.
 - `assets/` Local PK2 files and extracted runtime assets, not distributed.
-- `docs/` Architecture decision records and project documentation.
+- `docs/` Project documentation. [`docs/architecture/`](docs/architecture/README.md) is the way in,
+  `docs/adrs/` has the decisions.
 
 > **Cloned before 2026-09-01?** The history was rewritten twice that day, the
-> repository was replaced, and every commit hash changed. See
-> [`docs/MIGRATION-history-rewrite.md`](docs/MIGRATION-history-rewrite.md) before
-> you `git pull`.
+> repository was replaced, and every commit hash changed. Clone it again instead of
+> `git pull`; [`CONTRIBUTING.md`](CONTRIBUTING.md) says what to do with your own commits.
 
 ## Getting Started
 Requirements:
@@ -350,24 +346,21 @@ SCREENSHOT=/tmp/world.png SCREENSHOT_AFTER=25 SCENE=game cargo run -p client
   permission, remote session).
 - Exit codes are the script contract: `0` written, `3` captured but not
   writable, `4` no frame came back within 30 s, `101` the client panicked.
-- **Do not commit the output to the source.** A screenshot of this client is the
-  user's own PK2 art. A bare filename lands in the gitignored `screenshots/`
-  directory for that reason. The same holds for films, for releases and for other
-  branches of this repository.
+- A bare filename lands in the gitignored `screenshots/` directory. Pictures and films of
+  the game stay on your machine.
 
-## Assets and Legal
-Required PK2 files are expected under `SRO_PATH` or, if unset, `assets/`:
+## Game files
+Openroad draws the game out of your own v1.188 installation. The PK2 files are expected under
+`SRO_PATH` or, if unset, `assets/`:
 - `Media.pk2`
 - `Map.pk2`
 - `Data.pk2`
 - `Music.pk2`
 - `Particles.pk2`
 
-We do not ship or link any proprietary assets. Users are responsible for obtaining their own SRO client data.
-
-Cutscene camera paths are the original's data and are **not** committed either.
-The client converts one out of your own `Media.pk2` at startup — by default the
-cutscene your own `config/option.txt` names — so nothing has to be prepared.
+The camera path of the intro comes from there too. The client converts one out of your
+`Media.pk2` at startup — by default the cutscene your own `config/option.txt` names — so
+nothing has to be prepared.
 Set `scenes.intro_location` to pin a specific script, or convert one to a file
 to hand-tune it:
 
@@ -378,30 +371,14 @@ make cutscene convert SCRIPT=/path/to/Media/script/intro/china_wharf.txt
 An `assets/intros/<name>.intro` on disk overrides the derived path
 ([`docs/cutscene-convert.md`](docs/cutscene-convert.md)).
 
-The PK2 archive key is likewise **not** shipped: it belongs with the game data it
-decrypts, which is yours rather than ours. Supply it in `config.yaml` under `pk2:`
-or via `SRO_PK2_KEY`/`SRO_PK2_SALT` — see `config.example.yaml`. The client will not
-start without one.
-
-### Trademarks and affiliation
-
-Silkroad Online and Joymax are trademarks of their respective owners (WEMADE MAX).
-This project is **not affiliated with, endorsed by, or sponsored by** them. Those
-names are used only descriptively, to say what this software interoperates with.
-
-OpenRoad is an independent, non-commercial fan project. It ships no game content,
-and it is not a means of obtaining the game or of circumventing any commercial
-service. Reverse engineering in this repository is for **interoperability** and is
-performed statically on files the user already owns. The evidence behind that work is
-kept out of this repository on purpose — see
-[`CONTRIBUTING.md`](CONTRIBUTING.md#what-this-repository-does-not-publish).
-
-Third-party code and assets bundled here are recorded in
-[`THIRD-PARTY.md`](THIRD-PARTY.md).
+The key of the archives is not included. Supply it in `config.yaml` under `pk2:` or via
+`SRO_PK2_KEY`/`SRO_PK2_SALT` — see `config.example.yaml`. The client will not start
+without one.
 
 ## ADRs
-Architecture decisions are recorded in [`docs/adrs/`](docs/adrs/); the documentation
-index is [`docs/README.md`](docs/README.md).
+Architecture decisions are recorded in [`docs/adrs/`](docs/adrs/). How the parts fit together
+is in [`docs/architecture/`](docs/architecture/README.md), and the index of all pages is
+[`docs/README.md`](docs/README.md).
 
 ## Contributing
 This is an open source project. Contributions are welcome.
@@ -486,15 +463,6 @@ Do not hand-edit the workspace version — the workflow owns it.
 
 ## License
 
-Copyright (C) 2026 The OpenRoad Authors.
-
-Every crate is licensed **GPL-3.0-or-later** (`LICENSE`). This program is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details.
-
-Unless you state otherwise, a contribution you submit for inclusion is licensed
-under the same terms.
-
-Third-party code vendored here keeps its own licence — see
-[`THIRD-PARTY.md`](THIRD-PARTY.md) and [`licenses/`](licenses/).
+GPL-3.0-or-later, see [`LICENSE`](LICENSE) and [`THIRD-PARTY.md`](THIRD-PARTY.md). This is a changed
+version of [ferdoran/openroad](https://github.com/ferdoran/openroad), changed since September 2026;
+[`CHANGELOG.md`](CHANGELOG.md) says what and when.
