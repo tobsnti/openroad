@@ -1224,3 +1224,322 @@ impl Siege {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use packets::agent::ingame::SelectEntityResponse;
+    use packets::agent::siege::{LastName, StructureStatus};
+    use serde_json::json;
+
+    use super::*;
+    use crate::ablauf::frame;
+    use crate::scene::Scene;
+
+    fn fortresses() -> [Rules; 4] {
+        let scenes = [
+            include_str!("../szenen/festung_hotan.toml"),
+            include_str!("../szenen/festung_jangan.toml"),
+            include_str!("../szenen/festung_bijeokdan.toml"),
+            include_str!("../szenen/festung_jangan_barrikaden.toml"),
+        ];
+        scenes.map(|scene| Scene::parse(scene).unwrap().siege.unwrap())
+    }
+
+    /// The bots `a`, whose guild holds the fortress, and `b` with the unique ids 1 and 2.
+    fn bots(rules: Rules) -> ([Siege; 2], Arc<Board>) {
+        let mut board = Board::new(2);
+        board.siege.rules = Some(Rules { guild: 1, ..rules });
+        for (bot, name) in ["a", "b"].into_iter().enumerate() {
+            board.enters(bot, name);
+            board.is(bot, bot as u32 + 1);
+        }
+        let board = Arc::new(board);
+        ([0, 1].map(|me| Siege::new(me, &board)), board)
+    }
+
+    fn hears(bot: &mut Siege, now: Instant, packet: impl Into<Packet>) -> Goes {
+        let (opcode, body) = frame(packet);
+        bot.hear(now, opcode, &body)
+    }
+
+    /// What the bot does next when it finds itself `here`.
+    fn looks(bot: &mut Siege, now: &mut Instant, here: At) -> Goes {
+        *now += LOOKS;
+        let uid = bot.uid().unwrap();
+        bot.board.siege.known().players.insert(uid, here);
+        bot.again(*now)
+    }
+
+    /// The bot is at the NPC with this unique id, selects it, and asks it for `ask`.
+    fn asks(bot: &mut Siege, now: &mut Instant, target: u32, ask: SiegeAsk) {
+        let here = bot.board.siege.known().npcs[&target].1;
+        let mut goes = looks(bot, now, here);
+        if goes == sends(SelectEntityRequest { unique_id: target }) {
+            let tail = Bytes::new();
+            let selected = SelectEntityResponse {
+                result: 1,
+                unique_id: target,
+                tail,
+            };
+            assert_eq!(hears(bot, *now, selected), WAITS);
+            goes = looks(bot, now, here);
+        }
+        assert_eq!(goes, sends(SiegeRequest { target, ask }));
+    }
+
+    /// The NPCs of these models have them as their unique ids.
+    fn stand_there(board: &Board, models: &[u32], its: At) {
+        let npcs = models.iter().map(|model| (*model, (*model, its)));
+        board.siege.known().npcs = npcs.collect();
+    }
+
+    #[test]
+    fn an_attacker_strikes_one_after_the_other_and_the_heart_when_its_seal_is_gone() {
+        for rules in fortresses() {
+            let ([_, mut bot], board) = bots(rules);
+            let rules = board.siege.rules.as_ref().unwrap();
+            let (fortress_id, map) = (rules.fortress, rules.ways(rules.heart()));
+            let places: Vec<u32> = rules.targets.iter().map(|its| its.place).collect();
+            let stand = |place: &u32| StructureStatus {
+                place: *place,
+                hp: 1,
+                ..Default::default()
+            };
+            let structures = places.iter().map(stand).collect();
+            let stand = SiegeUpdate::Structures {
+                fortress_id,
+                structures,
+            };
+            board.siege.known().uids = places.iter().map(|place| (*place, *place)).collect();
+            let (mut now, mut here) = (Instant::now(), map.at(0));
+            bot.begin(SiegeStep::War);
+            hears(&mut bot, now, stand);
+            hears(&mut bot, now, SiegeUpdate::WarBegins);
+            let (mut struck, mut bare) = (Vec::new(), None);
+            for _ in 0..500 {
+                let goes = looks(&mut bot, &mut now, here);
+                let mut points = (0..map.points.len()).map(|point| map.at(point));
+                if let Some(next) = points.find(|point| goes == sends(map.request(*point))) {
+                    here = next;
+                }
+                let Some(&(place, _)) = bot.foes().unwrap().first() else {
+                    continue;
+                };
+                struck.push(place);
+                if struck.len() == places.len() {
+                    break;
+                }
+                let falls = SiegeUpdate::StructureChanged {
+                    fortress_id,
+                    uid: place,
+                    place,
+                    state: 1,
+                    guild: LastName::default(),
+                };
+                hears(&mut bot, now, falls);
+                if struck.len() + 1 == places.len() {
+                    bare = Some(now);
+                    hears(&mut bot, now, SiegeUpdate::SealBroken { fortress_id });
+                }
+            }
+            assert_eq!(struck, places);
+            assert!(now >= bare.unwrap() + SEALED);
+        }
+    }
+
+    #[test]
+    fn a_siege_is_won_when_the_fortress_falls_and_nobody_went_through_what_stands() {
+        let [rules, ..] = fortresses();
+        let (gate, fortress_id) = (rules.targets[0].clone(), rules.fortress);
+        let ([mut bot, _], board) = bots(rules);
+        let taken = SiegeUpdate::Taken {
+            fortress_id,
+            guild: String::new(),
+            master: "b".to_owned(),
+            greeting: String::new(),
+            guild_id: 0,
+            crest: 0,
+            union_id: 0,
+            union_crest: 0,
+        };
+        let now = Instant::now();
+        // The guild that holds it before the war has not taken it.
+        hears(&mut bot, now, taken.clone());
+        hears(&mut bot, now, SiegeUpdate::WarBegins);
+        assert!(!board.siege.print(&board));
+        hears(&mut bot, now, taken);
+        assert!(board.siege.print(&board));
+
+        let [before, behind] = [0, 1].map(|side| HashMap::from([(1, gate.spots()[side])]));
+        board.siege.moves(before.clone());
+        board.siege.moves(behind.clone());
+        assert!(board.siege.print(&board), "the gate did not stand");
+        board.siege.known().stands.insert(gate.place, true);
+        board.siege.moves(before);
+        assert!(!board.siege.print(&board));
+    }
+
+    #[test]
+    fn a_barricade_is_gone_through_between_its_ends_only() {
+        let its = Target {
+            place: 1,
+            name: String::new(),
+            at: (25000, 500.0, 0.0, 500.0),
+            sides: vec![(25000, 500.0, 0.0, 450.0), (25000, 500.0, 0.0, 550.0)],
+            wide: 50.0,
+        };
+        let goes = |from: [f64; 2], to: [f64; 2]| {
+            let [from, to] = [from, to].map(|[x, z]| at((25000, x, 0.0, z)));
+            passes(from, to, &its)
+        };
+        assert!(goes([460.0, 450.0], [530.0, 550.0]));
+        assert!(!goes([580.0, 450.0], [580.0, 550.0]), "past its end");
+        assert!(!goes([460.0, 480.0], [540.0, 480.0]), "along it");
+        assert!(!goes([500.0, 450.0], [500.0, 490.0]), "up to it");
+    }
+
+    #[test]
+    fn the_master_selects_the_official_before_it_applies() {
+        let [rules, ..] = fortresses();
+        let (fortress_id, official, side) = (rules.fortress, rules.official, 0);
+        let ([mut bot, _], board) = bots(rules);
+        stand_there(&board, &[official], [0.0; 3]);
+        for (answer, goes) in [
+            (
+                SiegeResponse::Done(SiegeDone::Applied { fortress_id, side }),
+                Goes::Done,
+            ),
+            (
+                SiegeResponse::Refused {
+                    ask: 7,
+                    error_code: 0x283A,
+                },
+                refused(0x283A),
+            ),
+        ] {
+            let mut now = Instant::now();
+            bot.begin(SiegeStep::Applies);
+            let ask = SiegeAsk::Apply { fortress_id, side };
+            asks(&mut bot, &mut now, official, ask);
+            assert_eq!(hears(&mut bot, now, answer), goes);
+        }
+    }
+
+    #[test]
+    fn the_barricades_are_built_one_after_the_other_when_all_places_were_crossed() {
+        let [.., rules] = fortresses();
+        let (fortress_id, works) = (rules.fortress, rules.works.clone().unwrap());
+        let ([mut master, mut other], board) = bots(rules);
+        let rules = board.siege.rules.as_ref().unwrap();
+        stand_there(&board, &[works.manager, works.aide], [0.0; 3]);
+        let mut now = Instant::now();
+        master.begin(SiegeStep::Builds);
+        let hired = AIDE;
+        let ask = SiegeAsk::HireHelpers { fortress_id, hired };
+        asks(&mut master, &mut now, works.manager, ask);
+        let done = SiegeResponse::Done(SiegeDone::HelpersHired { hired });
+        assert_eq!(hears(&mut master, now, done), WAITS);
+
+        for &place in &works.places {
+            assert_eq!(looks(&mut master, &mut now, [0.0; 3]), WAITS);
+            let [before, behind] = rules.sides(place).unwrap();
+            other.begin(SiegeStep::Crosses(place));
+            for here in [before, behind] {
+                let goes = looks(&mut other, &mut now, here);
+                assert!(matches!(goes, Goes::On(Some(_))));
+            }
+            assert_eq!(looks(&mut other, &mut now, before), Goes::Done);
+        }
+        for &place in &works.places {
+            let ask = SiegeAsk::Build { fortress_id, place };
+            asks(&mut master, &mut now, works.aide, ask);
+            let done = SiegeResponse::Done(SiegeDone::Built { fortress_id, place });
+            assert_eq!(hears(&mut master, now, done), WAITS);
+        }
+        assert_eq!(looks(&mut master, &mut now, [0.0; 3]), Goes::Done);
+    }
+
+    #[test]
+    fn a_barricade_that_stands_holds_who_walks_against_it_and_an_attacker_strikes_it() {
+        let [.., rules] = fortresses();
+        let place = rules.works.as_ref().unwrap().places[0];
+        let [before, behind] = rules.sides(place).unwrap();
+        let ([mut holder, mut attacker], board) = bots(rules);
+        let mut now = Instant::now();
+        for (end, goes) in [
+            (before, Goes::Done),
+            (behind, Goes::Not(format!("{place} let it through"))),
+        ] {
+            board.siege.known().stands.insert(place, false);
+            holder.begin(SiegeStep::StopsAt(place));
+            assert_eq!(looks(&mut holder, &mut now, before), WAITS);
+            board.siege.known().stands.insert(place, true);
+            let against = looks(&mut holder, &mut now, before);
+            assert!(matches!(against, Goes::On(Some(_))));
+            now += AGAINST;
+            assert_eq!(looks(&mut holder, &mut now, end), goes);
+        }
+
+        board.siege.known().uids.insert(place, 900);
+        board.siege.known().players.clear();
+        attacker.begin(SiegeStep::War);
+        hears(&mut attacker, now, SiegeUpdate::WarBegins);
+        attacker.sent = Some((before, behind, String::new()));
+        assert_eq!(looks(&mut attacker, &mut now, before), WAITS);
+        let struck = attacker.foes().unwrap();
+        assert!(matches!(struck[..], [(900, _)]), "{struck:?}");
+    }
+
+    /// From its first point to its last one there is a short way, and a long one.
+    fn round() -> Map {
+        let points = [[0, 0], [100, 100], [0, 500], [200, 0]];
+        let points = points.map(|[x, z]| (25000, x, 0, z));
+        let links = [[0, 1], [1, 3], [0, 2], [2, 3]];
+        serde_json::from_value(json!({ "points": points, "links": links })).unwrap()
+    }
+
+    #[test]
+    fn a_bot_goes_the_short_way_and_stays_at_its_end() {
+        let (map, mut route) = (round(), Route::default());
+        let mut next = |here: usize| route.next(&map, map.at(here), &[map.at(3)]);
+        let goes = [0, 1, 3, 3, 3].map(&mut next);
+        assert_eq!(goes, [Some(map.at(1)), Some(map.at(3)), None, None, None]);
+    }
+
+    #[test]
+    fn who_is_held_on_its_way_tries_the_other_points_in_turn() {
+        let (map, mut route) = (round(), Route::default());
+        let goes = [0; 5].map(|here| route.next(&map, map.at(here), &[map.at(3)]));
+        assert_eq!(goes, [1, 1, 1, 3, 2].map(|point| Some(map.at(point))));
+    }
+
+    #[test]
+    fn a_structure_and_a_gate_show_by_where_they_are_in_a_spawn_packet() {
+        let [rules, ..] = fortresses();
+        let (gate, door) = (rules.targets[0].clone(), rules.doors[0].clone());
+        let spot = |(region, x, y, z): (u16, f64, f64, f64)| {
+            let floats = [x, y, z].map(|one| (one as f32).to_le_bytes());
+            [&region.to_le_bytes()[..], &floats.concat()].concat()
+        };
+        let ([mut bot, _], board) = bots(rules);
+        let (state, id) = (0u16.to_le_bytes(), 900u32.to_le_bytes());
+        let head = [1u8; 9];
+        let its = [
+            &head[..],
+            &gate.place.to_le_bytes(),
+            &state,
+            &id,
+            &spot(gate.at),
+        ]
+        .concat();
+        let builds = [&head[..], &door.model.to_le_bytes(), &id, &spot(door.at)].concat();
+        bot.hear(Instant::now(), 0x3015, &its);
+        bot.hear(Instant::now(), 0x3015, &builds);
+        let known = board.siege.known();
+        assert_eq!(known.uids, HashMap::from([(gate.place, 900)]));
+        assert_eq!(
+            known.doors,
+            HashMap::from([(door.model, (900, at(door.at)))])
+        );
+    }
+}
