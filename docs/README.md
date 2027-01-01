@@ -16,6 +16,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 ## Architecture
 - [`architecture/README.md`](architecture/README.md) — the way in for somebody who sees the
   repository for the first time, and how these pages are kept
+- [`architecture/08-glossary.md`](architecture/08-glossary.md) — the words in the code, those of
+  the game and the German ones too
 - [`architecture/01-context.md`](architecture/01-context.md) — what the project is, what stands
   around it, what it needs from the player and what it does not do
 - [`architecture/02-building-blocks.md`](architecture/02-building-blocks.md) — the crates, their
