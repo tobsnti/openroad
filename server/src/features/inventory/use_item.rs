@@ -95,8 +95,8 @@ enum Use {
     Scroll(u64, Destination),
     /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
-    /// The same for an item that stays in the bag, which is given to the module.
-    Stays(fn(&mut World, u32, Item), Item),
+    /// The same for an item that is given to the module.
+    Itself(fn(&mut World, u32, Item), Item),
     /// The same for an item that is used on this: a slot, or a COS.
     On(fn(&mut World, u32, u32, u32), u32),
     /// The same for an item whose request the module is given.
@@ -147,7 +147,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
             match usage {
                 Use::Scroll(..) | Use::Thrown(_) => {}
                 Use::Module(used) => used(world, uid, ref_id),
-                Use::Stays(used, item) => used(world, uid, item),
+                Use::Itself(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
                 Use::With(used) => used(world, uid, ref_id, request),
             }
@@ -242,7 +242,11 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
             }
             ItemUse::Stays { may, used } => {
                 may(world, uid, held)?;
-                return Ok((ref_id, held.count, Use::Stays(used, held)));
+                return Ok((ref_id, held.count, Use::Itself(used, held)));
+            }
+            ItemUse::Spent { may, used } => {
+                may(world, uid, held)?;
+                Use::Itself(used, held)
             }
             ItemUse::On { may, used } => {
                 let on = request.target().ok_or(CANNOT_BE_USED)?;

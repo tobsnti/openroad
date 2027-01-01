@@ -15,7 +15,7 @@ use crate::plugins::effects::spawn::EmitParams;
 
 /// Frame rate of effect timelines (program rows, emitter frame counts,
 /// per-frame velocities). Exe RE confirmed: the EasyFX sim steps on
-/// a fixed 50 ms accumulator (producer 0xbc1490, const 50.0) — 20 fps.
+/// a fixed 50 ms accumulator (const 50.0) — 20 fps.
 pub const EFFECT_FPS: f32 = 20.0;
 
 /// Fallback lifetime for particles whose node carries no usable frame window.
@@ -258,8 +258,8 @@ impl SourceRef {
 }
 
 /// The effect frames a program command executes on: `start`, `start+step`,
-/// … up to `end` inclusive, once per occupied frame (exe RE: row compiler
-/// 0xca9070 appends one runtime command per occupied row).
+/// … up to `end` inclusive, once per occupied frame (exe RE: the row compiler
+/// appends one runtime command per occupied row).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Schedule {
     pub start: u32,
@@ -279,7 +279,7 @@ impl Schedule {
 
 /// Decodes a command's `(mode, start, step, end)` fields into its execution
 /// [`Schedule`], given the node's program length in frames — the exe's
-/// decoder 0xca0f40: per-field mode bits select absolute frames vs percent
+/// decoder: per-field mode bits select absolute frames vs percent
 /// of the program length, and the end additionally supports relative /
 /// count encodings. Returns `None` when the command never schedules
 /// (invalid range or step), exactly like the original skips the source.

@@ -41,6 +41,7 @@ const CORE: Migrations = Migrations {
         include_str!("../migrations/0012_item_blue.sql"),
         include_str!("../migrations/0013_item_bought_by.sql"),
         include_str!("../migrations/0014_item_awake_until.sql"),
+        include_str!("../migrations/0015_item_mask.sql"),
     ],
 };
 

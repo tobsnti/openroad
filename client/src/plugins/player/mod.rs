@@ -15,6 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::core::chat::ChatAppExt;
 use crate::plugins::camera::shake::DelayedShake;
 use crate::plugins::combat::{Blow, DamagePopup, EntityDied, Fallen, HitcountSet, KnockdownHit};
 use crate::plugins::cos::CosEntity;
@@ -25,7 +26,6 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::hud::death::player_is_dead;
-use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
@@ -70,6 +70,7 @@ pub(crate) mod structure;
 use sit::{player_sits, Posture};
 
 use crate::core::animation::Gait;
+use crate::core::hands::hands_are_free;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -482,19 +483,22 @@ impl Plugin for PlayerPlugin {
             )
             // Optimistic: start moving on the click; the server response
             // reconciles (or a rejection stops the player) in game_scene. The
-            // server takes no step of who is dead, at a stall or sits.
+            // server takes no step of who is dead, at a stall or sits, and the original
+            // sends none while the hands are busy.
             .add_systems(
                 Update,
                 apply_local_move_order
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead))
-                    .run_if(not(is_at_a_stall))
+                    .run_if(hands_are_free)
                     .run_if(not(player_sits)),
             )
             .add_systems(
                 Update,
-                (sit::on_motion_update, sit::get_up_to_go).run_if(in_state(SceneState::GameWorld)),
+                (sit::on_motion_update, sit::get_up_to_go, sit::sit_by_chat)
+                    .run_if(in_state(SceneState::GameWorld)),
             )
+            .add_chat_command(sit::SIT_COMMAND)
             .add_systems(
                 Update,
                 steer::steer
@@ -1642,6 +1646,18 @@ fn rebuild_stance_on_weapon_change(
     }
 }
 
+/// The clips of this body start anew, as those of one that just came: who died meanwhile lies
+/// there ([`lay_out_fallen_bodies`]).
+pub(crate) fn start_clips_anew(body: &mut EntityWorldMut) {
+    body.remove::<(
+        MovementAnims,
+        OneShotAttack,
+        ChargingCast,
+        KnockedDown,
+        DeadWrapper,
+    )>();
+}
+
 /// The group of the weapon and the set of the costume.
 type Stance<'a> = (Option<&'a str>, Option<&'a CostumeClips>);
 
@@ -2027,6 +2043,7 @@ fn play_skill_swings(
                     amount: damage.per_hit,
                     critical: false,
                     blocked: false,
+                    resisted: false,
                     killing_blow: false,
                     set: damage.set,
                     // The offline simulation has no wire to read displacement
@@ -2469,6 +2486,7 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 ///   DAMAGE flinch instead would be wrong twice over: wrong clip, and a body
 ///   twitching through its own combo on every blocked hit, which is exactly
 ///   the interruption this pass is here to remove.
+/// - a hit that **took nothing**, but may have brought a state [F OpenVSRO, e404152d5].
 /// - what an **ailment** takes, which is no blow: the original only shows the
 ///   number [F OpenVSRO, e404152d5].
 /// - a **part** of a hit on another, which no blow at this body went with [U].
@@ -2478,7 +2496,7 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
     let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
-    landing_delay(popup).filter(|_| !falls)
+    landing_delay(popup).filter(|_| popup.amount > 0 && !falls)
 }
 
 /// How long until the blow of a popup lands on a body that survives it, `None` where none does.
@@ -3110,6 +3128,7 @@ mod test {
             amount: 7,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow,
             set: crate::plugins::combat::HitcountSet::Received,
             knockdown: knockdown.then_some(crate::plugins::combat::KnockdownHit {
@@ -3566,6 +3585,13 @@ mod test {
             ..hit.clone()
         };
         assert_eq!(reaction_delay(&blocked), None);
+        // ...nor one that brings a state alone, though the body gets ready for the fight.
+        let state = DamagePopup {
+            amount: 0,
+            ..hit.clone()
+        };
+        assert_eq!(reaction_delay(&state), None);
+        assert_eq!(landing_delay(&state), Some(0.4));
         // ...nor does what an ailment takes, or a part of a hit on another.
         let by_fire = HitcountSet::Ailment { on_monster: true };
         for set in [by_fire, HitcountSet::Part { own: true }] {

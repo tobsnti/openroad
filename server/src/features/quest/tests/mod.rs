@@ -3,6 +3,7 @@
 mod abandon;
 mod answers;
 mod catch;
+mod collection;
 mod gather;
 mod gifts;
 mod hearts;
@@ -12,6 +13,7 @@ mod party;
 mod shrine;
 mod slain;
 mod snare;
+mod tombs;
 mod tools;
 mod trade;
 mod trial;

@@ -8,7 +8,8 @@
 //! A side can **hunt** instead: its foes are the monsters, which the table gets from the
 //! server's admin socket ([`Field::watch`]), and its bots go in parties, each around the
 //! one that leads it. Or its bots play matches of two **teams**, any number at a time: what
-//! each does there is in [`crate::matches`], and who falls asks to come back.
+//! each does there is in [`crate::matches`], and who falls asks to come back. Whom a bot with
+//! a job strikes that says ([`Fighter::meets`], `jobs.rs`).
 //! Nothing else here has a connection: a bot gives in what it hears
 //! ([`Fighter::hear`]) and sends what comes out ([`Fighter::act`]).
 
@@ -56,7 +57,7 @@ const STAYS: f64 = 30.0;
 const SETTLES: Duration = Duration::from_secs(2);
 /// A cape sits after ten seconds. Who has none by then asks again.
 const DRESSES: Duration = Duration::from_secs(12);
-/// How long a skill the server refused is left alone.
+/// How long a skill the server refused is left alone, and a foe a bot with a job may not strike.
 const REFUSED: Duration = Duration::from_secs(6);
 /// The refusal of a strike whose target is dead or gone.
 const NO_TARGET: u16 = 0x3006;
@@ -302,7 +303,7 @@ impl Field {
 }
 
 /// What the admin socket answers to `command`.
-pub(crate) fn ask(socket: &str, command: &str) -> Result<Value, String> {
+pub fn ask(socket: &str, command: &str) -> Result<Value, String> {
     let link = UnixStream::connect(socket).map_err(|e| format!("{socket}: {e}"))?;
     let mut answer = String::new();
     writeln!(&link, "{command}")
@@ -366,6 +367,10 @@ pub struct Fighter {
     next: Option<Instant>,
     /// Who struck it and is none of the bots.
     stranger: Option<u32>,
+    /// Whom its job is against now, each with how far it is, and whom it leaves alone until
+    /// then.
+    meets: Option<Vec<(u32, f64)>>,
+    shuns: HashMap<u32, Instant>,
     /// Whether it plays matches, how it gets on in one, and whether the gate of its team there
     /// is shut.
     teams: bool,
@@ -399,6 +404,8 @@ impl Fighter {
             beat_ms: rules.beat_ms,
             next: None,
             stranger: None,
+            meets: None,
+            shuns: HashMap::new(),
             teams: side.teams,
             walk: Walk::default(),
             shut: false,
@@ -456,14 +463,18 @@ impl Fighter {
                 }
             }
             Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }) => {
+                let foe = self.field.bodies()[self.me].foe;
+                let shuns = foe.map(|foe| (foe, now + REFUSED));
                 if error == NO_TARGET {
-                    let foe = self.field.bodies()[self.me].foe;
                     let gone = self.stranger.take().or(foe);
                     gone.into_iter().for_each(|uid| self.field.lose(uid));
+                    self.shuns.extend(shuns);
                 } else if let Some(asked) = self.asked.take() {
                     // It strikes with something else at once.
                     self.strikes[asked].ready = Some(now + REFUSED);
                     self.next = Some(now);
+                } else {
+                    self.shuns.extend(shuns);
                 }
             }
             Packet::EntityStateUpdate(state) if state.is_death() => {
@@ -488,6 +499,16 @@ impl Fighter {
             }
             _ => {}
         }
+    }
+
+    /// Its job is against these now, each with how far it is, and against nobody else. Whether
+    /// there is one among them that it does not leave alone.
+    pub fn meets(&mut self, now: Instant, mut foes: Vec<(u32, f64)>) -> bool {
+        self.shuns.retain(|_, until| now < *until);
+        foes.retain(|(uid, _)| !self.shuns.contains_key(uid));
+        let any = !foes.is_empty();
+        self.meets = Some(foes);
+        any
     }
 
     /// What it sends now. The scene's clock runs from `signal` on.
@@ -556,6 +577,9 @@ impl Fighter {
 
     /// Whom it strikes now, or what it does instead.
     fn plays(&mut self) -> Result<u32, Option<Packet>> {
+        if let Some(foes) = self.meets.take() {
+            return self.field.takes(self.me, foes).ok_or(None);
+        }
         if !self.teams {
             let foe = self.stranger.or_else(|| self.field.foe(self.me));
             return foe.ok_or(None);
@@ -800,6 +824,30 @@ party = 3
         hears(&mut bot, at(2100), 0xB070, &[&[2, 4, 0x30]]);
         let swing = sends(&mut bot, at(2100), Some(now));
         assert_eq!(swing, ["7074:01010166000000"]);
+    }
+
+    #[test]
+    fn a_bot_with_a_job_strikes_whom_that_names_and_leaves_alone_whom_it_may_not() {
+        let now = Instant::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        let [_, mut bot, ..] = field(now);
+        let mut strikes = |seconds, foes: &[(u32, f64)]| {
+            let meets = bot.meets(at(seconds), foes.to_vec());
+            let frames = sends(&mut bot, at(seconds), Some(now));
+            let foe = frames
+                .last()
+                .map(|frame| frame[frame.len() - 8..].to_owned());
+            assert_eq!(meets, foe.is_some());
+            if seconds == 3 {
+                hears(&mut bot, at(seconds), 0xB070, &[&[2, 0x06, 0x30]]);
+            }
+            foe
+        };
+        let foes = [(7, 10.0), (8, 90.0)];
+        assert_eq!(strikes(3, &foes).as_deref(), Some("07000000"));
+        assert_eq!(strikes(6, &foes).as_deref(), Some("08000000"));
+        assert_eq!(strikes(9, &foes).as_deref(), Some("07000000"));
+        assert_eq!(strikes(12, &[]), None, "nobody of the other side");
     }
 
     #[test]

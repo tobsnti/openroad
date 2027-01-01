@@ -38,6 +38,8 @@ pub struct FortressHolders(BTreeMap<u32, Holder>);
 pub struct Holder {
     pub guild: String,
     pub master: String,
+    /// What the guild says of itself, for everybody to read.
+    pub greeting: String,
     pub crests: Crests,
 }
 
@@ -88,6 +90,7 @@ impl FortressHolders {
         let holder = Holder {
             guild,
             master,
+            greeting: String::new(),
             crests,
         };
         Self([(fortress_id, holder)].into())
@@ -97,6 +100,13 @@ impl FortressHolders {
     pub fn wearing(mut self, fortress_id: u32, crests: Crests) -> Self {
         let holder = self.0.get_mut(&fortress_id);
         holder.expect("somebody holds it").crests = crests;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn greeting(mut self, fortress_id: u32, text: &str) -> Self {
+        let holder = self.0.get_mut(&fortress_id);
+        holder.expect("somebody holds it").greeting = text.to_owned();
         self
     }
 }
@@ -110,6 +120,7 @@ fn on_siege_update(mut reader: MessageReader<SiegeUpdate>, mut holders: ResMut<F
                 let holder = |one: FortressStatus| Holder {
                     guild: one.guild,
                     master: one.master,
+                    greeting: one.greeting,
                     crests: Crests {
                         guild: worn(one.guild_id, one.crest),
                         union: worn(one.union_id, one.union_crest),
@@ -122,6 +133,7 @@ fn on_siege_update(mut reader: MessageReader<SiegeUpdate>, mut holders: ResMut<F
                 fortress_id,
                 guild,
                 master,
+                greeting,
                 guild_id,
                 crest,
                 union_id,
@@ -135,6 +147,7 @@ fn on_siege_update(mut reader: MessageReader<SiegeUpdate>, mut holders: ResMut<F
                 let holder = Holder {
                     guild,
                     master,
+                    greeting,
                     crests,
                 };
                 now.0.insert(fortress_id, holder);
@@ -625,6 +638,7 @@ mod tests {
             fortress_id: 1,
             guild: "Reds".to_owned(),
             master: "Hero".to_owned(),
+            greeting: "Ours!".to_owned(),
             ..default()
         };
         let nobodys = FortressStatus {
@@ -634,24 +648,28 @@ mod tests {
         hear(&mut app, list(vec![reds, nobodys.clone()]));
         let guild = |app: &App, fortress_id| {
             let holder = app.world().resource::<FortressHolders>().of(fortress_id);
-            holder.map(|holder| holder.guild.clone())
+            holder.map(|holder| [&*holder.guild, &*holder.greeting].join(" say "))
         };
-        assert_eq!(guild(&app, 1).as_deref(), Some("Reds"));
+        assert_eq!(guild(&app, 1).as_deref(), Some("Reds say Ours!"));
         assert_eq!(guild(&app, 6), None);
 
         let taken = SiegeUpdate::Taken {
             fortress_id: 6,
             guild: "Blues".to_owned(),
             master: "Kiro".to_owned(),
-            greeting: String::new(),
+            greeting: "No, ours!".to_owned(),
             guild_id: 2,
             crest: 0,
             union_id: 0,
             union_crest: 0,
         };
         hear(&mut app, taken);
-        assert_eq!(guild(&app, 6).as_deref(), Some("Blues"));
-        assert_eq!(guild(&app, 1).as_deref(), Some("Reds"), "as before");
+        assert_eq!(guild(&app, 6).as_deref(), Some("Blues say No, ours!"));
+        assert_eq!(
+            guild(&app, 1).as_deref(),
+            Some("Reds say Ours!"),
+            "as before"
+        );
 
         hear(&mut app, list(vec![nobodys]));
         assert_eq!(guild(&app, 6), None);

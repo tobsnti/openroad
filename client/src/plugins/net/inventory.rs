@@ -31,8 +31,8 @@ pub const SLOTS_PER_PAGE: u8 = 32;
 const DEFAULT_SIZE: u8 = 45;
 
 /// The highest slot a 0x3052 durability push may name. The original's handler
-/// bails out on `0x6f < slot` (`sro_client.exe@008adf50:62`) before touching
-/// either of its item arrays, so a push above it is silently dropped.
+/// bails out on `0x6f < slot` before touching either of its item arrays, so a
+/// push above it is silently dropped.
 pub const MAX_DURABILITY_SLOT: u8 = 0x6F;
 
 /// The avatar inventory's slot count (go-sro hardcodes 5 on the wire).
@@ -367,11 +367,10 @@ impl Inventory {
     /// rather than guessed at.
     ///
     /// The wire slot is a single flat space, which our `slots` already is: the
-    /// original's handler (`sro_client.exe@008adf50:29,62-63`) splits it into
-    /// its own two arrays — `slot < 0x0D` indexes the equipment array, `0x0D..
-    /// 0x6F` the inventory array as `slot - 0x0D` — and **ignores anything
-    /// above `0x6F`** (`:62`, the `0x6f < slot` bail). The bias is that split,
-    /// not a wire field, so only the upper bound is a real rule to keep.
+    /// original's handler splits it into its own two arrays — `slot < 0x0D`
+    /// indexes the equipment array, `0x0D..0x6F` the inventory array as
+    /// `slot - 0x0D` — and **ignores anything above `0x6F`**. The bias is that
+    /// split, not a wire field, so only the upper bound is a real rule to keep.
     ///
     /// Returns the durability it had before.
     pub fn set_durability(&mut self, slot: u8, durability: u32) -> Option<u32> {
@@ -1001,8 +1000,8 @@ pub(crate) mod test {
     }
 
     /// The original's handler bails on `0x6f < slot` before it touches an item
-    /// array (`sro_client.exe@008adf50:62`), so a push above that band is
-    /// dropped rather than folded into the flat slot space.
+    /// array, so a push above that band is dropped rather than folded into the
+    /// flat slot space.
     #[test]
     fn durability_push_above_the_original_slot_band_is_ignored() {
         let mut inv = inventory(0x80, vec![equipment(6, 49), equipment(0x70, 49)]);

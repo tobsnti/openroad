@@ -7,7 +7,7 @@ use super::{first_of, hides, transport};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, mount, Motion};
 use crate::features::travel::api::scroll_holds;
-use crate::outfit::worn_suit;
+use crate::outfit::{self, worn_suit};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -20,6 +20,8 @@ const LEVEL_TOO_LOW: u16 = 0x186C;
 const LOGS_OUT: u16 = 0x186B;
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
+const CHANGES_SUIT: u16 = 0x189D;
+const CHANGES_CAPE: u16 = 0x18AD;
 const HIDES: u16 = 0x187A;
 const THIEF_OFF_THE_BATTLEFIELD: u16 = 0x1895;
 const IN_A_DUNGEON: u16 = 0x1879;
@@ -38,6 +40,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
     let least = scroll.and_then(|scroll| scroll.required_level());
     let too_low = least.is_some_and(|least| u32::from(level) < least);
     let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
+    let changing = outfit::changing(world, uid);
     let model = called(world, uid, ref_id);
     let is_transport = model.is_some_and(|model| transport::is_one(world, model));
     let has_one = world.rides(uid) || transport::stored(world, uid).is_some();
@@ -49,7 +52,10 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
         (too_low, LEVEL_TOO_LOW),
         (world.logs_out(uid), LOGS_OUT),
         (scroll_holds(world, uid), TELEPORTS),
-        (sits || model.is_none(), NOT_NOW),
+        (sits, NOT_NOW),
+        (changing == Some(outfit::SUIT), CHANGES_SUIT),
+        (changing == Some(outfit::CAPE), CHANGES_CAPE),
+        (model.is_none(), NOT_NOW),
         (hides(world, uid), HIDES),
         (
             is_transport && is_thief && off_the_battlefield,
@@ -65,8 +71,10 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
 }
 
 /// The character `uid` used the scroll `ref_id`: it is in the saddle of what that
-/// calls, which is unhurt. An attack that has not hit yet is broken off [U].
+/// calls, which is unhurt. An attack that has not hit yet is broken off [U]. Who goes about as
+/// somebody else is itself again [F OpenVSRO, e404152d5].
 fn call(world: &mut World, uid: u32, ref_id: u32) {
+    world.unmask(uid);
     let called = called(world, uid, ref_id).expect("it was asked whether the scroll calls");
     let model = world.refdata().mount(called);
     let hp = model.expect("a scroll calls a mount's model").max_hp;

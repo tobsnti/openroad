@@ -41,7 +41,8 @@ pub(crate) fn insert_widget(
     if let Some(style) = ImageButtonStyle::from_base(asset_server, path, image.clone()) {
         entity.insert(style);
     }
-    // 42 of the 48 boxes name their `_off` image (V data test below)
+    // 42 of the 48 boxes name their `_off` image (V data test below), the others get the one of
+    // their class from `layout::node_art`
     if let (Kind::Check, Some(stem)) = (kind, path.strip_suffix("_off.ddj")) {
         entity.insert(CheckedImage(asset_server.load(format!("{stem}_on.ddj"))));
     }

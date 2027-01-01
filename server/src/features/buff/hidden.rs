@@ -5,9 +5,9 @@
 //! at them who does not see them [F OpenVSRO, e404152d5].
 
 use packets::agent::ingame::{
-    CloseTalkResponse, EntityStateUpdate, SelectEntityRequest, BODY_STATE_BERSERK,
-    BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH,
-    STATE_KIND_BODY,
+    CloseTalkResponse, EntityStateUpdate, SelectEntityRequest, SelectEntityResponse,
+    BODY_STATE_BERSERK, BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BODY_STATE_NONE,
+    BODY_STATE_STEALTH, SELECT_HIDDEN, STATE_KIND_BODY,
 };
 use packets::Packet;
 use sro_textdata::skilldata::Veil;
@@ -23,7 +23,9 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_talk(|world, uid| end(world, uid, |b| b.buff.hides.is_some()));
     r.bars_request::<SelectEntityRequest>(|world, uid, request| {
         let seen = request.unique_id;
-        (seen != uid && !finds(world, uid, seen)).then(Vec::new)
+        let refused = SelectEntityResponse::refused(SELECT_HIDDEN);
+        let hidden = seen != uid && !finds(world, uid, seen);
+        hidden.then(|| vec![Packet::SelectEntityResponse(refused)])
     });
     r.monster_look(|world, uid, shown| {
         if let Some(state) = &mut shown.state {
@@ -32,8 +34,8 @@ pub(super) fn register(r: &mut Registrar) {
     });
 }
 
-/// Why nobody hides who is berserk [F OpenVSRO, e404152d5].
-const RAGES: u16 = 0x3031;
+/// Why nobody hides or goes about as somebody else who is berserk [F OpenVSRO, e404152d5].
+pub(super) const RAGES: u16 = 0x3031;
 
 fn veil(world: &World, uid: u32) -> Option<Veil> {
     on(world, uid).find_map(|b| b.buff.hides)

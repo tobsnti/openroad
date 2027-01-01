@@ -7,7 +7,6 @@ Placement of object instances in a world region.
 > table contains no `%d\%d.o` literal. This title used to read
 > "MapObject (\*.o, \*.o2)", presenting the two as peer runtime formats; `.o` is a
 > **pre-v1.188 predecessor**. Treat `.o` as `do-not-wire`.
-> See [`../re/round2/formats.md`](../re/round2/formats.md) F2.
 
 Layout derived from openroad's parsers (`client/src/assets/o2.rs`, and `o.rs` for
 the vestigial form). Upstream reference: `SilkroadDoc.wiki/JMXVMAPO` —

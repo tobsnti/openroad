@@ -114,6 +114,8 @@ jobs:
           cp config.example.yaml "$STAGE/"
           # The zip is all a player gets, so the run instructions travel with it.
           cp docs/RUNNING.md "$STAGE/README.md"
+          # So do the licence and the notices of what is in it (GPL-3.0, sections 4 and 6).
+          cp -R LICENSE THIRD-PARTY.md licenses "$STAGE/"
           (cd dist && zip -qr "$STEM.zip" "$STEM")
           # Capture the listing first so `set -e` aborts on an unreadable zip. Piping
           # unzip straight into grep would hand the pipeline's status to grep, and a

@@ -47,8 +47,10 @@ impl ObjectInfo {
 pub struct NamedObject {
     pub name: String,
     pub region: u16,
-    /// Its number in the region, by which the region's `.nvm` places it too.
-    pub number: u16,
+    /// What the `.nvm` of each region that it reaches into knows it by: the region that it is
+    /// of and a number in that. What none of them holds has 0xFFFF and a number of its own: most
+    /// of it is a zone in the mesh of a floor, which [names it](crate::bms::navmesh::BmsNavMesh).
+    pub key: (u16, i16),
     /// From the corner of the region.
     pub position: [f32; 3],
     /// Its turn about the upright axis, in radians.
@@ -56,21 +58,23 @@ pub struct NamedObject {
 }
 
 impl NamedObject {
-    /// One row, or `None` for a line that is none: the region and a number in one word, a flag,
-    /// the region again as x and z, then the floats by their bits and the name.
+    /// One row, or `None` for a line that is none: the key in one word, a flag, the x and z of the
+    /// region, then the floats by their bits and the name.
     pub fn parse(line: &str) -> Option<Self> {
         let bits = |word: &str| u32::from_str_radix(word.strip_prefix("0x")?, 16).ok();
         let mut words = line.splitn(9, ' ');
-        let whole = bits(words.next()?)?;
-        let mut words = words.skip(3);
+        let key = bits(words.next()?)?;
+        let mut words = words.skip(1);
+        let mut square = || words.next()?.parse::<u8>().ok();
+        let (x, z) = (square()?, square()?);
         let mut float = || Some(f32::from_bits(bits(words.next()?)?));
         let position = [float()?, float()?, float()?];
         let yaw = float()?;
         let name = words.next()?.strip_prefix('"')?.strip_suffix('"')?;
         Some(Self {
             name: name.to_owned(),
-            region: (whole >> 16) as u16,
-            number: whole as u16,
+            region: u16::from_be_bytes([z, x]),
+            key: ((key >> 16) as u16, key as i16),
             position,
             yaw,
         })
@@ -81,17 +85,22 @@ impl NamedObject {
 mod tests {
     use super::*;
 
-    /// The row of a gate of the fortress Jangan as it is in the user's file, and the file's
-    /// second line, which is the number of the rows.
+    /// The rows of a gate of the fortress Jangan and of the heart of that of Hotan, which no
+    /// `.nvm` holds, as they are in the user's file, and the file's second line, which is the
+    /// number of the rows.
     #[test]
     fn a_named_object_has_its_region_and_its_place() {
         let row = "0x46490001 0x00000000 73 70 0x42e3f772 0x41f1b0b0 0x41a6096c 0x3fc90fd7 \
                    \"STRUCTURE_POS_JA_GATE_03\"";
         let gate = NamedObject::parse(row).expect("a row");
         assert_eq!(gate.name, "STRUCTURE_POS_JA_GATE_03");
-        assert_eq!((gate.region, gate.number), (0x4649, 1));
+        assert_eq!((gate.region, gate.key), (0x4649, (0x4649, 1)));
         assert_eq!(gate.position.map(f32::round), [114.0, 30.0, 21.0]);
         assert!((gate.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        let row = "0xffff0025 0x00000000 70 64 0x448e25b4 0x4399e7c7 0x43dc7ebc 0x00000000 \
+                   \"STRUCTURE_POS_HT_FORT_STONE_01\"";
+        let heart = NamedObject::parse(row).expect("a row");
+        assert_eq!((heart.region, heart.key), (0x4046, (0xFFFF, 0x25)));
         assert_eq!(NamedObject::parse("189"), None);
     }
 

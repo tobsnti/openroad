@@ -10,7 +10,8 @@ graphics:
     # other players, NPCs and monsters drawn this far (0 = all the server sends)
     character_distance: 2500.0
   msaa: 1
-  fxaa: true
+  # the one cheap pass: smaa's three are too much here
+  edge_smoothing: fxaa
   # bevy's own default, and the FXAA above is what it compensates
   sharpening: 0.6
   texture_detail: full

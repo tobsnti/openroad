@@ -179,11 +179,19 @@ pub(super) fn aim(
 }
 
 /// Where `target` is, and the radius of its body, if `skill` of `uid` reaches it, whether
-/// that may attack it or not.
+/// that may attack it or not. A character's skill may be for other characters alone, or for none
+/// ([`SkillDataRow::is_for`]) [F OpenVSRO, e404152d5].
+///
+/// [`SkillDataRow::is_for`]: sro_textdata::skilldata::SkillDataRow::is_for
 fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, uid, target, skill)?;
     let monster = world.monster(target);
     if skill.is_some() && monster.is_some_and(Monster::takes_no_skill) {
+        return None;
+    }
+    let cast = skill.filter(|_| world.player(uid).is_some());
+    let row = cast.and_then(|skill| world.refdata().skill(skill));
+    if row.is_some_and(|row| !row.is_for(world.player(target).is_some())) {
         return None;
     }
     let position = match monster.filter(|m| m.structure.is_some()) {
@@ -262,13 +270,26 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
     }
 }
 
-/// What `target` may give back of a hit of `by`, unless that is a structure or too far away. In
-/// the saddle it gives nothing, for the mount takes the hits [F OpenVSRO, e404152d5].
+/// What `target` may give back of a hit of `by`, if it [`answers`] that.
 pub(super) fn returns(world: &World, by: u32, target: u32) -> Option<Returns> {
     let returns = world.boosts(target).returns()?;
-    let (from, _) = standing(world, by)?;
-    let (to, _) = standing(world, target).filter(|_| !world.rides(target))?;
-    (distance(from, to) < returns.range).then_some(returns)
+    answers(world, by, target, returns.range).then_some(returns)
+}
+
+/// The skill on `target` that may stun `by` for a hit, if it [`answers`] that.
+pub(super) fn stuns(world: &World, by: u32, target: u32) -> Option<u32> {
+    let (skill, range) = buff::stuns(world, target)?;
+    answers(world, by, target, range).then_some(skill)
+}
+
+/// Whether a hit of `by` comes back upon it from `target`: not upon a structure, nor from as
+/// far away as `range`, nor in the saddle, for the mount takes the hits [F OpenVSRO,
+/// e404152d5].
+fn answers(world: &World, by: u32, target: u32, range: f32) -> bool {
+    let from = standing(world, by);
+    let to = standing(world, target).filter(|_| !world.rides(target));
+    let places = from.zip(to);
+    places.is_some_and(|((from, _), (to, _))| distance(from, to) < range)
 }
 
 /// How `uid`, or the mount under it, defends itself against `skill`.

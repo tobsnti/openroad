@@ -2,7 +2,7 @@
 //! [`RefResolver`] the spawn reader in `packets` asks, for the client and the
 //! server alike. An item row comes first (a dropped item), then a
 //! characterdata row (a player, a monster, a COS, a fortress structure, or the NPC
-//! layout for every other character), then a gate building, which has none. The
+//! layout for every other character), then a gate building or a door, which have none. The
 //! skilldata row of a buff tells an aura, whose entry is longer.
 
 use std::collections::HashMap;
@@ -56,10 +56,11 @@ impl RefResolver for SpawnTables<'_> {
             // parses with the NPC record layout.
             return RefType::Npc;
         }
-        if self.gates.is_some_and(|gates| gates.contains_key(&id)) {
-            return RefType::Structure;
+        match self.gates.and_then(|gates| gates.get(&id)) {
+            Some(building) if building.is_door() => RefType::Door,
+            Some(_) => RefType::Structure,
+            None => RefType::Unknown,
         }
-        RefType::Unknown
     }
 
     fn item_is_equipment(&self, ref_id: u32) -> bool {
@@ -145,14 +146,18 @@ mod test {
                 item(row(3862, "ITEM_ETC_E050618_TREASUREBOX", [3, 3, 9, 0])),
             ),
         ]));
-        let gate = GateBuilding {
-            codename: "STORE_CH_GATE".to_owned(),
+        let building = |codename: &str| GateBuilding {
+            codename: codename.to_owned(),
             name_key: "SN_NPC_CH_GATE".to_owned(),
             kind: 0,
             place: None,
+            model: None,
             fortress: None,
         };
-        let gates = HashMap::from([(2094, gate)]);
+        let gates = HashMap::from([
+            (2094, building("STORE_CH_GATE")),
+            (36513, building("STORE_EVENTZONE_DEFAULT")),
+        ]);
         let tables = SpawnTables {
             characters: Some(&characters),
             items: Some(&items),
@@ -174,6 +179,7 @@ mod test {
         assert_eq!(tables.resolve(1), item(false, true, false));
         assert_eq!(tables.resolve(3862), item(false, false, true));
         assert_eq!(tables.resolve(2094), RefType::Structure);
+        assert_eq!(tables.resolve(36513), RefType::Door);
         let siege = |command_post| RefType::SiegeStructure { command_post };
         assert_eq!(tables.resolve(19504), siege(false));
         assert_eq!(tables.resolve(19544), siege(true));

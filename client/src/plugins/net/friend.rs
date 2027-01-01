@@ -10,10 +10,12 @@
 use bevy::prelude::*;
 
 use packets::agent::friend::{
-    FriendAddResponse, FriendEntry, FriendListInfo, FriendRemoveResponse, FriendUpdate,
-    FRIEND_DECLINED, FRIEND_EXPIRED,
+    FriendAddRequest, FriendAddResponse, FriendEntry, FriendListInfo, FriendRemoveResponse,
+    FriendUpdate, FRIEND_DECLINED, FRIEND_EXPIRED,
 };
 
+use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
+use crate::net::out::NetOut;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
@@ -31,6 +33,25 @@ const ADDED: Row = (
 );
 const CAME: Row = ("UIIT_MSG_FRIEND_CONNECT", "Friend [%s]has logged on.");
 const LEFT: Row = ("UIIT_MSG_FRIEND_DISCONNECT", "Friend [%s]has logged off.");
+
+/// The commands that ask somebody by name to become a friend (0x7302),
+/// textuisystem L681, L682 and L691. The original's client acts on the first two
+/// `[F OpenVSRO, e404152d5]`; the third is in the data with them.
+pub(crate) const FRIEND_COMMAND: ChatCommand = ChatCommand {
+    words: &["/invite", "/friend", "/f"],
+    case: Case::Exact,
+};
+
+/// A friend asked for in the chat. The wire takes the name, so there is nothing
+/// to resolve; without one there is nothing to send.
+pub(crate) fn befriend_by_chat(mut used: MessageReader<ChatCommandUsed>, out: NetOut) {
+    for used in used.read().filter(|used| FRIEND_COMMAND.owns(used)) {
+        let name = used.rest();
+        if !name.is_empty() {
+            out.send(FriendAddRequest { name });
+        }
+    }
+}
 
 /// The friend roster as the server last told it (0x3305, 0x3B07). Empty until
 /// the first push arrives, and of a character without friends after it too.
@@ -240,16 +261,19 @@ pub struct FriendPlugin;
 
 impl Plugin for FriendPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FriendRoster>().add_systems(
-            Update,
-            (
-                on_friend_list_info,
-                on_friend_update,
-                on_friend_add_response,
-                on_friend_remove_response,
-            )
-                .chain(),
-        );
+        app.init_resource::<FriendRoster>()
+            .add_chat_command(FRIEND_COMMAND)
+            .add_systems(
+                Update,
+                (
+                    befriend_by_chat,
+                    on_friend_list_info,
+                    on_friend_update,
+                    on_friend_add_response,
+                    on_friend_remove_response,
+                )
+                    .chain(),
+            );
     }
 }
 

@@ -6,7 +6,7 @@ use packets::agent::entity_spawn::{SpawnKind, STRUCTURE_DESTROYED};
 use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::prelude::{
     CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
-    TalkResponse, TALK_OPTION_WITH_EXTRA,
+    TalkResponse, SELECT_NO_TARGET, SELECT_VACANT, TALK_OPTION_WITH_EXTRA,
 };
 use packets::Packet;
 
@@ -34,8 +34,7 @@ pub(crate) fn register(r: &mut Registrar) {
 /// client was shown answers with its HP ([`monster::selection`]), a structure
 /// of a fortress too unless it is [vacant](Monster::is_vacant), a gate building
 /// with its options ([`gate::selection`]), a player with its job ([`selected_player`]),
-/// and oneself with nothing but the header [F OpenVSRO, e404152d5]. Selecting anything else
-/// is not handled yet.
+/// and oneself with nothing but the header [F OpenVSRO, e404152d5]. Anything else is refused.
 fn select(
     world: &mut World,
     session: SessionId,
@@ -44,16 +43,19 @@ fn select(
     let character = world.uid(session)?;
     let uid = request.unique_id;
     let monster = world.monster(uid).filter(|_| sees(world, session, uid));
+    let refuse = |world: &mut World, reason| {
+        let refused = SelectEntityResponse::refused(reason);
+        world.send(session, Packet::SelectEntityResponse(refused));
+        Ok(())
+    };
     if monster.is_some_and(Monster::is_vacant) {
-        return Err(Reason::NotHandled);
+        return refuse(world, SELECT_VACANT);
     }
     let gate = world.gate(uid).filter(|_| sees(world, session, uid));
     let player = world.player(uid).is_some() && sees(world, session, uid);
     let answer = match (monster, gate) {
         (Some(m), _) => Some(monster::selection(uid, m)),
-        (None, Some(gate)) => {
-            Some(gate::selection(world, character, uid, gate).ok_or(Reason::NotHandled)?)
-        }
+        (None, Some(gate)) => Some(gate::selection(world, character, uid, gate)),
         (None, None) if uid == character => Some(SelectEntityResponse::oneself(uid)),
         (None, None) if player => Some(selected_player(world, uid)),
         (None, None) => None,
@@ -63,7 +65,9 @@ fn select(
         world.send(session, Packet::SelectEntityResponse(answer));
         return Ok(());
     }
-    let ref_id = shown(world, session, uid).ok_or(Reason::NotHandled)?;
+    let Some(ref_id) = shown(world, session, uid) else {
+        return refuse(world, SELECT_NO_TARGET);
+    };
     world.select(session, uid);
     talk::greet(world, character);
     let options = offered(world, character, uid, ref_id);

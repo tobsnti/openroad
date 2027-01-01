@@ -14,8 +14,8 @@
 //! for window events or at the capped rate. The networking keeps running at
 //! that rate, which only matters below ~10 FPS.
 //!
-//! Both are off by default, so the throughput numbers the perf workflow reads
-//! (`docs/perf-remote.md`) stay uncapped unless asked for.
+//! By default only the background is capped. A run that measures switches both
+//! off with `OPENROAD_UNCAPPED=1` (`docs/perf-remote.md`).
 
 use std::time::{Duration, Instant};
 
@@ -52,11 +52,12 @@ fn apply_frame_pacing(
     mut limit: ResMut<FrameLimit>,
     winit: Option<ResMut<WinitSettings>>,
 ) {
-    limit.0 = period(config.window_settings.fps_limit);
+    let (focused, unfocused) = config.window_settings.fps_caps();
+    limit.0 = period(focused);
     if let Some(mut winit) = winit {
         // 0 keeps Bevy's own background mode (`WinitSettings::game`: about
-        // 60 Hz), which is what the client always ran with
-        winit.unfocused_mode = match period(config.window_settings.unfocused_fps_limit) {
+        // 60 Hz)
+        winit.unfocused_mode = match period(unfocused) {
             Some(wait) => UpdateMode::reactive_low_power(wait),
             None => WinitSettings::game().unfocused_mode,
         };

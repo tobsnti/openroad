@@ -56,6 +56,7 @@ use crate::plugins::config::ClientConfig;
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
+use sro_textdata::gameworld::{EventZone, WorldGroupSetting};
 use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
@@ -971,6 +972,12 @@ impl ClientTeleport {
             .map(|building| building.codename.as_str())
     }
 
+    /// The model of a gate building that does not stand on the map.
+    pub fn owner_model(&self, owner_ref: i32) -> Option<&str> {
+        let buildings = &self.0.as_ref()?.buildings;
+        buildings.get(&owner_ref)?.model.as_deref()
+    }
+
     /// The fortress that the building belongs to, by its codename.
     pub fn owner_fortress(&self, owner_ref: i32) -> Option<&str> {
         let table = self.0.as_ref()?;
@@ -1186,6 +1193,11 @@ impl ClientHints {
 pub struct ClientZoneNames(Option<ZoneNames>);
 
 impl ClientZoneNames {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: ZoneNames) -> Self {
+        Self(Some(table))
+    }
+
     /// Area name for a region id, from textzonename.txt.
     pub fn name(&self, region: u16) -> Option<&str> {
         self.0.as_ref().and_then(|names| names.name(region))
@@ -1208,6 +1220,8 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    /// The places of a world where something stands that can change, as a door.
+    pub event_zones: Table<EventZone>,
     /// What the smiths and the trainers of the fortresses make.
     pub forge_wares: Table<ForgeWare>,
     pub fortress_caves: Table<FortressCave>,
@@ -1251,6 +1265,8 @@ pub struct Tables {
     pub tips: ClientTips,
     pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
+    /// What a wait for worlds that belong together looks like and is called.
+    pub world_groups: Table<WorldGroupSetting>,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
     pub zone_sounds: ClientZoneSounds,
@@ -1535,6 +1551,9 @@ impl Tables {
         let ui_strings = table("textuisystem", || {
             Ok(UiSystemText::parse(&textdata("textuisystem.txt")?)?)
         });
+        let world_groups = table("groupworld_config_forclient", || {
+            Ok(Table::parse(&textdata("groupworld_config_forclient.txt")?)?)
+        });
         let world_map = table("worldmap_mapinfo", || {
             Ok(WorldMapTable::parse(
                 &textdata("worldmap_mapinfo.txt")?,
@@ -1552,6 +1571,9 @@ impl Tables {
         });
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
+        });
+        let event_zones = table("eventzonedata", || {
+            Ok(Table::parse(&textdata("eventzonedata.txt")?)?)
         });
         let forge_wares = table("siegefortressitemforge", || {
             Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
@@ -1634,6 +1656,7 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            event_zones: event_zones.unwrap_or_default(),
             forge_wares: forge_wares.unwrap_or_default(),
             fortress_caves: fortress_caves.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
@@ -1675,6 +1698,7 @@ impl Tables {
             tips: ClientTips(tips.unwrap_or_default()),
             trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
+            world_groups: world_groups.unwrap_or_default(),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),
             zone_sounds: ClientZoneSounds(zone_sounds),

@@ -16,6 +16,7 @@ use bevy::prelude::*;
 
 use super::motion_lock::{Body, Busy};
 use super::{ahead, Player, PlayerCommands, PlayerMoveOrder, Posture, AHEAD};
+use crate::core::hands::{hands_are_free, Hands};
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cos::RiderState;
@@ -57,12 +58,15 @@ pub struct Bound<'w, 's> {
 }
 
 impl Bound<'_, '_> {
-    fn goal(&self) -> Option<Vec3> {
-        let Some(mount) = self.rider.0 else {
+    pub(crate) fn goal(&self) -> Option<Vec3> {
+        if self.rider.0.is_none() {
             return self.commands.move_destination();
-        };
-        let mount = self.entities.get(mount)?;
-        self.movements.get(mount).ok()?.target
+        }
+        self.movements.get(self.mount()?).ok()?.target
+    }
+
+    pub(crate) fn mount(&self) -> Option<Entity> {
+        self.entities.get(self.rider.0?)
     }
 
     /// Whether it is on the way to `goal`, and nothing else was ordered since. A mount
@@ -96,7 +100,13 @@ fn arrows(keys: &FixedKeys) -> Vec2 {
 }
 
 pub fn steer(
-    (keys, options, rig, time): (FixedKeys, Res<GameOptions>, Res<CameraRig>, Res<Time>),
+    (keys, options, rig, time, hands): (
+        FixedKeys,
+        Res<GameOptions>,
+        Res<CameraRig>,
+        Res<Time>,
+        Option<Res<Hands>>,
+    ),
     players: Query<(&Transform, Has<Posture>), With<Player>>,
     body: Body,
     bound: Bound,
@@ -110,9 +120,9 @@ pub fn steer(
     let held = arrows != Vec2::ZERO;
     let busy = body.busy();
     last.since = busy.filter(|_| held).and(last.since.or(busy));
-    // Nobody walks out of a skill or a blow, or sitting. An arrow held longer counts as
-    // pressed again.
-    if sits || busy.is_some_and(|busy| busy.holds(last.since)) {
+    // Nobody walks out of a skill or a blow, sitting, or with busy hands. An arrow held longer
+    // counts as pressed again.
+    if sits || !hands_are_free(hands) || busy.is_some_and(|busy| busy.holds(last.since)) {
         last.arrows = None;
         return;
     }
@@ -159,6 +169,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::core::hands::HandsAppExt;
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::player::{apply_local_move_order, ClipPriority, OneShotAttack};
     use crate::plugins::settings::options::SightMode;
@@ -177,7 +188,10 @@ mod tests {
             .init_resource::<NetworkEntities>()
             .init_resource::<Ring>()
             .add_message::<PlayerMoveOrder>()
-            .add_systems(Update, (steer, apply_local_move_order).chain());
+            .add_systems(
+                Update,
+                (steer, apply_local_move_order.run_if(hands_are_free)).chain(),
+            );
         app.world_mut().spawn((Player, Transform::default()));
         app
     }
@@ -238,6 +252,20 @@ mod tests {
         world.entity_mut(player).insert(Posture::Sits);
         assert_eq!(bound_for(&mut app, 0.0, &[UP]), None);
         app.world_mut().entity_mut(player).remove::<Posture>();
+        assert!(bound_for(&mut app, 0.0, &[UP]).is_some(), "still held");
+    }
+
+    #[test]
+    fn nobody_walks_with_busy_hands() {
+        #[derive(Resource)]
+        struct Trade;
+        let mut app = app();
+        app.hold_hands_while(resource_exists::<Trade>);
+        app.insert_resource(Trade);
+        app.world_mut().write_message(PlayerMoveOrder(Vec3::X));
+        assert_eq!(bound_for(&mut app, 0.0, &[UP]), None);
+        assert_eq!(bound_for(&mut app, 0.0, &[UP]), None);
+        app.world_mut().remove_resource::<Trade>();
         assert!(bound_for(&mut app, 0.0, &[UP]).is_some(), "still held");
     }
 

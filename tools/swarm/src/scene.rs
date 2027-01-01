@@ -7,7 +7,8 @@
 //! script by the clock, "at second 4.2 everybody plays emote 2, at 7.4 every
 //! second one laughs", for scenes in which everybody stands where the world file
 //! put it (`face_step` turns it to the centre by one step). A **fight** (`fight.rs`)
-//! an **ablauf** (`ablauf.rs`) and **shops** (`shops.rs`) can stand beside them.
+//! and an **ablauf** (`ablauf.rs`) can stand beside them, and so can **jobs**
+//! (`jobs.rs`) and **shops** (`shops.rs`).
 //! `bot.rs` only carries an action out.
 
 use std::time::Duration;
@@ -16,6 +17,7 @@ use serde::Deserialize;
 
 use crate::ablauf::{self, Role};
 use crate::fight::Rules;
+use crate::jobs;
 use crate::shops;
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +57,9 @@ pub struct Scene {
     /// What bots do one after another, in roles (`ablauf.rs`).
     #[serde(default)]
     pub ablauf: Vec<Role>,
+    /// Bots with a job (`jobs.rs`).
+    pub jobs: Option<jobs::Rules>,
+    /// Bots that go shopping (`shops.rs`).
     pub shops: Option<shops::Rules>,
 }
 
@@ -143,9 +148,10 @@ impl Scene {
             && scene.cue.is_empty()
             && scene.fight.is_none()
             && scene.ablauf.is_empty()
+            && scene.jobs.is_none()
             && scene.shops.is_none()
         {
-            return Err("the scene has nothing for the bots to do".to_owned());
+            return Err("the scene has no weights, cues, fight, ablauf, jobs or shops".to_owned());
         }
         if w.total() > 0
             && (scene.beat_ms == 0 || scene.radius < 0 || scene.radius_z.is_some_and(|r| r < 0))
@@ -174,6 +180,7 @@ impl Scene {
             }
         }
         scene.fight.as_ref().map_or(Ok(()), Rules::check)?;
+        scene.jobs.as_ref().map_or(Ok(()), jobs::Rules::check)?;
         ablauf::check(&scene.ablauf)?;
         Ok(scene)
     }

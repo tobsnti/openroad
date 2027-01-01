@@ -1,23 +1,17 @@
-# Who can take a quest of quests.tsv, where that is not everybody from ten levels below it on who
-# did those that lead to it by the user's files.
+# Who can take a quest of quests.tsv, where that is not everybody who did those that lead to it by
+# the user's files and has the level that they name, or if they name none, one from ten levels below
+# that of the quest on.
 #
-# level: the level that a character needs.
+# level: the level that a character needs. `-` where that is right.
 # country: the country that it has to be from, 0 for China and 1 for Europe, `-` for any.
 # suit: the job whose suit it has to wear, `trader`, `thief` or `hunter`, or after a `!` must not
 #   wear. `-` if that does not matter.
 # after: the quests that come before it instead of those of the user's files, with a + between
-#   them, and after a = how often the character has to have done one, if that is not once. A ! is
-#   before one that has to be closed to it: it gave that up, or closed it with an answer
-#   (quest_answers.tsv). `-` where the files are right.
+#   them, a / between those of which one is enough, and after a = how often the character has to
+#   have done one, if that is not once. A ! is before one that has to be closed to it: it gave that
+#   up, or closed it with an answer (quest_answers.tsv). `-` where the files are right.
 #
 # quest	level	country	suit	after
-QNO_CA_THIEF_4	21	-	-	-
-QNO_CA_THIEF_5	21	-	-	-
-QNO_CA_TREASURE_4	23	-	-	-
-QNO_EU_EASTEU_11	5	-	-	-
-QNO_EU_EASTEU_14	6	-	-	-
-QNO_EU_EASTEU_11_1	5	-	-	-
-QNO_EU_EASTEU_17_1	7	-	-	-
 QNO_WC_SOLDIER_EA2_3	13	-	-	-
 QNO_CH_HWAN_1_1	95	0	-	-
 QNO_CH_HWAN_1_2	95	-	-	-
@@ -47,48 +41,54 @@ QNO_EU_HWAN_2_3	100	-	-	-
 QNO_EU_HWAN_2_4	100	-	-	-
 QNO_EU_HWAN_2_5	100	-	-	-
 QNO_EU_HWAN_2_6	100	-	-	-
-QNO_SD_GU_001	105	-	trader	-
-QNO_SD_GU_002	105	-	hunter	-
-QNO_SD_GU_003	105	-	thief	-
-QNO_SD_GU_004	105	-	trader	-
-QNO_SD_GU_005	105	-	trader	-
-QNO_SD_GU_006	105	-	trader	-
-QNO_SD_GU_007	105	-	trader	-
-QNO_SD_GU_008	105	-	trader	-
-QNO_SD_GU_010	105	-	hunter	-
-QNO_SD_GU_011	105	-	hunter	-
-QNO_SD_GU_012	105	-	hunter	-
-QNO_SD_GU_013	105	-	hunter	-
-QNO_SD_GU_014	105	-	hunter	-
-QNO_SD_GU_016	105	-	thief	-
-QNO_SD_GU_017	105	-	thief	-
-QNO_SD_GU_018	105	-	thief	-
-QNO_SD_GU_019	105	-	thief	-
-QNO_SD_GU_020	105	-	thief	-
-QNO_SD_GU_022	105	-	trader	-
-QNO_SD_GU_023	105	-	trader	-
-QNO_SD_GU_024	105	-	trader	-
-QNO_SD_GU_025	105	-	trader	-
-QNO_SD_GU_026	105	-	trader	-
-QNO_SD_GU_028	105	-	hunter	-
-QNO_SD_GU_029	105	-	hunter	-
-QNO_SD_GU_030	105	-	hunter	-
-QNO_SD_GU_031	105	-	hunter	-
-QNO_SD_GU_032	105	-	hunter	-
-QNO_SD_GU_034	105	-	thief	-
-QNO_SD_GU_035	105	-	thief	-
-QNO_SD_GU_036	105	-	thief	-
-QNO_SD_GU_037	105	-	thief	-
-QNO_SD_GU_038	105	-	thief	-
+QNO_SD_GU_001	-	-	trader	-
+QNO_SD_GU_002	-	-	hunter	-
+QNO_SD_GU_003	-	-	thief	-
+QNO_SD_GU_004	-	-	trader	-
+QNO_SD_GU_005	-	-	trader	-
+QNO_SD_GU_006	-	-	trader	-
+QNO_SD_GU_007	-	-	trader	-
+QNO_SD_GU_008	-	-	trader	-
+QNO_SD_GU_010	-	-	hunter	-
+QNO_SD_GU_011	-	-	hunter	-
+QNO_SD_GU_012	-	-	hunter	-
+QNO_SD_GU_013	-	-	hunter	-
+QNO_SD_GU_014	-	-	hunter	-
+QNO_SD_GU_016	-	-	thief	-
+QNO_SD_GU_017	-	-	thief	-
+QNO_SD_GU_018	-	-	thief	-
+QNO_SD_GU_019	-	-	thief	-
+QNO_SD_GU_020	-	-	thief	-
+QNO_SD_GU_022	-	-	trader	-
+QNO_SD_GU_023	-	-	trader	-
+QNO_SD_GU_024	-	-	trader	-
+QNO_SD_GU_025	-	-	trader	-
+QNO_SD_GU_026	-	-	trader	-
+QNO_SD_GU_028	-	-	hunter	-
+QNO_SD_GU_029	-	-	hunter	-
+QNO_SD_GU_030	-	-	hunter	-
+QNO_SD_GU_031	-	-	hunter	-
+QNO_SD_GU_032	-	-	hunter	-
+QNO_SD_GU_034	-	-	thief	-
+QNO_SD_GU_035	-	-	thief	-
+QNO_SD_GU_036	-	-	thief	-
+QNO_SD_GU_037	-	-	thief	-
+QNO_SD_GU_038	-	-	thief	-
 QNO_TRADE_CH_SPECIAL2_1	20	-	trader	-
 QNO_TRADE_WC_SPECIAL2_1	30	-	trader	-
 QNO_TRADE_TK_SPECIAL_1	60	-	trader	-
 QNO_TRADE_RM_SPECIAL_1	70	-	trader	-
 QNO_WC_WAREHOUSE_W_2	18	-	-	-
 QNO_WC_WAREHOUSE_W_3	18	-	-	QNO_WC_WAREHOUSE_W_2=2
-QNO_WC_SMITH_2	30	-	-	QNO_WC_SMITH_1+QNO_WC_FERRY3_1
-QNO_WC_PRIEST3_1	59	-	-	-
-QNO_KT_SMITH_2	55	-	-	QNO_KT_ACCESSORY_1=3
-QNO_KT_ACCESSORY_2	55	-	-	QNO_KT_ACCESSORY_1=3+!QNO_KT_SMITH_2
-QNO_KT_ACCESSORY_3	55	-	-	-
-QNO_KT_SMITH_3	55	-	-	-
+QNO_WC_SMITH_2	-	-	-	QNO_WC_SMITH_1+QNO_WC_FERRY3_1
+QNO_KT_SMITH_2	-	-	-	QNO_KT_ACCESSORY_1=3
+QNO_KT_ACCESSORY_2	-	-	-	QNO_KT_ACCESSORY_1=3+!QNO_KT_SMITH_2
+QNO_FW_BA1_013	-	-	-	QNO_FW_BA1_012
+QNO_FW_RS1_006	-	-	-	QNO_FW_RS1_005
+QNO_FW_BA2_006	72	-	-	-
+QNO_SD_HW_001	-	-	-	QNO_SD_HW_017/QNO_SD_HW_021
+QNO_SD_HW_009	-	-	-	QNO_SD_HW_019/QNO_SD_HW_023
+QNO_SD_HW_018	-	0	-	-
+QNO_SD_HW_020	-	0	-	-
+QNO_SD_HW_022	-	1	-	-
+QNO_SD_HW_024	-	1	-	-

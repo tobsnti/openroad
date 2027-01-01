@@ -1,0 +1,9 @@
+{
+  "konto": {"name": "test", "passwort": "test"},
+  "charakter": {"name": "Gilgamesh", "ref": 1907, "level": 20, "exp": 0, "gold": 100000, "hp": 1000, "mp": 1000,
+    "str": 39, "int": 39, "statuspunkte": 0, "steht": {"region": 25000, "x": 962, "y": -32, "z": 1004}},
+  "reihe": [
+    {"level": 60, "steht": {"region": 25000, "x": 962, "y": -32, "z": 1004}},
+    {"level": 45}, {"level": 45}, {}, {}, {}, {}, {}
+  ]
+}

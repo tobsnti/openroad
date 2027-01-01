@@ -17,17 +17,16 @@
 //! smileys), decoded top-down they are upside down.
 //!
 //! Where the client needs it: the original formats the file name itself, as
-//! `"G%u_%u_%u.crb"` (`sro_client.exe` VA 0xde176c, used at 0x9a48b0) for a
-//! guild crest and `"A%u_%u_%u.crb"` (VA 0xde177c, used at 0x9a4887) for an
+//! `"G%u_%u_%u.crb"` for a guild crest and `"A%u_%u_%u.crb"` for an
 //! alliance crest — a session global we have not identified, then the id and
 //! the crest revision, which are the wire fields we already read in the
 //! entity-spawn tail (`packets/src/agent/spawn_reader.rs:165`: crest rev, union id,
 //! union crest rev) and in `EntityGuild`. The same function allocates
-//! 0x100 bytes for the pixel buffer (0x7983ea), which is where the 256 below
+//! 0x100 bytes for the pixel buffer, which is where the 256 below
 //! comes from independently of the MIT tool. `plugins/net/guild/crest.rs` has the
 //! pictures the server sent, and the name plates draw them. The original draws the
 //! crests of who holds a fortress too, on the world map and on the fortress itself
-//! `[F OpenVSRO, e404152d5: CNIFWorldMap, CGame]`; here they are still missing.
+//! `[F OpenVSRO, e404152d5]`; here they are still missing.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;

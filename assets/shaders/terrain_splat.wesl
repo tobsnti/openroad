@@ -18,6 +18,7 @@ import bevy_pbr::render::{
     mesh_view_bindings::{view, lights},
     mesh_bindings::mesh,
 };
+import package::shaders::baked_shade::baked_shade;
 @if(SKINNED) import bevy_pbr::render::skinning::{skin_model, skin_normals};
 @if(LOAD_PREPASS_NORMALS) import bevy_pbr::prepass::utils as prepass_utils;
 
@@ -140,9 +141,9 @@ var lightmap_tex: texture_2d<f32>;
 //            (live calibration sliders in the render-debug panel);
 //   [2].z  = lightmap strength: 1 = vanilla baked shadows, 0 = PBR mode (the
 //            environment plugin's hotkey-N switch swaps them for cascaded shadow
-//            maps). Note: only the dynamic lighting mode substitutes real shadows —
-//            baked bypasses apply_pbr_lighting, so strength 0 there just
-//            leaves the ground unshaded;
+//            maps). Baked bypasses apply_pbr_lighting, so strength 0 there just
+//            leaves the ground unshaded; at strength 1 it takes the characters'
+//            shadows from `baked_shade.wesl` (hybrid mode);
 //   [2].w  = slope-aware albedo sampling: 0 = off (XZ only, as before),
 //            1 = one extra projection on steep fragments, 2 = both.
 //            Was an extra sun-shadow darkening that had been dead (always 0)
@@ -151,8 +152,9 @@ var lightmap_tex: texture_2d<f32>;
 //   [3]    = snow cover (`TerrainSnowCover`, written apart from the rest):
 //            .x = how much snow has settled, 0 = bare ground (the original) .. 1;
 //            .y = the ground tile it is drawn with; .zw unused.
+//   [4], [5] = the light of the hour (`Daylight`): .rgb = of the sky, of the sun; .a unused.
 @group(constants::MATERIAL_BIND_GROUP) @binding(6)
-var<uniform> terrain_params: array<vec4<f32>, 4>;
+var<uniform> terrain_params: array<vec4<f32>, 6>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7)
 var tile_array_1: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8)
@@ -303,6 +305,13 @@ fn fragment(
     var lightmap = vec3(1.0);
     if terrain_params[2].z > 0.0 {
         lightmap = sample_lightmap(region_x, region_z, dground_dx, dground_dy);
+        // Only the baked ground: the dynamic one takes its shadows in `apply_pbr_lighting`.
+        if terrain_params[1].x >= 0.5 {
+            lightmap = baked_shade(
+                lightmap, terrain_params[4].rgb, terrain_params[5].rgb,
+                in.world_position, in.world_normal, in.position.xy,
+            );
+        }
     }
     color = vec4(color.rgb * lightmap, color.a);
 

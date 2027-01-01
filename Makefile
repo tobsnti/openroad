@@ -69,7 +69,7 @@ help:
 	@echo "  opcodes         Check the opcode ledger against the packets! macro"
 	@echo "  addresses       Hold the original's addresses and source-file names per directory at their ceiling"
 	@echo "  ratchets        Count the patterns in scripts/ratchets.toml; a count above its ceiling fails"
-	@echo "  provenance      Check that ported files name their origin and AGPL text stays in server/ and tools/"
+	@echo "  provenance      Check that ported files name their origin"
 	@echo "  layers          Check the crate layers and the bevy-free crates (xtask/layers.toml)"
 	@echo "  features        Check what the server's features use of each other (xtask/src/features.rs)"
 	@echo "  reference-data  Check textdata column indices against SR_Db2Media (SRO_REFS_PATH)"
@@ -336,7 +336,7 @@ addresses:
 ratchets:
 	python3 scripts/ratchets.py
 
-# Ported code names its origin; AGPL text stays in server/ and tools/ (CONTRIBUTING.md).
+# Ported code names its origin, and where it may go (THIRD-PARTY.md).
 provenance:
 	python3 scripts/check_provenance.py
 
@@ -465,12 +465,12 @@ profile:
 			echo "      (no /dev/dri) and renders in software, so its frame times are"; \
 			echo "      llvmpipe's. The CPU span ranking is still valid. For a"; \
 			echo "      representative capture use 'make profile windows'."; \
-			SCENE=$${SCENE:-world} cargo run -p client --features profile-chrome $(CARGO_PROFILE_FLAG); \
+			OPENROAD_UNCAPPED=1 SCENE=$${SCENE:-world} cargo run -p client --features profile-chrome $(CARGO_PROFILE_FLAG); \
 			echo; echo "Wrote trace-<nanos>.json. Rank it with:"; \
 			echo "  cargo run -p tools --bin trace_summary -- trace-*.json --top 30" ;; \
 		tracy) set -a; [ ! -f .env ] || . ./.env; set +a; unset RUST_LOG; \
 			echo "Start the Tracy profiler GUI first; it connects on TCP 8086."; \
-			SCENE=$${SCENE:-world} cargo run -p client --features profile-tracy $(CARGO_PROFILE_FLAG) ;; \
+			OPENROAD_UNCAPPED=1 SCENE=$${SCENE:-world} cargo run -p client --features profile-tracy $(CARGO_PROFILE_FLAG) ;; \
 		windows|windows-tracy) \
 			command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || { echo "Missing mingw-w64. Install: sudo apt install gcc-mingw-w64-x86-64"; exit 1; }; \
 			case "$(PROFILE_TARGET)" in \
@@ -502,7 +502,7 @@ profile:
 				echo "config.yaml and an assets/ folder:"; \
 				echo; \
 				echo "  cp target/x86_64-pc-windows-gnu/$(if $(RELEASE_SELECTED),release,debug)/client.exe /mnt/c/coding/openroad/client-profile.exe"; \
-				echo "  # PowerShell:  cd C:/coding/openroad ; ./client-profile.exe"; \
+				echo "  # PowerShell:  cd C:/coding/openroad ; \$$env:OPENROAD_UNCAPPED=1 ; ./client-profile.exe"; \
 				echo; \
 				if [ "$$FEATURE" = profile-tracy ]; then \
 					echo "This build links C++ (TracyClient.cpp), so unlike the normal client it"; \

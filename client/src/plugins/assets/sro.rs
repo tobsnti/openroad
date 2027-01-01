@@ -6,10 +6,12 @@ use bevy::asset::io::AssetSourceBuilder;
 use bevy::asset::AssetApp;
 use bevy::ecs::resource::Resource;
 
-use bevy_pk2::prelude::{Archive, Pk2Key};
+use bevy_pk2::prelude::{Archive, Pk2Key, ResolveError};
 use sro_formats::pk2::stamp::{stamp, ARCHIVES};
+use sro_formats::pk2::{Error, CONFIG_FILE};
 
 use crate::plugins::assets::fallback_reader::FallbackAssetReader;
+use crate::start_error::StartError;
 
 /// A shared handle on the opened Media.pk2 for consumers that need direct
 /// archive access (directory listings) outside the asset-server path — e.g.
@@ -60,21 +62,83 @@ fn pk2_stamp(dir: &Path, archives: &[Archive]) -> String {
     stamp(&rows)
 }
 
-pub struct SroAssetPlugin;
+/// The game's archives as asset sources. They are opened before the app is
+/// built ([`SroAssetPlugin::open`]), so that a missing one is a value `main`
+/// can show the player.
+pub struct SroAssetPlugin {
+    /// In the order of [`ARCHIVES`].
+    archives: [Archive; ARCHIVES.len()],
+}
+
+impl SroAssetPlugin {
+    /// Opens the archives in `dir`, or says which part of the setup is missing.
+    pub fn open(dir: &Path, key: Result<Pk2Key, ResolveError>) -> Result<Self, StartError> {
+        println!("PK2 directory: {}", dir.display());
+        let error = |what: String, help: &str| StartError {
+            what,
+            looked_in: dir.to_path_buf(),
+            help: help.into(),
+        };
+        let missing: Vec<_> = ARCHIVES
+            .into_iter()
+            .filter(|name| !dir.join(name).is_file())
+            .collect();
+        if !missing.is_empty() {
+            let what = if dir.is_dir() {
+                format!("Archives of the game are missing: {}.", missing.join(", "))
+            } else {
+                "The folder with the archives of the game does not exist.".into()
+            };
+            return Err(error(
+                what,
+                &format!(
+                    "Copy {} from your own Silkroad installation into this folder, or set \
+                     SRO_PK2_PATH to the folder that holds them.",
+                    ARCHIVES.join(", ")
+                ),
+            ));
+        }
+
+        // The archive key is not compiled in, so a missing one is a configuration
+        // error rather than a fallback.
+        let key = key.map_err(|why| StartError {
+            what: match why {
+                ResolveError::NotConfigured { .. } => {
+                    "There is no key for the archives of the game.".into()
+                }
+                why => why.to_string(),
+            },
+            looked_in: std::path::absolute(CONFIG_FILE).unwrap_or_else(|_| CONFIG_FILE.into()),
+            help: KEY_HELP.into(),
+        })?;
+
+        let mut archives = Vec::with_capacity(ARCHIVES.len());
+        for name in ARCHIVES {
+            archives.push(
+                Archive::open(dir.join(name), &key).map_err(|why| match why {
+                    Error::WrongKey => error(format!("The key does not open {name}."), KEY_HELP),
+                    why => error(
+                        format!("{name} cannot be read: {why:?}."),
+                        "Copy the archive from your Silkroad installation again.",
+                    ),
+                })?,
+            );
+        }
+        println!("PK2 stamp: {}", pk2_stamp(dir, &archives));
+        let Ok::<[Archive; ARCHIVES.len()], _>(archives) = archives.try_into() else {
+            unreachable!("one archive for each name");
+        };
+        Ok(Self { archives })
+    }
+}
+
+const KEY_HELP: &str = "Write the key and the salt that belong to your archives under `pk2:` in \
+                        config.yaml, both in quotes. config.example.yaml shows the place.";
 
 impl Plugin for SroAssetPlugin {
     fn build(&self, app: &mut App) {
-        let sro_path = pk2_dir();
-        println!("PK2 directory: {}", sro_path.display());
-
-        // The archive key is the user's, not ours: it is not compiled in, so a
-        // missing one is a configuration error rather than a fallback. This
-        // runs before the window exists, so the message is all the user gets.
-        let key = Pk2Key::resolve().unwrap_or_else(|err| panic!("{err}"));
-
-        let archives = ARCHIVES.map(|name| Archive::open_or_panic(sro_path.join(name), &key));
-        println!("PK2 stamp: {}", pk2_stamp(&sro_path, &archives));
-        let [media_archive, map_archive, data_archive, music_archive, particles_archive] = archives;
+        let [media_archive, map_archive, data_archive, music_archive, particles_archive] =
+            self.archives.clone();
         app.insert_resource(MediaArchive(media_archive.clone()));
         app.insert_resource(DataArchive(data_archive.clone()));
         // Wrapped in `FallbackAssetReader` so one missing `.ddj`/`.wav` file
@@ -102,5 +166,51 @@ impl Plugin for SroAssetPlugin {
             "particles",
             AssetSourceBuilder::new(move || particles_reader.clone()),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(dir: &Path, key: Result<Pk2Key, ResolveError>) -> StartError {
+        match SroAssetPlugin::open(dir, key) {
+            Err(error) => error,
+            Ok(_) => panic!("{} holds no game", dir.display()),
+        }
+    }
+
+    /// Folder, archives, key: each is named when it is what is missing.
+    #[test]
+    fn each_missing_part_of_the_setup_is_named() {
+        let dir = std::env::temp_dir().join(format!("openroad-start-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let no_key = || {
+            Err(ResolveError::NotConfigured {
+                looked_in: CONFIG_FILE.into(),
+            })
+        };
+
+        let no_folder = refusal(&dir, no_key());
+        assert!(no_folder.what.contains("does not exist"), "{no_folder}");
+        assert_eq!(no_folder.looked_in, dir);
+
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("Media.pk2"), "no archive").expect("write");
+        let no_archive = refusal(&dir, no_key());
+        assert!(no_archive.what.contains("Map.pk2"), "{no_archive}");
+        assert!(!no_archive.what.contains("Media.pk2"), "{no_archive}");
+
+        for name in ARCHIVES {
+            std::fs::write(dir.join(name), "no archive").expect("write");
+        }
+        let without = refusal(&dir, no_key());
+        assert!(without.what.contains("no key"), "{without}");
+        assert!(without.looked_in.ends_with(CONFIG_FILE), "{without}");
+
+        let broken = refusal(&dir, Ok(Pk2Key::from_config("sekret1", "00").unwrap()));
+        assert!(broken.what.contains("Media.pk2 cannot be read"), "{broken}");
+        assert!(!broken.to_string().contains("sekret1"), "{broken}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -18,6 +18,7 @@ mod hit_shakes;
 pub(crate) mod hit_sounds;
 pub(crate) mod leap;
 mod orbs;
+pub(crate) mod struck;
 
 use packets::agent::prelude::{
     ActionKind, AilmentDamage, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate,
@@ -26,6 +27,7 @@ use packets::agent::prelude::{
 };
 
 use crate::commands::SpawnedFromResource;
+use crate::core::hands::hands_are_free;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
@@ -137,6 +139,9 @@ pub struct DamagePopup {
     /// discriminator); "BLOCK" is the label we present for the whole avoided
     /// class. Mutually exclusive with `critical`, which needs a number.
     pub blocked: bool,
+    /// The hit was to bring states alone, and the target kept them off: a word tells of it
+    /// where others have a number, and `amount` is 0 [F OpenVSRO, e404152d5].
+    pub resisted: bool,
     /// Not styled yet (vanilla shows no special art); kept for death-effect
     /// consumers.
     #[allow(dead_code)]
@@ -317,7 +322,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin))
+        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin, struck::plugin))
             .init_resource::<ActiveAttack>()
             .init_resource::<action_slot::ActionSlot>()
             .add_message::<action_slot::ActionRefused>()
@@ -330,8 +335,9 @@ impl Plugin for CombatPlugin {
                 Update,
                 (
                     // Who sits gets up first (`player::sit`).
-                    send_attack_request.run_if(not(player_sits)),
-                    send_pickup_request.run_if(not(player_sits)),
+                    (send_attack_request, send_pickup_request)
+                        .run_if(not(player_sits))
+                        .run_if(hands_are_free),
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
                     // A refused skill brings a failed 0xB070 as well, which only
@@ -673,6 +679,7 @@ fn queue_damage_popups(
                             amount: 0,
                             critical: false,
                             blocked: true,
+                            resisted: false,
                             killing_blow: false,
                             set,
                             knockdown: None,
@@ -682,10 +689,9 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547), nor does a hit that took
-            // nothing: the original draws no digit for a 0 [F OpenVSRO, e404152d5].
-            let value = hit.value().filter(|value| value.amount > 0);
-            let Some(value) = value else { continue };
+            // every other payload-less arm carries no popup (#547). A hit that took nothing
+            // has one: it looks and sounds like any other [F OpenVSRO, e404152d5].
+            let Some(value) = hit.value() else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;
             let Some(anchor) = anchor else {
@@ -719,6 +725,7 @@ fn queue_damage_popups(
                     amount: value.amount,
                     critical: value.is_critical(),
                     blocked: false,
+                    resisted: hit.is_resisted(),
                     killing_blow,
                     set,
                     knockdown,
@@ -1428,6 +1435,7 @@ fn on_ailment_damage(
             amount: told.damage,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow: false,
             set: HitcountSet::Ailment { on_monster },
             knockdown: None,
@@ -1521,6 +1529,7 @@ fn on_part_taken(
                 amount: *amount,
                 critical: false,
                 blocked: false,
+                resisted: false,
                 killing_blow: *killing_blow,
                 set: HitcountSet::Part { own },
                 knockdown: None,

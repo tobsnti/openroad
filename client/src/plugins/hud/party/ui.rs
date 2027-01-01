@@ -53,9 +53,8 @@ use crate::plugins::hud::party::model::{
 };
 use crate::plugins::hud::player_mini_info::{gauge_fill, PlayerVitals};
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::net::entities::DisplayName;
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::party::{PartyAction, PartyCreateSetup, PartyRoster};
-use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -730,7 +729,7 @@ pub fn compute_party_views(
     pending: Option<Res<PartyCreateSetup>>,
     config: Res<ClientConfig>,
     tables: Res<Tables>,
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
     mut views: ResMut<PartyRowViews>,
 ) {
     let char_data = &tables.character_data;
@@ -739,7 +738,7 @@ pub fn compute_party_views(
         return;
     };
     let settings = &config.hud.party;
-    let local_name = local.single().ok().map(|name| name.0.as_str());
+    let local_name = own_name.get();
 
     views.rows = roster_rows(&roster)
         .iter()
@@ -948,19 +947,24 @@ pub fn party_gauges_need_refresh(
 
 /// Paint both gauges of every row. The player's own ones show what the player's panel does, not the
 /// tenths the server tells the party. They glide there, but only in the row of a member: the row of
-/// the leader jumps like those of the others [F OpenVSRO, e404152d5: CIFPartySlot, CIFParty].
+/// the leader jumps like those of the others [F OpenVSRO, e404152d5: CIFPartySlot, CIFParty]. With
+/// `hud.gauge_glide` they glide in every row.
 pub fn refresh_party_gauges(
     views: Res<PartyRowViews>,
     vitals: Res<PlayerVitals>,
+    config: Option<Res<ClientConfig>>,
     mut hp: Query<(&PartyHpFill, &mut Glide)>,
     mut mp: Query<(&PartyMpFill, &mut Glide), Without<PartyHpFill>>,
 ) {
+    let glides = config.is_some_and(|config| config.hud.gauge_glide);
+    let id = |view: &RowView| view.member_id.map(u64::from);
     let next = |row: usize, gauge: Glide, own: f32, told: fn(&RowView) -> f32| {
         let view = views.get(row);
         match view {
             Some(view) if view.is_local && row > 0 => gauge.to(own),
-            Some(view) if view.is_local => Glide::at(own),
-            view => Glide::at(view.map_or(0.0, told)),
+            Some(view) if view.is_local => gauge.follow(id(view), own, glides),
+            Some(view) => gauge.follow(id(view), told(view), glides),
+            None => Glide::at(0.0),
         }
     };
     let own = gauge_fill(vitals.hp, vitals.max_hp);
@@ -1048,7 +1052,7 @@ fn on_party_row_click(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
     roots: Query<Entity, With<ContextMenuRoot>>,
     mut owner: ResMut<ContextMenuOwner>,
     mut state: ResMut<PartyWindowState>,
@@ -1069,7 +1073,6 @@ fn on_party_row_click(
     close_context_menus(&mut commands, &roots, &mut owner);
     state.context_member = view.member_id;
 
-    let local_name = local.single().ok().map(|name| name.0.as_str());
     let items = [
         ContextMenuItem {
             label: ui_strings
@@ -1078,7 +1081,7 @@ fn on_party_row_click(
             // Kicking is the leader's privilege, it needs a JID to name, and
             // nobody kicks themselves — the row for the local player offers
             // Leave, which is the same verb the row's own button carries.
-            enabled: we_lead(&roster, local_name) && view.member_id.is_some() && !view.is_local,
+            enabled: we_lead(&roster, own_name.get()) && view.member_id.is_some() && !view.is_local,
         },
         ContextMenuItem {
             label: ui_strings

@@ -5,14 +5,15 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 
-use packets::agent::character_data::InventoryItem;
+use packets::agent::character_data::{InventoryItem, COS_STATE_SUMMONED};
 use sro_textdata::media_path;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
-use crate::plugins::hud::flipbook::Sheet;
+use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::flipbook::{Flipbook, Sheet};
 use crate::plugins::hud::game_window::art_piece;
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::net::inventory::stack_count;
+use crate::plugins::net::inventory::{awake_for, stack_count};
 use crate::plugins::textdata::ClientItemData;
 
 /// The side of a slot. In a grid they are 36 apart, the rest is the lattice's.
@@ -91,6 +92,103 @@ fn write_stack_counts(
     }
 }
 
+/// The light that runs along the edge of a picture, as a child of the slot over the picture. Every
+/// slot that holds an item has it [F OpenVSRO, e404152d5], so what is rare in the bag is rare in a
+/// shop too.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[require(
+    Node = over_slot(),
+    ImageNode = stretched(),
+    Visibility = Visibility::Hidden,
+    Pickable = Pickable::IGNORE
+)]
+pub enum SlotEdge {
+    #[default]
+    None,
+    /// A Seal grade.
+    Rare,
+    /// A devil's spirit that is awake.
+    Awake,
+    /// The scroll of a pet that is out. Ours: the original has no mark for it.
+    Summoned,
+}
+
+static RARE: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_RARE"));
+static AWAKE: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_NASRUN"));
+
+/// [`SlotEdge::Summoned`] borrows the sheet of a spirit. Green, as the picture of a dead pet is
+/// blue.
+const SUMMONED_TINT: Color = Color::srgb(0.36, 0.9, 0.45);
+
+impl SlotEdge {
+    /// The grade says most about an item, so it goes before what the item is doing. Without a
+    /// picture there is no edge either. Goods of a shop are a `row` alone.
+    pub fn of(row: Option<&ItemDataRow>, item: Option<&InventoryItem>) -> Self {
+        let Some(row) = row.filter(|row| row.icon_path().is_some()) else {
+            return Self::None;
+        };
+        if row.seal_tier().is_some() {
+            return Self::Rare;
+        }
+        if item.and_then(awake_for).is_some_and(|left| left > 0) {
+            return Self::Awake;
+        }
+        match item.and_then(|item| item.data.cos_state()) {
+            Some(COS_STATE_SUMMONED) => Self::Summoned,
+            _ => Self::None,
+        }
+    }
+
+    fn sheet(self) -> Option<&'static Sheet> {
+        match self {
+            Self::None => None,
+            Self::Rare => Some(&RARE),
+            Self::Awake | Self::Summoned => Some(&AWAKE),
+        }
+    }
+}
+
+/// Draws the edges that are new or have changed. They keep how far they are seen through.
+fn draw_slot_edges(
+    mut edges: Query<(&SlotEdge, &mut ImageNode, &mut Visibility), Changed<SlotEdge>>,
+    asset_server: Res<AssetServer>,
+) {
+    for (edge, mut image, mut visibility) in &mut edges {
+        let Some(sheet) = edge.sheet() else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        let tint = match edge {
+            SlotEdge::Summoned => SUMMONED_TINT,
+            _ => Color::WHITE,
+        };
+        image.image = asset_server.load(sheet.art.as_str());
+        image.color = tint.with_alpha(image.color.alpha());
+        *visibility = Visibility::Inherited;
+    }
+}
+
+fn run_slot_edges(
+    time: Res<Time>,
+    config: Option<Res<ClientConfig>>,
+    mut edges: Query<(&SlotEdge, &mut ImageNode)>,
+) {
+    let frame_ms = config.and_then(|config| config.hud.icon_effect_frame_ms);
+    for (edge, mut image) in &mut edges {
+        let Some(sheet) = edge.sheet() else {
+            continue;
+        };
+        let book = Flipbook {
+            frame_ms: frame_ms.unwrap_or(sheet.book.frame_ms),
+            ..sheet.book
+        };
+        let frame = Some(book.rect_at(time.elapsed_secs()));
+        if image.rect != frame {
+            image.rect = frame;
+        }
+    }
+}
+
 /// What lies over the picture of a piece of equipment that is no use to the character, or soon
 /// will be none, as a child of the slot
 /// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`.
@@ -133,7 +231,7 @@ impl SlotMark {
 const SHEETS: &[u8] = include_bytes!("../../../../assets/ui/layout/or_slot.txt");
 
 /// The sheet `name` of `or_slot.txt`.
-pub(super) fn sheet(name: &str) -> Sheet {
+fn sheet(name: &str) -> Sheet {
     Sheet::of_file("or_slot.txt", SHEETS, name)
         .unwrap_or_else(|| panic!("or_slot.txt has no sheet {name}"))
 }
@@ -224,6 +322,7 @@ impl Plugin for SlotPlugin {
             (
                 write_stack_counts,
                 (draw_slot_marks, blink).chain(),
+                (draw_slot_edges, run_slot_edges).chain(),
                 run_repair_flashes,
             )
                 .before(UiSystems::Prepare),
@@ -233,6 +332,8 @@ impl Plugin for SlotPlugin {
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::character_data::ItemTypeData;
+
     use super::*;
     use crate::assets::textdata::{itemdata::ItemData, test_row};
     use crate::plugins::hud::store::ui::testing::stack;
@@ -323,11 +424,69 @@ mod tests {
         assert!(written(None).is_empty());
     }
 
+    fn wolf(code: &str, icon: &str) -> ItemDataRow {
+        let mut fields = vec![String::from("0"); 161];
+        fields[2] = String::from(code);
+        fields[54] = String::from(icon);
+        test_row(fields)
+    }
+
+    /// The scroll of a pet that is out, itself of a Seal grade or not.
+    #[test]
+    fn the_grade_of_an_item_goes_before_what_it_is_doing() {
+        let out = InventoryItem {
+            data: ItemTypeData::CosPet {
+                state: COS_STATE_SUMMONED,
+                cos_ref_id: None,
+                name: None,
+                rent_seconds: None,
+                extras: None,
+            },
+            ..stack(7, 1)
+        };
+        let icon = "item\\cos\\wolf.ddj";
+        let [rare, plain] =
+            ["ITEM_COS_P_WOLF_B_RARE", "ITEM_COS_P_WOLF"].map(|code| wolf(code, icon));
+        assert_eq!(SlotEdge::of(Some(&rare), Some(&out)), SlotEdge::Rare);
+        assert_eq!(SlotEdge::of(Some(&rare), None), SlotEdge::Rare);
+        assert_eq!(SlotEdge::of(Some(&plain), Some(&out)), SlotEdge::Summoned);
+        assert_eq!(SlotEdge::of(Some(&plain), None), SlotEdge::None);
+        let unseen = wolf("ITEM_COS_P_WOLF_B_RARE", "0");
+        assert_eq!(SlotEdge::of(Some(&unseen), None), SlotEdge::None);
+    }
+
+    /// An edge never shows without its sheet: an `ImageNode` without one is a white square.
+    #[test]
+    fn an_edge_is_seen_with_its_sheet_and_as_far_through_as_its_picture() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), SlotPlugin))
+            .init_asset::<Image>();
+        let half = ImageNode {
+            color: Color::srgba(1.0, 1.0, 1.0, 0.5),
+            ..stretched()
+        };
+        let edge = app.world_mut().spawn((SlotEdge::Rare, half)).id();
+        app.update();
+        let image = app.world().get::<ImageNode>(edge).unwrap();
+        assert!(image.image.path().is_some() && image.rect.is_some());
+        assert_eq!(image.color.alpha(), 0.5);
+        let seen = |app: &App| *app.world().get::<Visibility>(edge).unwrap();
+        assert_eq!(seen(&app), Visibility::Inherited);
+        app.world_mut().entity_mut(edge).insert(SlotEdge::None);
+        app.update();
+        assert_eq!(seen(&app), Visibility::Hidden);
+    }
+
     /// The sheets of a slot come from `or_slot.txt`: their frames lie on their
     /// art, and the light of a repair lies centred around the slot.
     #[test]
     fn the_sheets_of_a_slot_are_read_from_our_file() {
-        for book in [WORN_OUT.book, REPAIRED.book] {
+        for book in [RARE.book, AWAKE.book] {
+            let side = SLOT_SIZE;
+            assert_eq!(book.tile(), (side, side));
+            assert_eq!(book.frame_count, book.cols * book.rows);
+        }
+        for book in [WORN_OUT.book, REPAIRED.book, RARE.book, AWAKE.book] {
             let last = book.frame_rect(book.frame_count - 1);
             assert!(last.max.x <= book.sheet.0 && last.max.y <= book.sheet.1);
         }

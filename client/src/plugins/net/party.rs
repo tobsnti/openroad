@@ -39,12 +39,15 @@ use packets::agent::party::{
     PartyKickRequest, PartyLeave, PartyMemberCore, PartySetup, PartyUpdate,
 };
 
+use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::hud::system_message::model::{
     format_template, SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
-use crate::plugins::net::entities::{DisplayName, NetworkEntities};
-use crate::plugins::player::Player;
+use crate::plugins::net::character_info::ShownName;
+use crate::plugins::net::entities::{
+    DisplayName, NetworkEntities, PlayersInSight, NO_SUCH_PLAYER_FALLBACK,
+};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// A row of the player's `textuisystem.txt`: its key, and the English for where
@@ -286,15 +289,12 @@ fn merge_member(member: &mut PartyMemberCore, delta: &PartyMemberCore) {
 pub fn on_party_data(
     mut reader: MessageReader<PartyData>,
     mut roster: ResMut<PartyRoster>,
-    // A query, not a resource: the headless harness has no player entity, and
-    // an empty query is simply empty — a missing resource would panic the
-    // schedule instead.
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
 ) {
     for data in reader.read() {
         roster.apply_data(data);
-        if let Ok(name) = local.single() {
-            roster.learn_own_join_id(&name.0);
+        if let Some(name) = own_name.get() {
+            roster.learn_own_join_id(name);
         }
     }
 }
@@ -353,6 +353,67 @@ pub enum PartyAction {
 /// the dialog writes to when it lands.
 #[derive(Resource, Debug, Default, Clone, Copy)]
 pub struct PartyCreateSetup(pub PartySetup);
+
+/// The party's chat commands, verbatim from textuisystem: L666 `_PARTY_INVITE`
+/// and L683 `_PARTY_INVITE2` ask a player in sight, L667 `_PARTY_EXPEL` names a
+/// member, L671 `_PARTY_EXIT` takes nothing.
+pub(crate) const PARTY_COMMAND: ChatCommand = ChatCommand {
+    words: &[
+        "/InviteToParty",
+        "/party",
+        "/BanishFromParty",
+        "/LeaveTheParty",
+    ],
+    case: Case::Exact,
+};
+
+/// What the player reads when no member has the name. Our wording, as
+/// [`NO_SUCH_PLAYER_FALLBACK`].
+const NO_SUCH_MEMBER_FALLBACK: &str = "No party member by that name.";
+
+/// The party verbs typed in the chat. A name that resolves to nobody is told,
+/// not sent as id 0; a missing one is nothing to send.
+pub(crate) fn party_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    players: PlayersInSight,
+    roster: Res<PartyRoster>,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    mut actions: MessageWriter<PartyAction>,
+) {
+    for used in used.read().filter(|used| PARTY_COMMAND.owns(used)) {
+        let name = used.rest();
+        let action = if used.is("/LeaveTheParty") {
+            Some(PartyAction::Leave)
+        } else if name.is_empty() {
+            continue;
+        } else if used.is("/BanishFromParty") {
+            // Both halves are presence-masked, so a member the server has not
+            // named — or not given an id — cannot be kicked by name.
+            let member = roster
+                .members
+                .iter()
+                .find(|member| member.name.as_deref() == Some(name.as_str()));
+            member
+                .and_then(|member| member.member_id)
+                .map(PartyAction::Kick)
+        } else {
+            players.named(&name).map(|(_, id)| PartyAction::Invite(id))
+        };
+        let nobody = if used.is("/BanishFromParty") {
+            NO_SUCH_MEMBER_FALLBACK
+        } else {
+            NO_SUCH_PLAYER_FALLBACK
+        };
+        match (action, log.as_mut()) {
+            (Some(action), _) => {
+                actions.write(action);
+            }
+            (None, Some(log)) => log.tell(nobody),
+            // Without a HUD there is nobody to tell (see `report_ack`).
+            (None, None) => {}
+        }
+    }
+}
 
 /// Turn [`PartyAction`]s into wire packets.
 pub fn send_party_actions(
@@ -630,6 +691,7 @@ impl Plugin for PartyPlugin {
         app.init_resource::<PartyRoster>()
             .init_resource::<PartyCreateSetup>()
             .add_message::<PartyAction>()
+            .add_chat_command(PARTY_COMMAND)
             .add_systems(
                 Update,
                 (
@@ -638,6 +700,7 @@ impl Plugin for PartyPlugin {
                     on_party_create_response,
                     on_party_join_response,
                     on_party_invite_response,
+                    party_by_chat,
                     send_party_actions,
                 )
                     .chain(),

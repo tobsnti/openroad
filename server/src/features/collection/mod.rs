@@ -3,7 +3,8 @@
 //!
 //! Idea: the book has no packets of its own. A character's record (0x3013) says what is
 //! in it, and from then on the client enters a talisman by itself when it hears that the
-//! item was used (0xB04C) [F OpenVSRO, e404152d5].
+//! item was used (0xB04C) [F OpenVSRO, e404152d5]. The quests hear of a theme that is
+//! complete ([`Registrar::on_collected`]).
 
 mod tables;
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub(crate) fn register(r: &mut Registrar) {
     let steps = &[include_str!("migrations/0001_collection.sql")];
     r.persist::<Books>("collection", steps);
     r.item_use((3, 3, 12, 5), may_enter, enter);
+    r.collections(has);
     r.record(
         |record| record.collection.as_mut().map(|book| &mut book.themes),
         |world, c| CollectedTalismans::of(of(world, c.id).0),
@@ -53,8 +55,21 @@ fn may_enter(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
 fn enter(world: &mut World, uid: u32, ref_id: u32) {
     let id = id(world, uid);
     let mut book = of(world, id);
-    book.0.extend(world.refdata().talisman(ref_id));
+    let place = world.refdata().talisman(ref_id);
+    book.0.extend(place);
     world.state_mut::<Books>().0.insert(id, book);
+    if let Some((theme, _)) = place.filter(|(theme, _)| has(world, id, *theme)) {
+        world.collected(uid, theme);
+    }
+}
+
+/// Whether the character with the id `character` in the store has every talisman of the theme
+/// with the number `theme`.
+fn has(world: &World, character: u32, theme: u32) -> bool {
+    let of_theme = world.refdata().theme(theme);
+    let book = world.state::<Books>().0.get(character);
+    let entered = book.map_or(0, |book| book.0.range((theme, 0)..(theme + 1, 0)).count());
+    of_theme.is_some_and(|theme| entered == theme.item_count as usize)
 }
 
 /// The id in the store of the character `uid`, who uses an item.

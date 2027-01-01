@@ -18,6 +18,7 @@ pub mod posts;
 pub mod union;
 mod update;
 pub mod war;
+pub mod war_mark;
 
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
@@ -51,10 +52,14 @@ use packets::agent::spawn_reader::GuildTag;
 use self::crest::{worn, CrestPictures, Crests};
 use self::election::Election;
 use self::news::{ELECTION_RUNS, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
+pub use self::update::on_guild_update;
 use self::war::War;
+use self::war_mark::GuildAtWar;
+use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
-use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::entities::{NetworkEntities, PlayersInSight, NO_SUCH_PLAYER_FALLBACK};
 use crate::plugins::net::news::{News, NewsTeller};
 use crate::scenes::SceneState;
 
@@ -320,6 +325,37 @@ impl GuildAction {
     }
 }
 
+/// The chat commands that ask a player in sight into the guild, verbatim from
+/// textuisystem L684 `_GUILD_INVITE1`, L685 `_GUILD_INVITE2` and L692
+/// `_GUILD_INVITE`.
+pub(crate) const GUILD_COMMAND: ChatCommand = ChatCommand {
+    words: &["/join", "/guild", "/g"],
+    case: Case::Exact,
+};
+
+/// A guild invite typed in the chat, to the player of that name in sight.
+pub(crate) fn guild_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    players: PlayersInSight,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    mut actions: MessageWriter<GuildAction>,
+) {
+    for used in used.read().filter(|used| GUILD_COMMAND.owns(used)) {
+        let name = used.rest();
+        if name.is_empty() {
+            continue;
+        }
+        match (players.named(&name), log.as_mut()) {
+            (Some((_, id)), _) => {
+                actions.write(GuildAction::Invite(id));
+            }
+            (None, Some(log)) => log.tell(NO_SUCH_PLAYER_FALLBACK),
+            // This plugin runs without a HUD too, and then nobody is told.
+            (None, None) => {}
+        }
+    }
+}
+
 /// Turn [`GuildAction`]s into wire packets.
 pub fn send_guild_actions(mut reader: MessageReader<GuildAction>, out: NetOut) {
     for action in reader.read() {
@@ -520,7 +556,7 @@ pub fn on_entity_guild(
     for player in left.read() {
         if let Some(entity) = entities.get(player.entity_id) {
             let mut entity = commands.entity(entity);
-            entity.try_remove::<(GuildTag, GuildNumber, Crests)>();
+            entity.try_remove::<(GuildTag, GuildNumber, Crests, GuildAtWar)>();
         }
     }
     for player in joined.read() {
@@ -534,7 +570,9 @@ pub fn on_entity_guild(
                 union: worn(player.union_id, player.union_crest),
             };
             let number = GuildNumber(player.guild_id);
-            commands.entity(entity).try_insert((tag, number, crests));
+            let mut entity = commands.entity(entity);
+            entity.try_insert((tag, number, crests));
+            war_mark::set(&mut entity, player.guild_id, player.at_peace);
         }
     }
 }
@@ -582,15 +620,17 @@ impl Plugin for GuildPlugin {
                     nickname::on_nicknames,
                     nickname::on_nickname_ack,
                     (posts::on_posts, posts::on_post_ack),
-                    send_guild_actions,
+                    (guild_by_chat, send_guild_actions).chain(),
                     on_guild_command_acks,
                     on_guild_master_acks,
                     on_guild_level_acks,
                     union::on_union_acks,
-                    on_entity_guild,
+                    (on_entity_guild, war_mark::on_state).chain(),
+                    war_mark::show.run_if(in_state(SceneState::GameWorld)),
                 ),
             )
             .add_message::<GuildAction>()
+            .add_chat_command(GUILD_COMMAND)
             // The window's alone otherwise, and this plugin runs without one too.
             .add_message::<Refusal>();
     }
@@ -610,8 +650,8 @@ mod tests {
     use packets::agent::guild_mercenary::GuildMercenaryAbilityAck;
     use packets::agent::guild_union::{UnionExpelAck, UnionInviteAck, UnionLeaveAck};
     use packets::agent::guild_war::{
-        GuildWarEndAck, GuildWarInfo, GuildWarPrizeAck, GuildWarRewardAck, GuildWarStartAck,
-        SiegeAuthorityUpdate, SiegeAuthorityUpdateAck,
+        GuildRelationUpdate, GuildWarEndAck, GuildWarInfo, GuildWarPrizeAck, GuildWarRewardAck,
+        GuildWarStartAck, SiegeAuthorityUpdate, SiegeAuthorityUpdateAck,
     };
 
     use crate::plugins::net::entities::NetworkId;
@@ -693,7 +733,8 @@ mod tests {
             .add_message::<GuildElectionVoteAck>()
             .add_message::<CrestUpdate>()
             .add_message::<EntityGuild>()
-            .add_message::<EntityGuildRemove>();
+            .add_message::<EntityGuildRemove>()
+            .add_message::<GuildRelationUpdate>();
         app
     }
 
@@ -718,12 +759,14 @@ mod tests {
         assert_eq!(shown, Some(("Wanderers", "Smith")));
         let number = |app: &App| app.world().get::<GuildNumber>(player).map(|guild| guild.0);
         assert_eq!(number(&app), Some(42));
+        assert!(app.world().entity(player).contains::<GuildAtWar>());
 
         app.world_mut()
             .write_message(EntityGuildRemove { entity_id: 7 });
         app.update();
         assert_eq!(app.world().get::<GuildTag>(player), None);
         assert_eq!(number(&app), None);
+        assert!(!app.world().entity(player).contains::<GuildAtWar>());
     }
 
     /// The intent-to-opcode mapping, pinned by the encoded bytes rather than by

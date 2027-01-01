@@ -29,9 +29,11 @@ use packets::agent::barena::ArenaRequest;
 use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
+use packets::agent::party_call::PartyCallListRequest;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 use packets::agent::shrine::ShrineWarRequest;
 use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
+use packets::agent::world_exit::WorldExitRequest;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::teleport::TeleportLink;
@@ -49,11 +51,13 @@ use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CAVE_EXIT, CONSIGNMENT,
     FORTRESS_AIDE, FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD,
-    MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
+    MAGIC_OPTION, PARTY_CALL, ROBBED_GOODS, TALK, TRADE, WORLD_EXIT,
 };
+use crate::plugins::hud::npc_dialog::return_point::{ChooseReturnPoint, ReturnPointLine};
 use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
+use crate::plugins::hud::npc_dialog::ways::{self, GateWays};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -61,12 +65,13 @@ use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::shrine_war::{self, GateUsers};
+use crate::plugins::hud::siege::{greeting, schedule};
 use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
+use crate::plugins::net::entities::{CharacterRef, DisplayName, Gate, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::siege::FortressHolders;
@@ -109,8 +114,9 @@ const OPTION_COLOR: Color = Color::srgb_u8(0xEF, 0xDA, 0xA4);
 const OPTION_HOVER_COLOR: Color = Color::srgb_u8(0xFF, 0x8A, 0x00);
 /// A line this character may not take. A click tells it why.
 const OPTION_DISABLED_COLOR: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
-/// **Ours**: the answers, once one is given.
-const ANSWERED_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
+/// A line that takes no click: the way into a tomb that is not open [F OpenVSRO, e404152d5] and,
+/// **ours**, the answers once one is given.
+const SHUT_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
 /// What a line above the options tells [F OpenVSRO, e404152d5].
 const NOTE_COLOR: Color = Color::srgb_u8(214, 255, 126);
 const SAFE_TRADES: (&str, &str) = (
@@ -128,6 +134,9 @@ const FORTRESS_APPLICATION: (&str, &str) = (
     "SN_FORTRESS_OFFICIAL_WARAPPLY",
     "Application / cancellation of fortress war",
 );
+/// The lines of the two NPCs in a part of the Forgotten World.
+const CALL_PARTY: (&str, &str) = ("UIIT_PAG_PARTY_SUMMON", "Summon Party member");
+const LEAVE_WORLD: (&str, &str) = ("UIIT_STT_DUNGEON_EXIT", "Exit Dungeon");
 
 #[derive(Component)]
 pub struct NpcDialogRoot;
@@ -142,6 +151,8 @@ enum DialogAction {
     Option(TalkOption),
     /// Takes the character to the teleporter with this id.
     Teleport(u32),
+    /// Takes the way of a gate with this number, from 0 on.
+    Way(u8),
     Guild(GuildLine),
     Job(JobLine),
     Academy,
@@ -153,8 +164,11 @@ enum DialogAction {
     Hire(Option<staff::Hire>),
     /// Asks how both sides stand in the war for the shrines.
     ShrineWar,
+    ReturnPoint(ReturnPointLine),
     Arena(ArenaLine),
     FlagWar(FlagWarOffer),
+    CallParty,
+    LeaveWorld,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -182,6 +196,7 @@ pub fn sync_dialog_window(
         Option<&DisplayName>,
         Option<&CharacterRef>,
         Option<&NpcTalkOptions>,
+        Option<&Gate>,
     )>,
     roster: Res<GuildRoster>,
     academy_roster: Res<AcademyRoster>,
@@ -193,7 +208,7 @@ pub fn sync_dialog_window(
         Res<ArenaManager>,
         Res<FlagWarHost>,
     ),
-    (gate, tax, place): (Res<WinchGate>, TownTax, PlayerPlace),
+    (gate, gate_ways, tax, place): (Res<WinchGate>, Res<GateWays>, TownTax, PlayerPlace),
     holders: Res<FortressHolders>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -221,6 +236,7 @@ pub fn sync_dialog_window(
         || academy_changed
         || tax.is_changed()
         || gates.is_changed()
+        || gate_ways.is_changed()
         || host.is_changed())
     {
         return;
@@ -248,7 +264,8 @@ pub fn sync_dialog_window(
     };
     let s = hud_scale();
 
-    let (display_name, char_ref, talk_options) = npcs.get(npc).unwrap_or((None, None, None));
+    let (display_name, char_ref, talk_options, passage) =
+        npcs.get(npc).unwrap_or((None, None, None, None));
     let name = display_name.map(|n| n.0.clone()).unwrap_or_default();
     let row = char_ref.and_then(|r| char_data.get(&(r.0 as i32)));
     // gate buildings have no characterdata row — their codename (the
@@ -386,11 +403,17 @@ pub fn sync_dialog_window(
                 let offered = has_shop && *page == DialogPage::Options;
                 let tax_note = tax.note(&tables).filter(|_| offered);
                 let gate_notes = gates.notes(codename, page, ui_strings);
-                for note in tax_note.into_iter().chain(gate_notes) {
+                let notes = tax_note.into_iter().chain(gate_notes);
+                let notes = notes.map(|note| (note, NOTE_COLOR));
+                let opened = passage.and_then(|gate| ways::words(gate.opened_with, &tables));
+                let opened = opened
+                    .into_iter()
+                    .flat_map(|[into, advice]| [(into, SPEECH_COLOR), (advice, NOTE_COLOR)]);
+                for (note, color) in opened.chain(notes) {
                     content.spawn((
                         Text::new(note),
                         font.clone(),
-                        TextColor(NOTE_COLOR),
+                        TextColor(color),
                         Node {
                             margin: UiRect::bottom(px(ROW * s)),
                             ..default()
@@ -430,6 +453,11 @@ pub fn sync_dialog_window(
                                 false => ("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
                             };
                             let action = DialogAction::Option(TalkOption::Store);
+                            lines.push((ui(key, fallback), action, true));
+                        }
+                        for line in ReturnPointLine::of(offers) {
+                            let (key, fallback) = line.label();
+                            let action = DialogAction::ReturnPoint(line);
                             lines.push((ui(key, fallback), action, true));
                         }
                         if teleporter.is_some() {
@@ -492,6 +520,16 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Helpers { fortress_id });
                             let holds = holders.post(fortress_id, &roster, &vitals.name);
                             lines.push((ui(key, fallback), action, holds.is_some()));
+                            for ((key, fallback), ask) in [
+                                (schedule::LINE, SiegeAsk::Schedule { fortress_id }),
+                                (greeting::TITLE, SiegeAsk::Greeting { fortress_id }),
+                                (
+                                    GuildLine::History.label(),
+                                    SiegeAsk::PointHistory { fortress_id },
+                                ),
+                            ] {
+                                lines.push((ui(key, fallback), DialogAction::Siege(ask), true));
+                            }
                             if cave::of(&tables, fortress_id).is_some() {
                                 let (key, fallback) = cave::CAVE;
                                 let action = DialogAction::Siege(SiegeAsk::Cave { fortress_id });
@@ -557,10 +595,23 @@ pub fn sync_dialog_window(
                             let (key, fallback) = flag_war::label(offer);
                             lines.push((ui(key, fallback), DialogAction::FlagWar(offer), true));
                         }
+                        if offers.contains(&PARTY_CALL) {
+                            let (key, fallback) = CALL_PARTY;
+                            lines.push((ui(key, fallback), DialogAction::CallParty, true));
+                        }
+                        if offers.contains(&WORLD_EXIT) {
+                            let (key, fallback) = LEAVE_WORLD;
+                            lines.push((ui(key, fallback), DialogAction::LeaveWorld, true));
+                        }
+                        for (number, way) in (0..).zip(gate_ways.of(npc)) {
+                            let label = ways::label(way, &tables);
+                            lines.push((label, DialogAction::Way(number), true));
+                        }
                     }
                     DialogPage::Teleport => {
                         let links = teleporter.map(|(_, links)| links).unwrap_or_default();
-                        lines.extend(destinations(links, &tables, tax.percent()));
+                        let is_open = |way| gates.is_open(codename, way);
+                        lines.extend(destinations(links, &tables, tax.percent(), is_open));
                     }
                     DialogPage::Menu(menu) => {
                         for (answer, key, fallback) in answers(menu) {
@@ -617,16 +668,14 @@ pub fn sync_dialog_window(
                 }
 
                 for (at, (label, action, is_open)) in lines.into_iter().enumerate() {
-                    let color = if is_open {
-                        OPTION_COLOR
-                    } else {
-                        OPTION_DISABLED_COLOR
+                    let enabled = is_open || !matches!(action, DialogAction::Teleport(_));
+                    let color = match (is_open, enabled) {
+                        (true, _) => OPTION_COLOR,
+                        (false, true) => OPTION_DISABLED_COLOR,
+                        (false, false) => SHUT_COLOR,
                     };
                     let mut line = content.spawn((
-                        DialogLine {
-                            enabled: true,
-                            color,
-                        },
+                        DialogLine { enabled, color },
                         action,
                         Button,
                         Hovered::default(),
@@ -641,14 +690,15 @@ pub fn sync_dialog_window(
     });
 }
 
-/// The places a teleporter leads to, and what that costs if it costs anything
-/// [F OpenVSRO, e404152d5: `CIF_NPCTalk::ShowTeleportList`].
+/// The places a teleporter leads to, what that costs if it costs anything, and whether the way,
+/// counted from 0 on, is open [F OpenVSRO, e404152d5: `CIF_NPCTalk::ShowTeleportList`].
 fn destinations(
     links: &[TeleportLink],
     tables: &Tables,
     tax: i16,
+    is_open: impl Fn(usize) -> bool,
 ) -> Vec<(String, DialogAction, bool)> {
-    let line = |link: &TeleportLink| {
+    let line = |(way, link): (usize, &TeleportLink)| {
         let place = tables.teleport.info(link.destination).map_or_else(
             || format!("Teleporter {}", link.destination),
             |info| {
@@ -664,9 +714,13 @@ fn destinations(
         let sentence = tables.ui_strings.get_or(key, fallback);
         let fee = with_tax(link.fee, tax).to_string();
         let label = format_template(sentence, &[&place, &fee]);
-        (label, DialogAction::Teleport(link.destination), true)
+        (
+            label,
+            DialogAction::Teleport(link.destination),
+            is_open(way),
+        )
     };
-    links.iter().map(line).collect()
+    links.iter().enumerate().map(line).collect()
 }
 
 /// The key of what the NPC says.
@@ -742,6 +796,7 @@ fn on_dialog_line(
     mut pending: ResMut<PendingPetition>,
     mut choose_arena: MessageWriter<ChooseArena>,
     mut choose_flag_war: MessageWriter<ChooseFlagWar>,
+    mut return_point: MessageWriter<ChooseReturnPoint>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -780,7 +835,19 @@ fn on_dialog_line(
                     destination_id: Some(destination),
                     extra: None,
                 });
-                *gates = GateUsers::default();
+                gates.way_chosen();
+            }
+        }
+        // The original always says 0, as if there were one way at most.
+        DialogAction::Way(number) => {
+            if let Ok(id) = ids.get(npc) {
+                end_talk(&out, &ids, &mut state);
+                out.send(TeleportRequest {
+                    npc_unique_id: id.0,
+                    kind: 3,
+                    destination_id: None,
+                    extra: Some(number),
+                });
             }
         }
         DialogAction::Option(TalkOption::Storage) => {
@@ -832,6 +899,11 @@ fn on_dialog_line(
                 out.send(ShrineWarRequest::Npc { unique_id: id.0 });
             }
         }
+        DialogAction::ReturnPoint(line) => {
+            if let Ok(id) = ids.get(npc) {
+                return_point.write(ChooseReturnPoint { gate: id.0, line });
+            }
+        }
         DialogAction::Arena(ArenaLine::Explain(round)) => {
             if let NpcDialogState::Open { page, .. } = &mut *state {
                 *page = DialogPage::Arena(round);
@@ -849,12 +921,26 @@ fn on_dialog_line(
             choose_flag_war.write(ChooseFlagWar(offer));
             end_talk(&out, &ids, &mut state);
         }
+        DialogAction::CallParty => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(PartyCallListRequest {
+                    npc_unique_id: id.0,
+                });
+            }
+        }
+        DialogAction::LeaveWorld => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(WorldExitRequest {
+                    npc_unique_id: id.0,
+                });
+            }
+        }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
             out.send(TalkMenuAnswer { answer });
             for (_, mut line, mut color) in &mut lines {
                 line.enabled = false;
-                color.0 = ANSWERED_COLOR;
+                color.0 = SHUT_COLOR;
             }
         }
         DialogAction::EndConversation => end_talk(&out, &ids, &mut state),
@@ -1018,7 +1104,8 @@ mod test {
             .add_message::<FoundAcademy>()
             .add_message::<OpenTradeInfo>()
             .add_message::<ChooseArena>()
-            .add_message::<ChooseFlagWar>();
+            .add_message::<ChooseFlagWar>()
+            .add_message::<ChooseReturnPoint>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
@@ -1125,6 +1212,42 @@ mod test {
         let mut chosen = world.resource_mut::<Messages<ChooseArena>>();
         let round = ArenaRound { kind, games };
         assert_eq!(chosen.drain().collect::<Vec<_>>(), [ChooseArena(round)]);
+    }
+
+    /// The gate of a town keeps the return point, and that of the Thief Town leads there.
+    #[test]
+    fn a_gate_has_the_lines_of_its_options_about_the_return_point() {
+        for (option, line, label) in [
+            (
+                0x07,
+                ReturnPointLine::Keep,
+                "1. Designate as return/recall point",
+            ),
+            (
+                0x09,
+                ReturnPointLine::GoThere,
+                "1. Teleport to return point.",
+            ),
+        ] {
+            let mut app = hud_app();
+            let npc = app.world_mut().spawn(NetworkId(7)).id();
+            app.insert_resource(SelectedEntity(Some(npc)))
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers: vec![option],
+                });
+            app.update();
+            let (entities, words) = lines(&mut app);
+            assert_eq!(words[0], label);
+            let entity = entities[0];
+            app.world_mut().trigger(Activate { entity });
+            let mut chosen = app
+                .world_mut()
+                .resource_mut::<Messages<ChooseReturnPoint>>();
+            let choice = ChooseReturnPoint { gate: 7, line };
+            assert_eq!(chosen.drain().collect::<Vec<_>>(), [choice]);
+        }
     }
 
     #[test]
@@ -1303,20 +1426,23 @@ mod test {
     }
 
     /// The guild that holds the fortress in which the manager stands gets to its taxes, to who
-    /// works there and to its cave.
+    /// works there, to its greeting, to its points and to its cave.
     ///
-    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0, 3 or
-    /// 29 and the fortress.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0, 3, 5,
+    /// 25, 27 or 29 and the fortress.
     #[test]
     fn the_manager_of_a_fortress_is_asked_for_what_he_does() {
-        for (line, kind) in [(0, 0), (1, 3), (2, 29)] {
+        for (line, kind) in [(0, 0), (1, 3), (2, 5), (3, 25), (4, 27), (5, 29)] {
             let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER, line);
             assert_eq!(to_others, ["1. End conversation."]);
             let own = [
                 "1. Tax management",
                 "2. Employing fortress NPC",
-                "3. Cave of Discipline (Fortress Instance Dungeon)",
-                "4. End conversation.",
+                "3. Jobs for Fortress War",
+                "4. About Guild",
+                "5. GP Usage History",
+                "6. Cave of Discipline (Fortress Instance Dungeon)",
+                "7. End conversation.",
             ];
             assert_eq!(to_own, own);
             assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
@@ -1390,6 +1516,19 @@ mod test {
         assert_eq!(to_own, [exit, "2. End conversation."]);
         assert_eq!(to_others, to_own);
         assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 32, 1, 0, 0, 0])]);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC.
+    #[test]
+    fn the_npcs_in_the_forgotten_world_call_a_party_in_and_take_everybody_out() {
+        for (option, line, opcode) in [
+            (PARTY_CALL, "1. Summon Party member", 0x7519),
+            (WORLD_EXIT, "1. Exit Dungeon", 0x751D),
+        ] {
+            let ([_, texts], asked) = asked_in_a_fortress(option, 0);
+            assert_eq!(texts, [line, "2. End conversation."]);
+            assert_eq!(asked, [(opcode, vec![7, 0, 0, 0])]);
+        }
     }
 
     /// The answer of who works in the fortress opens the page of who can be hired. A line asks

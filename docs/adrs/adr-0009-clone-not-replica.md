@@ -185,7 +185,7 @@ Nothing in this ADR touches the safety rules, which are not engineering preferen
 - PK2 and data files are handled exclusively as **pure data** through our own parsers
   (`bevy_pk2/`, `client/src/assets/`).
 - Network testing runs only against the user's own local stubs — never live official
-  servers, and no protection circumvention (ADR-0003).
+  servers (ADR-0003).
 
 ## Consequences
 

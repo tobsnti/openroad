@@ -8,6 +8,7 @@ pub mod index;
 pub mod location;
 mod raycast;
 pub mod ring;
+pub mod way;
 
 pub use index::NavObjectGrid;
 pub use location::{NavLocation, NavStep};

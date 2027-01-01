@@ -10,7 +10,7 @@
 //! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
 //! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]),
 //! and those who work in it once they are hired ([`helpers`]), and its guild puts guards into it
-//! ([`guards`]) and opens its cave ([`cave`]).
+//! ([`guards`]), opens its cave ([`cave`]) and repairs what stands in it in a war ([`tools`]).
 
 pub(crate) mod api;
 mod applications;
@@ -21,6 +21,7 @@ mod cave;
 mod deeds;
 mod flags;
 mod forge;
+mod greeting;
 mod guards;
 mod helpers;
 mod officers;
@@ -33,6 +34,7 @@ mod tables;
 mod taxes;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod upgrade;
 mod war;
 mod winch;
@@ -52,6 +54,7 @@ pub(crate) fn register(r: &mut Registrar) {
     calendar::register(r);
     cave::register(r);
     forge::register(r);
+    greeting::register(r);
     guards::register(r);
     flags::register(r);
     auras::register(r);
@@ -61,6 +64,7 @@ pub(crate) fn register(r: &mut Registrar) {
     rise::register(r);
     structures::register(r);
     taxes::register(r);
+    tools::register(r);
     war::register(r);
     ranks::register(r);
     deeds::register(r);
@@ -125,6 +129,7 @@ fn hold(world: &mut World, fortress_id: u32, guild: u32) {
     holders.insert(fortress_id, Holder(guild));
     helpers::dismiss(world, fortress_id);
     guards::dismiss(world, fortress_id);
+    greeting::wipe(world, fortress_id);
     announce(world, fortress_id);
     if let Some(before) = before.filter(|before| !holds(world, *before)) {
         officers::dismiss(world, before);
@@ -229,7 +234,7 @@ fn are_kin(world: &World, a: u32, b: u32) -> bool {
     }
 }
 
-/// The fortress and who holds it. No guild can write a greeting here yet.
+/// The fortress and who holds it.
 fn status(world: &World, fortress_id: u32) -> FortressStatus {
     let [closed_for, heart_guarded_for] = war::waits(world, fortress_id);
     let nobodys = FortressStatus {
@@ -249,6 +254,7 @@ fn status(world: &World, fortress_id: u32) -> FortressStatus {
         guild_id,
         crest: guild.crest,
         master: guild.master.to_owned(),
+        greeting: greeting::of(world, fortress_id),
         union_id: guild.union,
         union_crest: guild.union_crest,
         ..nobodys

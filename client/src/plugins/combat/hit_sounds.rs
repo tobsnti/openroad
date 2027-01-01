@@ -102,6 +102,7 @@ pub(super) fn sound_hits(
                     emitter: *emitter,
                     path: row.path.clone(),
                     volume: row.gain(),
+                    varied: true,
                 };
                 commands.spawn(DelayedSound::new(*delay, sound));
             }
@@ -279,6 +280,7 @@ pub(crate) mod tests {
             amount: 7,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow: false,
             set: HitcountSet::Other,
             knockdown: None,

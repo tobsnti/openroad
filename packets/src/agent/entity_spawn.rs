@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
 
 use crate::agent::character_data::{EntityMovement, EntityState};
+use crate::agent::disguise::{Figure, Mask};
 use crate::hexdump;
 
 use crate::agent::pet::CosKind;
@@ -124,6 +125,13 @@ pub enum SpawnKind {
         /// The item that opened it, 0 with a building.
         opened_with: u32,
     },
+    /// A door that bars the way in a world until somebody has earned it
+    /// [F OpenVSRO, e404152d5]. `zone` is the number of its place in `eventzonedata`, which says
+    /// what it looks like: its `ref_id` is the same for all. Nobody sees an open one.
+    Door {
+        zone: u32,
+        is_open: bool,
+    },
     /// A gate, a tower or another structure of a fortress [F OpenVSRO, e404152d5].
     /// `place` is the number of its place in `eventzonedata`, `state` its bits
     /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post or
@@ -194,14 +202,6 @@ pub struct PlayerBytes {
     /// The [`ArenaSide::byte`](crate::agent::barena::ArenaSide::byte) of the team it fights in
     /// [F OpenVSRO, e404152d5].
     pub team: u8,
-}
-
-/// The mask a player wears [V original handler]: its ref id and, when the
-/// mask is a player model, a byte and a list of u32 values, meanings [U].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mask {
-    pub ref_id: u32,
-    pub model: Option<(u8, Vec<u32>)>,
 }
 
 /// One entity to spawn.
@@ -384,6 +384,8 @@ pub enum RefType {
     /// A gate building (teleportbuilding.txt ref) — a fixed structure record,
     /// not a character body.
     Structure,
+    /// A door in a world (teleportbuilding.txt ref, TypeID 4/2).
+    Door,
     /// A structure of a fortress (characterdata `1/2/5/tid4`). A command post, TypeID4 5,
     /// has its guild at the end.
     SiegeStructure {
@@ -694,6 +696,7 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
             named,
         } => parse_item(r, ref_id, equipment, gold, named),
         RefType::Structure => parse_structure(r, ref_id),
+        RefType::Door => parse_door(r, ref_id),
         RefType::SiegeStructure { command_post } => {
             parse_siege_structure(r, ref_id, command_post, resolver)
         }
@@ -740,6 +743,22 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
             opened_with,
         },
     })
+}
+
+/// The record of a door: that of a gate, whose motion state is 1 while it is open, then the
+/// number of its place and once more whether it is open [F OpenVSRO, e404152d5].
+fn parse_door(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
+    let gate = parse_structure(r, ref_id)?;
+    let SpawnKind::Structure {
+        state: [_, motion], ..
+    } = gate.kind
+    else {
+        return None;
+    };
+    let (zone, _) = (r.u32()?, r.u8()?);
+    let is_open = motion == 1;
+    let kind = SpawnKind::Door { zone, is_open };
+    Some(SpawnedEntity { kind, ..gate })
 }
 
 /// The record of a fortress structure: that of an NPC, with three values before it and the
@@ -872,15 +891,15 @@ fn read_mask(r: &mut Reader, resolver: &impl RefResolver) -> Option<Option<Mask>
         return Some(None);
     }
     let ref_id = r.u32()?;
-    let model = if resolver.resolve(ref_id) == RefType::Player {
-        let byte = r.u8()?;
+    let figure = if resolver.resolve(ref_id) == RefType::Player {
+        let scale = r.u8()?;
         let count = r.u8()?;
-        let values = (0..count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
-        Some((byte, values))
+        let worn = (0..count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
+        Some(Figure { scale, worn })
     } else {
         None
     };
-    Some(Some(Mask { ref_id, model }))
+    Some(Some(Mask { ref_id, figure }))
 }
 
 /// Read a `u8`-count-prefixed equipment list, appending each item's
@@ -1997,6 +2016,42 @@ mod test {
         assert_eq!(written.as_deref(), Some(&raw[..]));
     }
 
+    /// A shut door of Togui Village at its place 236.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn reads_and_writes_a_door() {
+        const DOOR: u32 = 36513;
+        let mut raw = [
+            0xa1, 0x8e, 0x00, 0x00, // ref 36513, STORE_EVENTZONE_DEFAULT
+            0x07, 0x00, 0x00, 0x00, // uid 7
+            0xe4, 0x7d, // region 32228
+            0x00, 0x00, 0x80, 0x3f, // x 1.0
+            0x00, 0x00, 0x00, 0x40, // y 2.0
+            0x00, 0x00, 0x40, 0x40, // z 3.0
+            0x00, 0x40, // heading
+            0x01, 0x00, // alive, shut
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, // everybody's
+            0x00, 0x00, 0x00, 0x00, // opened with no item
+            0xec, 0x00, 0x00, 0x00, // place 236
+            0x01, // shut
+            0x01, // the byte of a single spawn
+        ];
+        const MOTION: usize = 25;
+        const STATE: usize = 40;
+        let res = resolver(&[(DOOR, RefType::Door)]);
+
+        for (motion, state) in [(0, 1), (1, 2)] {
+            (raw[MOTION], raw[STATE]) = (motion, state);
+            let (door, tail) = parse_single_spawn(&raw, &res).unwrap();
+
+            let (zone, is_open) = (236, motion == 1);
+            assert_eq!(door.kind, SpawnKind::Door { zone, is_open });
+            assert_eq!((door.unique_id, door.position.region), (7, 32228));
+            let written = write_single_spawn(&door, &tail, &res);
+            assert_eq!(written.as_deref(), Some(&raw[..]));
+        }
+    }
+
     /// Harmony Therapy (skill 155) on the ground.
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
     #[test]
@@ -2452,7 +2507,10 @@ mod test {
         };
         let worn = Mask {
             ref_id: PLAYER_REF,
-            model: Some((3, vec![10, 20])),
+            figure: Some(Figure {
+                scale: 3,
+                worn: vec![10, 20],
+            }),
         };
         let title = ("Cheap".to_owned(), 77);
         assert_eq!((mask.as_ref(), stall.as_ref()), (Some(&worn), Some(&title)));

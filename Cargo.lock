@@ -2843,6 +2843,7 @@ dependencies = [
  "iyes_progress",
  "lazy_static",
  "lebe",
+ "libc",
  "libflate 2.3.2",
  "log",
  "mac_address",

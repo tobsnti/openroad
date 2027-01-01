@@ -5,7 +5,7 @@ small  cargo check --workspace, then the ratchets, the provenance gate, the crat
        layers and the server's features: the gate for every commit.
 full   `make ci`, then the two live smokes (`testbench.py run --wait 40`, with
        and without `--actions`), the gate for every PR. A heavy run: start it
-       inside the machine lock (/Users/a/maschine/ABSPRACHE.md).
+       inside the machine lock.
 
 Each step's output goes through unchanged; at the end the last lines of every
 step are quoted again, so a PR text can cite them. Every run, red or green or
@@ -31,10 +31,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STAND = Path(
-    os.environ.get("GATE_STAND", "/Users/a/Projects/openroad-re/konzept/messungen/stand.tsv")
-)
-TESTBENCH = os.environ.get("OPENROAD_TESTBENCH", "/Users/a/Projects/openroad-re/tools/testbench.py")
+# The test bench and its records are not in this repository; they stand beside it.
+LOCAL = Path.home() / "Projects/openroad-re"
+STAND = Path(os.environ.get("GATE_STAND", LOCAL / "konzept/messungen/stand.tsv"))
+TESTBENCH = os.environ.get("OPENROAD_TESTBENCH", str(LOCAL / "tools/testbench.py"))
 HEADER = "datum\tpr\tcommit\ttor\tsekunden\twartezeit_s\tergebnis"
 QUOTE_LINES = 12
 
@@ -62,7 +62,7 @@ SPIELBAR_EVENTS = [
     "spielbar: chat_gesendet",
 ]
 SPIELBAR_TEST = r"test .*spielbar_the_inventory_key_opens_the_inventory \.\.\. ok"
-BENCH = Path(os.environ.get("OPENROAD_BENCH_OUT", "/Users/a/Projects/openroad-re/studio/bench"))
+BENCH = Path(os.environ.get("OPENROAD_BENCH_OUT", LOCAL / "studio/bench"))
 
 
 class Red(Exception):

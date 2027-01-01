@@ -16,6 +16,7 @@ use super::model::{now, Consignment, Fate, Line, Page, ROWS};
 use super::{details, own, search};
 use crate::plugins::hud::file_window::{small_font, FileWindows};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
+use crate::plugins::hud::slot::SlotEdge;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, Tables};
@@ -427,13 +428,22 @@ fn bind(commands: &mut Commands, path: &[i32], control: Entity, text: Option<Ent
                     .insert((LitPlate(row), Visibility::Hidden));
             }
             [PICTURE] => {
-                commands.entity(control).insert((
-                    Picture(row),
-                    ImageNode::default(),
-                    Hovered::default(),
-                    Pickable::default(),
-                    Visibility::Hidden,
-                ));
+                let over_it = Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                };
+                commands
+                    .entity(control)
+                    .insert((
+                        Picture(row),
+                        ImageNode::default(),
+                        Hovered::default(),
+                        Pickable::default(),
+                        Visibility::Hidden,
+                    ))
+                    .with_child((SlotEdge::default(), over_it));
             }
             [DETAILS] => {
                 commands
@@ -528,7 +538,8 @@ pub fn write_rows(
     mut minute: Local<u32>,
     mut cells: Query<(&Cell, &mut Text, &mut TextColor)>,
     mut plates: Query<(&LitPlate, &mut Visibility), Without<Picture>>,
-    mut pictures: Query<(&Picture, &mut ImageNode, &mut Visibility)>,
+    mut pictures: Query<(&Picture, &Children, &mut ImageNode, &mut Visibility)>,
+    mut edges: Query<&mut SlotEdge>,
 ) {
     let this_minute = now() / 60;
     let passed = std::mem::replace(&mut *minute, this_minute) != this_minute;
@@ -549,10 +560,13 @@ pub fn write_rows(
         let which = rows.good(row).map(|(_, line)| line.which);
         visibility.set_if_neq(shown_if(which.is_some() && which == state.chosen));
     }
-    for (Picture(row), mut image, mut visibility) in &mut pictures {
-        let icon = rows
-            .good(row)
-            .and_then(|(_, line)| icon(&tables, line.ref_id));
+    for (Picture(row), children, mut image, mut visibility) in &mut pictures {
+        let good = rows.good(row);
+        let good = good.and_then(|(_, line)| tables.item_data.get(&(line.ref_id as i32)));
+        if let Some(Ok(mut edge)) = edges.iter_many_mut(children).fetch_next() {
+            edge.set_if_neq(SlotEdge::of(good, None));
+        }
+        let icon = good.and_then(|row| row.icon_path());
         visibility.set_if_neq(shown_if(icon.is_some()));
         if let Some(icon) = icon {
             image.image = asset_server.load(icon);

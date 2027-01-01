@@ -249,8 +249,14 @@ fn read_config_section(path: &Path) -> Result<Option<Pk2Section>, ResolveError> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ResolveError::Config(e.to_string())),
     };
-    let parsed: ConfigFile =
-        serde_yaml::from_str(&text).map_err(|e| ResolveError::Config(e.to_string()))?;
+    let parsed: ConfigFile = serde_yaml::from_str(&text).map_err(|e| {
+        // serde quotes the value it did not expect, and here that is the key:
+        // one without quotes is a number to YAML
+        ResolveError::Config(match serde_yaml::from_str::<serde_yaml::Value>(&text) {
+            Ok(_) => "the values under `pk2:` must be text in quotes".into(),
+            Err(_) => e.to_string(),
+        })
+    })?;
     Ok(parsed.pk2)
 }
 
@@ -299,6 +305,17 @@ mod tests {
             Pk2Key::from_config("abcdef", "zz"),
             Err(KeyError::MalformedSaltHex)
         );
+    }
+
+    /// `key: 1234567` is a number to YAML, and serde's own message repeats it.
+    #[test]
+    fn a_key_without_quotes_is_refused_and_not_repeated() {
+        let path = std::env::temp_dir().join(format!("openroad-key-{}.yaml", std::process::id()));
+        std::fs::write(&path, "pk2:\n  key: 1234567\n  salt: \"00\"\n").unwrap();
+        let refused = Pk2Key::resolve_from(&path).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(matches!(refused, ResolveError::Config(_)), "{refused:?}");
+        assert!(!format!("{refused} {refused:?}").contains("1234567"));
     }
 
     /// The whole point of the type: a key must never reach a log line.

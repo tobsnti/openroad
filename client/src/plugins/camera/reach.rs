@@ -1,6 +1,6 @@
 //! How near the camera comes, how low it looks up from, and what it looks at then
-//! [F OpenVSRO, e404152d5: CGInterface]. Ours goes further away and higher up than the
-//! original, which ends at [`FAR`] and at a pitch of 1.07.
+//! [F OpenVSRO, e404152d5: CGInterface]. Ours goes higher up than the original, which ends at
+//! a pitch of 1.07, and further away than its [`FAR`] if `input.camera_farthest` says so.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -10,13 +10,14 @@ use super::CameraRig;
 
 const NEAREST: f32 = 10.0;
 const FAR: f32 = 150.0;
-const FARTHEST: f32 = 400.0;
-/// What a notch of the wheel is, up to [`FAR`] and beyond.
+/// What a notch of the wheel is, up to [`FAR`] and beyond. The second is ours: at 6 a notch
+/// the way from there to 400 would be over forty notches long.
 const STEP: f32 = 6.0;
 const FAR_STEP: f32 = 20.0;
 
 pub(super) const LOWEST: f32 = -1.070_796_4;
-/// Stays below `PI / 2`, so that `look_at` knows where up is.
+/// Ours: nearly straight down, for a look at the ground around oneself. Stays below `PI / 2`,
+/// so that `look_at` knows where up is.
 pub(super) const HIGHEST: f32 = 1.45;
 /// From below this pitch one looks through the own character. The camera is nearest there.
 const LOOKS_THROUGH: f32 = -0.9;
@@ -34,11 +35,11 @@ impl CameraRig {
         self.distance.min(40.0 + 110.0 * (1.0 - low))
     }
 
-    /// The wheel pulls the camera in from where it is, or lets it out.
-    pub(super) fn pull(&mut self, notches: f32) {
+    /// The wheel pulls the camera in from where it is, or lets it out up to `farthest`.
+    pub(super) fn pull(&mut self, notches: f32, farthest: f32) {
         let from = self.reach();
         let step = if from > FAR { FAR_STEP } else { STEP };
-        self.distance = (from - notches * step).clamp(NEAREST, FARTHEST);
+        self.distance = (from - notches * step).clamp(NEAREST, farthest.max(NEAREST));
     }
 
     pub fn looks_through_oneself(&self) -> bool {
@@ -63,6 +64,8 @@ pub(super) fn aim(scale: f32, ride: Option<f32>, distance: f32) -> f32 {
 mod tests {
     use super::*;
 
+    const FARTHEST: f32 = 400.0;
+
     fn rig(distance: f32, pitch: f32) -> CameraRig {
         CameraRig {
             distance,
@@ -82,7 +85,7 @@ mod tests {
     fn the_wheel_pulls_the_camera_in_from_where_it_is() {
         let pulled = |distance, pitch, notches| {
             let mut rig = rig(distance, pitch);
-            rig.pull(notches);
+            rig.pull(notches, FARTHEST);
             rig.distance.round()
         };
         assert_eq!(pulled(40.0, 0.5, 1.0), 34.0);

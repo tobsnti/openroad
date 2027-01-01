@@ -10,8 +10,9 @@
 use bytes::{BufMut, BytesMut};
 use sro_macro::Serialize;
 
+use crate::agent::disguise::Mask;
 use crate::agent::entity_spawn::{
-    Interaction, Mask, Pass, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
+    Interaction, Pass, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
 };
 use crate::agent::pet::CosKind;
 
@@ -86,7 +87,7 @@ impl Writer {
         }
     }
 
-    /// `None` when a mask that is a player model lacks its model.
+    /// `None` when a mask that is a player's model lacks its figure.
     fn mask(&mut self, mask: Option<&Mask>, resolver: &impl RefResolver) -> Option<()> {
         let Some(mask) = mask else {
             self.u8(0);
@@ -95,11 +96,11 @@ impl Writer {
         self.u8(1);
         self.u32(mask.ref_id);
         if resolver.resolve(mask.ref_id) == RefType::Player {
-            let (byte, values) = mask.model.as_ref()?;
-            self.u8(*byte);
-            self.u8(values.len() as u8);
-            for v in values {
-                self.u32(*v);
+            let figure = mask.figure.as_ref()?;
+            self.u8(figure.scale);
+            self.u8(figure.worn.len() as u8);
+            for item in &figure.worn {
+                self.u32(*item);
             }
         }
         Some(())
@@ -267,6 +268,17 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 }
             }
             w.u32(*opened_with);
+        }
+        // Alive, and everybody's.
+        (SpawnKind::Door { zone, is_open }, RefType::Door) => {
+            let motion = u8::from(*is_open);
+            w.u32(e.unique_id);
+            e.position.serialize_to(&mut w.0);
+            w.bytes(&[1, motion, 0, 1]);
+            w.u32(0);
+            w.u32(0);
+            w.u32(*zone);
+            w.u8(1 + motion);
         }
         (
             SpawnKind::SiegeStructure {

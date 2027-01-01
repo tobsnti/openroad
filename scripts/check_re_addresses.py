@@ -22,7 +22,7 @@ address (a checksum, a colour, a word of a cipher table) is listed in
 `NOT_ADDRESSES` with its reason; a `0x` literal in code may instead take a
 digit separator (`0x80_0000`), which the pattern does not match. A foreign
 source file of the same shape is not counted when `FOREIGN_SOURCES` names it
-with its licence class. Either way, a new exception takes a deliberate line.
+with its project. Either way, a new exception takes a deliberate line.
 
 Run: `python3 scripts/check_re_addresses.py`
 """
@@ -39,7 +39,6 @@ ROOT = Path(__file__).resolve().parent.parent
 # directory that is not listed has a ceiling of (0, 0, 0).
 CEILING = {
     "assets": (0, 1, 0),
-    "client": (7, 46, 4),
     "packets": (0, 62, 0),
     "scripts": (8, 24, 11),
     "sro_formats": (0, 8, 0),
@@ -59,7 +58,7 @@ NOT_ADDRESSES = {
     "0x006058aa": "a word of Blowfish's S-box (digits of pi), in both blowfish.rs",
 }
 # Source files of other projects that the tree names on purpose, with the
-# project and its licence class (AGENTS.md, "External sources").
+# project (AGENTS.md, "External sources").
 FOREIGN_SOURCES = {
     "TracyClient.cpp": "Tracy profiler, BSD-3-Clause, built by `make profile tracy`",
     "Bmt.cpp": "SroPk2Studio, MIT",
@@ -136,7 +135,7 @@ def main() -> int:
         "\nin the local RE store (CONTRIBUTING.md, \"What this repository does not"
         "\npublish\"). A value that only looks like an address is listed in NOT_ADDRESSES"
         "\nwith what it is; another project's source file is named in FOREIGN_SOURCES with"
-        "\nits licence class. After a removal, set the ceiling in"
+        "\nits project. After a removal, set the ceiling in"
         "\nscripts/check_re_addresses.py to the new count."
     )
     return 1

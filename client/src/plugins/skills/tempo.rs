@@ -29,6 +29,11 @@ impl Default for Stride {
     }
 }
 
+/// On who is turned to stone by a buff: its body keeps its pose, as frozen
+/// [F OpenVSRO, e404152d5].
+#[derive(Component)]
+pub struct TurnedToStone;
+
 /// 0x3200.
 pub fn on_action_speed(
     mut updates: MessageReader<EntityHwanSpeedUpdate>,
@@ -67,15 +72,25 @@ pub fn pace_bodies(
             Option<&MovementSpeed>,
             Option<&Stride>,
             &Children,
+            Has<TurnedToStone>,
             Has<Dying>,
         ),
-        Or<(With<EntityAilments>, With<MovementSpeed>)>,
+        Or<(
+            With<EntityAilments>,
+            With<MovementSpeed>,
+            With<TurnedToStone>,
+        )>,
     >,
     mut bodies: Query<(&mut AnimationPlayer, Option<&OneShotAttack>), With<SpawnedFromResource>>,
 ) {
-    for (ailments, speed, stride, children, dying) in &owners {
+    for (ailments, speed, stride, children, stone, dying) in &owners {
         let Stride(stride) = stride.copied().unwrap_or_default();
-        let moves = stride * body_tempo(ailments.copied().unwrap_or_default().0);
+        let ailments = ailments.copied().unwrap_or_default().0;
+        let moves = if stone {
+            0.0
+        } else {
+            stride * body_tempo(ailments)
+        };
         let lasts = speed.map_or(1.0, MovementSpeed::action_lasts);
         for child in children.iter() {
             let Ok((mut body, running)) = bodies.get_mut(child) else {
@@ -143,6 +158,8 @@ mod tests {
         assert_eq!(tempos(&mut world, 0, 100.0), [1.0; 4]);
         world.entity_mut(root).insert(Stride(1.5));
         assert_eq!(tempos(&mut world, slow, 100.0), [1.125, 1.0, 1.0, 1.125]);
+        world.entity_mut(root).insert(TurnedToStone);
+        assert_eq!(tempos(&mut world, 0, 100.0), [0.0; 4]);
         world.entity_mut(root).insert(Dying::lingering());
         assert_eq!(tempos(&mut world, frozen, 200.0), [1.0; 4]);
     }

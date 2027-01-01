@@ -24,21 +24,26 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use packets::agent::ingame::{Ailment, BadStatus};
 use packets::agent::prelude::BuffRemainTime;
 
 use super::falcon;
+use super::tempo::TurnedToStone;
+use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
-use crate::commands::{SkeletonBinding, SpawnedFromResource};
+use crate::commands::SkeletonBinding;
+use crate::plugins::animation_sounds::WorldSound;
 use crate::plugins::combat::{FaceTarget, TimedEffect};
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
-use crate::plugins::net::entities::RemoteMovement;
+use crate::plugins::net::entities::{EntityAilments, RemoteMovement};
+use crate::plugins::net::own_ailments::key_part;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
 use crate::plugins::skills::hold::hold;
-use crate::plugins::skills::sounds::sound_in;
+use crate::plugins::skills::sounds::{sound_in, DelayedSound};
 use crate::plugins::textdata::Tables;
 
 /// Stunned: no movement, no casting, current cast cancelled.
@@ -76,6 +81,14 @@ pub struct BuffInstance {
     pub skill_id: Option<u32>,
     /// What the entity holds with its end of a link (0xB0BE).
     pub partner: Option<Partner>,
+}
+
+impl BuffInstance {
+    /// `None` for a buff without an end of its own.
+    pub fn seconds_left(&self) -> Option<f32> {
+        let is_endless = self.timer.duration().as_secs_f32() == PERMANENT_BUFF_SECS;
+        (!is_endless).then(|| self.timer.remaining_secs())
+    }
 }
 
 /// What a link holds: a character, or a trap, which has no name.
@@ -223,6 +236,30 @@ pub(crate) fn spawn_buff_auras(
     spawn_buff_phase(entry, runs, wrapper, skeletons, asset_server, commands)
 }
 
+/// The phases of a buff as it begins and while it runs. The caster of an aura has others than
+/// whom it reaches: the circle around a bard is around nobody else [F OpenVSRO, e404152d5].
+fn phases(casts_aura: bool) -> [EffectPhase; 2] {
+    match casts_aura {
+        true => [EffectPhase::ActOs, EffectPhase::ActOl],
+        false => [EffectPhase::ActS, EffectPhase::ActL],
+    }
+}
+
+/// The sound that `skill` makes on `body` as it begins, next to those of its rows: hiding has
+/// none there [F OpenVSRO, e404152d5].
+fn sound_begin(skill: &str, tables: &Tables, body: Entity, commands: &mut Commands) {
+    let address = SoundAddress::new("PLAYER", "SND_ACTIVATE").with_skill(skill);
+    if let Some(row) = tables.effect_sounds.sounds(&address).first() {
+        let sound = WorldSound {
+            emitter: body,
+            path: row.path.clone(),
+            volume: row.gain(),
+            varied: false,
+        };
+        commands.spawn((DelayedSound::new(0.0, sound), ChildOf(body)));
+    }
+}
+
 /// One phase of a buff, and what it spawned. Only loops last.
 pub(crate) fn spawn_buff_phase(
     entry: &SkillEntry,
@@ -248,7 +285,7 @@ pub(crate) fn spawn_buff_phase(
             continue;
         }
         let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
-        if phase != EffectPhase::ActL {
+        if !phase.lasts() {
             spawned.insert((TimedEffect::new(6.0), OneShotEffect));
         }
         effects.push(spawned.id());
@@ -310,13 +347,17 @@ pub fn apply_self_buffs(
             }
         }
 
-        let loop_effects = spawn_buff_auras(
-            entry,
-            swing.wrapper,
-            &skeletons,
-            &asset_server,
-            &mut commands,
-        );
+        sound_begin(&swing.codename, &tables, swing.wrapper, &mut commands);
+        let [_, loop_effects] = phases(buff.param("efta").is_some()).map(|phase| {
+            spawn_buff_phase(
+                entry,
+                phase,
+                swing.wrapper,
+                &skeletons,
+                &asset_server,
+                &mut commands,
+            )
+        });
         info!(
             "skills: buff {} active for {duration:.1}s ({} loop effects)",
             swing.codename,
@@ -389,7 +430,7 @@ pub(crate) fn push_buff_instance(
 /// (`packet_dump/0x3206.log`, 20898000…256516000 ms = 5.80 h…71.25 h) exactly
 /// one sits within 1% of 24 h. It now only covers the gap until a refresh
 /// arrives.
-const PERMANENT_BUFF_SECS: f32 = 24.0 * 3600.0;
+pub const PERMANENT_BUFF_SECS: f32 = 24.0 * 3600.0;
 
 /// A buff's time, from its 0x3206 or its row, as Timer seconds.
 ///
@@ -410,6 +451,11 @@ fn buff_secs(row: &SkillDataRow) -> f32 {
         .map_or(PERMANENT_BUFF_SECS, buff_timer_secs)
 }
 
+/// Whether who has a buff of `row` is a stone as long as it lasts [F OpenVSRO, e404152d5].
+fn turns_to_stone(row: &SkillDataRow) -> bool {
+    row.param("stns").is_some()
+}
+
 /// How much longer than its row says a buff of `row` lasts, by a passive skill of who has it.
 /// 0xB0BD has that in `fields`, behind the byte that an aura has [F OpenVSRO, e404152d5].
 fn longer_ms(row: &SkillDataRow, fields: &[u8]) -> u32 {
@@ -421,6 +467,13 @@ fn longer_ms(row: &SkillDataRow, fields: &[u8]) -> u32 {
     number
         .filter(|_| named)
         .map_or(0, |ms| u32::from_le_bytes(*ms))
+}
+
+/// Whether who has a buff of `row` is the caster of an aura, which the first of `fields` says
+/// behind its 0xB0BD and in a spawn record: 1, and 2 on whom it reaches
+/// [F OpenVSRO, e404152d5].
+fn casts_aura(row: &SkillDataRow, fields: &[u8]) -> bool {
+    row.param("efta").is_some() && fields.first() == Some(&1)
 }
 
 /// 0xB0BD/0xB072/0x3206 — server-driven buff add, remove and remaining time
@@ -456,6 +509,7 @@ pub fn apply_network_buffs(
     net: Res<crate::plugins::net::entities::NetworkEntities>,
     tables: Res<Tables>,
     mut buffs: Query<&mut ActiveBuffs>,
+    holders: Query<Entity, With<ActiveBuffs>>,
     children: Query<&Children>,
     skeletons: Query<&SkeletonBinding>,
     asset_server: Res<AssetServer>,
@@ -493,6 +547,11 @@ pub fn apply_network_buffs(
         }
     }
 
+    let body_of = |owner: Entity| {
+        let mut children = children.get(owner).into_iter().flatten().copied();
+        let body = children.find(|child| skeletons.contains(*child));
+        body.unwrap_or(owner)
+    };
     let mut adopt = |owner: Entity,
                      skill_id: u32,
                      instance_id: u32,
@@ -523,25 +582,25 @@ pub fn apply_network_buffs(
             skill_effects
                 .get(&codename)
                 .map(|entry| {
-                    let wrapper = children
-                        .get(owner)
-                        .into_iter()
-                        .flat_map(|c| c.iter())
-                        .find(|&child| skeletons.contains(child))
-                        .unwrap_or(owner);
+                    let wrapper = body_of(owner);
                     if begins {
-                        spawn_buff_auras(entry, wrapper, &skeletons, &asset_server, &mut commands)
-                    } else {
-                        let runs = EffectPhase::ActL;
+                        sound_begin(&codename, &tables, wrapper, &mut commands);
+                    }
+                    let [begin, runs] = phases(casts_aura(row, fields));
+                    let mut show = |phase| {
                         spawn_buff_phase(
                             entry,
-                            runs,
+                            phase,
                             wrapper,
                             &skeletons,
                             &asset_server,
                             &mut commands,
                         )
+                    };
+                    if begins {
+                        show(begin);
                     }
+                    show(runs)
                 })
                 .unwrap_or_default()
         };
@@ -549,6 +608,9 @@ pub fn apply_network_buffs(
         // there is to see of it, and it has no icon [F OpenVSRO, e404152d5].
         if instance_id == 0 {
             return;
+        }
+        if turns_to_stone(row) {
+            commands.entity(owner).try_insert(TurnedToStone);
         }
         push_buff_instance(
             &mut buffs,
@@ -599,7 +661,7 @@ pub fn apply_network_buffs(
     for (owner, remote) in spawned.iter() {
         for buff in &remote.0 {
             let (skill, instance) = (buff.ref_skill_id, buff.buff_instance_id);
-            adopt(owner, skill, instance, None, false, &[]);
+            adopt(owner, skill, instance, None, false, buff.holder.as_slice());
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No
@@ -637,11 +699,15 @@ pub fn apply_network_buffs(
         }
     }
     // 0xB072 is a LIST (count-prefixed) — see BuffRemove. Captures only ever
-    // showed one id, but the original loops, so drop every id it names.
+    // showed one id, but the original loops, so drop every id it names. The stone of a
+    // monster's skill bursts at its end [F OpenVSRO, e404152d5].
     for remove in removes.read() {
         for instance_id in &remove.buff_instance_ids {
             info!("skills: buff remove instance {instance_id} (0xB072)");
-            for mut active in buffs.iter_mut() {
+            for owner in &holders {
+                let Ok(mut active) = buffs.get_mut(owner) else {
+                    continue;
+                };
                 let Some(pos) = active
                     .0
                     .iter()
@@ -651,11 +717,20 @@ pub fn apply_network_buffs(
                 };
                 let buff = active.0.remove(pos);
                 for effect in buff.loop_effects {
-                    if let Ok(mut e) = commands.get_entity(effect) {
-                        e.despawn();
-                    }
+                    commands.entity(effect).try_despawn();
                 }
                 info!("skills: buff {} removed by server", buff.codename);
+                let Some(skill) = buff.skill_id else {
+                    continue;
+                };
+                let look = skill_data.look(skill);
+                if let Some(entry) = look.and_then(|look| skill_effects.get(look)) {
+                    let (ends, body) = (EffectPhase::Deact, body_of(owner));
+                    spawn_buff_phase(entry, ends, body, &skeletons, &asset_server, &mut commands);
+                }
+                if skill_data.get(&(skill as i32)).is_some_and(turns_to_stone) {
+                    commands.entity(owner).try_remove::<TurnedToStone>();
+                }
             }
         }
     }
@@ -700,127 +775,65 @@ pub fn expire_buffs(time: Res<Time>, mut buffs: Query<&mut ActiveBuffs>, mut com
     }
 }
 
-// --- Wire-driven ailments (0x3057 bad-status mask) --------------------------
-//
-// Idea: online the server owns ailments outright — `EntityBarsUpdate`'s
-// `flag & 0x04` block carries an absolute per-entity `BadStatus` bitmask
-// (`net::entities::EntityAilments`), for monsters and the local player alike.
-// That is a far better source than `apply_status_effects` above, which infers
-// stun/freeze from skilldata fourcc tags whose names and argument counts are
-// still `[U]` — see this module's header. The offline sim keeps using the
-// tags because it has no wire; online, this is what actually fires.
-//
-// Presentation is the archive's own art: each ailment names an authored
-// `battle/status_bad_<name>.efp`, attached to the body wrapper for as long as
-// the bit stays set, and some colour the body ([`ailment_colors`]). An ailment
-// whose `.efp` is missing from the archive simply shows nothing rather than
-// borrowing another's art.
-
-use packets::agent::prelude::Ailment;
-
-use crate::plugins::net::entities::EntityAilments;
-
-/// The authored looping debuff effect for one ailment, when the archive has
-/// one paired to it ([`Ailment::archive_name`] documents the pairing and which
-/// ailments deliberately have none).
-fn ailment_effect(ailment: Ailment) -> Option<String> {
-    ailment
-        .archive_name()
-        .map(|name| format!("particles://battle/status_bad_{name}.efp"))
-}
-
-/// The ailment effect wrappers currently attached to an entity, keyed by the
-/// mask bit that spawned them, so a bit going out despawns exactly its own.
-#[derive(Component, Default)]
+/// The loops of the ailments that somebody shows, each by its bit.
+#[derive(Component, Clone, Default)]
 pub struct AilmentEffects {
-    /// The mask these effects were spawned for — the diff base.
-    shown: u32,
-    effects: Vec<(u32, Entity)>,
+    mask: u32,
+    loops: Vec<(u32, Vec<Entity>)>,
 }
 
-/// Reconcile each entity's authored ailment effects with the mask 0x3057 last
-/// reported for it: spawn a looping `.efp` for every bit that came on, despawn
-/// the wrappers of every bit that went off.
+/// An ailment shows by its row of `skilleffect.txt`, and where the row says: a stun over the
+/// head, a fire on the body. Ice and stone burst when they are over [F OpenVSRO, e404152d5].
+/// Some colour the body besides ([`super::body`]).
 ///
-/// Diffed against what is actually spawned rather than driven by change
-/// detection, because the mask is re-sent unchanged on every vitals tick — a
-/// burning monster's 0x3057 repeats `08000000` for the whole burn — and
-/// re-spawning the aura each tick would stack dozens of copies.
+/// The server sends the mask again with every change of the health, so it is compared with what
+/// shows.
 pub fn sync_ailment_effects(
-    changed: Query<(Entity, &EntityAilments, Option<&Children>)>,
-    wrappers: Query<(), With<SpawnedFromResource>>,
+    sick: Query<(Entity, &EntityAilments, &Children, Option<&AilmentEffects>)>,
     skeletons: Query<&SkeletonBinding>,
-    mut shown: Query<&mut AilmentEffects>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    for (entity, ailments, children) in changed.iter() {
-        let mask = ailments.0 .0;
-        let current = shown.get(entity).map(|s| s.shown).unwrap_or(0);
-        if mask == current {
+    for (who, ailments, children, shown) in &sick {
+        let BadStatus(mask) = ailments.0;
+        let before = shown.map_or(0, |shown| shown.mask);
+        if mask == before {
             continue;
         }
-        // The body wrapper is where the model (and its skeleton) lives; the
-        // root is the fallback for the frames before it has streamed in.
-        let anchor = children
-            .into_iter()
-            .flat_map(|c| c.iter())
-            .find(|child| wrappers.contains(*child))
-            .unwrap_or(entity);
-        // Nothing to anchor to yet — leave `shown` untouched so this retries
-        // next frame once the body arrives, rather than recording a mask whose
-        // effects never spawned.
-        if anchor == entity && skeletons.get(entity).is_err() && children.is_none() {
+        // Until its body is there, nothing can hang on its bones.
+        let Some(body) = children.iter().find(|child| skeletons.contains(*child)) else {
             continue;
-        }
-        let mut entry = match shown.get_mut(entity) {
-            Ok(entry) => entry,
-            Err(_) => {
-                commands
-                    .entity(entity)
-                    .try_insert(AilmentEffects::default());
-                continue; // pick it up next frame, once the component exists
-            }
         };
-        // bits that went out
-        entry.effects.retain(|(bit, effect)| {
-            if mask & bit != 0 {
-                return true;
-            }
-            if let Ok(mut e) = commands.get_entity(*effect) {
-                e.despawn();
-            }
-            false
-        });
-        // bits that came on
-        for ailment in ailments.0.ailments() {
-            let bit = ailment.bit();
-            if current & bit != 0 {
-                continue;
-            }
-            let Some(path) = ailment_effect(ailment) else {
-                // No authored file pairs to this bit — show nothing rather
-                // than borrow another ailment's art. Still recorded in
-                // `shown`, so it is not retried every frame.
-                debug!("status: {ailment:?} on {entity} has no authored effect — nothing played");
-                continue;
-            };
-            debug!("status: {ailment:?} on {entity} — playing {path}");
-            let effect = commands
-                .spawn((
-                    DelayedEffect {
-                        handle: asset_server.load(path.clone()),
-                        timer: Timer::from_seconds(0.0, TimerMode::Once),
-                    },
-                    Transform::IDENTITY,
-                    Visibility::Inherited,
-                    Name::new(format!("ailment effect: {path}")),
-                    ChildOf(anchor),
-                ))
-                .id();
-            entry.effects.push((bit, effect));
+        let mut show = |ailment, phase| {
+            let row = format!("PARAM_{}", key_part(ailment));
+            let effects = tables.skill_effects.get(&row).map(|row| {
+                spawn_buff_phase(row, phase, body, &skeletons, &asset_server, &mut commands)
+            });
+            effects.unwrap_or_default()
+        };
+        let only_in = |mask: u32, other: u32| {
+            let ailments = Ailment::ALL.into_iter();
+            ailments.filter(move |ailment| mask & !other & ailment.bit() != 0)
+        };
+        for over in only_in(before, mask) {
+            show(over, EffectPhase::Deact);
         }
-        entry.shown = mask;
+        let begun = only_in(mask, before)
+            .map(|begun| (begun.bit(), show(begun, EffectPhase::ActL)))
+            .collect::<Vec<_>>();
+
+        let mut shown = shown.cloned().unwrap_or_default();
+        shown.mask = mask;
+        shown.loops.retain(|(bit, effects)| {
+            let lasts = mask & bit != 0;
+            for effect in effects.iter().filter(|_| !lasts) {
+                commands.entity(*effect).try_despawn();
+            }
+            lasts
+        });
+        shown.loops.extend(begun);
+        commands.entity(who).try_insert(shown);
     }
 }
 
@@ -829,9 +842,11 @@ mod tests {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::efp::JMXVEFF;
+    use crate::assets::textdata::effectsound::EffectSoundTable;
     use crate::assets::textdata::{test_row, test_skill};
     use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
-    use crate::plugins::textdata::ClientSkillEffects;
+    use crate::plugins::skills::sounds::play_delayed_sounds;
+    use crate::plugins::textdata::{ClientEffectSounds, ClientSkillEffects};
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
@@ -981,6 +996,75 @@ mod tests {
         }))
     }
 
+    /// The files of the effects that are there.
+    fn seen(app: &mut App) -> Vec<String> {
+        let mut names = app.world_mut().query::<&Name>();
+        let files = names.iter(app.world());
+        let files = files.filter_map(|name| name.strip_prefix("skill effect: "));
+        files.map(str::to_string).collect()
+    }
+
+    /// The mask that comes again shows nothing twice.
+    #[test]
+    fn ice_bursts_when_it_is_over() {
+        let mut app = app_holding(None);
+        app.init_asset::<JMXVEFF>()
+            .add_systems(Update, sync_ailment_effects);
+        app.world_mut().resource_mut::<Tables>().skill_effects =
+            ClientSkillEffects::from_emissions(&[
+                ["PARAM_FZ", "ACT_L", "ice.efp", "none"],
+                ["PARAM_FZ", "DEACT", "burst.efp", "none"],
+            ]);
+        let body = SkeletonBinding {
+            bones: default(),
+            bind_poses: default(),
+        };
+        let body = app.world_mut().spawn(body).id();
+        let frozen = EntityAilments(BadStatus(Ailment::Freezing.bit()));
+        let who = app.world_mut().spawn(frozen).add_child(body).id();
+        app.update();
+        app.update();
+        assert_eq!(seen(&mut app), ["ice.efp"]);
+
+        let well = EntityAilments::default();
+        app.world_mut().entity_mut(who).insert(well);
+        app.update();
+        assert_eq!(seen(&mut app), ["burst.efp"]);
+    }
+
+    /// The stone of a monster's skill is a buff of whom it hits.
+    #[test]
+    fn who_is_stone_keeps_still_until_it_bursts() {
+        let mut app = app_holding(None);
+        app.init_asset::<JMXVEFF>();
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.skill_data = crate::plugins::textdata::ClientSkillData::from_rows([(
+            5,
+            test_skill(5, "stns 1 2 3"),
+        )]);
+        let look = tables.skill_data.look(5).unwrap().to_string();
+        tables.skill_effects = ClientSkillEffects::from_emissions(&[
+            [&look, "ACT_L", "stone.efp", "none"],
+            [&look, "DEACT", "burst.efp", "none"],
+        ]);
+        let stone = ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: CAPTURED_INSTANCE,
+            holder: None,
+        };
+        let who = app.world_mut().spawn(RemoteBuffs(vec![stone])).id();
+        app.update();
+        assert_eq!(seen(&mut app), ["stone.efp"]);
+        assert!(app.world().entity(who).contains::<TurnedToStone>());
+
+        app.world_mut().write_message(BuffRemove {
+            buff_instance_ids: vec![CAPTURED_INSTANCE],
+        });
+        app.update();
+        assert_eq!(seen(&mut app), ["burst.efp"]);
+        assert!(!app.world().entity(who).contains::<TurnedToStone>());
+    }
+
     /// Most buffs have a `'dura'`; a bard's song has `'onff'`, the MP it runs on.
     #[test]
     fn a_song_is_shown_until_it_ends() {
@@ -1092,6 +1176,87 @@ mod tests {
         });
         app.update();
         assert_eq!(partners(&app), ["Third"]);
+    }
+
+    /// The circle of an aura is around its caster alone, as it begins and to who sees them
+    /// later. Whom it reaches has what that does to them.
+    #[test]
+    fn the_circle_of_an_aura_is_around_its_caster() {
+        let mut app = app_holding(None);
+        app.init_asset::<SroResource>().init_asset::<JMXVEFF>();
+        let mut tables = app
+            .world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>();
+        let rows = [(5, test_skill(5, "efta 5"))];
+        tables.skill_data = crate::plugins::textdata::ClientSkillData::from_rows(rows);
+        tables.skill_effects = ClientSkillEffects::from_emissions(&[
+            ["0", "ACT_OS", "begins.efp", "none"],
+            ["0", "ACT_OL", "circle.efp", "none"],
+            ["0", "ACT_S", "reached.efp", "none"],
+        ]);
+        let [bard, friend] = [(7, 1), (8, 2)].map(|(uid, holder)| {
+            app.world_mut().write_message(BuffAdd {
+                unique_id: uid,
+                ref_skill_id: 5,
+                buff_instance_id: 100 + uid,
+                skill_fields: vec![holder].into(),
+            });
+            app.world_mut().spawn(NetworkId(uid)).id()
+        });
+        let seen_later = app.world_mut().spawn(RemoteBuffs(vec![ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: 100,
+            holder: Some(1),
+        }]));
+        let seen_later = seen_later.id();
+        app.update();
+        let shown = |on: Entity| {
+            let effects = app.world().get::<Children>(on).unwrap().iter();
+            let effect = |of| app.world().get::<DelayedEffect>(of).unwrap().handle.path();
+            let names = effects.map(|of| effect(of).unwrap().to_string());
+            Vec::from_iter(names.map(|name| name.rsplit(['/', '\\']).next().unwrap().to_owned()))
+        };
+        assert_eq!(shown(bard), ["begins.efp", "circle.efp"]);
+        assert_eq!(shown(friend), ["reached.efp"]);
+        assert_eq!(shown(seen_later), ["circle.efp"]);
+    }
+
+    /// Who hides is heard as it begins, with the sound that another sheet has for it. Who
+    /// comes into view hidden is not.
+    #[test]
+    fn a_buff_is_heard_as_it_begins() {
+        let mut app = app_holding(None);
+        app.init_resource::<Time>().add_message::<WorldSound>();
+        let mut hides = vec!["0".to_string(); 119];
+        (hides[1], hides[5]) = ("5".to_string(), "HIDE".to_string());
+        let rows = [(5, test_row(hides))];
+        let sound = "\tPLAYER\tSND_ACTIVATE\tHIDE\t-\t-\t-\t0\tskill\\\thide.wav\t50\t";
+        let mut tables = app
+            .world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>();
+        tables.skill_data = crate::plugins::textdata::ClientSkillData::from_rows(rows);
+        let shows = ["HIDE", "ACT_S", "none", "none"];
+        tables.skill_effects = ClientSkillEffects::from_emissions(&[shows]);
+        tables.effect_sounds =
+            ClientEffectSounds::from_table(EffectSoundTable::parse(sound).unwrap());
+        let rogue = app.world_mut().spawn(NetworkId(7)).id();
+        app.world_mut().spawn(RemoteBuffs(vec![ActiveBuff {
+            ref_skill_id: 5,
+            buff_instance_id: 100,
+            holder: None,
+        }]));
+        app.world_mut().write_message(BuffAdd {
+            unique_id: 7,
+            ref_skill_id: 5,
+            buff_instance_id: 101,
+            skill_fields: Default::default(),
+        });
+        app.update();
+        let world = app.world_mut();
+        world.run_system_once(play_delayed_sounds).unwrap();
+        let mut sounds = world.resource_mut::<Messages<WorldSound>>();
+        let heard = sounds.drain().map(|heard| (heard.emitter, heard.volume));
+        assert_eq!(Vec::from_iter(heard), [(rogue, 0.5)]);
     }
 
     /// Who comes into view with a buff running loses it by the instance its

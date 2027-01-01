@@ -1501,7 +1501,7 @@ mod tests {
         let end = |ctx: &PartLodContext| mesh_visibility_range(big_part, ctx).0.end_margin;
 
         assert_eq!(end(&ctx(0.0, true)).end, ceiling);
-        assert_eq!(end(&ctx(2000.0, true)), 1400.0..2000.0);
+        assert_eq!(end(&ctx(2000.0, true)), 1700.0..2000.0);
         assert_eq!(end(&ctx(2000.0, false)).end, ceiling);
         // a cap below the near floor wins over the floor
         assert_eq!(end(&ctx(800.0, true)).end, 800.0);
@@ -1513,9 +1513,22 @@ mod tests {
     fn the_view_cull_distance_caps_every_part() {
         let lod = ObjectLodSettings::default();
         let big = lod.part_range(100.0, false, 2880.0);
-        assert_eq!(big.end_margin, 2280.0..2880.0);
+        assert_eq!(big.end_margin, 2448.0..2880.0);
         let small = lod.part_range(1.0, false, 900.0);
         assert_eq!(small.end_margin.end, 900.0);
+    }
+
+    /// The fade band is a share of the range, so a tree in `minimal` (800) is solid
+    /// for as much of its range as one in `medium`; far out `fade` is the limit.
+    #[test]
+    fn the_fade_band_is_a_share_of_the_range_up_to_fade() {
+        let lod = ObjectLodSettings {
+            nature_view_distance: 800.0,
+            ..Default::default()
+        };
+        assert_eq!(lod.part_range(100.0, true, 1920.0).end_margin, 680.0..800.0);
+        let far = lod.part_range(100.0, false, 5760.0);
+        assert_eq!(far.end_margin, 5160.0..5760.0);
     }
 
     #[test]

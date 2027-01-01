@@ -1,19 +1,21 @@
 //! The vanilla MagicStateBoard: buff/debuff icons with remaining-time
 //! gauges, sitting immediately right of the player mini info.
 //!
-//! Idea: transcribed from `resinfo/ifmagicstateboard.txt` + `ginterface.txt`
-//! — the board anchors at window (220,10) (mini info ends at x 216); two
-//! rows of nine 20×20 icon slots on a 21px pitch, each over a 20×4 time
-//! gauge (`icon/stateodd/s_stateodd_time_gauge.ddj`, the blue draining
-//! bar): BLESS (buffs) at y 0/20, CURSE (debuffs) at y 27/47. Buff icons
+//! Idea: the board stands at the place of `ginterface.txt` (the mini info ends at x 216).
+//! Its icons are 20x20, each over a 20x4 time gauge
+//! (`icon/stateodd/s_stateodd_time_gauge.ddj`, the blue draining bar), and stand in rows of
+//! eight, as many as it takes: first the blessings, then the curses. That is what the
+//! original does [F OpenVSRO, e404152d5], and not the two rows of nine that
+//! `ifmagicstateboard.txt` has. Ours (`hud.buff_time`): the time left as a short number under
+//! each gauge, for which the rows stand further apart. Buff icons
 //! are the buff skill's own icon (skilldata col 61); debuff icons come from
 //! the `icon/StateOdd/` status set. The board rebuilds when the buff/debuff
-//! set changes and the gauge widths track their timers every frame.
+//! set changes and the gauges and numbers track their timers every frame.
 //!
 //! Sources today are the player's [`ActiveBuffs`] component, the
 //! [`Stunned`]/[`Frozen`] status components, its [`AcademyPoints`], what its
-//! items set for a time ([`ItemEffects`]) and what the [`Missions`] of the server
-//! give — item-granted buffs have no item-use pipeline yet.
+//! items set for a time ([`ItemEffects`]), what the [`Missions`] of the server
+//! give and its [`WorldWaits`] — item-granted buffs have no item-use pipeline yet.
 //!
 //! Two visuals here are openroad conventions with no counterpart in the data:
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
@@ -23,6 +25,7 @@ mod question;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 
 use packets::agent::prelude::{
@@ -31,15 +34,19 @@ use packets::agent::prelude::{
 use sro_textdata::media_path;
 
 use self::question::Question;
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::skilldata::SkillDataRow;
+use crate::assets::FontAssets;
+use crate::features::forgotten_world::wait::{self, WorldWaits};
 use crate::features::missions::Missions;
 use crate::net::out::NetOut;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::academy::points as academy;
 use crate::plugins::hud::consignment::model::Consignment;
 use crate::plugins::hud::consignment::ui::icon;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::academy::savings::{AcademyPoints, PointsFrom};
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::item_effects::ItemEffects;
@@ -57,13 +64,16 @@ use crate::plugins::textdata::Tables;
 /// data does not show (#344).
 const BOARD_POS: (f32, f32) = (220.0, 10.0);
 const SLOT: f32 = 20.0;
-const PITCH: f32 = 21.0;
 const GAUGE_H: f32 = 4.0;
-/// The curse (debuff) row's icon y (gauges sit at y + SLOT).
-const CURSE_Y: f32 = 27.0;
-/// Icon slots per authored row — `ifmagicstateboard.txt` authors exactly nine
-/// per row and no wrap, so a tenth buff has no slot in the original either.
-const SLOTS: usize = 9;
+/// How many icons a row has, how far they stand apart, and how much further down than their row
+/// the curses do [F OpenVSRO, e404152d5].
+const COLUMNS: usize = 8;
+const CELL: Vec2 = vec2(23.0, 27.0);
+const CURSE_GAP: f32 = 2.0;
+/// The height of the number under a gauge, and its font, that of the numbers on the player's
+/// gauges (`GDR_PMI_TXT_HP` in `ifplayerminiinfo.txt`).
+const TIME_H: f32 = 10.0;
+const TIME_FONT_INDEX: usize = 1;
 
 const GAUGE_DDJ: &str = "media://icon/stateodd/s_stateodd_time_gauge.ddj";
 const STUN_ICON: &str = "media://icon/stateodd/s_stun_icon.ddj";
@@ -77,6 +87,10 @@ const MISSION_ICON: &str = "media://icon/item/etc/etc_japan_event_giftbox.ddj";
 
 #[derive(Component)]
 pub struct MagicStateBoardRoot;
+
+/// The number under a gauge: how long the effect still lasts.
+#[derive(Component)]
+pub struct TimeLeft(GaugeSource);
 
 /// What a gauge's fill tracks; looked up per frame.
 #[derive(Component, Clone, PartialEq)]
@@ -99,6 +113,8 @@ pub enum GaugeSource {
     ItemEffect(u32),
     /// What a mission of the whole server gives for a time (0x34F2), by its number.
     MissionReward(u32),
+    /// The wait until the player may go into other worlds of this group (0x320C).
+    WorldWait(u32),
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -132,6 +148,35 @@ pub struct BoardSignature {
     item_effects: Vec<u32>,
     /// By their numbers, those that run.
     mission_rewards: Vec<u32>,
+    /// By the groups of the worlds, those that run.
+    world_waits: Vec<u32>,
+    /// Whether the numbers stand under the gauges.
+    times: bool,
+}
+
+/// Where the icons of the blessings and of the curses stand, in pixels of the original. The curses
+/// begin under the rows of the blessings, of which there is always one.
+fn places(blessings: usize, curses: usize, times: bool) -> impl Iterator<Item = Vec2> {
+    let row_height = CELL.y + if times { TIME_H } else { 0.0 };
+    let place = move |nth: usize, top: f32| {
+        let (column, row) = (nth % COLUMNS, nth / COLUMNS);
+        vec2(column as f32 * CELL.x, row as f32 * row_height + top)
+    };
+    let rows = blessings.max(1).div_ceil(COLUMNS);
+    let under = rows as f32 * row_height + CURSE_GAP;
+    let blessings = (0..blessings).map(move |nth| place(nth, 0.0));
+    blessings.chain((0..curses).map(move |nth| place(nth, under)))
+}
+
+/// `seconds` in the largest unit that is full, so that it fits under an icon: `45s`, `12m`, `3h`.
+fn short_time(seconds: f32) -> String {
+    let seconds = seconds.ceil() as u32;
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
+    }
 }
 
 pub fn cleanup_magic_state_board(
@@ -154,18 +199,20 @@ pub fn update_magic_state_board(
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
-    (trade, consignment, points, tables, effects, missions, time): (
+    (trade, consignment, points, tables, effects, missions, waits, time): (
         Res<OwnTrade>,
         Res<Consignment>,
         Res<AcademyPoints>,
         Res<Tables>,
         Res<ItemEffects>,
         Res<Missions>,
+        Res<WorldWaits>,
         Res<Time>,
     ),
     roots: Query<Entity, With<MagicStateBoardRoot>>,
     cam_query: Query<Entity, With<Camera2d>>,
-    asset_server: Res<AssetServer>,
+    (asset_server, fonts): (Res<AssetServer>, Res<FontAssets>),
+    config: Option<Res<ClientConfig>>,
     mut signature: Local<BoardSignature>,
     mut commands: Commands,
 ) {
@@ -176,7 +223,6 @@ pub fn update_magic_state_board(
                 active
                     .0
                     .iter()
-                    .take(SLOTS)
                     .map(|buff| (buff.codename.clone(), buff.icon.clone()))
                     .collect()
             })
@@ -188,8 +234,10 @@ pub fn update_magic_state_board(
         bargain_wait: trade.bargain_wait(time.elapsed()).is_some(),
         consignment_ticket: consignment.ticket.map(|ticket| ticket.ref_id),
         academy: points.0.iter().map(|points| points.from).collect(),
-        item_effects: effects.running(time.elapsed()).take(SLOTS).collect(),
-        mission_rewards: missions.running(time.elapsed()).take(SLOTS).collect(),
+        item_effects: effects.running(time.elapsed()).collect(),
+        mission_rewards: missions.running(time.elapsed()).collect(),
+        world_waits: waits.running(time.elapsed()).collect(),
+        times: config.is_none_or(|config| config.hud.buff_time),
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
@@ -221,69 +269,50 @@ pub fn update_magic_state_board(
         }
     };
 
-    let mut slots: Vec<(usize, f32, Option<String>, GaugeSource)> = Vec::new();
-    for (i, (codename, icon)) in current.buffs.iter().enumerate() {
-        slots.push((i, 0.0, icon.clone(), GaugeSource::Buff(codename.clone())));
+    let mut slots: Vec<(Option<String>, GaugeSource)> = Vec::new();
+    for (codename, icon) in &current.buffs {
+        slots.push((icon.clone(), GaugeSource::Buff(codename.clone())));
     }
-    if current.safe_trade && slots.len() < SLOTS {
-        let icon = Some(SAFE_TRADE_ICON.into());
-        slots.push((slots.len(), 0.0, icon, GaugeSource::SafeTrade));
+    if current.safe_trade {
+        slots.push((Some(SAFE_TRADE_ICON.into()), GaugeSource::SafeTrade));
     }
-    if current.bargain_wait && slots.len() < SLOTS {
-        let icon = Some(BARGAIN_WAIT_ICON.into());
-        slots.push((slots.len(), 0.0, icon, GaugeSource::BargainWait));
+    if current.bargain_wait {
+        slots.push((Some(BARGAIN_WAIT_ICON.into()), GaugeSource::BargainWait));
     }
-    if let Some(ref_id) = current.consignment_ticket.filter(|_| slots.len() < SLOTS) {
-        let icon = icon(&tables, ref_id);
-        slots.push((slots.len(), 0.0, icon, GaugeSource::ConsignmentTicket));
+    if let Some(ref_id) = current.consignment_ticket {
+        slots.push((icon(&tables, ref_id), GaugeSource::ConsignmentTicket));
     }
-    for &from in current.academy.iter().take(SLOTS - slots.len()) {
+    for &from in &current.academy {
         let icon = Some(academy::icon(from).into());
-        slots.push((slots.len(), 0.0, icon, GaugeSource::Academy(from)));
+        slots.push((icon, GaugeSource::Academy(from)));
     }
-    for &item in current.item_effects.iter().take(SLOTS - slots.len()) {
-        let icon = icon(&tables, item);
-        slots.push((slots.len(), 0.0, icon, GaugeSource::ItemEffect(item)));
+    for &item in &current.item_effects {
+        slots.push((icon(&tables, item), GaugeSource::ItemEffect(item)));
     }
-    for &number in current.mission_rewards.iter().take(SLOTS - slots.len()) {
+    for &number in &current.mission_rewards {
         let icon = Some(MISSION_ICON.into());
-        slots.push((slots.len(), 0.0, icon, GaugeSource::MissionReward(number)));
+        slots.push((icon, GaugeSource::MissionReward(number)));
     }
-    let mut curse = 0;
+    for &group in &current.world_waits {
+        slots.push((wait::icon(&tables, group), GaugeSource::WorldWait(group)));
+    }
+    let blessings = slots.len();
     if current.stunned {
-        slots.push((curse, CURSE_Y, Some(STUN_ICON.into()), GaugeSource::Stunned));
-        curse += 1;
+        slots.push((Some(STUN_ICON.into()), GaugeSource::Stunned));
     }
     if current.frozen {
-        slots.push((
-            curse,
-            CURSE_Y,
-            Some(FREEZE_ICON.into()),
-            GaugeSource::Frozen,
-        ));
-        curse += 1;
+        slots.push((Some(FREEZE_ICON.into()), GaugeSource::Frozen));
     }
-    // The server-owned ailments (0x3057), truncated at the authored nine
-    // slots like the bless row.
     for ailment in BadStatus(current.ailments).ailments() {
-        if curse >= SLOTS {
-            break;
-        }
-        slots.push((
-            curse,
-            CURSE_Y,
-            Some(ailment_icon(ailment)),
-            GaugeSource::Ailment(ailment),
-        ));
-        curse += 1;
+        slots.push((Some(ailment_icon(ailment)), GaugeSource::Ailment(ailment)));
     }
+    let places = places(blessings, slots.len() - blessings, current.times);
 
     commands
         .entity(root)
         .despawn_related::<Children>()
         .with_children(|board| {
-            for (column, y, icon, source) in slots {
-                let x = column as f32 * PITCH;
+            for (Vec2 { x, y }, (icon, source)) in places.zip(slots) {
                 // the icon is hoverable (skill tooltip with remaining time)
                 // and, for buffs, right-clickable to cancel
                 let mut slot = board.spawn((
@@ -309,6 +338,32 @@ pub fn update_magic_state_board(
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     });
+                }
+                if current.times {
+                    board.spawn((
+                        TimeLeft(source.clone()),
+                        Text::default(),
+                        TextFont {
+                            font: fonts.two.clone().into(),
+                            font_size: FontSize::Px(text_px(font_index_px(TIME_FONT_INDEX), s)),
+                            ..default()
+                        },
+                        LineHeight::Px(TIME_H * s),
+                        TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                        TextShadow {
+                            offset: Vec2::splat(s),
+                            color: Color::BLACK,
+                        },
+                        // as wide as the cell, in whose middle the icon stands
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px((x + (SLOT - CELL.x) / 2.0) * s),
+                            top: px((y + SLOT + GAUGE_H) * s),
+                            width: px(CELL.x * s),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
                 }
                 // the time gauge: dark track under the icon, blue fill
                 // whose width tracks the remaining fraction
@@ -430,7 +485,7 @@ fn end_request(skill: u32, instance: Option<u32>) -> ObjectActionRequest {
     })
 }
 
-/// Track the gauge fills against their timers every frame.
+/// Track the gauge fills and the numbers against their timers every frame.
 pub fn update_state_gauges(
     buffs: Query<&ActiveBuffs, With<Player>>,
     stunned: Query<&Stunned, With<Player>>,
@@ -438,44 +493,68 @@ pub fn update_state_gauges(
     (consignment, trade): (Res<Consignment>, Res<OwnTrade>),
     points: Res<AcademyPoints>,
     ailments: Res<OwnAilments>,
-    (effects, missions): (Res<ItemEffects>, Res<Missions>),
+    (effects, missions, waits): (Res<ItemEffects>, Res<Missions>, Res<WorldWaits>),
     time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
+    mut times: Query<(&TimeLeft, &mut Text)>,
 ) {
-    for (source, mut node) in gauges.iter_mut() {
-        let fraction = match source {
-            GaugeSource::Buff(codename) => buffs
-                .single()
-                .ok()
-                .and_then(|active| active.0.iter().find(|buff| &buff.codename == codename))
-                .map(|buff| buff.timer.fraction_remaining()),
-            GaugeSource::Stunned => stunned.single().ok().map(|s| s.0.fraction_remaining()),
-            GaugeSource::Frozen => frozen.single().ok().map(|f| f.0.fraction_remaining()),
-            GaugeSource::ConsignmentTicket => consignment.ticket.map(|ticket| ticket.fraction()),
-            GaugeSource::BargainWait => trade
-                .bargain_wait(time.elapsed())
-                .map(|left| left.div_duration_f32(BARGAIN_WAIT)),
+    let now = time.elapsed();
+    // the part of its time that an effect has left, and the seconds, if it ends by itself
+    let left = |source: &GaugeSource| -> Option<(f32, Option<f32>)> {
+        let of_timer = |timer: &Timer| (timer.fraction_remaining(), Some(timer.remaining_secs()));
+        match source {
+            GaugeSource::Buff(codename) => {
+                let mut buffs = buffs.single().ok()?.0.iter();
+                let buff = buffs.find(|buff| &buff.codename == codename)?;
+                Some((buff.timer.fraction_remaining(), buff.seconds_left()))
+            }
+            GaugeSource::Stunned => stunned.single().ok().map(|s| of_timer(&s.0)),
+            GaugeSource::Frozen => frozen.single().ok().map(|f| of_timer(&f.0)),
+            GaugeSource::ConsignmentTicket => consignment
+                .ticket
+                .map(|ticket| (ticket.fraction(), Some(ticket.left() as f32))),
+            GaugeSource::BargainWait => trade.bargain_wait(now).map(|left| {
+                (
+                    left.div_duration_f32(BARGAIN_WAIT),
+                    Some(left.as_secs_f32()),
+                )
+            }),
             GaugeSource::Academy(from) => points
                 .get(*from)
-                .map(|points| points.part_left(time.elapsed())),
-            GaugeSource::Ailment(ailment) => ailments
-                .get(*ailment)
-                .map(|ailment| ailment.part_left(time.elapsed())),
+                .map(|points| (points.part_left(now), Some(points.left(now).as_secs_f32()))),
+            GaugeSource::Ailment(ailment) => ailments.get(*ailment).map(|ailment| {
+                (
+                    ailment.part_left(now),
+                    Some(ailment.left(now).as_secs_f32()),
+                )
+            }),
             GaugeSource::ItemEffect(item) => effects
                 .get(*item)
-                .map(|effect| effect.part_left(time.elapsed())),
+                .map(|effect| (effect.part_left(now), Some(effect.left(now).as_secs_f32()))),
             GaugeSource::MissionReward(number) => missions
                 .reward(*number)
-                .map(|reward| reward.part_left(time.elapsed())),
+                .map(|reward| (reward.part_left(now), Some(reward.left(now).as_secs_f32()))),
+            GaugeSource::WorldWait(group) => waits
+                .get(*group)
+                .map(|wait| (wait.part_left(now), Some(wait.left(now).as_secs_f32()))),
             // Empty rather than full: a permanently-full bar would read as
             // "just applied, forever".
             GaugeSource::SafeTrade => None,
         }
-        .unwrap_or(0.0);
+    };
+    for (source, mut node) in gauges.iter_mut() {
+        let fraction = left(source).map_or(0.0, |(fraction, _)| fraction);
         // Drives the crop node (`gauge_crop_node`), never the art node.
         let width = gauge_fill_width(fraction, SLOT * hud_scale());
         if node.width != width {
             node.width = width;
+        }
+    }
+    for (TimeLeft(source), mut text) in &mut times {
+        let seconds = left(source).and_then(|(_, seconds)| seconds);
+        let told = seconds.map(short_time).unwrap_or_default();
+        if text.0 != told {
+            text.0 = told;
         }
     }
 }
@@ -512,19 +591,65 @@ mod test {
         assert_eq!(BOARD_POS, (220.0, 10.0));
     }
 
-    /// Slot metrics transcribed from `ifmagicstateboard.txt`: 36 controls, of
-    /// which 18 are icon slots (two rows of nine) and 18 the gauges beneath
-    /// them. The curse row's icons are authored at y 27 (e.g. `Rect="168,27,
-    /// 20,20"` down to `Rect="42,27,20,20"`), a 21px pitch on 20x20 slots.
+    /// The ninth of a kind begins a row, and the curses go down with the rows of the blessings.
+    /// Without a blessing they stand where they do with one.
     #[test]
-    fn slot_metrics_match_the_authored_tree() {
-        assert_eq!((SLOT, PITCH, GAUGE_H), (20.0, 21.0, 4.0));
-        assert_eq!(SLOTS, 9, "nine authored slots per row, no wrap");
-        assert_eq!(CURSE_Y, 27.0);
-        // Gauges are authored at y 20 (bless) and y 47 (curse); the spawn path
-        // derives both as `y + SLOT`, so that identity must hold.
-        assert_eq!(0.0 + SLOT, 20.0);
-        assert_eq!(CURSE_Y + SLOT, 47.0);
+    fn a_full_row_goes_on_in_the_next() {
+        let at = |blessings, curses, times| Vec::from_iter(places(blessings, curses, times));
+        let nine = at(9, 9, false);
+        assert_eq!(
+            nine[7..10],
+            [vec2(161.0, 0.0), vec2(0.0, 27.0), vec2(0.0, 56.0)]
+        );
+        assert_eq!(nine[17], vec2(0.0, 83.0));
+        assert_eq!(at(8, 1, false)[8], vec2(0.0, 29.0));
+        assert_eq!(at(0, 1, false), [vec2(0.0, 29.0)]);
+        assert_eq!(at(9, 1, true)[8..], [vec2(0.0, 37.0), vec2(0.0, 76.0)]);
+    }
+
+    #[test]
+    fn a_time_is_told_in_its_largest_unit() {
+        let told = [0.0, 44.2, 60.0, 779.0, 3600.0, 256_516.0].map(short_time);
+        assert_eq!(told, ["0s", "45s", "1m", "12m", "1h", "2d"]);
+    }
+
+    /// Through the whole HUD: ten buffs, of which one ends only when the server says so.
+    #[test]
+    fn ten_buffs_are_all_on_the_board_and_tell_their_time() {
+        let mut app = hud_app();
+        let buff = |nth: usize| BuffInstance {
+            codename: format!("BUFF_{nth}"),
+            timer: Timer::from_seconds(750.0, TimerMode::Once),
+            loop_effects: Vec::new(),
+            icon: None,
+            instance_id: None,
+            skill_id: None,
+            partner: None,
+        };
+        let mut buffs = Vec::from_iter((0..10).map(buff));
+        buffs[9].timer = Timer::from_seconds(status::PERMANENT_BUFF_SECS, TimerMode::Once);
+        let world = app.world_mut();
+        let mut players = world.query_filtered::<Entity, With<Player>>();
+        let player = players.iter(world).next();
+        let player = player.unwrap_or_else(|| world.spawn(Player).id());
+        world.entity_mut(player).insert(ActiveBuffs(buffs));
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut times = world.query::<(&TimeLeft, &Text)>();
+        let told = times.iter(world).map(|(_, text)| text.0.as_str());
+        let mut told = Vec::from_iter(told);
+        told.sort();
+        let mut expected = vec!["12m"; 10];
+        expected[0] = "";
+        assert_eq!(told, expected);
+
+        world.resource_mut::<ClientConfig>().hud.buff_time = false;
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.query::<&TimeLeft>().iter(world).count(), 0);
+        assert_eq!(world.query::<&BuffIcon>().iter(world).count(), 10);
     }
 
     /// Through the whole HUD.

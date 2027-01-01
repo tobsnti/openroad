@@ -255,17 +255,23 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
 /// The character `uid` goes at the speeds of its model, in berserk at twice
 /// those [F OpenVSRO, e404152d5], and in the saddle at those of its mount
 /// [F OpenVSRO, 3fd41c714], with what boosts or slows the one that walks on top.
+/// As a monster it goes at that one's, whatever is on it [F OpenVSRO, e404152d5].
 /// Whoever sees it is told them (0x30D0). For whatever changes them, or its gait.
 /// A walk goes on at the new speed from where it is.
 pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("who has speeds is a player");
-    let speeds = match world.mount(uid) {
-        Some(mount) => {
+    // One that does not move lends its looks alone, or nobody could leave the spot (ADR 0009).
+    let goes_as = world.goes_as(uid);
+    let goes_as = goes_as.and_then(|model| world.refdata().monster(model));
+    let goes_as = goes_as.filter(|monster| monster.run_speed > 0.0);
+    let speeds = match (world.mount(uid), goes_as) {
+        (Some(mount), _) => {
             let model = world.refdata().mount(mount.ref_id);
             let model = model.expect("what is ridden has a mount's model");
             [model.walk_speed, model.run_speed]
         }
-        None => {
+        (None, Some(monster)) => [monster.walk_speed, monster.run_speed],
+        (None, None) => {
             let model = world.refdata().character(player.character.ref_id);
             let model = model.expect("the join found it");
             let factor = match world.body_state(uid) {
@@ -277,7 +283,10 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     };
     let mover = world.mover(uid);
     let boosts = world.boosts(mover);
-    let [walk_speed, run_speed] = speeds.map(|speed| boosts.on(Value::Speed, speed));
+    let [walk_speed, run_speed] = match goes_as {
+        Some(_) => speeds,
+        None => speeds.map(|speed| boosts.on(Value::Speed, speed)),
+    };
     let speeds = EntitySpeedUpdate {
         unique_id: mover,
         walk_speed,

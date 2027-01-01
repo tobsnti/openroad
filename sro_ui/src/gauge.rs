@@ -99,13 +99,20 @@ pub struct Gauge(pub f32);
 /// pixels once it is known. A zero `Rect` extent (17 of the 57 gauges with
 /// art) takes its size from the art.
 #[derive(Component)]
-pub(crate) struct GaugeParts {
+pub struct GaugeParts {
     crop: Entity,
     art: Entity,
     image: Handle<Image>,
     art_sized: bool,
     scale: f32,
     track: Option<Vec2>,
+}
+
+impl GaugeParts {
+    /// The node whose width is the share.
+    pub fn crop(&self) -> Entity {
+        self.crop
+    }
 }
 
 /// The crop and the art of the gauge `entity`, whose image is `image`.

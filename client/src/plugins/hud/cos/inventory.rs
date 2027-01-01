@@ -26,7 +26,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::layout::{control_rect, spawn_controls, LayoutEntities};
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::hud::slot::{over_slot, StackCount};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount};
 use crate::plugins::net::inventory::stack_count;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::textdata::{ClientItemData, Tables};
@@ -331,6 +331,7 @@ fn spawn_cells(
             .observe(on_cos_slot_press)
             .with_children(|cell| {
                 cell.spawn((CosSlotIcon, picture(Handle::default())));
+                cell.spawn(SlotEdge::default());
                 cell.spawn(StackCount::default());
                 cell.spawn((CosSlotBlocked, picture(asset_server.load(BLOCKED))));
             });
@@ -358,7 +359,7 @@ pub fn refresh_cos_inventory(
     drawn: Query<(), Added<BagDrawn>>,
     mut cells: Query<(&CosGridCell, &Children, &mut Pickable)>,
     mut icons: Query<(&mut ImageNode, &mut Visibility), With<CosSlotIcon>>,
-    mut counts: Query<&mut StackCount>,
+    (mut edges, mut counts): (Query<&mut SlotEdge>, Query<&mut StackCount>),
     mut blocked: Query<&mut Visibility, (With<CosSlotBlocked>, Without<CosSlotIcon>)>,
     mut texts: Query<(&BagText, &mut Text)>,
     mut for_goods: Query<
@@ -403,6 +404,7 @@ pub fn refresh_cos_inventory(
     for (cell, children, mut pickable) in &mut cells {
         let slot = page.slot_of(cell.index);
         let item = owner.and_then(|cos| cos.bag_get(slot));
+        let row = item.and_then(|item| item_data.get(&(item.ref_id as i32)));
         let is_blocked = slot >= capacity;
         pickable.set_if_neq(match is_blocked {
             true => Pickable::IGNORE,
@@ -410,20 +412,16 @@ pub fn refresh_cos_inventory(
         });
         for child in children.iter() {
             if let Ok((mut icon, mut visibility)) = icons.get_mut(child) {
-                match item {
-                    Some(item) => {
-                        if let Some(path) = item_data
-                            .get(&(item.ref_id as i32))
-                            .and_then(|row| row.icon_path())
-                        {
-                            icon.image = asset_server.load(path);
-                            *visibility = Visibility::Inherited;
-                        } else {
-                            *visibility = Visibility::Hidden;
-                        }
+                match row.and_then(|row| row.icon_path()) {
+                    Some(path) => {
+                        icon.image = asset_server.load(path);
+                        *visibility = Visibility::Inherited;
                     }
                     None => *visibility = Visibility::Hidden,
                 }
+            }
+            if let Ok(mut shown) = edges.get_mut(child) {
+                shown.set_if_neq(SlotEdge::of(row, item));
             }
             if let Ok(mut shown) = counts.get_mut(child) {
                 shown.set_if_neq(StackCount::of(item, item_data));

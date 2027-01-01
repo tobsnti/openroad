@@ -11,13 +11,17 @@ pub mod job_alias;
 pub mod mercenaries;
 pub mod model;
 pub mod ranking;
+pub mod return_point;
 pub mod staff;
 pub mod taxes;
 pub mod trade_info;
 pub mod ui;
+pub mod ways;
 pub mod winch;
 
 use bevy::prelude::*;
+
+use crate::core::hands::HandsAppExt;
 
 /// The window an NPC talks in.
 pub struct NpcDialogPlugin;
@@ -30,9 +34,11 @@ impl Plugin for NpcDialogPlugin {
             .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
             .init_resource::<winch::WinchGate>()
+            .init_resource::<ways::GateWays>()
             .init_resource::<arena::ArenaManager>()
             .init_resource::<flag_war::FlagWarHost>()
             .init_resource::<taxes::NpcTax>()
+            .init_resource::<return_point::AskedGate>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
@@ -41,9 +47,11 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<academy::FoundAcademy>()
             .add_message::<arena::ChooseArena>()
             .add_message::<flag_war::ChooseFlagWar>()
+            .add_message::<return_point::ChooseReturnPoint>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
+            .hold_hands_while(|state: Res<model::NpcDialogState>| state.waits_for_an_answer())
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (trade_info::request_layouts, ranking::request_layouts),
@@ -61,7 +69,7 @@ impl Plugin for NpcDialogPlugin {
                         model::on_talk_menu,
                     )
                         .chain(),
-                    model::on_talk_response,
+                    (model::on_talk_response, ways::on_ways),
                     model::close_on_deselect,
                     model::close_on_walk_away,
                     ui::sync_dialog_window,
@@ -89,6 +97,11 @@ impl Plugin for NpcDialogPlugin {
                     )
                         .chain(),
                     (ranking::open_ranking, ranking::fill_ranking).chain(),
+                    (
+                        return_point::on_line,
+                        return_point::on_answer,
+                        return_point::on_kept,
+                    ),
                 )
                     .run_if(super::hud_scenes),
             );

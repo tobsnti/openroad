@@ -11,6 +11,9 @@
 use bevy::prelude::*;
 
 use crate::command::UiCells;
+use crate::layout::media_path;
+use crate::node::{abs_node, text_px};
+use crate::properties::font_index_px;
 use crate::skin::drawable;
 
 /// The four cell images after the prefix, in [`Grid::piece`] order.
@@ -19,6 +22,23 @@ pub const CELL_PIECES: [&str; 4] = ["left_up", "right_up", "left_down", "right_d
 /// The cell edge when `<prefix>left_up.ddj` is missing: the size of
 /// `com_lattice_left_up.ddj`, the only lattice image of the data [V V5].
 pub const CELL_FALLBACK: u32 = 36;
+
+/// The side of a slot: 254 of the 259 `CIFSlotWithHelp` controls in the
+/// player's `resinfo/*.txt` are 32 x 32. A cell's slot is its upper left; the
+/// rest is the lattice's lines.
+pub(crate) const SLOT_SIDE: f32 = 32.0;
+
+/// The side of a count digit: `interface/item_number/item_number_<d>.ddj` is
+/// 8 x 8 by its texture header.
+const DIGIT_SIDE: f32 = 8.0;
+
+/// The plus level over an icon. A deliberate deviation: the original shows it
+/// only in the slot's tooltip [F OpenVSRO, e404152d5]; on the
+/// face the player sees the level without pointing at the cell. Font index 1
+/// in the upper right corner (2 px in, 1 px down), clear of the count in the
+/// upper left, in the yellow the original gives a sealed item's name
+/// [F OpenVSRO, e404152d5].
+const PLUS_COLOR: Color = Color::srgb_u8(255, 217, 83);
 
 /// Columns and rows of a lattice rect, and its cell edge, in design pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +131,7 @@ pub(crate) fn resolve_layout_lattices(
         };
         // at scale 1.5 a 36 px cell is 54 px: whole, so the lines meet
         let edge = grid.cell as f32 * lattice.scale;
+        let scale = lattice.scale;
         // One command, as for frames: a window built anew in the same frame
         // has taken its lattice away by then.
         let draw = move |mut lattice: EntityWorldMut| {
@@ -123,10 +144,21 @@ pub(crate) fn resolve_layout_lattices(
             let mut cells = Vec::with_capacity(grid.len());
             lattice.with_children(|parent| {
                 for index in 0..grid.len() {
-                    let mut cell = parent.spawn((Node::default(), Pickable::IGNORE));
+                    // the pointer's target: what lies on it lets the pointer through
+                    let mut cell = parent.spawn(Node::default());
                     if let Some(image) = &drawn[grid.piece(index)] {
                         cell.insert(ImageNode::new(image.clone()));
                     }
+                    let (mut icon, mut overlay) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
+                    cell.with_children(|slot| {
+                        icon = slot.spawn(over_slot(scale)).id();
+                        overlay = slot.spawn(over_slot(scale)).id();
+                    });
+                    cell.insert(CellFace {
+                        icon,
+                        overlay,
+                        scale,
+                    });
                     cells.push(cell.id());
                 }
             });
@@ -139,9 +171,87 @@ pub(crate) fn resolve_layout_lattices(
     }
 }
 
+/// What lies on a cell's slot: its icon, and over it the count and the plus
+/// level, which are made anew with every write.
+#[derive(Component, Debug)]
+pub(crate) struct CellFace {
+    pub(crate) icon: Entity,
+    pub(crate) overlay: Entity,
+    pub(crate) scale: f32,
+}
+
+/// A node over a cell's slot that the pointer passes through.
+fn over_slot(scale: f32) -> impl Bundle {
+    (
+        abs_node((0.0, 0.0, SLOT_SIDE, SLOT_SIDE), scale),
+        Pickable::IGNORE,
+    )
+}
+
+/// Where the digits of `count` stand on a slot, in design pixels from its
+/// left: from `3 - digits` on, 5 apart, as in `hud::slot`
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn count_digits(count: u32) -> Vec<(f32, char)> {
+    let number = count.to_string();
+    let first = 3.0 - number.len() as f32;
+    let place = |(i, digit): (usize, char)| (first + 5.0 * i as f32, digit);
+    number.chars().enumerate().map(place).collect()
+}
+
+/// Writes an icon, loaded as its path comes, its count and its plus level
+/// onto a cell's face; `None` takes the icon away.
+pub(crate) fn write_icon(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    font: &TextFont,
+    face: &CellFace,
+    path: Option<&str>,
+    count: Option<u32>,
+    plus: u8,
+) {
+    let mut icon = commands.entity(face.icon);
+    match path {
+        Some(path) => icon.insert(ImageNode::new(asset_server.load(path.to_owned()))),
+        None => icon.remove::<ImageNode>(),
+    };
+    let s = face.scale;
+    let digits = count.map(count_digits).unwrap_or_default();
+    let font = TextFont {
+        font_size: FontSize::Px(text_px(font_index_px(1), s)),
+        ..font.clone()
+    };
+    let mut overlay = commands.entity(face.overlay);
+    overlay.despawn_children().with_children(|over| {
+        for (x, digit) in digits {
+            let file = format!("interface/item_number/item_number_{digit}.ddj");
+            let art = ImageNode::new(asset_server.load(media_path(&file)));
+            let at = abs_node((x, 2.0, DIGIT_SIDE, DIGIT_SIDE), s);
+            over.spawn((at, art, Pickable::IGNORE));
+        }
+        if plus > 0 {
+            let at = Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px((2.0 * s).round()),
+                top: Val::Px((1.0 * s).round()),
+                ..default()
+            };
+            let text = (Text::new(format!("+{plus}")), font, TextColor(PLUS_COLOR));
+            over.spawn((text, at, Pickable::IGNORE));
+        }
+    });
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// One digit stands 2 in; more start further left, 5 apart.
+    #[test]
+    fn count_digits_stand_in_the_upper_left_corner() {
+        assert_eq!(count_digits(7), [(2.0, '7')]);
+        assert_eq!(count_digits(12), [(1.0, '1'), (6.0, '2')]);
+        assert_eq!(count_digits(250), [(0.0, '2'), (5.0, '5'), (10.0, '0')]);
+    }
 
     #[test]
     fn a_rect_divides_into_whole_cells_or_none() {

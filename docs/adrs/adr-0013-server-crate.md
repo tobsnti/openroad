@@ -59,9 +59,8 @@ locally on a crash dump). A server that is not byte-exact is therefore not
 
 ### Provenance
 
-The stub's own `packets` and macro crates carry commits by other authors, and
-the sibling tree has no licence file. Its remote is not ours, so nothing
-developed there can be published from this project.
+The stub's own `packets` and macro crates carry commits by other authors and live
+in another repository. This project starts from its own code instead.
 
 ## Decision
 
@@ -73,8 +72,7 @@ packet model. Nothing is ported from the stub's code.**
    same review as any client change — never as a second, server-private type.
 2. **No code port.** The stub stays the test peer and a reference for measured
    behaviour (formulas, sequences, timings). Behaviour is read there and
-   written anew here, with its origin stated. Until the provenance above is
-   cleared, the stub's code is treated like a source without a licence.
+   written anew here, with its origin stated.
 3. **The stub is frozen.** It receives wire-fidelity fixes only. The new server
    replaces it as the test peer when every chain of the test-bench contract
    passes against the new server with **zero decode errors on the client and

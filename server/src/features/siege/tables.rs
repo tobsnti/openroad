@@ -1,10 +1,11 @@
 //! The tables of who holds the fortresses, of who applied for the next war, of the taxes, of what
-//! stands in the fortresses, of who works there and what is made, and how they are read when the
-//! server starts.
+//! stands in the fortresses and is written on them, of who works there and what is made, and how
+//! they are read when the server starts.
 
 use super::applications::{Application, Applications};
 use super::cave::{Cave, Caves};
 use super::forge::{Maker, Order, Orders};
+use super::greeting::{Greeting, Greetings};
 use super::guards::{Guards, Posted};
 use super::helpers::{Helpers, Hired};
 use super::structures::{Built, Works};
@@ -224,6 +225,40 @@ impl Persist for Helpers {
         let rows = store.read(&HELPERS, &[])?;
         let helpers: Result<Kept<Hired>, String> = rows.iter().map(hired).collect();
         Ok(Self(helpers?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static GREETINGS: Table = Table {
+    name: "siege_greetings",
+    key: 1,
+    columns: &["fortress_id", "text", "is_forbidden"],
+    unique: &[],
+};
+
+impl Record for Greeting {
+    fn add_rows(&self, fortress: u32, rows: &mut Rows) {
+        let text = self.text.as_str().into();
+        rows.add(
+            &GREETINGS,
+            vec![fortress.into(), text, self.is_forbidden.into()],
+        );
+    }
+}
+
+impl Persist for Greetings {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let greeting = |row: &Row| -> Result<(u32, Greeting), String> {
+            let mut row = Reader::new(&GREETINGS, row);
+            let (fortress, text, is_forbidden) = (row.take()?, row.take()?, row.take()?);
+            Ok((fortress, Greeting { text, is_forbidden }))
+        };
+        let rows = store.read(&GREETINGS, &[])?;
+        let greetings: Result<Kept<Greeting>, String> = rows.iter().map(greeting).collect();
+        Ok(Self(greetings?))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

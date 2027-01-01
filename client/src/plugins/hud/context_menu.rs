@@ -4,9 +4,8 @@
 //! under-bar's Menu flyout (`res_ui/nifundermenubar.2dt`) are the *same*
 //! construction at two sizes — a `CNIFrame` on `interface\frame\ub_new_wnd_`, a
 //! `CNIFNormaltile` of `com_bg_tile_u.ddj` at inset 20, and rows of
-//! `ub_new_menu_button.ddj`. The recovered client module map homes the
-//! construction to `NIFUnderMenuBar.cpp` and contains no `NIFTargetMenu.cpp`,
-//! so the target menu is an instance of that popup, not a class of its own
+//! `ub_new_menu_button.ddj`. The original client builds both in the under-bar's
+//! code: the target menu is an instance of that popup, not a class of its own
 //! (`docs/re/ui/hud-target-menu.md` §3.3, `[S]`).
 //!
 //! The geometry law that makes one widget serve both: **every one of the eight

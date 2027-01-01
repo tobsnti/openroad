@@ -12,10 +12,10 @@ graphics:
     terrain_lod: aggressive
     # other players, NPCs and monsters drawn this far (0 = all the server sends)
     character_distance: 1500.0
-  # MSAA multiplies fill cost, and so does the FXAA pass; the 75% render
+  # MSAA multiplies fill cost, and so does a smoothing pass; the 75% render
   # scale upscale softens edges anyway
   msaa: 1
-  fxaa: false
+  edge_smoothing: "off"
   # hardest, with minimal: the two presets whose image is upscaled
   # (render_scale 0.75 below), and the sharpening happens before that stretch
   sharpening: 0.8
@@ -67,7 +67,7 @@ graphics:
   depth_prepass: false
   # no MSAA in this tier, so this would be a no-op anyway
   foliage_alpha_to_coverage: false
-  # PBR mode only; vanilla lighting draws no shadow maps at all
+  # not in vanilla lighting, which draws no shadow maps at all
   shadows:
     enabled: false
   # plain StandardMaterial for characters and equipment: no rim term, no

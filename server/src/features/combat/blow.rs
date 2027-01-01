@@ -488,9 +488,12 @@ fn hits_on(
     }
     let (by, own) = (world.master(by), skill.cast.skill);
     let guards = |walled: &wall::Walled| walled.keeps_off(world.refdata(), own);
-    if !walled.as_ref().is_some_and(guards) {
-        ailment::bring(world, by, target, own, struck);
-    }
+    let drawn = if walled.as_ref().is_some_and(guards) {
+        0
+    } else {
+        ailment::bring(world, by, target, own, struck)
+    };
+    let hits = damage::with_states(hits, drawn);
     knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }
@@ -503,6 +506,7 @@ pub(super) fn landed(world: &mut World, by: u32, skill: &AttackSkill, tolls: Vec
     let mut given = Vec::new();
     for (uid, mut toll) in tolls {
         given.push((uid, mem::take(&mut toll.back)));
+        ailment::answer(world, uid, by, &toll);
         if world.monster(uid).is_none() {
             hurt(world, uid, skill.cast.skill, toll, by);
         } else if toll.dealt > 0 {

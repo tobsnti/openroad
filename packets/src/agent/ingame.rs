@@ -477,7 +477,8 @@ pub struct MovementPositionUpdate {
 /// [`MovementPositionUpdate`] it stops nobody [V original handler]. By its code the vSRO
 /// server sends one every five seconds for whoever goes in a direction and is 100 units
 /// further [F OpenVSRO, e404152d5]; a captured one was silent through 95 s of such a walk
-/// [V capture, peer vSRO], and ours is.
+/// [V capture, peer vSRO], and ours is. Who has marked a character with a `'hntp'` skill gets
+/// one, too, whenever that comes into another square of 320 units [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct EntityPositionUpdate {
     pub region: u16,
@@ -852,62 +853,6 @@ impl Ailment {
         }
     }
 
-    /// The archive's own name for this ailment's authored debuff effect, as
-    /// `battle/status_bad_<name>.efp`.
-    ///
-    /// **Every name below is a real file**, enumerated from the user's
-    /// `Particles.pk2` (26 `battle/status_bad_*` entries). Six are additionally
-    /// corroborated by the matching `status_cure_*` set documented in
-    /// `docs/re/notes/item-use.md` (`blind`, `burn`, `eshock`, `frostbite`,
-    /// `poison`, `zombie`).
-    ///
-    /// The bit → file pairing is an inference over two independent naming
-    /// schemes (the SPEC enum's English names vs. the artists' filenames) and
-    /// is **not capture-verified for any bit except Burn**. Where the pairing
-    /// is not obvious it returns `None` and that ailment plays no effect —
-    /// borrowing a neighbouring file's art would be exactly the unsourced
-    /// invention ADR-0009 forbids. Unpaired files, kept here so the next person
-    /// does not re-derive the list: `control`, `hide`, `temptation`,
-    /// `dark_blaze`, `dark_toxin`, the `_off` counterparts (`icing_off`,
-    /// `stone_off` — almost certainly the *removal* animations) and the `_b`/
-    /// `_m` icing size variants. A parallel `monster/status_bad_*` set exists
-    /// for 8 of these; which set the original picks per entity kind is UNKNOWN,
-    /// so only `battle/` is used.
-    pub fn archive_name(self) -> Option<&'static str> {
-        Some(match self {
-            // "icing" is the archive's freeze family; frostbite is its own
-            // file, matching the enum's two distinct cold states.
-            Ailment::Freezing => "icing_on",
-            Ailment::Frostbite => "frostbite",
-            Ailment::ElectricShock => "eshock",
-            Ailment::Burn => "burn",
-            Ailment::Poison => "poison",
-            Ailment::Zombie => "zombie",
-            Ailment::Sleep => "sleep",
-            Ailment::Bind => "root",
-            Ailment::Dull => "blunt",
-            Ailment::ShortSight => "myopia",
-            Ailment::Bleed => "bleeding",
-            Ailment::Petrify => "stone_on",
-            Ailment::Darkness => "blind",
-            Ailment::Stun => "stun",
-            Ailment::Disease => "disease",
-            Ailment::Confusion => "confusion",
-            // The icon set has a separate `s_fear_icon` AND `s_panic_icon`, so
-            // this file is not the one of Fear.
-            Ailment::Panic => "panic",
-            // No `status_bad_` file reads as fear, as one of the four curses of
-            // values, as combustion or as a bomb.
-            Ailment::Fear
-            | Ailment::Decay
-            | Ailment::Weaken
-            | Ailment::Impotent
-            | Ailment::Division
-            | Ailment::Combustion
-            | Ailment::TimeBomb => return None,
-        })
-    }
-
     /// The authored HUD icon for this ailment, under `icon/StateOdd/`.
     ///
     /// **Every name is a real file**, enumerated from the user's `Media.pk2`,
@@ -1132,7 +1077,7 @@ pub struct SelectEntityRequest {
 /// 249, 2062 — not go-sro's hardcoded zero.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct SelectEntityResponse {
-    /// 1 = ok, anything else = failure (tail then carries an error byte).
+    /// 1 = ok, 2 = refused, and the tail is the reason then ([`Self::refused`]).
     pub result: u8,
     /// Echo of the selected unique id (0 on failure).
     pub unique_id: u32,
@@ -1140,7 +1085,26 @@ pub struct SelectEntityResponse {
     pub tail: Bytes,
 }
 
+/// Why a click picks nobody ([`SelectEntityResponse::refused`]) [F OpenVSRO, e404152d5]: there is
+/// no such object, or the character cannot aim at it.
+pub const SELECT_NO_TARGET: u16 = 3;
+/// It is hidden from the character.
+pub const SELECT_HIDDEN: u16 = 0;
+/// It is a structure of a fortress that is open, destroyed or not built.
+pub const SELECT_VACANT: u16 = 0x6008;
+
 impl SelectEntityResponse {
+    /// The answer to a click that picks nobody. The original's client reads the two bytes of the
+    /// reason, and lets its player click on no NPC while it waits for an answer
+    /// [F OpenVSRO, e404152d5].
+    pub fn refused(reason: u16) -> Self {
+        SelectEntityResponse {
+            result: 2,
+            unique_id: 0,
+            tail: Bytes::copy_from_slice(&reason.to_le_bytes()),
+        }
+    }
+
     /// The answer to a click on a player. `job` is the job state it is shown at: 4 without
     /// the suit of a job, else the job (1 trader, 2 thief, 3 hunter) and then `level` is how
     /// far it came in it [F OpenVSRO, e404152d5].
@@ -1278,10 +1242,62 @@ impl SelectEntityResponse {
         users.filter(|_| self.result == 1)
     }
 
+    /// The ways of a gate that says itself where it leads, in the order of its lines. `ahead` is
+    /// how many bytes this gate tells before its services, and `taxed` whether it stands in the
+    /// town of a fortress [F OpenVSRO, e404152d5].
+    pub fn gate_ways(&self, ahead: usize, taxed: bool) -> Vec<GateWay> {
+        let read = || {
+            let mut tail = Cursor::new(&self.tail, "ways of a gate");
+            tail.take(ahead)?;
+            let services = tail.u8()?;
+            tail.take(usize::from(services) + if taxed { 2 } else { 0 })?;
+            let ways = tail.u8()?;
+            let ways = (0..ways).map(|_| GateWay::read(&mut tail));
+            ways.collect::<Result<_, SerializationError>>()
+        };
+        match self.result {
+            1 => read().unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     /// What the gate of Seth told before its options, if it is that ([`SethGateUsers`]).
     pub fn seth_gate_users(&self) -> Option<SethGateUsers> {
         let users = SethGateUsers::read(&self.tail).ok();
         users.filter(|_| self.result == 1)
+    }
+
+    /// How many of the Pharaoh's tombs are open to the player, which the gate to them told before
+    /// its options, if it is that [F OpenVSRO, e404152d5].
+    pub fn open_tombs(&self) -> Option<u8> {
+        let open = self.tail.first().filter(|_| self.result == 1);
+        open.copied()
+    }
+}
+
+/// Where a way of a gate leads, as the gate names it [F OpenVSRO, e404152d5].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GateWay {
+    /// The place that the character came from.
+    LastPlace,
+    /// The key of the text that names it.
+    Named(String),
+    /// A point in this region.
+    Region(u16),
+}
+
+impl GateWay {
+    fn read(tail: &mut Cursor) -> Result<Self, SerializationError> {
+        match tail.u8()? {
+            0 => Ok(Self::LastPlace),
+            1 => Ok(Self::Named(tail.string()?)),
+            2 => {
+                let region = tail.u16()?;
+                tail.take(12)?;
+                Ok(Self::Region(region))
+            }
+            kind => Err(SerializationError::UnknownVariation(kind.into(), "GateWay")),
+        }
     }
 }
 
@@ -1993,11 +2009,6 @@ impl DamageValue {
         self.kind & !Self::BERSERK == Self::KIND_CRITICAL
     }
 
-    /// Whether it says of no damage at all, not even of 0.
-    pub fn is_states_alone(&self) -> bool {
-        self.kind & Self::STATES_ALONE != 0
-    }
-
     /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
@@ -2028,16 +2039,16 @@ pub struct HitPosition {
 /// (`docs/re/net/inbound/skill-combat.md`, 0xB070).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitEffect {
-    /// Arm 0 — plain damage: the packed damage word plus one unnamed `u32`
-    /// (zero in all 145 captured `0xb070` lines, kept so a non-zero value
-    /// survives a round trip).
-    Damage { value: DamageValue, unknown: u32 },
+    /// Arm 0 — plain damage: the packed damage word and `states`, the mask of what the hit
+    /// brought upon its target, as [`BadStatus`] has them [F OpenVSRO, e404152d5] (zero
+    /// in all 145 captured `0xb070` lines).
+    Damage { value: DamageValue, states: u32 },
     /// Arms 4 and 5 — arm 0 plus where the target slides to
     /// [V original handler]: [`HIT_ARM_DOWN`] and [`HIT_ARM_BACK`].
     Displaced {
         arm: u8,
         value: DamageValue,
-        unknown: u32,
+        states: u32,
         pos: HitPosition,
     },
     /// Arm 7 — the wall that the target holds took the hit: how much, how much it still
@@ -2071,7 +2082,7 @@ impl SkillPartDamage {
     pub fn hit(value: DamageValue) -> Self {
         SkillPartDamage {
             killing_blow: false,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         }
     }
 
@@ -2079,7 +2090,7 @@ impl SkillPartDamage {
     pub fn killing_blow(value: DamageValue) -> Self {
         SkillPartDamage {
             killing_blow: true,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         }
     }
 
@@ -2101,6 +2112,17 @@ impl SkillPartDamage {
                 arm: HIT_ARM_AVOIDED
             }
         )
+    }
+
+    /// Whether it was to bring states alone and brought none, for its target resists them
+    /// [F OpenVSRO, e404152d5].
+    pub fn is_resisted(&self) -> bool {
+        match self.effect {
+            HitEffect::Damage { value, states } | HitEffect::Displaced { value, states, .. } => {
+                value.kind & DamageValue::STATES_ALONE != 0 && states == 0
+            }
+            HitEffect::Walled { .. } | HitEffect::NoPayload { .. } => false,
+        }
     }
 }
 
@@ -2299,15 +2321,15 @@ impl ObjectActionUpdate {
         let effect = match arm {
             0 => HitEffect::Damage {
                 value: Self::parse_damage_word(r)?,
-                unknown: r.u32().ok()?,
+                states: r.u32().ok()?,
             },
             4 | 5 => {
                 let value = Self::parse_damage_word(r)?;
-                let unknown = r.u32().ok()?;
+                let states = r.u32().ok()?;
                 HitEffect::Displaced {
                     arm,
                     value,
-                    unknown,
+                    states,
                     pos: Self::parse_place(r)?,
                 }
             }
@@ -2353,18 +2375,15 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
     buf.put_u8(arm | if hit.killing_blow { 0x80 } else { 0 });
     let word = |v: &DamageValue| (v.amount & 0x00FF_FFFF) << 8 | v.kind as u32;
     match &hit.effect {
-        HitEffect::Damage { value, unknown } => {
+        HitEffect::Damage { value, states } => {
             buf.put_u32_le(word(value));
-            buf.put_u32_le(*unknown);
+            buf.put_u32_le(*states);
         }
         HitEffect::Displaced {
-            value,
-            unknown,
-            pos,
-            ..
+            value, states, pos, ..
         } => {
             buf.put_u32_le(word(value));
-            buf.put_u32_le(*unknown);
+            buf.put_u32_le(*states);
             pos.serialize_to(buf);
         }
         HitEffect::Walled { value, left, holds } => {
@@ -3326,7 +3345,9 @@ empty_packet!(TransitionCastingCancelRequest);
 /// `[V original handler]`: `result == 1` is bare and
 /// shows `UIIT_MSG_TRANSITION_CANCEL_RESULT`; `result == 2` carries a `u16` the
 /// original reads but never displays. Same shape as [`LogoutCancelResponse`],
-/// which is the other "cancel a pending countdown" pair.
+/// which is the other "cancel a pending countdown" pair. The original's server
+/// sends the second alone, with 6 when there was nothing to cancel: that a cast
+/// ends is told by the state of who cast it [F OpenVSRO, e404152d5].
 ///
 /// Unobserved in any capture of ours — see the request's note.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug)]
@@ -4287,6 +4308,8 @@ pub const PETITION_PARTY_INVITATION: u8 = 3;
 pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
+/// As 4, but who says yes stands up in the form of a beast [F OpenVSRO, e404152d5].
+pub const PETITION_REBIRTH: u8 = 8;
 pub const PETITION_ACADEMY: u8 = 9;
 /// [F OpenVSRO, e404152d5]
 pub const PETITION_GUILD_WAR: u8 = 10;
@@ -4972,6 +4995,44 @@ mod test {
         assert_eq!(refused.desert_gate_users(), None);
     }
 
+    /// The gate to the tombs has one number there. Witness: OpenVSRO alone,
+    /// `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_selected_gate_tells_how_many_tombs_are_open() {
+        let told = |result| {
+            let answer = SelectEntityResponse {
+                result,
+                unique_id: 12,
+                tail: Bytes::from_static(&[2, 1, 8]),
+            };
+            answer.open_tombs()
+        };
+        assert_eq!([told(1), told(0)], [Some(2), None]);
+    }
+
+    /// Witness: the client's reader of a selected gate [F OpenVSRO, e404152d5]. There is no
+    /// capture of one.
+    #[test]
+    fn a_selected_gate_tells_where_it_leads() {
+        let ways = |ahead, taxed, tail: &[u8]| {
+            let answer = SelectEntityResponse {
+                result: 1,
+                unique_id: 12,
+                tail: Bytes::copy_from_slice(tail),
+            };
+            answer.gate_ways(ahead, taxed)
+        };
+        let place = [2_u8, 0xE4, 0x7E, 39, 4, 0, 0, 0xB5, 2, 0, 0, 0x65, 4, 0, 0];
+        let hole = [&[1, 0x1C, 1][..], &place].concat();
+        assert_eq!(ways(0, false, &hole), [GateWay::Region(32484)]);
+        // Two bytes before the services, a tax behind them, and the other two kinds.
+        let more = [5, 32, 1, 0x1C, 10, 0, 2, 0, 1, 2, 0, b'S', b'N'];
+        let named = GateWay::Named("SN".into());
+        assert_eq!(ways(2, true, &more), [GateWay::LastPlace, named]);
+        // A gate of a town has only its services and the tax.
+        assert_eq!(ways(0, true, &[2, 7, 8, 0, 0]), []);
+    }
+
     /// Real captured C->S frames, so the two discriminants this window now
     /// reaches are pinned against the wire and not against our own encoder.
     /// `packet_dump/c2s/0x7074.log`: 1075 frames across nine dump trees, of
@@ -5598,7 +5659,7 @@ mod test {
                         kind: DamageValue::KIND_NORMAL,
                         amount: 95,
                     },
-                    unknown: 0xFF,
+                    states: 0xFF,
                 },
             }
         );
@@ -5731,7 +5792,7 @@ mod test {
                             kind: DamageValue::KIND_NORMAL,
                             amount: 95,
                         },
-                        unknown: 0,
+                        states: 0,
                         pos: HitPosition {
                             region: 0x2f,
                             x: -125,

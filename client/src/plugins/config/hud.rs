@@ -146,11 +146,7 @@ pub struct HudSettings {
     /// and fades it out from that moment, linearly over 4 s, with no hold
     /// [F OpenVSRO, e404152d5: CIFUnderBar::ShowQuickSlotHighlight,
     /// CTextBoard::SetFadeElapsed]. `0` disarms as soon as the fade completes;
-    /// a negative value is refused in favour of the default.
-    ///
-    /// Note this is not purely cosmetic: arming is also what a second mouse
-    /// press casts from, so once it expires a click on that slot arms again
-    /// rather than firing. Ring and behaviour deliberately expire together.
+    /// a negative value keeps the ring.
     pub quickslot_arm_hold_seconds: f32,
     /// Seconds the arm indicator takes to fade out once
     /// [`Self::quickslot_arm_hold_seconds`] has elapsed: 4 in the original (see
@@ -160,6 +156,26 @@ pub struct HudSettings {
     /// (`sro_ui::windows::WindowFades`). The original's appear and vanish at
     /// once, which off gives back; on is what was asked for.
     pub window_fades: bool,
+    /// The bars of the target and of the members of the party glide to a new value
+    /// too, and what is lost stays pale for a moment. In the original only the own
+    /// bars and those of the pets do.
+    pub gauge_glide: bool,
+    /// The target window says the life of the target in percent, where the
+    /// client knows it. The original has the bar alone.
+    pub target_percent: bool,
+    /// The time left of what works on the player stands as a short number under its icon
+    /// (`hud::magic_state_board`). The original has the gauge alone.
+    pub buff_time: bool,
+    /// The titles of the stalls that cover each other move apart, and farther ones are smaller
+    /// (`hud::nameplates`). The original's lie over each other.
+    pub spread_stall_titles: bool,
+    /// A window that is let go within 8 pixels of the edge of the screen or of another
+    /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
+    /// stays where it is, which off gives back.
+    pub window_snap: bool,
+    /// A left click anywhere in a window brings it to the front (`hud::window_order`). In
+    /// the original only its title bar does, which off gives back.
+    pub raise_on_click: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -179,6 +195,12 @@ impl Default for HudSettings {
             quickslot_arm_hold_seconds: 0.0,
             quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
+            gauge_glide: true,
+            target_percent: true,
+            buff_time: true,
+            spread_stall_titles: true,
+            window_snap: true,
+            raise_on_click: true,
             party: PartySettings::default(),
         }
     }

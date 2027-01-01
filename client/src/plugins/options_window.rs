@@ -12,7 +12,7 @@
 //! tab bodies live in their own modules — #195 video, #196 audio, #197
 //! keybinds, #198 gameplay and #379 camera. All five are built.
 //!
-//! Esc-priority contract: while this window is open, Esc closes it and does
+//! Esc-priority contract: while this window is open, Esc cancels it and does
 //! nothing else — `toggle_system_window` early-returns on an open options
 //! window, and the shared `Closing`/PostUpdate teardown keeps button clicks
 //! from falling through to a move order (see `system_window.rs`).
@@ -24,7 +24,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::layer;
-use crate::plugins::options_audio::{refresh_audio_rows, spawn_audio_pane};
+use crate::plugins::options_audio::{self, refresh_audio_rows, spawn_audio_pane};
 use crate::plugins::options_beginner_mark::{
     default_beginner_mark, refresh_beginner_mark, save_beginner_mark,
 };
@@ -33,7 +33,8 @@ use crate::plugins::options_game::{refresh_game_extras, refresh_game_toggles, sp
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
 use crate::plugins::options_video::{
     apply_bloom_option, apply_brightness_option, apply_config_rows, apply_profile_tab,
-    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
+    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, CAMERA_ROWS,
+    EXTRA_ROWS,
 };
 use crate::plugins::settings::edit_session::OptionsEditSession;
 use crate::plugins::settings::extras::apply_extras;
@@ -147,13 +148,13 @@ impl OptionsTab {
     /// The pane's own height from `ifoption.txt` — `GDR_OPTION_WND_*` are
     /// all `11,62,364,H` but H differs per pane: video `:167`, input `:110`
     /// and game `:91` are 313, audio `:148` is 219, camera `:129` is 212.
-    /// Audio carries one group of ours below the data's three, and is that much
-    /// taller (`options_audio::PANE_H`).
+    /// Audio and camera carry rows of ours below the data's, and are that much
+    /// taller (`options_audio::PANE_H`, `options_camera::PANE_H`).
     fn pane_height(self) -> f32 {
         match self {
             OptionsTab::Video | OptionsTab::Game | OptionsTab::Input => CONTENT_H,
             OptionsTab::Audio => crate::plugins::options_audio::PANE_H,
-            OptionsTab::Camera => 212.0,
+            OptionsTab::Camera => crate::plugins::options_camera::PANE_H,
         }
     }
 
@@ -176,14 +177,19 @@ impl OptionsTab {
                 // `config.yaml` at the next start (`VideoOptions::window_mode`,
                 // `apply_window_mode`). Stamping it back here would be a change
                 // the button did not visibly make, so it is kept.
-                let window_mode = options.video.window_mode_override;
+                // The profile in force is no value of the tab either: the
+                // original's Default keeps it [F OpenVSRO, e404152d5].
                 options.video = VideoOptions {
-                    window_mode_override: window_mode,
+                    window_mode_override: options.video.window_mode_override,
+                    active_profile: options.video.active_profile,
                     ..VideoOptions::default()
                 };
-                crate::plugins::options_video::reset_extras(options);
+                crate::plugins::options_video::reset_extras(options, &EXTRA_ROWS);
             }
-            OptionsTab::Audio => options.audio = AudioOptions::default(),
+            OptionsTab::Audio => {
+                options.audio = AudioOptions::default();
+                options_audio::reset_extras(options);
+            }
             OptionsTab::Game => {
                 options.gameplay = GameplayOptions::default();
                 crate::plugins::options_game::reset_extras(options);
@@ -195,7 +201,10 @@ impl OptionsTab {
                 reset_all_bindings(options);
                 options.keymap.mouse_shortcut_swapped = false;
             }
-            OptionsTab::Camera => options.camera = CameraOptions::default(),
+            OptionsTab::Camera => {
+                options.camera = CameraOptions::default();
+                crate::plugins::options_video::reset_extras(options, &CAMERA_ROWS);
+            }
         }
     }
 
@@ -250,6 +259,7 @@ impl Plugin for OptionsWindowPlugin {
                 refresh_beginner_mark,
                 refresh_sight_radios,
                 refresh_audio_rows,
+                options_audio::refresh_extra_rows,
             )
                 // `UiTesting` as well as the in-game scene, so a preview
                 // scene renders the *same* window instead of a copy of it —
@@ -447,7 +457,6 @@ pub(crate) fn spawn_options_window(
                 // Each tab's body lives in its own module: #195 video, #198
                 // game, #197 key map.
                 if tab == OptionsTab::Video {
-                    pane.insert(VideoPane::default());
                     pane.with_children(|p| {
                         spawn_video_pane(p, asset_server, ui_strings, options);
                     });
@@ -515,18 +524,7 @@ pub(crate) fn spawn_options_window(
                                     commands.entity(entity).insert(Closing);
                                 }
                             }
-                            BottomAction::Cancel => {
-                                // `set_if_neq`-style guard: reverting an
-                                // untouched set would still flag the resource
-                                // changed and re-run every apply/persist
-                                // system for nothing.
-                                if session.is_dirty(&options) {
-                                    session.revert(&mut options);
-                                }
-                                for (entity, _) in window.iter() {
-                                    commands.entity(entity).insert(Closing);
-                                }
-                            }
+                            BottomAction::Cancel => commands.run_system_cached(cancel),
                             BottomAction::Default => {
                                 let Some(active) = window.iter().next().map(|(_, w)| w.active)
                                 else {
@@ -605,36 +603,73 @@ fn apply_active_tab(
     }
 }
 
-/// Esc closes the options window (before the Esc menu logic runs —
-/// `toggle_system_window` early-returns while this window exists).
-fn close_on_esc(
-    keys: crate::plugins::hud::focus::FocusKeys,
-    chat: Res<crate::plugins::hud::chat::model::ChatState>,
+/// Cancel, the X and Esc: puts the edits back and closes the window.
+///
+/// The original's X discards as well [F OpenVSRO, e404152d5]. Ours has to put the
+/// options back for that, because the rows write each change at once.
+fn cancel(
     window: Query<Entity, With<OptionsWindow>>,
+    mut options: ResMut<GameOptions>,
+    session: Res<OptionsEditSession>,
     mut commands: Commands,
 ) {
-    if !keys.esc() || chat.input_open {
-        return;
+    // Reverting an untouched set would still flag the resource changed and
+    // re-run every apply and persist system for nothing.
+    if session.is_dirty(&options) {
+        session.revert(&mut options);
     }
     for entity in window.iter() {
         commands.entity(entity).insert(Closing);
     }
 }
 
-fn on_close(
-    _activate: On<Activate>,
-    window: Query<Entity, With<OptionsWindow>>,
+/// Esc cancels the options window (before the Esc menu logic runs —
+/// `toggle_system_window` early-returns while this window exists).
+fn close_on_esc(
+    keys: crate::plugins::hud::focus::FocusKeys,
+    chat: Res<crate::plugins::hud::chat::model::ChatState>,
+    window: Query<(), With<OptionsWindow>>,
     mut commands: Commands,
 ) {
-    for entity in window.iter() {
-        commands.entity(entity).insert(Closing);
+    if !keys.esc() || chat.input_open || window.is_empty() {
+        return;
     }
+    commands.run_system_cached(cancel);
+}
+
+fn on_close(_activate: On<Activate>, mut commands: Commands) {
+    commands.run_system_cached(cancel);
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
     use crate::plugins::settings::extras::Extra;
+    use crate::plugins::settings::options::ActiveProfile;
+
+    /// The rows write each change at once, so a window that only closed on the X
+    /// kept what the player did not confirm.
+    #[test]
+    fn the_x_puts_the_edits_back_and_closes() {
+        let mut app = App::new();
+        let confirmed = GameOptions::default();
+        let mut session = OptionsEditSession::default();
+        session.begin(&confirmed);
+        app.insert_resource(session).insert_resource(confirmed);
+        let window = app.world_mut().spawn(OptionsWindow::default()).id();
+        let entity = app.world_mut().spawn_empty().observe(on_close).id();
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .audio
+            .bgm_volume = 7;
+
+        app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
+
+        let options = app.world().resource::<GameOptions>();
+        assert_eq!(options.audio, AudioOptions::default());
+        assert!(app.world().get::<Closing>(window).is_some());
+    }
 
     /// The title and the footer take their size from the two blocks this file
     /// already transcribes: `GDR_OPTION:CIFOption` and
@@ -715,6 +750,12 @@ mod test {
         edited
             .extras
             .insert(Extra::RenderScale.key().to_string(), 1.5);
+        edited
+            .extras
+            .insert(Extra::CameraFarthest.key().to_string(), 150.0);
+        edited
+            .extras
+            .insert(Extra::SoundInBackground.key().to_string(), 2.0);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -730,8 +771,8 @@ mod test {
                 tab == OptionsTab::Game,
                 "{tab:?}"
             );
-            // the Warning rows are on the Game tab and the Render Scale row is
-            // on the Video tab; both keep their choice in `extras`, outside the
+            // the Warning rows are on the Game tab, the Render Scale row is on
+            // the Video tab, Sound in Background on the Audio tab; all keep their choice in `extras`, outside the
             // group Default replaces
             let kept = |extra: Extra| opts.extras.contains_key(extra.key());
             assert_eq!(
@@ -742,6 +783,16 @@ mod test {
             assert_eq!(
                 kept(Extra::RenderScale),
                 tab != OptionsTab::Video,
+                "{tab:?}"
+            );
+            assert_eq!(
+                kept(Extra::CameraFarthest),
+                tab != OptionsTab::Camera,
+                "{tab:?}"
+            );
+            assert_eq!(
+                kept(Extra::SoundInBackground),
+                tab != OptionsTab::Audio,
                 "{tab:?}"
             );
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");
@@ -758,13 +809,15 @@ mod test {
     /// hand the window to `config.yaml` mid-session — a change the button did
     /// not visibly make (`VideoOptions::window_mode_override`).
     #[test]
-    fn video_default_keeps_the_window_mode_preference() {
+    fn video_default_keeps_the_window_mode_and_the_profile() {
         let mut opts = GameOptions::default();
         opts.video.window_mode_override = Some(true);
         opts.video.graphic2.brightness = 3;
+        opts.video.active_profile = ActiveProfile::Graphic2;
 
         OptionsTab::Video.apply_defaults(&mut opts);
         assert_eq!(opts.video.window_mode_override, Some(true));
+        assert_eq!(opts.video.active_profile, ActiveProfile::Graphic2);
         assert_eq!(
             opts.video.graphic2,
             GameOptions::default().video.graphic2,
@@ -776,14 +829,15 @@ mod test {
     /// with H **per pane**: video `:167`, input `:110` and game `:91` are
     /// 313, audio `:148` is 219 and camera `:129` is 212. The shell used to
     /// apply 313 to all five, leaving the camera pane +101 too tall. Audio is
-    /// the data's 219 and the one group of ours.
+    /// the data's 219 and ours, one group down to 268 and two rows of 22, camera
+    /// the data's 212 and two rows.
     #[test]
     fn each_options_pane_uses_its_own_ifoption_height() {
         assert_eq!(OptionsTab::Video.pane_height(), 313.0);
         assert_eq!(OptionsTab::Input.pane_height(), 313.0);
         assert_eq!(OptionsTab::Game.pane_height(), 313.0);
-        assert_eq!(OptionsTab::Audio.pane_height(), 219.0 + 64.0);
-        assert_eq!(OptionsTab::Camera.pane_height(), 212.0);
+        assert_eq!(OptionsTab::Audio.pane_height(), 268.0 + 44.0);
+        assert_eq!(OptionsTab::Camera.pane_height(), 212.0 + 66.0);
     }
 
     /// Every pane starts at the shared origin and stays inside the hull:

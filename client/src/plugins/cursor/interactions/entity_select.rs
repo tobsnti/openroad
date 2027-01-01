@@ -109,11 +109,10 @@ impl Plugin for EntitySelectionPlugin {
                     untarget_entities,
                     update_hover_target,
                     // No world select/attack/pickup while the local player is
-                    // dead (#142 input lock) or at a stall: it would walk there,
-                    // and the server answers no step from a stall.
+                    // dead (#142 input lock) or its hands are busy.
                     update_selection
                         .run_if(not(crate::plugins::hud::death::player_is_dead))
-                        .run_if(not(crate::plugins::hud::stall::model::is_at_a_stall)),
+                        .run_if(crate::core::hands::hands_are_free),
                     clear_dangling_selection,
                     apply_highlights,
                     send_select_request,

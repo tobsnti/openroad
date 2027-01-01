@@ -49,6 +49,16 @@ pub struct CombatSettings {
     /// this is both. `0.0` keeps the newest-press-wins collapse but never holds
     /// a press across a busy slot.
     pub action_buffer_seconds: f32,
+
+    /// The key for the next enemy (`KeyTargetEnemy`) finds monsters too, and only who is in
+    /// the picture and near. Off, it finds the enemy players alone, wherever they are, as the
+    /// original's does [F OpenVSRO, e404152d5].
+    pub target_key_finds_monsters: bool,
+
+    /// The key and the action for the pickup go on until nothing is left around that the
+    /// player may have. Off, they pick up the nearest item, as the original's do
+    /// [F OpenVSRO, e404152d5].
+    pub gather_all: bool,
 }
 
 impl Default for CombatSettings {
@@ -58,6 +68,8 @@ impl Default for CombatSettings {
             knockdown_hold_seconds: -1.0,
             // longest authored chain clip (5.1 s) plus slack; see the docs.
             action_buffer_seconds: 5.5,
+            target_key_finds_monsters: true,
+            gather_all: true,
         }
     }
 }

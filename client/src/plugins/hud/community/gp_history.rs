@@ -1,12 +1,12 @@
 //! What the points of the guild went for, as an NPC for guilds tells a member
 //! `[F OpenVSRO, e404152d5: CNIFGPHistoryWnd]`.
 //!
-//! The places are those of `guild_gp.2dt`. **Ours**: the frame is that of the boxes, and the times
-//! are in UTC, where the original's are those of the player's computer.
+//! The places are those of `guild_gp.2dt`. **Ours**: the frame is that of the boxes.
 
 use bevy::prelude::*;
 
 use packets::agent::guild_leadership::{GuildGpHistoryEntry, GuildGpHistoryResponse};
+use packets::agent::siege_request::{SiegeDone, SiegeResponse};
 
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::community::page::ROW_PITCH;
@@ -17,7 +17,7 @@ use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::NetworkId;
-use crate::util::date::civil;
+use crate::util::date::{civil, local};
 
 const PLAN: BoxPlan = BoxPlan {
     size: (464.0, 311.0),
@@ -61,25 +61,36 @@ const REASONS: [(&str, &str); 9] = [
     ("UIIT_STT_FORTRESS_GP_HISTORY_ETC", "Misc."),
 ];
 
-/// 0xB501 opens the box, if its NPC is still the one the player talks to. The entries stand in
-/// the order they come in.
+/// 0xB501 opens the box, and so does the answer of the manager of a fortress, if the NPC is still
+/// the one the player talks to. The entries stand in the order they come in.
 pub fn show_history(
     mut answers: MessageReader<GuildGpHistoryResponse>,
+    mut of_managers: MessageReader<SiegeResponse>,
     dialog: Res<NpcDialogState>,
     ids: Query<&NetworkId>,
     boxes: BoxBuilder,
     mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
 ) {
+    let mut histories = Vec::new();
     for answer in answers.read() {
-        if let Some(code) = answer.error_code {
-            refusals.write(Refusal::Guild(code));
-            continue;
+        match answer.error_code {
+            Some(code) => {
+                refusals.write(Refusal::Guild(code));
+            }
+            None => histories.push(&answer.entries),
         }
+    }
+    for answer in of_managers.read() {
+        if let SiegeResponse::Done(SiegeDone::PointHistory { rows }) = answer {
+            histories.push(rows);
+        }
+    }
+    for entries in histories {
         let Some(id) = dialog.npc().and_then(|npc| ids.get(npc).ok()) else {
             continue;
         };
-        let lines = answer.entries.iter().map(|entry| line(entry, &boxes));
+        let lines = entries.iter().map(|entry| line(entry, &boxes));
         let lines = Vec::from_iter(lines).join("\n\n");
         let root = (AtNpc(id.0), Name::from("Guild Point History"));
         boxes.open(&mut commands, root, &PLAN, close_box, |plate| {
@@ -102,7 +113,7 @@ pub fn show_history(
 fn line(entry: &GuildGpHistoryEntry, boxes: &BoxBuilder) -> String {
     let reason = REASONS.get(usize::from(entry.reason));
     let reason = reason.map(|(key, english)| boxes.text(key, english));
-    let minutes = u64::from(entry.timestamp / 60);
+    let minutes = local(entry.timestamp.into()) / 60;
     let [year, month, day] = civil(minutes / 1440);
     let when = [year, month, day, minutes / 60 % 24, minutes % 60];
     let mut values = vec![
@@ -127,10 +138,12 @@ mod tests {
     use crate::plugins::hud::modal_dialog::{box_app, press};
     use crate::plugins::hud::npc_dialog::model::DialogPage;
 
+    /// The guild that holds a fortress is told the same by its manager.
     #[test]
     fn the_box_has_a_line_for_every_entry() {
         let mut app = box_app();
         app.add_message::<GuildGpHistoryResponse>()
+            .add_message::<SiegeResponse>()
             .add_message::<Refusal>()
             .add_systems(Update, show_history);
         let world = app.world_mut();
@@ -146,18 +159,27 @@ mod tests {
             gp,
             reason: GP_FOR_LEVEL,
         };
-        let entries = vec![entry("Ann", 300), entry("Bob", 20)];
-        world.write_message(GuildGpHistoryResponse::of(Ok(entries)));
-        app.update();
+        let rows = vec![entry("Ann", 300), entry("Bob", 20)];
+        for by_manager in [false, true] {
+            let world = app.world_mut();
+            if by_manager {
+                let rows = rows.clone();
+                let told = SiegeResponse::Done(SiegeDone::PointHistory { rows });
+                world.write_message(told);
+            } else {
+                world.write_message(GuildGpHistoryResponse::of(Ok(rows.clone())));
+            }
+            app.update();
 
-        let world = app.world_mut();
-        let mut texts = world.query::<&Text>();
-        let texts = Vec::from_iter(texts.iter(world).map(|text| text.0.clone()));
-        let expected = "[Ann] has spent [300] GP for [Guild Growth]. (2026/12/28 11:5)\n\n\
-                        [Bob] has spent [20] GP for [Guild Growth]. (2026/12/28 11:5)";
-        assert!(texts.iter().any(|text| text == expected), "{texts:?}");
-        press(world, true);
-        let mut open = world.query::<&AtNpc>();
-        assert_eq!(open.iter(world).count(), 0);
+            let world = app.world_mut();
+            let mut texts = world.query::<&Text>();
+            let texts = Vec::from_iter(texts.iter(world).map(|text| text.0.clone()));
+            let expected = "[Ann] has spent [300] GP for [Guild Growth]. (2026/12/28 12:5)\n\n\
+                            [Bob] has spent [20] GP for [Guild Growth]. (2026/12/28 12:5)";
+            assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+            press(world, true);
+            let mut open = world.query::<&AtNpc>();
+            assert_eq!(open.iter(world).count(), 0);
+        }
     }
 }

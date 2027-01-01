@@ -25,6 +25,7 @@
 
 use std::collections::BTreeMap;
 
+use bevy::prelude::Message;
 use serde::{Deserialize, Serialize};
 
 /// The ten slots of `wndpos.dat`, in the file's own order
@@ -93,6 +94,11 @@ impl WindowPositions {
         true
     }
 }
+
+/// Asks for every window to go back to where it stands without the player
+/// (`hud::window_positions` answers).
+#[derive(Message, Debug, Clone, Copy)]
+pub struct ResetWindowPlaces;
 
 #[cfg(test)]
 mod test {

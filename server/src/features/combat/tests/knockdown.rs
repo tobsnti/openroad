@@ -7,6 +7,7 @@ use packets::agent::ingame::{
 use packets::agent::prelude::MovementRequest;
 use packets::Packet;
 
+use super::super::attack::{held, hurl};
 use super::super::damage::Fall;
 use super::super::knockdown::{fall, fell, lies, taken, thrown};
 use super::foes::{crowd, hp, BLUE, OF_17, RED};
@@ -24,6 +25,9 @@ pub(super) const KNOCKDOWN: &str = "33 225 1 2 0 1100 0 0 0 att 5 187 42 51 187 
 
 /// Like [`KNOCKDOWN`], but it always pushes 50 units back.
 const PUSH: &str = "36 228 1 2 0 1100 0 0 0 att 5 187 42 51 187 kb 100 50";
+
+/// `SKILL_FORT_SHOCK_BOMB`, but it always pushes back.
+const SHOCK: &str = "21230 823 1 2 0 0 600000 0 0 kb 100 30 st 3000 100 0 efr 1 2 20 8 0 24";
 
 /// `session` casts `skill` at `target` until that is thrown, for which the counter needs two
 /// casts at the most: the step after which it does something again, the arm of the hit, and
@@ -135,6 +139,7 @@ fn rivals() -> (World, [(SessionId, u32); 2]) {
     let mut refdata = levels();
     refdata.add_levels(OF_17).unwrap();
     let skills = learn(&mut refdata, &[KNOCKDOWN, PUSH].join("\n"));
+    learn(&mut refdata, SHOCK);
     let (world, cast) = crowd(refdata, &skills, &[RED, BLUE]);
     (world, [cast[0], cast[1]])
 }
@@ -236,6 +241,30 @@ fn who_is_pushed_back_stands_and_does_nothing() {
     send(&mut world, b, away);
     steps(&mut world, 10);
     assert!(place(&world) != pushed);
+}
+
+/// Red has not learned the skill. It takes no HP, and Blue is stunned for a second longer than
+/// it is thrown [F OpenVSRO, e404152d5].
+#[test]
+fn what_is_hurled_pushes_back_and_stuns_at_once() {
+    let (mut world, [(a, red), (_, blue)]) = rivals();
+    world.player_mut(blue).unwrap().character.level = 10;
+    let place = |world: &World| world.player(blue).unwrap().character.position;
+    let (before, had) = (place(&world), hp(&world, blue));
+    frames(&mut world, a);
+    hurl(&mut world, red, 21230, blue);
+    let slid = place(&world).x - before.x;
+    assert_eq!((slid.abs().round(), hp(&world, blue)), (30.0, had));
+    assert_eq!(thrown(&world, blue), Some(HIT_ARM_BACK));
+    let told = |(_, packet): &(u64, Packet)| {
+        matches!(packet, Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+            skill_id: 21230, source, target, ..
+        }) if (*source, *target) == (red, blue))
+    };
+    assert!(over(&mut world, a, 70).iter().any(told));
+    assert!(thrown(&world, blue).is_none() && held(&world, blue));
+    steps(&mut world, 30);
+    assert!(!held(&world, blue));
 }
 
 /// Steps until character `uid` loses HP: where it was before that and is then.
