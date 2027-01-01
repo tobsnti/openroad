@@ -167,7 +167,7 @@ pub struct HudSettings {
     /// The time left of what works on the player stands as a short number under its icon
     /// (`hud::magic_state_board`). The original has the gauge alone.
     pub buff_time: bool,
-    /// The titles of the stalls that cover each other or a name move up, and farther ones are smaller
+    /// The titles of the stalls that cover each other move apart, and farther ones are smaller
     /// (`hud::nameplates`). The original's lie over each other.
     pub spread_stall_titles: bool,
     /// A window that is let go within 8 pixels of the edge of the screen or of another
