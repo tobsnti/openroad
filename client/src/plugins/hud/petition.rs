@@ -15,8 +15,9 @@
 //! now exists: accepting it makes the server
 //! send 0x3085 and `hud::exchange` takes over from there (#99/#36), the
 //! **resurrection arm** (`type` 4, and 8 for one in the form of a beast), the
-//! **guild arm** (`type` 5), the **union arm** (`type` 6) and the **academy
-//! arm** (`type` 9). All answer yes with
+//! **guild arm** (`type` 5), the **union arm** (`type` 6), the **instance arm**
+//! (`type` 7, into the world that the quest of a party has for itself) and the
+//! **academy arm** (`type` 9). All answer yes with
 //! `01 01`, and no with `01 00`, both `[V]`, but for the party arms, the
 //! guild arm, the union arm and the academy arm, which decline with a code of
 //! their own.
@@ -78,8 +79,9 @@ use packets::agent::friend::{
 use packets::agent::guild::GuildJoinAck;
 use packets::agent::ingame::{
     InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
-    PETITION_EXCHANGE, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION,
-    PETITION_PARTY_INVITATION, PETITION_REBIRTH, PETITION_RESURRECTION, PETITION_UNION,
+    PETITION_EXCHANGE, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_INSTANCE,
+    PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION, PETITION_REBIRTH, PETITION_RESURRECTION,
+    PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::party::PartySetup;
@@ -105,13 +107,14 @@ use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, QUESTION_BOX,
 };
 use crate::plugins::hud::npc_dialog::guild::{name_question, question};
+use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::party_matching::dialogs::sharing_labels;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::net::academy::AcademyAction;
-use crate::plugins::net::entities::{DisplayName, NetworkEntities};
+use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::net::job::JobAction;
 use crate::plugins::options_game::toggle_on;
@@ -144,9 +147,13 @@ const ACADEMY_WIDER: f32 = 120.0;
 const ABANDON_WIDER: f32 = 200.0;
 /// And the one about the war for a fortress. **Ours**, for the longest of its lines.
 const FORTRESS_WIDER: f32 = 150.0;
+/// And the one into an instance. **Ours**, as [`ABANDON_WIDER`].
+const INSTANCE_WIDER: f32 = 80.0;
 /// The box of what somebody else asks goes by itself after this many seconds, and the
 /// question ends without an answer [F OpenVSRO, e404152d5].
 const RUNS_OUT_SECS: f32 = 30.0;
+/// The one into an instance goes sooner [F OpenVSRO, e404152d5].
+const INSTANCE_RUNS_OUT_SECS: f32 = 10.0;
 
 /// Where the title stands [F OpenVSRO, e404152d5].
 const TITLE_TOP: f32 = 11.0;
@@ -167,6 +174,11 @@ const PARTY_WHO: (&str, &str) = ("UIIT_STT_PARTY_SOMEUSER", "[%s] invites you to
 /// is one line, not two, and no name is invented into it.
 const DEAL_ASK: (&str, &str) = ("UIIT_MSG_DEAL_ASK", "You got an offer to trade. Take it?");
 const PARTY_ASK: (&str, &str) = ("UIIT_STT_PARTY_PROPOSAL_ASK", "Accept party invitation?");
+/// It names nobody [F OpenVSRO, e404152d5].
+const INSTANCE_ASK: (&str, &str) = (
+    "UIIT_MSG_QUEST_ENTER_INSTANCE",
+    "This quest takes you to another place. Go there?",
+);
 /// The resurrection arm's body, L2100-L2102. The key family names the box this
 /// file builds (`MSGBOX_ASK`) and the numeric suffix is the line order, which
 /// is what makes this arm three lines; none of the three carries a `%s`, so it
@@ -307,6 +319,7 @@ impl Question {
             Question::AbandonQuest { .. } => ABANDON_WIDER,
             Question::Invite(petition) => match petition.petition {
                 PETITION_UNION => UNION_WIDER,
+                PETITION_INSTANCE => INSTANCE_WIDER,
                 PETITION_ACADEMY => ACADEMY_WIDER,
                 _ => 0.0,
             },
@@ -349,12 +362,16 @@ impl Question {
         matches!(self, Question::Invite(_) | Question::Friend(_))
     }
 
-    /// Whether its box goes by itself. The one about a trade waits for 0x3088.
-    fn runs_out(&self) -> bool {
+    /// After how many seconds its box goes by itself. The one about a trade waits for 0x3088.
+    fn runs_out(&self) -> Option<f32> {
         match self {
-            Question::Friend(_) => true,
-            Question::Invite(petition) => petition.petition != PETITION_EXCHANGE,
-            _ => false,
+            Question::Friend(_) => Some(RUNS_OUT_SECS),
+            Question::Invite(petition) => match petition.petition {
+                PETITION_EXCHANGE => None,
+                PETITION_INSTANCE => Some(INSTANCE_RUNS_OUT_SECS),
+                _ => Some(RUNS_OUT_SECS),
+            },
+            _ => None,
         }
     }
 }
@@ -382,7 +399,8 @@ impl Questions<'_> {
         let same = |other: &Question| discriminant(other) == discriminant(&question);
         self.waiting.0.retain(|(other, _)| !same(other));
         if self.open.0.as_ref().is_some_and(|open| !same(open)) {
-            let left = Timer::from_seconds(RUNS_OUT_SECS, TimerMode::Once);
+            let left = question.runs_out().unwrap_or(RUNS_OUT_SECS);
+            let left = Timer::from_seconds(left, TimerMode::Once);
             self.waiting.0.push((question, left));
         } else {
             self.open.0 = Some(question);
@@ -423,6 +441,7 @@ fn opens_a_box(petition: u8) -> bool {
             | PETITION_REBIRTH
             | PETITION_GUILD
             | PETITION_UNION
+            | PETITION_INSTANCE
             | PETITION_ACADEMY
     )
 }
@@ -490,6 +509,8 @@ pub fn on_petition(
     options: Res<GameOptions>,
     out: NetOut,
     mut unavailable: MessageWriter<Unavailable>,
+    ids: Query<&NetworkId>,
+    mut dialog: ResMut<NpcDialogState>,
 ) {
     let petitions = reader.read();
     for petition in petitions.filter(|petition| petition.petition != PETITION_GUILD_WAR) {
@@ -518,6 +539,10 @@ pub fn on_petition(
         if names_the_guild && !asker.is_some_and(|asker| guilds.contains(asker)) {
             warn!("petition: who asks into a guild or a union shows no guild");
             continue;
+        }
+        // The talk with an NPC ends for it [F OpenVSRO, e404152d5].
+        if petition.petition == PETITION_INSTANCE && dialog.npc().is_some() {
+            end_talk(&out, &ids, &mut dialog);
         }
         questions.ask(Question::Invite(petition.clone()));
     }
@@ -656,6 +681,7 @@ pub fn sync_petition_dialog(
             PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
             PETITION_RESURRECTION => rows(&RESURRECTION_LINES, &ui_strings),
             PETITION_REBIRTH => rows(&[REBIRTH_ASK], ui_strings),
+            PETITION_INSTANCE => rows(&[INSTANCE_ASK], ui_strings),
             PETITION_ACADEMY => {
                 let leader = petition.academy_text.as_deref();
                 academy::invitation(leader.unwrap_or(UNKNOWN_INVITER), ui_strings)
@@ -817,8 +843,8 @@ pub fn sync_petition_dialog(
             .entity(root)
             .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
-    if asked.runs_out() {
-        let timer = Timer::from_seconds(RUNS_OUT_SECS, TimerMode::Once);
+    if let Some(left) = asked.runs_out() {
+        let timer = Timer::from_seconds(left, TimerMode::Once);
         commands.entity(root).insert(RunsOut(timer));
     }
 }
@@ -1067,7 +1093,7 @@ mod test {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::chat::blocked::BlockList;
     use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
-    use crate::plugins::net::entities::NetworkId;
+    use crate::plugins::hud::npc_dialog::model::DialogPage;
     use packets::agent::chat::WhisperBlockAction;
     use packets::agent::friend::FRIEND_DECLINED;
     use packets::Packet;
@@ -1174,6 +1200,7 @@ mod test {
                 .init_resource::<NetworkEntities>()
                 .init_resource::<PendingPetition>()
                 .init_resource::<WaitingQuestions>()
+                .init_resource::<NpcDialogState>()
                 .init_resource::<SystemMessageLog>()
                 .add_message::<InvitePetition>()
                 .add_message::<Unavailable>()
@@ -1291,6 +1318,7 @@ mod test {
         );
         assert!(opens_a_box(PETITION_GUILD));
         assert!(opens_a_box(PETITION_UNION));
+        assert!(opens_a_box(PETITION_INSTANCE));
         assert!(opens_a_box(PETITION_ACADEMY));
         assert!(!opens_a_box(0x7F), "a type we do not know opens no box");
     }
@@ -1348,6 +1376,7 @@ mod test {
         .init_asset::<Image>()
         .init_resource::<PendingPetition>()
         .init_resource::<WaitingQuestions>()
+        .init_resource::<NpcDialogState>()
         .init_resource::<Time>()
         .init_resource::<PickedLetter>()
         .init_resource::<SystemMessageLog>()
@@ -1757,15 +1786,43 @@ mod test {
     /// The boxes of what somebody else asks go by themselves, but not that of a trade.
     #[test]
     fn an_unanswered_question_runs_out() {
-        for (kind, left) in [(PETITION_RESURRECTION, 0), (PETITION_EXCHANGE, 1)] {
+        for (kind, seconds, left) in [
+            (PETITION_RESURRECTION, 30.0, 0),
+            (PETITION_EXCHANGE, 30.0, 1),
+            (PETITION_INSTANCE, 9.0, 1),
+            (PETITION_INSTANCE, 10.0, 0),
+        ] {
             let mut app = petition_app();
             app.world_mut().write_message(petition(kind, None));
             app.update();
             let mut time = app.world_mut().resource_mut::<Time>();
-            time.advance_by(Duration::from_secs_f32(RUNS_OUT_SECS));
+            time.advance_by(Duration::from_secs_f32(seconds));
             app.update();
-            assert_eq!(open_dialogs(&mut app), left, "{kind}");
+            assert_eq!(open_dialogs(&mut app), left, "{kind} after {seconds}");
         }
+    }
+
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_question_into_an_instance_ends_the_talk_with_an_npc() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = petition_app();
+        let world = app.world_mut();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: Vec::new(),
+        });
+        world.write_message(petition(PETITION_INSTANCE, None));
+        app.update();
+
+        assert_eq!(open_dialogs(&mut app), 1);
+        let world = app.world();
+        assert_eq!(*world.resource::<NpcDialogState>(), NpcDialogState::Closed);
+        let connection = world.get::<SilkroadConnection>(agent).unwrap();
+        assert_eq!(connection.queued(), [(0x704B_u16, vec![7, 0, 0, 0])]);
     }
 
     /// The answer carries the numbers of its question, not those of who answers.
