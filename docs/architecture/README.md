@@ -30,9 +30,9 @@ A word you do not know is in the [glossary](08-glossary.md), the German ones in 
    - the game's files: [Data](06-data.md) shows what is in which file and who reads it,
      [`formats/`](../formats/README.md) what the bytes mean.
 
-5. Before the first change: [`AGENTS.md`](../../AGENTS.md) has the commands and the rules in
-   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green, and
-   [Quality](07-quality.md) which check shows what.
+5. Before the first change: [The way of a change](09-process.md) goes from the idea to `main`,
+   and [Quality](07-quality.md) says which check shows what. The rules themselves are in
+   [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and, in short, in [`AGENTS.md`](../../AGENTS.md).
 
 ## The decisions behind it
 
