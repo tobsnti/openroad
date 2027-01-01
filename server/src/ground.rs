@@ -30,6 +30,7 @@ use sro_nav::{ray_triangle_intersection, Circle, Location, NavMeshes, Step, Walk
 use sro_textdata::decode::decode_textdata;
 use sro_textdata::dungeoninfo::DungeonInfo;
 
+use crate::layer::Layer;
 use crate::store::Position;
 use crate::walk::{self, in_region, in_world, Point};
 
@@ -63,6 +64,9 @@ pub struct Ground {
     zones: BTreeMap<u16, Vec<Zone>>,
     /// The objects of the map that have a name.
     named: HashMap<String, Named>,
+    /// The zones of the mesh of an object that nobody comes into ([`Ground::shut`]), a bit for
+    /// each, by the layer: the copies of a world have one ground, and each has its own doors shut.
+    shut: HashMap<(Layer, u32), u64>,
 }
 
 /// Where an object with a name stands, and what of the ground it is, if it has a mesh.
@@ -109,9 +113,6 @@ struct Object {
     transform: Affine3A,
     footprint: (Vec2, Vec2),
     mesh: u32,
-    /// The zones of its mesh that nobody comes into from beside them ([`Ground::shut`]), a bit
-    /// for each.
-    shut: u64,
 }
 
 /// A piece of the ground with a name. The gates one walks through have one, each
@@ -243,7 +244,10 @@ impl Ground {
     /// stops before the first wall in it. Where no ground is known a way is free
     /// and flat, but in a dungeon nobody walks where no room is.
     pub(crate) fn way(&self, from: Position, to: Point) -> Result<f32, Point> {
-        let view = View::from(self, from.region);
+        let view = View {
+            layer: from.layer,
+            ..View::from(self, from.region)
+        };
         let walk = Walk(&view);
         let start = view.point(in_world(from));
         let known = self.knows(from.region);
@@ -320,7 +324,7 @@ impl Ground {
             return at;
         };
         let (region, from) = in_region(walk.from);
-        let from = Position::at(region, from.x, from.y, from.z);
+        let from = Position::at(region, from.x, from.y, from.z).in_layer(at.layer);
         let height = self.way(from, in_world(at));
         Position {
             y: height.unwrap_or_else(|stop| stop.y),
@@ -334,15 +338,20 @@ impl Ground {
         Some(self.named.get(name)?.at)
     }
 
-    /// Nobody comes onto the object `name` from beside it any more, or everybody does again.
-    /// Who is on it may leave it either way [F OpenVSRO, e404152d5].
-    pub(crate) fn shut(&mut self, name: &str, is_shut: bool) {
+    /// Nobody in `layer` comes onto the object `name` from beside it any more, or everybody does
+    /// again. Who is on it may leave it either way [F OpenVSRO, e404152d5].
+    pub(crate) fn shut(&mut self, layer: Layer, name: &str, is_shut: bool) {
         let piece = self.named.get(name).and_then(|named| named.piece);
         if let Some(Piece { object, zone }) = piece {
-            let shut = &mut self.objects[object as usize].shut;
+            let shut = self.shut.entry((layer, object)).or_default();
             *shut &= !(1 << zone);
             *shut |= u64::from(is_shut) << zone;
         }
+    }
+
+    /// The copy `layer` of a world is gone: in the next one nothing is shut at first.
+    pub(crate) fn close(&mut self, layer: Layer) {
+        self.shut.retain(|(shut_in, _), _| *shut_in != layer);
     }
 
     /// The place on the outline of the object `name` that is nearest to `from`, but two
@@ -528,7 +537,6 @@ impl Object {
             transform,
             footprint: (min, max),
             mesh,
-            shut: 0,
         }
     }
 }
@@ -579,14 +587,14 @@ fn cells_of(mesh: &BmsNavMesh, zone: u8) -> BTreeSet<usize> {
 }
 
 /// The mesh that says where the object in the file `path` can be walked, if it
-/// has one.
+/// has one. A compound has that of another object, whose file it names: all 50 of
+/// the map that name one do [V PK2].
 fn mesh_of(archive: &Archive, path: &Path) -> Option<BmsNavMesh> {
     let bytes = archive.read_file_bytes(path)?;
-    let mesh = if path.extension().is_some_and(|end| end == "cpd") {
-        cpd::parse(&bytes).ok()?.collision_mesh
-    } else {
-        parse_bsr(&bytes).ok()?.collision_mesh.mesh_file
-    };
+    if path.extension().is_some_and(|end| end == "cpd") {
+        return mesh_of(archive, &cpd::parse(&bytes).ok()?.collision_mesh);
+    }
+    let mesh = parse_bsr(&bytes).ok()?.collision_mesh.mesh_file;
     parse_bms(&archive.read_file_bytes(&mesh)?).ok()?.navmesh
 }
 
@@ -599,6 +607,8 @@ struct View<'a> {
     home: (i32, i32),
     /// The dungeon it is seen from.
     dungeon: Option<&'a Dungeon>,
+    /// Whose doors are shut.
+    layer: Layer,
 }
 
 impl View<'_> {
@@ -607,6 +617,7 @@ impl View<'_> {
             ground,
             home: walk::corner(region),
             dungeon: ground.dungeons.get(&region),
+            layer: Layer::SHARED,
         }
     }
 
@@ -725,7 +736,8 @@ impl NavMeshes for View<'_> {
     }
 
     fn shut(&self, object: u32) -> u64 {
-        self.ground.objects[object as usize].shut
+        let shut = self.ground.shut.get(&(self.layer, object));
+        shut.copied().unwrap_or(0)
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {
@@ -844,7 +856,6 @@ impl Ground {
             transform: Affine3A::from_translation(middle),
             footprint: (middle.xz() - half, middle.xz() + half),
             mesh: self.meshes.len() as u32,
-            shut: 0,
         });
         self.meshes.push(mesh);
         let object = self.objects.len() as u32 - 1;
@@ -998,7 +1009,7 @@ mod tests {
         let (west, east) = (at(400.0, 900.0), at(600.0, 900.0));
         let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
         assert!(is_free(&ground, west, east));
-        ground.shut("gate", true);
+        ground.shut(Layer::SHARED, "gate", true);
         let stop = ground.way(west, in_world(east)).unwrap_err();
         let short = in_world(at(480.0, 900.0)).x - stop.x;
         assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
@@ -1009,7 +1020,7 @@ mod tests {
         let off = [480.0 - 2.0 * GAP - edge.x, 900.0 - edge.z];
         assert!(off.iter().all(|off| off.abs() < 0.05), "{edge:?}");
         assert!(is_free(&ground, west, edge));
-        ground.shut("gate", false);
+        ground.shut(Layer::SHARED, "gate", false);
         assert!(is_free(&ground, west, east));
     }
 
@@ -1029,7 +1040,7 @@ mod tests {
         let (beside, inside) = (on_floor(490.0, 890.0), on_floor(510.0, 910.0));
         let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
         assert!(is_free(&ground, beside, inside));
-        ground.shut("gate", true);
+        ground.shut(Layer::SHARED, "gate", true);
         assert!(!is_free(&ground, beside, inside) && is_free(&ground, inside, beside));
         let edge = ground.beside_named("gate", beside).unwrap();
         assert!(is_free(&ground, beside, edge));
@@ -1286,7 +1297,7 @@ mod tests {
         let mut one_sided = Vec::new();
         for name in names.filter(|name| name.to_ascii_lowercase().contains("_gate_")) {
             let gate = ground.named(name).unwrap();
-            ground.shut(name, true);
+            ground.shut(Layer::SHARED, name, true);
             let comes_up = |eighth: &i32| {
                 let Ok(away) = ground.beside(gate, *eighth as f32 * FRAC_PI_4, 150.0) else {
                     return false;
@@ -1314,7 +1325,7 @@ mod tests {
             let Some(place) = ground.named(name) else {
                 continue;
             };
-            ground.shut(name, true);
+            ground.shut(Layer::SHARED, name, true);
             let middle = in_world(place);
             for eighth in 0..8 {
                 let way = 250.0 * Vec2::from_angle(eighth as f32 * FRAC_PI_4);

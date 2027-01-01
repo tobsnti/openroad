@@ -262,15 +262,26 @@ impl BmsNavMesh {
             .map(|id| self.edge(id))
     }
 
-    /// The zones that one comes into over `edge` from beside them, each with the cell of it that
-    /// is there. A mesh that names no zone is one itself, the first.
+    /// The zones that one comes into over `edge`, each with the cell that one comes to: a zone of
+    /// cells from beside it, and the zone that the edge itself names, which is only a line, in
+    /// the directions that its byte has. A mesh that names no zone is one itself, the first.
     pub fn ways_in(&self, edge: &NavEdge) -> impl Iterator<Item = (u8, &NavCell)> {
         let whole = self.events.is_empty().then_some(0);
         let cells = [edge.src_cell, edge.dst_cell].map(|cell| self.cells.get(usize::from(cell)));
         let [one, other] = cells.map(|cell| cell.and_then(|cell| cell.zone().or(whole)));
         let sides = [one, other].into_iter().zip(cells);
         let sides = sides.filter(move |_| one != other);
-        sides.filter_map(|(zone, cell)| Some((zone?, cell?)))
+        // 0x40 is the way to the cell with the higher number, 0x80 the way back [F OpenVSRO,
+        // e404152d5].
+        let byte = edge.event_zone.unwrap_or(0);
+        let [low, high] = match cells {
+            [src, dst] if edge.src_cell > edge.dst_cell => [dst, src],
+            cells => cells,
+        };
+        let own = [(0x40, high), (0x80, low)].into_iter();
+        let own = own.map(move |(way, cell)| ((byte & way != 0).then_some(byte & 0x3F), cell));
+        let ways = sides.chain(own);
+        ways.filter_map(|(zone, cell)| Some((zone?, cell?)))
     }
 
     /// Object-local corner positions of a cell's triangle.

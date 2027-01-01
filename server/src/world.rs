@@ -268,6 +268,7 @@ impl World {
         self.gates.retain(|_, gate| gate.position.layer != layer);
         self.ground.retain(|_, item| item.position.layer != layer);
         self.placed_in.retain(|square, _| square.layer() != layer);
+        self.refdata.ground.close(layer);
     }
 
     /// An NPC of the model `ref_id` stands at `position` from now on, for whoever sees that
