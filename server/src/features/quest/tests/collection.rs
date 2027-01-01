@@ -5,10 +5,10 @@ use packets::agent::prelude::ItemUseRequest;
 use packets::agent::quest::{QuestJournalUpdate, QUEST_UPDATE_ADD};
 
 use super::{
-    choose, done, frames, hero_among, hunted, last_word, line, notice, take, talk, told,
-    with_givers, SOLDIER,
+    choose, done, frames, hero_among, hunted, line, menu, notice, take, talk, told, with_givers,
+    SOLDIER,
 };
-use crate::features::testing::{loading, on_store, own_record, send, wire};
+use crate::features::testing::{loading, on_store, opcodes, own_record, send, wire};
 use crate::quests::tests::{given_collection, TALISMANS};
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -61,7 +61,8 @@ fn a_quest_can_ask_for_a_collection() {
     assert_eq!(record.active_quests, Some(vec![complete()]));
 }
 
-/// Who has the collection already is done with the quest as soon as it takes it.
+/// Who has the collection already is done with the quest as soon as it takes it, and the talk
+/// goes on to the reward.
 #[test]
 fn a_collection_can_be_complete_before_the_quest() {
     let (mut world, s) = collector();
@@ -75,6 +76,7 @@ fn a_collection_can_be_complete_before_the_quest() {
         quest_id: 5,
         quest: Some(complete()),
     });
-    let taken = [entry, notice("06"), last_word("02")];
-    assert_eq!(choose(&mut world, s, 0), taken);
+    let on = menu("SN_TALK_QNO_CH_SOLDIER_EA1_1_02", &["SN_TALK_COMMON_NEXT"]);
+    assert_eq!(choose(&mut world, s, 0), [entry, notice("06"), on]);
+    assert_eq!(opcodes(&choose(&mut world, s, 0)), [0x3514]);
 }
