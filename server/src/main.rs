@@ -106,7 +106,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// The textdata against the manifest next to it (C-BESCHLUSS E-06). A missing
+/// The textdata against the manifest next to it. A missing
 /// manifest is no data error, so a new installation still starts; the warning
 /// names the data stamp it leaves, which no data run counts as evidence. A
 /// file the manifest does not list only warns, so that exported tables can be

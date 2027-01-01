@@ -56,7 +56,7 @@ SMOKE_OK = [
 ]
 SMOKE_ACTIONS_OK = SMOKE_OK + [r"unparsed spawn records = 0, undecided spawn batches = 0"]
 
-# The scene "spielbar" (KONZEPT/07 A10b): the --actions run says it in the client's own log,
+# The scene "spielbar": the --actions run says it in the client's own log,
 # and the inventory step is a test that `make ci` runs.
 SPIELBAR_EVENTS = [
     "spielbar: angemeldet",
@@ -146,7 +146,7 @@ def steps(gate: str, quotes: list[tuple[str, str]]) -> float | None:
             run_step(name, cmd, quotes)
         return None
     if os.environ.get("SCHWERLAST_GEHALTEN") != "1":
-        print("note: `gate full` is a heavy run; start it inside the machine lock (ABSPRACHE.md §1)")
+        print("note: `gate full` is a heavy run; start it inside the machine lock")
     ci_output = run_step("make ci", ["make", "ci"], quotes)
     smoke("smoke", TAGS[0], False, quotes)
     begun = time.monotonic()
