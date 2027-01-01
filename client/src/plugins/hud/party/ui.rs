@@ -1081,9 +1081,7 @@ fn on_party_row_click(
             // Kicking is the leader's privilege, it needs a JID to name, and
             // nobody kicks themselves — the row for the local player offers
             // Leave, which is the same verb the row's own button carries.
-            enabled: we_lead(&roster, own_name.get())
-                && view.member_id.is_some()
-                && !view.is_local,
+            enabled: we_lead(&roster, own_name.get()) && view.member_id.is_some() && !view.is_local,
         },
         ContextMenuItem {
             label: ui_strings
