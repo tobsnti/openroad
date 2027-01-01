@@ -393,7 +393,7 @@ fn known(data: &SkillData, mastery: u32, level: u8) -> Vec<Skill> {
     let mut best: BTreeMap<i32, &SkillDataRow> = BTreeMap::new();
     for row in data.0.values() {
         let needs = row.mastery_req().filter(|(of, _)| *of == mastery);
-        let open = needs.is_some_and(|(_, needs)| needs <= level.into());
+        let open = needs.is_some_and(|(_, needs)| needs <= u32::from(level));
         if open && row.is_castable() && row.ui_grid().is_some() {
             let best = best.entry(row.group_id()).or_insert(row);
             if best.basic_level() < row.basic_level() {
