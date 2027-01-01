@@ -275,10 +275,11 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
         Some((transform.affine(), meshes))
     }
 
-    fn is_shut(&self, object: Entity) -> bool {
+    fn shut(&self, object: Entity) -> u64 {
         let owner = self.owners.get(object).map(ChildOf::parent);
         let structure = owner.and_then(|owner| self.structures.get(owner));
-        structure.is_ok_and(SiegeStructure::is_shut)
+        // The mesh of a structure's own model is one zone.
+        structure.is_ok_and(SiegeStructure::is_shut).into()
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {

@@ -48,7 +48,8 @@ pub struct NamedObject {
     pub name: String,
     pub region: u16,
     /// What the `.nvm` of each region that it reaches into knows it by: the region that it is
-    /// of and a number in that. What none of them holds has 0xFFFF and a number of its own.
+    /// of and a number in that. What none of them holds has 0xFFFF and a number of its own: most
+    /// of it is a zone in the mesh of a floor, which [names it](crate::bms::navmesh::BmsNavMesh).
     pub key: (u16, i16),
     /// From the corner of the region.
     pub position: [f32; 3],
