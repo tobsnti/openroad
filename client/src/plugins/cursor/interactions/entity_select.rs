@@ -28,7 +28,7 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
-use crate::plugins::combat::{Dying, Fallen, PickupOrder};
+use crate::plugins::combat::{Dying, Fallen, PickupOrder, TargetLiveness};
 use crate::plugins::config::selection::HighlightColors;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
@@ -381,9 +381,10 @@ fn untarget_entities(
 
 /// Resolve which hovered root is the effective target. A plain click takes any
 /// character, player and COS included; the fallen only count while Shift is held,
-/// so that a body on the ground catches no click meant for the ground. A click on
-/// a COS somebody sits on means the rider. The one under the player itself is
-/// none: it is in the way of every step it is told to take.
+/// so that a body on the ground catches no click meant for the ground. So it is
+/// with the hole that a gate leaves when it is destroyed, which no key makes a
+/// target. A click on a COS somebody sits on means the rider. The one under the
+/// player itself is none: it is in the way of every step it is told to take.
 /// Nothing while the chat input is focused. [F OpenVSRO, e404152d5]
 fn update_hover_target(
     keys: FixedKeys,
@@ -392,6 +393,7 @@ fn update_hover_target(
     riders: Query<(Entity, &RiderOf)>,
     own: Query<(), With<Player>>,
     fallen: Query<(), With<Fallen>>,
+    liveness: TargetLiveness,
     mut hovered: ResMut<HoveredEntity>,
 ) {
     let shift = keys.held(FixedKey::Shift);
@@ -402,7 +404,8 @@ fn update_hover_target(
             let rider = riders.iter().find(|(_, mount)| mount.0 == entity);
             rider.map_or(entity, |(rider, _)| rider)
         })
-        .filter(|&who| !own.contains(who) && (shift || !fallen.contains(who)));
+        .filter(|&who| !own.contains(who))
+        .filter(|&who| (shift && fallen.contains(who)) || !liveness.is_known_dead(who));
     if hovered.0 != target {
         hovered.0 = target;
     }
@@ -690,7 +693,7 @@ mod tests {
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::gm::GmState;
     use crate::plugins::net::character_info::CharacterInfo;
-    use crate::plugins::net::entities::{NetworkEntities, NpcTalkOptions};
+    use crate::plugins::net::entities::{EntityVitals, NetworkEntities, NpcTalkOptions};
     use crate::plugins::net::party::PartyRoster;
     use crate::plugins::player::Player;
     use crate::plugins::siege_sides::tests::at_peace;
@@ -753,6 +756,19 @@ mod tests {
         let body = world.spawn((RemoteEntity::Player, Fallen)).id();
         assert_eq!(target_over(&mut world, body, false), None);
         assert_eq!(target_over(&mut world, body, true), Some(body));
+    }
+
+    /// Who clicks into the hole of a destroyed gate means the ground there.
+    #[test]
+    fn a_destroyed_gate_catches_no_click() {
+        let mut world = World::new();
+        let life = |hp| EntityVitals { hp, max_hp: 1000 };
+        let gate = world.spawn((RemoteEntity::Monster, life(1))).id();
+        assert_eq!(target_over(&mut world, gate, false), Some(gate));
+        world.entity_mut(gate).insert(life(0));
+        for shift in [false, true] {
+            assert_eq!(target_over(&mut world, gate, shift), None);
+        }
     }
 
     #[test]
