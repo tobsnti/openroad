@@ -79,7 +79,8 @@ flowchart TB
 
 ## Who may use whom
 
-The levels are data, in `xtask/layers.toml`. `make layers` compares them with what cargo
+The levels are data, in `xtask/layers.toml`
+([ADR 0025](../adrs/adr-0025-crates-have-levels.md)). `make layers` compares them with what cargo
 knows about the crates (`xtask/src/layers.rs`) and fails if one of these rules is broken:
 
 1. **Down or sideways, never up.** A library uses crates of its own level or a lower one.
@@ -109,7 +110,7 @@ Inside a program the unit is the feature, a folder for one thing that a player c
 | a packet | its type in `packets/src/`, by its area, and a row in `packets!` (`packets/src/lib.rs`); then the ledger [`opcodes.md`](../protocol/opcodes.md), or `make opcodes` fails |
 | a table of the game | a module in `sro_textdata/src/` with `#[derive(Row)]` |
 | a binary format of the game | a parser in `sro_formats/src/`; the client wraps the result in an asset of its own under `client/src/assets/` |
-| a rule that client and server must compute alike | a crate of level 1, as `sro_nav` does it |
+| a rule that client and server must compute alike | a crate of level 1, as `sro_nav` does it ([ADR 0023](../adrs/adr-0023-client-and-server-walk-by-the-same-rules.md)) |
 | something a player can name | a folder in `server/src/features/` and one in `client/src/features/` |
 | a widget that several windows need | `sro_ui/src/` |
 | a command-line tool | a file in `tools/src/bin/` |

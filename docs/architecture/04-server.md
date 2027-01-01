@@ -181,7 +181,7 @@ server cannot use ends it with a message that names it.
 | What goes wrong | What ends |
 |---|---|
 | Bytes that do not check, a client that sends too much or does not read, a panic in its task | this connection |
-| A panic in the thread of the world or of the store | the process (`end_on_panic` in `server/src/runtime.rs`) |
+| A panic in the thread of the world or of the store | the process ([ADR 0024](../adrs/adr-0024-no-request-ends-the-server.md)) |
 | The store fails | the process, with the exit code `STORE_FAILED` |
 
 ## Where to find what in `server/src/`
