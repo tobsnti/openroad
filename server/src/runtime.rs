@@ -38,6 +38,7 @@ use tokio::time::{sleep, timeout};
 use crate::busy::Busy;
 use crate::gateway::{Gateway, GatewayConnection, Shard, LOGIN};
 use crate::outbox::Frame;
+use crate::output::say;
 use crate::persist::{self, ask_account, Order};
 use crate::store::{verify, AccountId};
 use crate::tick::STEP;
@@ -404,7 +405,7 @@ fn simulate(
                 .as_mut()
                 .and_then(|b| b.stepped(started, Instant::now(), &world));
             if let Some(line) = line {
-                eprintln!("{line}");
+                say(line);
             }
         }
         for session in world.waiting() {
@@ -490,7 +491,7 @@ async fn listen<A, S>(
             // That client left before its turn; the next one may be there.
             Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
             Err(e) => {
-                eprintln!("a listener could not take a connection: {e}");
+                say(format!("a listener could not take a connection: {e}"));
                 sleep(ACCEPT_PAUSE).await;
                 continue;
             }
@@ -500,7 +501,9 @@ async fn listen<A, S>(
         // One of the clones is the map's own.
         let open = Arc::strong_count(held) - 1;
         if Arc::strong_count(&places) > cap {
-            eprintln!("{client} turned away: a listener holds {cap} connections at most");
+            say(format!(
+                "{client} turned away: a listener holds {cap} connections at most"
+            ));
             continue;
         }
         if open >= per_address {
@@ -508,7 +511,9 @@ async fn listen<A, S>(
         }
         if open + 1 == per_address {
             let address = client.ip();
-            eprintln!("{address} has {per_address} connections, as many as an address may");
+            say(format!(
+                "{address} has {per_address} connections, as many as an address may"
+            ));
         }
         let place = (places.clone(), held.clone());
         let serving = serve(stream);

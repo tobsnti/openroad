@@ -158,6 +158,19 @@ ziel = 0
 herkunft = "0 at the first count"
 pflanze = { datei = "server/src/x.rs", zeile = "let characters = store.characters(account)?;" }
 
+# Lines written past `output::say`. Whoever writes to standard error itself stands still when it
+# does, and the world with it. The two left are written before the server runs and when it ends.
+[[ratsche]]
+name = "direkte_ausgabe_im_server"
+gruppe = "server"
+glob = "server/src/**/*.rs"
+regex = '\be?print(?:ln)?!'
+ohne = ["server/src/main.rs", "server/src/output.rs", "server/src/features/*/tests/*.rs"]
+grenze = 2
+ziel = 2
+herkunft = "7 at the first count"
+pflanze = { datei = "server/src/x.rs", zeile = 'eprintln!("late");' }
+
 # Files that implement the handshake. Both roles belong in one, `sro_net`'s.
 [[ratsche]]
 name = "handshake_automaten"

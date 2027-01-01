@@ -81,6 +81,7 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::ground::Ground;
+use server::output::say;
 use server::pg_store::{self, PgStore};
 use server::refdata::RefData;
 use server::runtime::{
@@ -710,17 +711,20 @@ impl Events {
                 self.write("player.joined", json!({"uid": uid, "name": name}));
             }
             Event::Overflowed(session) => {
-                eprintln!("session {}: cut off, its client does not read", session.0);
+                say(format!(
+                    "session {}: cut off, its client does not read",
+                    session.0
+                ));
             }
             Event::TooLong {
                 session,
                 opcode,
                 len,
             } => {
-                eprintln!(
+                say(format!(
                     "session {}: cut off, a 0x{opcode:04X} of {len} bytes does not fit a frame",
                     session.0
-                );
+                ));
             }
             Event::Rejected {
                 session,
@@ -750,18 +754,20 @@ impl Events {
                 );
             }
             Event::UnknownItem { ref_id, .. } => {
-                eprintln!("item {ref_id}: no itemdata row, so its owner's client is not sent it");
+                say(format!(
+                    "item {ref_id}: no itemdata row, so its owner's client is not sent it"
+                ));
             }
             Event::Unwritable {
                 session,
                 section,
                 ref items,
             } => {
-                eprintln!(
+                say(format!(
                     "session {}: its {section} cannot be written, items that do not fit their \
                      class: {items:?}",
                     session.0
-                );
+                ));
             }
             _ => {}
         }
@@ -783,10 +789,10 @@ impl Events {
                 let (count, crc) = peer.seeds;
                 let address = peer.address.map(|a| a.to_string()).unwrap_or_default();
                 let phase = if *established { "session" } else { "handshake" };
-                eprintln!(
+                say(format!(
                     "{} connection {address} ended in the {phase}: {why:?} (seeds {count}/{crc})",
                     peer.listener
-                );
+                ));
                 let mut fields = fields(peer);
                 fields["established"] = json!(established);
                 fields["reason"] = json!(reason(why));

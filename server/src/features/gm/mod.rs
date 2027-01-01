@@ -25,6 +25,7 @@ use packets::Packet;
 
 use crate::features::combat::api::slay;
 use crate::features::travel::api::start_teleport;
+use crate::output::say;
 use crate::registrar::{Phases, Registrar};
 use crate::store::{AccountId, Position};
 use crate::world::{Player, Reason, SessionId, World};
@@ -64,7 +65,7 @@ fn request(world: &mut World, session: SessionId, command: GmCommand) -> Result<
         Ok(done) => (GM_RESULT_OK, code, done),
         Err(why) => (GM_RESULT_FAIL, why, Done::default()),
     };
-    eprintln!("{line}: {result} {gm_command_id:#06x}");
+    say(format!("{line}: {result} {gm_command_id:#06x}"));
     let answer = GmResponse {
         result,
         gm_command_id,
