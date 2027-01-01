@@ -20,7 +20,7 @@ use packets::agent::academy::{
 use packets::agent::academy_match::{
     AcademyMatchCreationRequest, AcademyMatchDeleteRequest, AcademyMatchForm,
     AcademyMatchJoinRequest, AcademyMatchJoinResponse, AcademyMatchListPage,
-    AcademyMatchListRequest, ACADEMY_SEEKS_APPRENTICES, ACADEMY_SEEKS_GUARDIANS,
+    AcademyMatchListRequest,
 };
 use packets::agent::ingame::{AcademyInviteRequest, SelectEntityRequest};
 use packets::Packet;
@@ -51,8 +51,12 @@ pub enum AcademyStep {
     Notice(String),
     /// Asks that bot in. A bot that is asked says yes.
     Invite(isize),
-    /// Puts an entry with this title on the board. Who applies comes in.
-    Post(String),
+    /// Puts an entry with this title on the board. Who applies comes in. The server refuses one
+    /// that `seeks` (`ACADEMY_SEEKS_*`) a role the academy has no room for.
+    Post {
+        title: String,
+        seeks: u8,
+    },
     /// Takes its entry down.
     TakeDown,
     /// Looks for the entry of that bot on the board until it is there, and comes in through it.
@@ -123,11 +127,11 @@ impl Membership {
                 let unique_id = bot(*k)?.0.ok_or("not in the world")?;
                 sends(AcademyInviteRequest { unique_id })
             }
-            AcademyStep::Post(title) => {
+            AcademyStep::Post { title, seeks } => {
                 let entry = AcademyMatchForm {
                     number: 0,
                     academy_id: 0,
-                    seeks: ACADEMY_SEEKS_APPRENTICES | ACADEMY_SEEKS_GUARDIANS,
+                    seeks: *seeks,
                     title: title.clone(),
                 };
                 sends(AcademyMatchCreationRequest { entry })
@@ -206,7 +210,7 @@ impl Membership {
         };
         let academy = self.academy.as_ref();
         match step {
-            AcademyStep::Post(_) | AcademyStep::TakeDown => false,
+            AcademyStep::Post { .. } | AcademyStep::TakeDown => false,
             AcademyStep::Found(_) => self.is_led_by(0),
             AcademyStep::Apply(k) => self.accepted && self.is_led_by(*k),
             AcademyStep::Notice(text) => academy.is_some_and(|its| its.notice == *text),
@@ -264,15 +268,16 @@ impl Membership {
                 self.academy = answer.academy.or(self.academy.take());
                 answer.error_code.map_or(WAITS, refused)
             }
-            (Packet::AcademyMatchCreationResponse(answer), Some(AcademyStep::Post(title))) => {
-                match answer.entry {
-                    Some(entry) if entry.title == title => {
-                        self.entry = Some(entry.number);
-                        Goes::Done
-                    }
-                    _ => answered(answer.error_code, "another entry than it asked for"),
+            (
+                Packet::AcademyMatchCreationResponse(answer),
+                Some(AcademyStep::Post { title, seeks }),
+            ) => match answer.entry {
+                Some(entry) if (&entry.title, entry.seeks) == (&title, seeks) => {
+                    self.entry = Some(entry.number);
+                    Goes::Done
                 }
-            }
+                _ => answered(answer.error_code, "another entry than it asked for"),
+            },
             (Packet::AcademyMatchDeleteResponse(answer), Some(AcademyStep::TakeDown)) => {
                 match answer.number {
                     Some(number) if self.entry.take() == Some(number) => Goes::Done,
@@ -382,6 +387,7 @@ mod tests {
     };
     use packets::agent::academy_match::{
         AcademyMatchEntry, AcademyMatchJoinAck, AcademyMatchJoinNotify, AcademyMatchListResponse,
+        ACADEMY_SEEKS_APPRENTICES,
     };
     use packets::agent::ingame::SelectEntityResponse;
 
@@ -452,6 +458,23 @@ mod tests {
         };
         assert_eq!(hears(&mut lead, founded), Goes::Done);
         assert_eq!(lead.begin(&AcademyStep::Holds(1)), Goes::Done, "already");
+    }
+
+    #[test]
+    fn an_entry_seeks_only_whom_the_step_names() {
+        let [mut lead, _] = bots();
+        let step = AcademyStep::Post {
+            title: "Come".to_owned(),
+            seeks: ACADEMY_SEEKS_APPRENTICES,
+        };
+        let entry = AcademyMatchForm {
+            number: 0,
+            academy_id: 0,
+            seeks: ACADEMY_SEEKS_APPRENTICES,
+            title: "Come".to_owned(),
+        };
+        let posts = sends(AcademyMatchCreationRequest { entry });
+        assert_eq!(lead.begin(&step), posts);
     }
 
     #[test]
