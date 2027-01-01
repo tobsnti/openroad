@@ -1,10 +1,9 @@
 # PK2 archive key. REQUIRED — there is no built-in default, and the client
 # refuses to start without one.
 #
-# The archives you point SRO_PATH at are encrypted, so reading them means
-# holding the key that opens them. OpenRoad does not ship that key: it belongs
-# with the game data it decrypts, which is yours, not ours. Supply it here (this
-# file is gitignored) or through the environment, which takes precedence:
+# The archives you point SRO_PATH at are encrypted, and their key is not
+# included. Supply it here (config.yaml is gitignored) or through the
+# environment, which takes precedence:
 #
 #   SRO_PK2_KEY / SRO_PK2_SALT     archive key  (used by client, launcher, tools)
 #   SRO_SVT_KEY / SRO_SVT_SALT     launcher's SV.T version-file key
@@ -13,9 +12,7 @@
 # YAML spelling. Both entries of a pair are required — a key without its salt
 # derives a different cipher and will fail to open the archive.
 #
-# The values for a stock v1.188 client are widely documented; this project does
-# not distribute them. See docs/formats/pk2-jmxpack.md for where the key enters
-# the format.
+# docs/formats/pk2-jmxpack.md says where the key enters the format.
 #pk2:
 #  key: ""
 #  salt: ""
@@ -903,7 +900,7 @@ input:
 
 # fonts:
   # Which face the HUD draws with. A style key.
-  # false (default): the bundled OFL face, Arimo — metric-compatible with
+  # false (default): the bundled face, Arimo — metric-compatible with
   #   Arial, variable weight, and Regular by default (the HUD used to draw in
   #   Fira Sans *Medium*, which read heavier). Latin only: it has no Hangul.
   # true: load the original's UI face from your own Media.pk2
@@ -911,6 +908,4 @@ input:
   #   when your server's item and NPC names are Korean. If the archive has no
   #   such file, or no PK2 is configured, the bundled face keeps rendering —
   #   text never disappears.
-  # This repository ships only OFL-licensed fonts; the original's faces are
-  # yours to supply, exactly like every other SRO asset.
   # pk2_faces: false

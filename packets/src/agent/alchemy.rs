@@ -706,11 +706,10 @@ mod tests {
     ];
 
     /// Two frames of a real 1.188 elixir fuse, recorded on a proxy between an
-    /// original client and a private 1.188 server (source and licence class in
-    /// the commit): a failed attempt without Lucky Powder and the retry with
-    /// it. They are the first wire evidence this family has had, and they are
-    /// pinned here byte for byte because every layout below used to be read
-    /// off the client's own builders instead.
+    /// original client and a private 1.188 server: a failed attempt without
+    /// Lucky Powder and the retry with it. They are the first wire evidence this
+    /// family has had, and they are pinned here byte for byte because every
+    /// layout below used to be read off the client's own builders instead.
     ///
     /// Request side, what they settle:
     /// * the third byte is a **count**, not a slot — two factors send five
