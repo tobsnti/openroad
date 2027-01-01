@@ -47,19 +47,16 @@
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
 //! at `72,99,76,24` and No at `152,99,76,24` (both `com_button.ddj`, native
-//! 76x24) with the message textbox at `0,52,240,14`, over the family's
-//! `Section = Create` interior `16,40,284,122`. That interior is what fixes
-//! the plate size: [`crate::plugins::hud::modal_dialog::modal_interior`]
-//! inverts to exactly **316x178**, which is a second, independent confirmation
-//! of the shared `msgbox2_window_` insets (16/40/16) — see the test.
+//! 76x24) with the message textbox at `0,52,240,14`, in a box of
+//! [`QUESTION_BOX`].
 //!
 //! **One stated deviation.** The authored message box is `0,52,240,14`, i.e.
-//! x = 0 with width 240 inside a 316-wide plate; its `HAlign=1` centres the
-//! text, which would land it 38px left of the plate's centre. The authored x is
+//! x = 0 with width 240 inside a 308-wide plate; its `HAlign=1` centres the
+//! text, which would land it 34px left of the plate's centre. The authored x is
 //! a host-relative artifact (a `CIFTextBox` whose content the original feeds in
 //! code), so the **width 240 is kept and centred**, and the box grows downward
-//! for the extra lines the party arm needs. The y, the height per line and both
-//! button rects are verbatim.
+//! for the lines that do not fit. The y, the height per line and the buttons'
+//! y and size are verbatim; the pair of buttons is centred like the text.
 
 use std::mem::discriminant;
 
@@ -99,7 +96,7 @@ use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{box_ground, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+    modal_interior, modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame, QUESTION_BOX,
 };
 use crate::plugins::hud::npc_dialog::guild::{name_question, question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -114,15 +111,8 @@ use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{plain_text, ClientUiStrings, Tables};
 
-/// `Section = Create` authors the family's interior as `16,40,284,122`; the
-/// shared plate insets are 16/40/16, so the plate is 316x178. Derived rather
-/// than measured — the art has no single "plate" file to read a size off.
-pub const PLATE: (f32, f32) = (316.0, 178.0);
-
 const ART: &str = "media://interface/";
 
-/// `GDR_MSGBOX_BG` — `com_bg_tile_b.ddj` over the interior (`Section = Create`).
-const BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 284.0, 122.0);
 /// `GDR_SIMPLE_TEXTBOX_MESSAGE` `0,52,240,14` — see the module's deviation note.
 const MESSAGE_Y: f32 = 52.0;
 const MESSAGE_W: f32 = 240.0;
@@ -136,7 +126,7 @@ const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
 /// [F OpenVSRO, e404152d5].
 const FOUNDING_WIDER: f32 = 132.0;
 /// And the one that asks a guild into a union.
-const UNION_WIDER: f32 = 154.0;
+const UNION_WIDER: f32 = 162.0;
 /// And the one that asks whether to give a war up. **Ours**, for the longest of its lines.
 const END_WAR_WIDER: f32 = 100.0;
 /// And the one about a job. **Ours**: the original's is as wide as its text.
@@ -683,11 +673,11 @@ pub fn sync_petition_dialog(
     };
     let (title, [yes, no]) = asked.head();
     let wider = asked.wider();
-    let width = PLATE.0 + wider;
+    let width = QUESTION_BOX.0 + wider;
     // As the original's, which grows to its text as well [F OpenVSRO, e404152d5].
     let taller = MESSAGE_LINE_H * lines.len().saturating_sub(LINES_THAT_FIT) as f32;
-    let height = PLATE.1 + taller;
-    let (bg_x, bg_y, bg_w, bg_h) = BG_RECT;
+    let height = QUESTION_BOX.1 + taller;
+    let pair_middle = (YES_RECT.0 + NO_RECT.0 + NO_RECT.2) / 2.0;
 
     let text_font = TextFont {
         font: fonts.nine.clone().into(),
@@ -711,7 +701,7 @@ pub fn sync_petition_dialog(
                 .spawn((modal_plate_node(width, height, hud_scale()),))
                 .with_children(|plate| {
                     spawn_modal_frame(plate, &asset_server, width, height, hud_scale());
-                    let ground = (bg_x, bg_y, bg_w + wider, bg_h + taller);
+                    let ground = modal_interior(width, height);
                     plate.spawn(box_ground(&asset_server, ground, hud_scale()));
 
                     for (index, line) in lines.iter().enumerate() {
@@ -739,7 +729,7 @@ pub fn sync_petition_dialog(
                             Button,
                             Hovered::default(),
                             answer,
-                            plate_node((x + wider / 2.0, y + taller, w, h)),
+                            plate_node((x + width / 2.0 - pair_middle, y + taller, w, h)),
                             ImageNode {
                                 image: asset_server.load(format!("{ART}ifcommon/com_button.ddj")),
                                 image_mode: NodeImageMode::Stretch,
@@ -786,7 +776,7 @@ pub fn sync_petition_dialog(
 /// as much `wider` as the plate.
 fn message_rect(index: usize, wider: f32) -> (f32, f32, f32, f32) {
     (
-        (PLATE.0 - MESSAGE_W) / 2.0,
+        (QUESTION_BOX.0 - MESSAGE_W) / 2.0,
         MESSAGE_Y + MESSAGE_LINE_H * index as f32,
         MESSAGE_W + wider,
         MESSAGE_LINE_H,
@@ -1024,7 +1014,7 @@ mod test {
     // warnings` rejects.
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::hud::chat::blocked::BlockList;
-    use crate::plugins::hud::modal_dialog::{modal_interior, MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
+    use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, MODAL_TOP};
     use crate::plugins::net::entities::NetworkId;
     use packets::agent::chat::WhisperBlockAction;
     use packets::agent::friend::FRIEND_DECLINED;
@@ -1039,14 +1029,6 @@ mod test {
         }
     }
 
-    /// `Section = Create`'s interior `16,40,284,122` is the only size the
-    /// family authors, and it inverts through the shared insets to exactly
-    /// 316x178 — an independent second confirmation of 16/40/16.
-    #[test]
-    fn the_plate_size_is_derived_from_the_authored_interior() {
-        assert_eq!(modal_interior(PLATE.0, PLATE.1), BG_RECT);
-    }
-
     /// Both button rects are verbatim from `MsgBoxSimple`, sit inside the
     /// interior, and are the art's native 76x24 (not a rescale).
     #[test]
@@ -1054,22 +1036,22 @@ mod test {
         assert_eq!(YES_RECT, (72.0, 99.0, 76.0, 24.0));
         assert_eq!(NO_RECT, (152.0, 99.0, 76.0, 24.0));
         for (x, y, w, h) in [YES_RECT, NO_RECT] {
-            assert!(x >= MODAL_SIDE && x + w <= PLATE.0 - MODAL_SIDE);
-            assert!(y >= MODAL_TOP && y + h <= PLATE.1 - MODAL_BOTTOM);
+            assert!(x >= MODAL_SIDE && x + w <= QUESTION_BOX.0 - MODAL_SIDE);
+            assert!(y >= MODAL_TOP && y + h <= QUESTION_BOX.1 - MODAL_BOTTOM);
         }
         // and they do not overlap: 72 + 76 == 148 < 152
         assert!(YES_RECT.0 + YES_RECT.2 <= NO_RECT.0);
     }
 
     /// The stated deviation: the authored width survives, the authored x does
-    /// not (it would sit 38px off-centre), and the lines stack above the
+    /// not (it would sit 34px off-centre), and the lines stack above the
     /// buttons rather than into them.
     #[test]
     fn the_message_box_keeps_its_width_and_is_centred() {
         let (x, y, w, h) = message_rect(0, 0.0);
         assert_eq!((w, h), (MESSAGE_W, MESSAGE_LINE_H));
         assert_eq!(y, MESSAGE_Y);
-        assert_eq!(x + w / 2.0, PLATE.0 / 2.0);
+        assert_eq!(x + w / 2.0, QUESTION_BOX.0 / 2.0);
         assert_ne!(x, 0.0);
         // three lines is the party arm's maximum and still clears the buttons
         let (_, last_y, _, last_h) = message_rect(2, 0.0);
