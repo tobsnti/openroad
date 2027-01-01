@@ -289,9 +289,9 @@ fn a_skill_without_its_target_only_begins_and_ends() {
     }
 }
 
-/// A trap is not cast yet.
+/// A trap is not cast if its row does not say how near one has to come to spring it.
 #[test]
-fn a_trap_is_not_cast() {
+fn a_trap_that_nobody_can_spring_is_not_cast() {
     let (mut world, s, _) = cast_alone("att 1 1 0 0 0 trap efr 1 1 10 5 35 24", false);
     let events = world.take_events();
     let reason = Reason::NotHandled;
