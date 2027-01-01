@@ -39,7 +39,7 @@ use super::scene_data::ActiveCharSelectSceneV2;
 
 /// Where the character stands.
 const FEET: Vec3 = Vec3::new(3.0, 0.5, 0.0);
-/// The BCRadius of every player character in `characterdata`, for its shadow.
+/// The BCRadius of the player characters of China in `characterdata`, for the shadow.
 const RADIUS: u32 = 4;
 /// What the camera looks at, and from how far, with all of the character in the
 /// picture and close to its face. The face is that much higher on a taller one.
