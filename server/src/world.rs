@@ -13,8 +13,8 @@ use bytes::{Bytes, BytesMut};
 use packets::agent::character_data::ItemClass;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
-    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementPositionUpdate,
-    MovementResponse, SingleEntityDespawn,
+    ChatUpdate, GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd,
+    MovementPositionUpdate, MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
 use packets::login::BanInfo;
@@ -766,6 +766,18 @@ impl World {
         for session in sessions {
             self.push(*session, opcode, body.clone());
         }
+    }
+
+    /// The NPC, monster or character `uid` says a text of the players' own files, by its `key`.
+    /// Whoever sees the speaker reads it in the chat and over its head [F OpenVSRO, e404152d5:
+    /// CGObjChar::SendProxyChat].
+    pub(crate) fn says(&mut self, uid: u32, key: &str) {
+        let hearers = self.observers(uid);
+        let line = ChatUpdate::Npc {
+            sender_id: uid,
+            message: key.to_owned(),
+        };
+        self.broadcast(&hearers, Packet::ChatUpdate(line));
     }
 
     fn push(&mut self, session: SessionId, opcode: u16, body: Bytes) {

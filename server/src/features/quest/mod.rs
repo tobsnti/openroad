@@ -19,6 +19,7 @@ mod hunt;
 mod journal;
 mod marks;
 mod news;
+mod party;
 mod reward;
 mod snare;
 mod tables;
@@ -44,6 +45,7 @@ pub(crate) fn register(r: &mut Registrar) {
     hunt::register(r);
     journal::register(r);
     marks::register(r);
+    party::register(r);
     reward::register(r);
     snare::register(r);
     talk::register(r);

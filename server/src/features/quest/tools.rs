@@ -14,7 +14,7 @@ use packets::agent::quest::{
 
 use super::catch::{self, NO_TARGET};
 use super::foe::come_up;
-use super::{journal, quest, snare, trial, turns};
+use super::{journal, party, quest, snare, trial, turns};
 use crate::features::combat::api::stands;
 use crate::features::inventory::api::{held, stow, take, tell_given, tell_left, GIVEN};
 use crate::quests::{Foe, Goal, Quest, Tool};
@@ -83,6 +83,9 @@ fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
 /// Whether the tool `item` is gone when the character `uid` uses it now, or the key of what its
 /// client shows if it cannot be used.
 fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
+    if let Some(opens) = party::opens(world, uid, item) {
+        return opens.map(|()| false);
+    }
     let player = world.player(uid).ok_or(CANNOT)?;
     let character = &player.character;
     let skill = world.refdata().skill_of_item(item);
@@ -146,9 +149,10 @@ fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
     Err(ITEM_USE_ERROR_QUEST)
 }
 
-/// The character `uid` used the tool `item`, begins to work with it or lays it on the ground.
+/// The character `uid` used the tool `item`, begins to work with it, lays it on the ground or goes
+/// into a trial with it.
 fn used(world: &mut World, uid: u32, item: u32) {
-    if snare::lay(world, uid, item) {
+    if party::used(world, uid, item) || snare::lay(world, uid, item) {
         return;
     }
     let (Some((quest, tool)), Some(player)) = (needed(world, uid, item), world.player(uid)) else {
