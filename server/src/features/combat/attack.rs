@@ -270,9 +270,9 @@ fn request(
         ) if world.rides(uid) => {
             vec![casting::failed(actions(world, uid))]
         }
-        ObjectActionRequest::Execute(ActionCommand::Attack(
-            target @ ActionTarget::Entity { .. },
-        )) => start(world, session, uid, target, None)?,
+        ObjectActionRequest::Execute(ActionCommand::Attack(target)) => {
+            start(world, session, uid, target, None)?
+        }
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
             target,
@@ -652,15 +652,21 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     (able && theirs).then_some((character.position, 2.0 * CHARACTER_RADIUS))
 }
 
-/// Whether `uid`'s `attack` needs a target, or a place to leap to, and has none. The original
-/// takes such a request and ends it in the next step without a code [F OpenVSRO, e404152d5].
+/// Whether `uid`'s `attack` needs a target, as every swing does, or a place to leap to, and has
+/// none. The original takes such a request and ends it in the next step without a code
+/// [F OpenVSRO, e404152d5].
 fn lacks_target(world: &World, uid: u32, attack: Attack) -> bool {
-    let needs = match buff_of(world, uid, attack) {
-        Some(buff) => buff.targeted,
-        None => resolve(world, uid, attack.skill)
-            .is_some_and(|skill| skill.targeted || skill.leaps.is_some() && attack.place.is_none()),
+    if attack.target.is_some() {
+        return false;
+    }
+    let Some(id) = attack.skill else {
+        return true;
     };
-    needs && attack.target.is_none()
+    if let Some(buff) = buff::learned(world, uid, id) {
+        return buff.targeted;
+    }
+    let skill = resolve(world, uid, Some(id));
+    skill.is_some_and(|skill| skill.targeted || skill.leaps.is_some() && attack.place.is_none())
 }
 
 /// Whether the target of `uid`'s `attack`, if that has one, is not there for it ([`aim`]). Where
