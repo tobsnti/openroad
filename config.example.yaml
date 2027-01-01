@@ -746,6 +746,9 @@ scenes:
   # and out over 0.15 s. The original's loading screen goes in one frame and
   # its names pop; false gives that back. A style key.
   # soft_transitions: true
+  # The character creation shows the whole figure between its two bars. In the
+  # original the upper bar covers the crown; false gives that back. A style key.
+  # whole_figure: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /

@@ -74,6 +74,8 @@ audio:
 scenes:
   # the loading screen goes, and names appear, in one frame [F OpenVSRO, e404152d5]
   soft_transitions: false
+  # the upper bar of the creation covers the crown [F OpenVSRO, e404152d5]
+  whole_figure: false
 fonts:
   # the original's face, from the player's own Media.pk2; without it the bundled one stays
   pk2_faces: true

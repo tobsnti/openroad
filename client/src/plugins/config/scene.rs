@@ -16,6 +16,13 @@ pub(crate) struct SceneSettings {
     /// both back.
     #[serde(default = "default_true")]
     pub soft_transitions: bool,
+    /// The creation shows the character from crown to toe between its two bars.
+    ///
+    /// **Stated deviation (ADR 0009):** the original's camera stands nearer, and
+    /// its upper bar covers the crown [F OpenVSRO, e404152d5]; `false` gives that
+    /// back.
+    #[serde(default = "default_true")]
+    pub whole_figure: bool,
 }
 
 impl Default for SceneSettings {
@@ -28,6 +35,7 @@ impl Default for SceneSettings {
             char_select_location: String::from("constantinople"),
             startup: String::from("world"),
             soft_transitions: true,
+            whole_figure: true,
         }
     }
 }
