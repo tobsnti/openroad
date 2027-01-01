@@ -1145,7 +1145,7 @@ pub enum InventoryOperationResult {
     StorageGoldToInventory { amount: u64 },
     /// Op 29 — a move inside the **guild** warehouse: `source, target,
     /// amount u16` — the same shape as op 1, only the container differs
-    /// (xBot `PacketParser.cs:2142-2194`, GPL-3.0, cited).
+    /// (xBot `PacketParser.cs:2142-2194`).
     GuildStorageToGuildStorage { source: u8, target: u8, amount: u16 },
     /// Op 30 — a deposit into the guild warehouse: inventory slot, guild
     /// slot; whole record, the inventory slot is cleared (`:2195-2207`).
@@ -1599,7 +1599,7 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             },
             // --- guild warehouse (ops 29..=33). Same four shapes as the NPC
             // storage ops above, only the container differs; the ack bodies
-            // are xBot's reading (`PacketParser.cs:2142-2232`, GPL-3.0, cited)
+            // are xBot's reading (`PacketParser.cs:2142-2232`)
             // and the server's [F OpenVSRO, 3fd41c714]; no capture holds one.
             29 if value.len() >= 6 => InventoryOperationResult::GuildStorageToGuildStorage {
                 source: value[2],
