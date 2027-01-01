@@ -105,7 +105,8 @@ today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
 
 A path that nobody can open looks like evidence and is none. `make doc-references`
 (`scripts/check_doc_references.py`, part of `make ci` and `make gate small`) is red when a
-file names a `docs/…` that is not in this repository. Two rules go with it:
+file names a `docs/…` that is not in this repository, or a section of our own planning, which
+is not here either. Two rules go with it:
 
 - **Cite the evidence, not a document.** A reader can act on `textuisystem.txt:917` or on a
   `packet_dump/<opcode>.log` line. A reading of the original binary is marked

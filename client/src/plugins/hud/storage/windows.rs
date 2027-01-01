@@ -1,4 +1,4 @@
-//! The storage window as data (KONZEPT/06 §6.4.5): what each control of its layout shows.
+//! The storage window as data: what each control of its layout shows.
 //!
 //! Idea: `ifstorageroom.txt` (class `CIFStorageRoom`) says where every control stands, how large it
 //! is and what it is cut from. This file says only what the storage writes onto them: the pieces
@@ -8,7 +8,7 @@
 //! through [`bind_storage`].
 //!
 //! Not opened yet: the window of `ui.rs` stays until the renderer has the slot, the page spinner
-//! and the carry (plan M3.5, slice 3).
+//! and the carry.
 
 // on the struct alone it would leave the names that only `bind` reads unused
 #![allow(

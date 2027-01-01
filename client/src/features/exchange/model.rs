@@ -150,10 +150,9 @@ fn cells<'a>(
     shown
 }
 
-/// The transitions, one per packet. They are pure, so a test needs no app
-/// (KONZEPT/06 §6.4.1). What the state cannot do itself stays with
-/// `super::net`, which reads the packets: it looks up who trades, tells a
-/// refusal and settles the bag.
+/// The transitions, one per packet. They are pure, so a test needs no app.
+/// What the state cannot do itself stays with `super::net`, which reads the
+/// packets: it looks up who trades, tells a refusal and settles the bag.
 impl ExchangeState {
     /// Open the trade against `partner`, unless it is already open: a server
     /// may announce one trade on both 0xB081 and 0x3085 (ours did), and the

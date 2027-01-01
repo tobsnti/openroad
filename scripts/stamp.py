@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The data stamp line for a PR text (KONZEPT/07 §7.4.3).
+"""The data stamp line for a PR text.
 
     Datenstempel: 2026-12-23 33da32fa manifest=ab12cd34 pk2=9f8e7d6c tests=daten:41/41,db:9/9
 

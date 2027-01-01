@@ -1,6 +1,5 @@
-//! The one `CIFGauge` recipe (KONZEPT/06 §6.2.2 group 7, PLAN M3.2d "Anzeige"):
-//! `spawn_node` builds every gauge of the data with it, and a window only sets
-//! [`Gauge`].
+//! The one `CIFGauge` recipe: `spawn_node` builds every
+//! gauge of the data with it, and a window only sets [`Gauge`].
 //!
 //! **Idea.** A vanilla `CIFGauge` with `Style=0` draws its art at 1:1
 //! texel-to-pixel scale and expresses "fill" by *cropping* along X — it never
@@ -90,8 +89,8 @@ pub fn gauge_art_node(width: f32, height: f32) -> Node {
     }
 }
 
-/// How full a gauge is, from 0 to 1. The window sets it (the binding will,
-/// M3.3); a gauge nobody fills stays full, as the image was drawn before.
+/// How full a gauge is, from 0 to 1. The window's binding sets it;
+/// a gauge nobody fills stays full, as the image was drawn before.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Gauge(pub f32);
 
@@ -195,7 +194,7 @@ pub(crate) fn fill_gauges(
 mod tests {
     use super::*;
 
-    /// PLAN M3.2d "Wert": a layout's gauge, built by `spawn_node`, shows the
+    /// A layout's gauge, built by `spawn_node`, shows the
     /// share the window sets by the width of its crop, the art staying as
     /// wide as the track. The art is 124x12; one gauge has that rect, the
     /// other takes its size from the art.

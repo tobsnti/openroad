@@ -1,4 +1,4 @@
-//! The one input message of the windows (KONZEPT/06 §6.3.4): what the player
+//! The one input message of the windows: what the player
 //! did to which control, as `UiCommand`.
 //!
 //! Idea: a feature never reads Bevy's widget events. Every control carries
@@ -294,7 +294,7 @@ impl Translate<'_, '_> {
 /// so a drop between it and another window is that window's to read.
 pub const INVENTORY: WindowId = WindowId("inventory");
 
-/// The window whose feature reads `cmd` (KONZEPT/06 §6.3.4): a drop goes to
+/// The window whose feature reads `cmd`: a drop goes to
 /// its target, everything else to its own window; a drop between the
 /// inventory and a window W goes to W either way.
 pub fn reader_of(cmd: &UiCommand) -> WindowId {

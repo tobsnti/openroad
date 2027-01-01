@@ -1,4 +1,4 @@
-//! The one binding system (KONZEPT/06 §6.3.3): what a window's pure `bind`
+//! The one binding system: what a window's pure `bind`
 //! says is written onto its controls.
 //!
 //! Idea: `bind` addresses controls by their NAME (`Target`); the window

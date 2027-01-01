@@ -1,4 +1,4 @@
-//! Key actions as an extension point (KONZEPT/06 §6.4.6): a feature adds the
+//! Key actions as an extension point: a feature adds the
 //! KeyMap action it carries out with [`KeyAppExt::add_key_action`] and reads
 //! its presses as [`KeyActionPressed`], or, for an action that lasts while its
 //! key is down, asks [`KeyActionsHeld`].

@@ -80,8 +80,7 @@ def guard_path(path: Path) -> Path:
         raise HarvestError(
             f"refusing to read {path}: {suffix} is a database dump. "
             "This tool reconstructs the schema from source precisely so no "
-            "dump is ever restored or attached (see docs/re/machinery/"
-            "db-schema-harvest.md)."
+            "dump is ever restored or attached."
         )
     if suffix not in ALLOWED_SUFFIXES:
         raise HarvestError(

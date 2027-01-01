@@ -1,5 +1,5 @@
-//! The one decoder of the game's text files, for client, server and tools
-//! (C-BESCHLUSS E-06). The tables of the v1.188 `textdata` folder are UTF-16LE
+//! The one decoder of the game's text files, for client, server and tools.
+//! The tables of the v1.188 `textdata` folder are UTF-16LE
 //! behind a byte-order mark (142 of 154 files); a few older KSRO-era tables
 //! (`regioninfo.txt`, `effectsound.txt`, `effectenvsnd.txt`, `regioncode.txt`,
 //! `dungeoninfo.txt`) are CP949 without one.

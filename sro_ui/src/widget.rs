@@ -1,12 +1,11 @@
-//! The button family on `bevy_ui_widgets` (KONZEPT/06 §6.2.2 group 2, PLAN
-//! M3.2d).
+//! The button family on `bevy_ui_widgets`.
 //!
 //! Idea: `spawn_node` gives each control of the family its headless widget,
 //! so that input arrives as the widget's own event: `Activate` from a
 //! button, `ValueChange<bool>` from a box, `ValueChange<Entity>` from a radio
-//! group. M3.2e turns these into `UiCommand`. A widget keeps no state of its
-//! own: whether a box is ticked is the window's to say (it sets `Checked`),
-//! as the binding will (M3.3). The images follow the state in the one system
+//! group. `command.rs` turns these into `UiCommand`. A widget keeps no state of
+//! its own: whether a box is ticked is the window's to say, and its binding sets
+//! `Checked`. The images follow the state in the one system
 //! [`update_image_button_visuals`](crate::skin::update_image_button_visuals).
 
 use bevy::picking::hover::Hovered;
@@ -153,7 +152,7 @@ mod test {
         app.update();
     }
 
-    /// PLAN M3.2d "Klick/Wert": a layout's button, box and radio group,
+    /// A layout's button, box and radio group,
     /// built by `spawn_node`, report a click as their widget event. The box
     /// shows its `_on` image once the window ticks it.
     #[test]
@@ -217,9 +216,8 @@ mod test {
         assert_eq!(app.world().get::<ImageNode>(tick).unwrap().image, on);
     }
 
-    /// KONZEPT/06 §6.2.2 "Daten-Lauf zaehlt Bloecke je Kind", for every row
-    /// of `CLASS_KIND` (the gauges since M3.2d "Anzeige"), and the boxes whose `_on` image lies next to their
-    /// `_off` image in Media.
+    /// Counts the blocks of each kind, for every row
+    /// of `CLASS_KIND`, and the boxes whose `_on` image lies next to their `_off` image in Media.
     /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui widget -- --ignored --nocapture`.
     #[test]
     #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]

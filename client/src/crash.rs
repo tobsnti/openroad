@@ -1,4 +1,4 @@
-//! The client's crash report (C E-12, KONZEPT/06 §6.6.2): a panic writes
+//! The client's crash report: a panic writes
 //! `crash/<UTC time>.txt` with the time, the build, the last scene, the panic
 //! and its backtrace, and then goes on as before (the previous hook still
 //! prints it).
@@ -130,7 +130,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("clean up");
     }
 
-    /// PLAN M3.10: a panic in a system leaves a report with the time, the
+    /// A panic in a system leaves a report with the time, the
     /// build, the last scene and the panic. The hook is the process's, so
     /// other tests that panic meanwhile add files too; this one looks for its
     /// own, and puts the hook back that it found.

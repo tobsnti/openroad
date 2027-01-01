@@ -1,4 +1,4 @@
-//! The one window renderer (KONZEPT/06 §6.2): a window of the layout tree
+//! The one window renderer: a window of the layout tree
 //! becomes Bevy UI nodes, every control from its own node.
 //!
 //! Idea: a window does no layout by hand. Its root takes the window's rect,
@@ -397,7 +397,7 @@ pub(crate) mod test {
     }
 
     /// `Rect` `40,60,0,0`: once its image has loaded, the icon is as big as
-    /// the image (KONZEPT/06 §6.2.3 "Bildgroesse").
+    /// the image.
     #[test]
     fn a_control_without_a_size_takes_its_images() {
         let window = &fixture();
@@ -574,7 +574,7 @@ pub(crate) mod test {
 
     /// The image size from a DDJ's head, without decoding it: the DDS header
     /// behind the 20-byte DDJ head holds the height at +12 and the width at
-    /// +16, counted from its `DDS ` tag (KONZEPT/06 §6.7.1).
+    /// +16, counted from its `DDS ` tag.
     fn ddj_size(bytes: &[u8]) -> Option<UVec2> {
         let dds = bytes
             .strip_prefix(b"JMXVDDJ 1000")?
@@ -592,11 +592,11 @@ pub(crate) mod test {
         (media, defines)
     }
 
-    /// KONZEPT/06 §6.2.3 "Rahmen": each frame family the layouts use, with
+    /// Each frame family the layouts use, with
     /// its pieces' sizes from the DDJ heads. A family has all 8 pieces, or is
     /// one of the documented cases: 6 without the mids (`com_blacksquare_`),
-    /// the 4 corners of a slot grid (`com_lattice_`, M3.2c) or none, as the
-    /// 3-piece bars `com_bar01_`/`com_bar02_` (`left`/`mid`/`right`, M3.2d).
+    /// the 4 corners of a slot grid (`com_lattice_`) or none, as the
+    /// 3-piece bars `com_bar01_`/`com_bar02_` (`left`/`mid`/`right`).
     /// "slice" = the borders line up, so one 9-slice image could draw it.
     #[test]
     #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]

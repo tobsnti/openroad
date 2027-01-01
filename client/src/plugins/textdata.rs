@@ -1210,7 +1210,7 @@ impl ClientZoneNames {
     }
 }
 
-/// The client's tables (C-BESCHLUSS L-3): one resource, read once from the
+/// The client's tables: one resource, read once from the
 /// player's PK2 archives when the app enters its loading scene. A field is the
 /// table's access type with the lookups its callers use. A table whose files
 /// do not read stays empty and says why in the log, as a failed asset did.

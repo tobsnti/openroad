@@ -3,7 +3,7 @@
 
 Run: `python3 scripts/test_check_doc_references.py` (also run by `make ci`).
 
-The paths are built from parts, so this file names no document itself.
+The names are built from parts, so this file names no document itself.
 """
 
 import contextlib
@@ -23,6 +23,7 @@ _spec.loader.exec_module(cdr)
 DOCS = "docs" + "/"
 HERE = DOCS + "here.md"
 GONE = DOCS + "re/gone.md"
+PLANS = ("KONZEPT" + "/06", "PLAN" + " M3.2d", "C-" + "BESCHLUSS", "C " + "Nachtrag", "A3" + " §")
 
 
 class TestFind(unittest.TestCase):
@@ -33,6 +34,15 @@ class TestFind(unittest.TestCase):
     def test_a_place_in_another_repository_is_not_ours(self):
         text = f"/// [F other, 1a2b3c4: a.rs,\n/// {GONE}] and {GONE}\n/// other/{GONE}\n"
         self.assertEqual(cdr.find(text), [(2, GONE)])
+
+
+class TestPlanning(unittest.TestCase):
+    def test_a_name_of_our_own_planning_is_found_with_its_line(self):
+        text = "".join(f"// An idea ({name} 6.1).\n" for name in PLANS)
+        self.assertEqual(cdr.planning(text), list(enumerate(PLANS, 1)))
+
+    def test_other_words_are_not_planning(self):
+        self.assertEqual(cdr.planning("PLAN B, a plan, ADR 0015 §3, `A3`, C 3, Konzept"), [])
 
 
 class TestCarried(unittest.TestCase):
@@ -63,6 +73,11 @@ class TestMain(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"  lib.rs:2  {GONE}\n", output)
         self.assertNotIn(HERE, output)
+
+    def test_a_planted_name_of_our_own_planning_is_red_and_named(self):
+        code, output = self.check(f"The window ({PLANS[0]}).")
+        self.assertEqual(code, 1)
+        self.assertIn(f"  lib.rs:2  {PLANS[0]}\n", output)
 
     def test_living_paths_are_green(self):
         self.assertEqual(self.check(f"See {HERE}.")[0], 0)

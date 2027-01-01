@@ -3774,8 +3774,7 @@ impl From<BuffRemainTime> for Bytes {
 ///
 /// Value evidence, separated by how strong it is:
 /// - `4` sit/stand toggle — **[V capture, peer original client]**, 7 frames of the
-///   1.188 client through the proxy chain documented in
-///   `capture-orig/STATE.md` (`dump/S1-alchemy`, `dump/S2-progress`,
+///   1.188 client in our recording (`dump/S1-alchemy`, `dump/S2-progress`,
 ///   2026-09-29). Every one of those seven is `04`.
 /// - `2` walk and `3` run — **[F OpenVSRO, e404152d5]**, whose server takes them
 ///   as [`MOTION_STATE_WALK`] and [`MOTION_STATE_RUN`]. Two one-byte `02` frames
@@ -5051,8 +5050,8 @@ mod test {
     /// sourced only [V original builder], which is why it is pinned by
     /// the hand-built frame above rather than by a capture.
     /// The one byte, against the frames themselves. The seven `04` lines come
-    /// off the **original** 1.188 client (`capture-orig/STATE.md` documents the
-    /// proxy chain); `02` has two undocumented-session frames; `03` has none
+    /// off the **original** 1.188 client in our recording;
+    /// `02` has two undocumented-session frames; `03` has none
     /// anywhere, which is why it is marked [U] on the constant.
     /// The test this whole `inbound`/`outbound` split exists for, and the only
     /// thing that type-checks that macro arm: Rust compiles a macro arm when it

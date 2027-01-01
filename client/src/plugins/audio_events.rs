@@ -295,7 +295,7 @@ pub(crate) struct Looping {
     pub(crate) gain: f32,
 }
 
-/// The one place where a sound of the client starts (KONZEPT/06 §6.6.1). Where
+/// The one place where a sound of the client starts. Where
 /// the file comes from stays with each source (`effectsound.txt`, a model's
 /// sound palette, the zone table), but channel and gain are applied here and
 /// nowhere else. Returns the sound's entity for the caller's own components,
@@ -834,9 +834,8 @@ mod test {
         assert!((folded.volume.to_linear() - 0.75).abs() < 1e-6);
     }
 
-    /// KONZEPT/06 §6.6.1, "Kanal stumm": a one-shot on a muted row does not
-    /// start, a loop on it starts paused and is followed, so unmuting resumes
-    /// it (#647).
+    /// A one-shot on a muted row does not start, a loop on it
+    /// starts paused and is followed, so unmuting resumes it (#647).
     #[test]
     fn a_muted_row_starts_no_one_shot_and_a_paused_loop() {
         let muted = AudioOptions {

@@ -1,4 +1,4 @@
-//! Windows fade in when they open and out when they close (KONZEPT/06 §6.2.5).
+//! Windows fade in when they open and out when they close.
 //!
 //! A deviation from the original (ADR 0009): its windows appear and vanish at
 //! once. [`WindowFades`] off gives that back, and it is off unless the client

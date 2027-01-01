@@ -1,7 +1,7 @@
 Interface Text
-// Our layout of the login (KONZEPT/06 §6.4.9, C Nachtrag 44). It copies
-// nothing: each block below names a control of the player's pstitle.txt and
-// gives only its rect (a placement, §6.1.6). The section line is where the
+// Our layout of the login. It copies nothing:
+// each block below names a control of the player's pstitle.txt and
+// gives only its rect (a placement). The section line is where the
 // window stands, counted from the middle of the screen (WindowPlace::ScreenCenter).
 // As in the original's files, the first block lies on top.
 
@@ -50,14 +50,14 @@ Rect=RECT,"0,0,288,140"
 }
 }
 
-// The server list (KONZEPT/06 §6.4.9). Section Server of pstitle.txt has the
+// The server list. Section Server of pstitle.txt has the
 // list and its slider; the frame and Select/Cancel stand in Title, and the
 // blocks below bring them in. The section line counts from the middle of the
 // screen, as Login's does.
-// Herkunft: [V capture-orig, 800x600 client, measured in server_select.rs
-// before M3.7d]: the frame stands at 280,125, Select and Cancel 10 px under
-// it, 18 px apart, the pair centred. The window is 240 x 390 (340 + 10 + 40);
-// its middle is 0 px across and 125 + 195 - 300 = 20 px below the screen's.
+// Herkunft: [V capture-orig, 800x600 client, measured]: the frame stands at
+// 280,125, Select and Cancel 10 px under it, 18 px apart, the pair centred. The
+// window is 240 x 390 (340 + 10 + 40); its middle is 0 px across and
+// 125 + 195 - 300 = 20 px below the screen's.
 Section = Server,"0,20,240,390","0"
 {
 // Herkunft: pstitle.txt Title has both at 0,0,91,40. Select at 300 on the

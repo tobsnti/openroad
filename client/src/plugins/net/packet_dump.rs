@@ -29,7 +29,7 @@
 //! sessions.log`: `<RFC3339-ms UTC> peer=<addr> module=<name> client=<build>`.
 //! A frame belongs to the latest session line before its timestamp.
 //!
-//! The folder is bounded (C E-12, Nachtrag 1 L-7): once a generation holds
+//! The folder is bounded: once a generation holds
 //! [`GENERATION_MIB`], `packet_dump/` is closed as `packet_dump.<UTC time>/`
 //! and a new one begins, with the current session line again. There are at
 //! most two generations. The closed one goes only once the export into the
@@ -53,13 +53,12 @@ const DUMP_DIR: &str = "packet_dump";
 const SENT_SUBDIR: &str = "c2s";
 /// One line per connection, naming its peer (see the module doc).
 const SESSIONS_FILE: &str = "sessions.log";
-/// The size of one generation [F PLAN M3.10, C E-12 / Nachtrag 1 L-7: a day of
-/// capture at today's rate].
+/// The size of one generation: about a day of capture.
 pub const GENERATION_MIB: u64 = 256;
-/// The running generation and one closed one (C Nachtrag 1 L-7).
+/// The running generation and one closed one.
 const GENERATIONS: usize = 2;
 /// The file the export tool puts into a closed generation once it is in the
-/// capture corpus (KONZEPT/06 §6.6.3).
+/// capture corpus.
 pub const EXPORTED: &str = "exported";
 
 #[derive(Resource)]
@@ -431,7 +430,7 @@ mod tests {
         closed
     }
 
-    /// PLAN M3.10 with a generation of 300 bytes instead of 256 MiB: while
+    /// With a generation of 300 bytes instead of 256 MiB: while
     /// the export marks each closed generation, the dump goes on through
     /// generation after generation and the folder stays under two of them.
     /// A new generation begins with the session line again.
