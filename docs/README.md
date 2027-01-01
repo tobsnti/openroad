@@ -20,6 +20,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   around it, what it needs from the player and what it does not do
 - [`architecture/02-building-blocks.md`](architecture/02-building-blocks.md) — the crates, their
   levels, and where something new goes
+- [`architecture/03-runtime.md`](architecture/03-runtime.md) — what happens between client and
+  server at a login, a blow, a purchase and a teleport
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned

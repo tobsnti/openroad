@@ -17,6 +17,8 @@ use crate::plugins::net::guild::GuildRoster;
 /// The two windows, by their numbers in the files.
 const RULES: u32 = 162;
 const MEMBERS: u32 = 160;
+/// The first row of games in the window with the rules.
+const FIRST_ROW: i32 = 10;
 
 const SCORE: ArenaRound = ArenaRound {
     kind: ArenaKind::Random,
@@ -68,9 +70,9 @@ fn choose(app: &mut App, round: ArenaRound) {
 
 fn rules_come(app: &mut App) {
     use Jmxv2dtType::*;
-    let row = rules::FIRST_ROW as u32;
+    let row = FIRST_ROW as u32;
     let parts = [
-        part(CNIFSlot, rules::FIRST_ROW, RULES, 0),
+        part(CNIFSlot, FIRST_ROW, RULES, 0),
         part(CNIFBarWnd, rules::PLATE, row, RULES),
         part(CNIFStatic, rules::NAME, row, RULES),
         part(CNIFTextBox, rules::DESCRIPTION, RULES, 0),
