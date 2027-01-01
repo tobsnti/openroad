@@ -148,7 +148,7 @@ fn is_foe(world: &World, by: u32, uid: u32) -> bool {
     let is_guard = |uid| world.monster(uid).is_some_and(|its| its.guard.is_some());
     let may_strike = || world.structure_barred(world.master(uid), by).is_none();
     if world.monster(uid).is_some() {
-        let confused = |uid| confused(world, uid).is_some();
+        let confused = |uid| ailment::confused(world, uid).is_some();
         return confused(by) || confused(uid) || is_guard(by) && is_guard(uid) && may_strike();
     }
     !is_guard(by) || may_strike()

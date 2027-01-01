@@ -18,10 +18,11 @@ use std::f32::consts::TAU;
 
 use packets::agent::job::Job;
 use packets::region::is_dungeon;
+use sro_textdata::characterdata::GuardKind;
 
 use super::{characters_in, detour, raid, set_out, special, ASIDE};
 use crate::features::combat::api as combat;
-use crate::monster::{rest, Monster};
+use crate::monster::{rest, Guard, Monster};
 use crate::nest::Tactics;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
@@ -125,7 +126,7 @@ impl Fight {
     }
 }
 
-/// A character, a pet or, with one of both confused, a monster that the monster fights, and how
+/// A character, a pet or another monster that the monster fights ([`combat::exposed`]), and how
 /// much he hurt it.
 #[derive(Clone, Copy)]
 struct Foe {
@@ -369,15 +370,19 @@ pub(super) fn sees(
         let others = placed.filter(|other| *other != uid && is_monster(*other));
         others.collect()
     } else if monster.guard.is_some() {
-        // No pet, but the guards of other guilds too [F OpenVSRO, e404152d5].
-        let near: Vec<Square> = near.collect();
-        let placed = near.iter().flat_map(|square| world.placed_in(*square));
-        let is_guard = |uid: &&u32| world.monster(**uid).is_some_and(|m| m.guard.is_some());
-        let characters = near
-            .iter()
-            .flat_map(|square| characters_in(characters, *square));
-        let players = characters.filter(|uid| world.player(*uid).is_some());
-        players.chain(placed.filter(is_guard).copied()).collect()
+        // No pet and no flag, but whatever else a guild has posted [F OpenVSRO, e404152d5].
+        let fights = |its: Guard| its.kind != GuardKind::Flag;
+        let is_posted = |uid: &u32| {
+            let its = world.monster(*uid).and_then(|its| its.guard);
+            its.is_some_and(fights)
+        };
+        let both = near.flat_map(|square| {
+            let players = characters_in(characters, square);
+            let players = players.filter(|uid| world.player(*uid).is_some());
+            let posted = world.placed_in(square).iter().copied();
+            players.chain(posted.filter(is_posted))
+        });
+        both.collect()
     } else {
         let characters = near.flat_map(|square| characters_in(characters, square));
         characters.collect()

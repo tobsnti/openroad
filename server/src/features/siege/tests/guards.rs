@@ -2,6 +2,7 @@
 
 use glam::Vec2;
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
+use packets::agent::pet::CosKind;
 use packets::agent::prelude::ItemUseRequest;
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeResponse};
 
@@ -13,8 +14,10 @@ use super::*;
 use crate::features::siege::guards::{stand, Posted};
 use crate::features::siege::war::end;
 use crate::features::testing::fight::{add_bites, attack, monster_row, refused};
-use crate::features::testing::steps;
+use crate::features::testing::{pet_is_out, pet_rows, steps};
 use crate::ground::Ground;
+use crate::sight;
+use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
 
 /// `ITEM_COS_GUARD_CH_SPEAR_01` in the itemdata, the kind of its guards, and that of level 20.
@@ -80,6 +83,18 @@ pub(super) fn posts(
 }
 
 type Frame = (u16, Vec<u8>);
+
+/// The `guild` has the `model` with so many HP in the fortress; its unique id.
+pub(super) fn put(world: &mut World, guild: u32, (model, hp): (u32, u32), x: f32) -> u32 {
+    let its = Posted {
+        fortress: 1,
+        guild,
+        model,
+        hp,
+        position: inside(x),
+    };
+    stand(world, None, its).unwrap()
+}
 
 /// [`siege_in`] with a guard that Hero has posted by the others; its unique id.
 fn guarded() -> (World, [(SessionId, u32); 4], u32) {
@@ -182,30 +197,44 @@ fn a_guard_fights_in_a_war_whoever_may_attack_it() {
     assert!(world.monster(guard).unwrap().hp > 0);
 }
 
-/// Kiro's guild is not in the union of Hero's, whose two guards spare each other.
+/// Two of one guild stand side by side and two of foes, all out of sight of the characters.
 #[test]
-fn guards_of_foes_fight_each_other() {
-    let (mut world, cast, guard) = guarded();
+fn guards_of_foes_fight_each_other_in_a_war() {
+    let (mut world, cast) = siege_in(with_guards());
     let [reds, blues] = [0, 1].map(|at| world.guild_of(cast[at].1).unwrap());
+    let places = [
+        (reds, 1300.0),
+        (reds, 1301.0),
+        (reds, 1600.0),
+        (blues, 1601.0),
+    ];
+    let guards = places.map(|(guild, x)| put(&mut world, guild, (GUARD, HP), x));
+    let hurt = |world: &World| guards.map(|uid| world.monster(uid).is_none_or(|its| its.hp < HP));
+    steps(&mut world, 5 * STEPS_PER_SECOND);
+    assert_eq!(hurt(&world), [false; 4]);
     comes_to_war(&mut world, cast);
-    let posted = |world: &mut World, guild, x| {
-        let its = Posted {
-            fortress: 1,
-            guild,
-            model: GUARD,
-            hp: HP,
-            position: inside(x),
-        };
-        stand(world, None, its).unwrap()
-    };
-    let hp = |world: &World, uid| world.monster(uid).map_or(0, |guard| guard.hp);
-    let friend = posted(&mut world, reds, 950.0);
-    steps(&mut world, 10 * STEPS_PER_SECOND);
-    assert_eq!([guard, friend].map(|uid| hp(&world, uid)), [HP; 2]);
-    let foe = posted(&mut world, blues, 951.5);
-    steps(&mut world, 10 * STEPS_PER_SECOND);
-    assert!(hp(&world, foe) < HP);
-    assert!(hp(&world, guard) + hp(&world, friend) < 2 * HP);
+    steps(&mut world, 5 * STEPS_PER_SECOND);
+    assert_eq!(hurt(&world), [false, false, true, true]);
+}
+
+/// The wolf of Kiro stands nearer than he does.
+#[test]
+fn a_guard_goes_for_no_pet() {
+    let mut refdata = with_guards();
+    refdata.add_characters(&pet_rows()).unwrap();
+    let (mut world, cast) = siege_in(refdata);
+    posts(&mut world, cast[0], 1, inside(953.0));
+    let [_, kiro, zoe, _] = comes_to_war(&mut world, cast);
+    let owner = &mut world.player_mut(kiro.1).unwrap().character;
+    owner.bag.push(Item::one(13, SPEAR));
+    pet_is_out(&mut world, kiro.1, 13);
+    let (wolf, _) = world.companions().next().unwrap();
+    // One that was caught is never hungry.
+    world.companion_mut(wolf).unwrap().kind = CosKind::Captured;
+    sight::put(&mut world, wolf, inside(953.0));
+    assert!(bitten(&mut world, [kiro, zoe]).contains(&true));
+    let wolf = world.companion(wolf).unwrap();
+    assert_eq!(wolf.hp, wolf.data.max_hp);
 }
 
 #[test]

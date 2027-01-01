@@ -6,7 +6,7 @@ use packets::agent::prelude::ItemUseRequest;
 use sro_textdata::characterdata::StructureKind;
 
 use super::build::{reason, uses};
-use super::guards::bitten;
+use super::guards::{bitten, put};
 use super::ranks::buffs;
 use super::structures::{fortress, inside, structure, TOWER};
 use super::war::comes_to_war;
@@ -222,6 +222,22 @@ fn a_flag_helps_its_guild_and_takes_only_plain_blows() {
 }
 
 /// The tower is one here.
+/// That of the Reds strikes the one of the Blues, and not their flag, which stands nearer.
+#[test]
+fn a_monster_of_a_tablet_goes_for_another_and_for_no_flag() {
+    let (mut world, cast) = siege_in(with_flags());
+    let [reds, blues] = [0, 1].map(|at| world.guild_of(cast[at].1).unwrap());
+    comes_to_war(&mut world, cast);
+    let hanga = (HANGA, 123_714);
+    put(&mut world, reds, hanga, 1300.0);
+    let flag = put(&mut world, blues, (FLAG, 17_000), 1301.0);
+    let foe = put(&mut world, blues, hanga, 1310.0);
+    steps(&mut world, 5 * STEPS_PER_SECOND);
+    let hp = |uid| world.monster(uid).unwrap().hp;
+    assert_eq!(hp(flag), 17_000);
+    assert!(hp(foe) < hanga.1);
+}
+
 #[test]
 fn a_defensive_position_helps_the_guild_of_the_fortress() {
     let (mut world, [hero, kiro, ..]) = siege_in(with_flags());

@@ -428,7 +428,8 @@ copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of 
 union goes in pays gold and points of the own guild once for each time that the cave is open.
 
 It posts guards in the fortress too, outside of a war (`siege/guards.rs`). Each is a monster with a
-`guard`. It stays over a restart, and in the war it goes for whoever may strike it. What a guild
+`guard`. It stays over a restart, and in the war it goes for the nearest character that may strike
+it, and for the guards and the monsters of other guilds, unless they are of its union. What a guild
 puts there in the war goes again after a while (`siege/flags.rs`): the monster of a tablet, and a
 flag, which takes no skill and helps its guild. A defensive position helps the guild that holds the
 fortress. For that help a skill object lies there (`siege/auras.rs`), like the ground buff of a
