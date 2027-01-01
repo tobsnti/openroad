@@ -14,11 +14,12 @@ step in a hundred is too long from about 1 700 players, and the mean step is too
 Measured on 2027-01-01 with the example `step_times`
 ([`server/examples/step_times/`](../server/examples/step_times/main.rs)) on the server code of
 3d9bbeade. One process, no sockets. The world is built from the user's own data and is five minutes
-old, so the nests are full (about 50 000 monsters). The players are spread as on a live server:
-market 12 %, towns 18 %, hunting 60 % in parties of 8, travelling 10 %. They are in guilds of 40,
-and the hunters wear four to five buffs each at 3 000 players and more. Nobody has counted this mix
-on a real server; it is an estimate. 1 800 steps warm up, 900 are measured. The time is the CPU time
-of the world thread, so time spent waiting for a core is not in it.
+old, so the nests are full (about 50 000 monsters). The run had no `SRO_PK2_PATH`, so the ground was
+flat and without walls. The players are spread as on a live server: market 12 %, towns 18 %, hunting
+60 % in parties of 8, travelling 10 %. They are in guilds of 40, and the hunters wear four to five
+buffs each at 3 000 players and more. Nobody has counted this mix on a real server; it is an
+estimate. 1 800 steps warm up, 900 are measured. The time is the CPU time of the world thread, so
+time spent waiting for a core is not in it.
 
 | Players | Mean | Median | p99 | Longest | Mean, of the 33.3 ms |
 |---:|---:|---:|---:|---:|---:|
