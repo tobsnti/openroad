@@ -34,8 +34,10 @@
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::VisualBox;
 use bevy::ui_widgets::{Activate, Button};
 use packets::agent::party::PartyMemberCore;
+use sro_ui::fit::FitText;
 
 use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
@@ -113,6 +115,10 @@ const S_GUILD_PLATE: (f32, f32, f32, f32) = (228.0, 7.0, 48.0, 8.0);
 const S_HP: (f32, f32, f32, f32) = (43.0, 22.0, 136.0, 4.0);
 const S_MP: (f32, f32, f32, f32) = (43.0, 26.0, 136.0, 4.0);
 const S_BUTTON: (f32, f32, f32, f32) = (314.0, 7.0, 44.0, 20.0);
+/// How much of the width of a row's button its picture fills [V PK2], and how far the word keeps
+/// from the edges of that.
+const BUTTON_PLATE_W: f32 = 41.0;
+const BUTTON_MARGIN: f32 = 2.0;
 
 /// Mastery badges. **Not vanilla** — no mastery control exists in any of this
 /// unit's 70 blocks. The two 16x16 icons are right-aligned inside the guild
@@ -614,9 +620,17 @@ fn spawn_row_button(
             ImageNode {
                 image: asset_server.load(format!("{ART_PARTY}pt_button.ddj")),
                 image_mode: NodeImageMode::Stretch,
+                visual_box: VisualBox::BorderBox,
                 ..default()
             },
-            abs_node(rect, s),
+            Node {
+                padding: UiRect {
+                    left: px(BUTTON_MARGIN * s),
+                    right: px((rect.2 - BUTTON_PLATE_W + BUTTON_MARGIN) * s),
+                    ..default()
+                },
+                ..abs_node(rect, s)
+            },
             Visibility::Hidden,
         ))
         .observe(on_row_button)
@@ -625,7 +639,13 @@ fn spawn_row_button(
                 PartyRowButtonText(row),
                 Text::default(),
                 TextColor(BUTTON_COLOR),
-                text_line(fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
+                text_line(
+                    fonts,
+                    0,
+                    Justify::Center,
+                    (0.0, 0.0, BUTTON_PLATE_W, rect.3),
+                ),
+                FitText::default(),
             ));
         });
 }
