@@ -67,7 +67,7 @@ pub enum Stand {
     Right,
     /// At the left: the character page of that frame.
     Left,
-    /// At the left and halfway up: a shop, a storage, the window of an NPC.
+    /// At the left and halfway up: a shop, a storage, a stall, the window of an NPC.
     LeftMiddle,
     /// In the middle of the screen: what an NPC shows besides its own window.
     Middle,
@@ -75,6 +75,9 @@ pub enum Stand {
 
 /// The gap to the side of the screen, in window units (`SCREEN_MARGIN`).
 const SIDE_GAP: f32 = 80.0;
+
+/// The width of the bag, in window units (`GDR_MAINPOPUP`).
+const BAG_W: f32 = 388.0;
 
 /// The room below the pages of the main window, in window units.
 const BOTTOM_GAP: f32 = 200.0;
@@ -90,7 +93,10 @@ impl Stand {
         minimap_bottom: f32,
     ) -> (f32, f32) {
         let at_right = SIDE_GAP * s;
-        let at_left = viewport.0 - size.0 - SIDE_GAP * s;
+        // Ours (ADR-0009): a window too wide to keep the gap and leave the bag free stands
+        // nearer to the edge. What is sold is dragged from one to the other.
+        let beside_the_bag = viewport.0 - at_right - BAG_W * s - size.0;
+        let at_left = viewport.0 - size.0 - beside_the_bag.clamp(0.0, SIDE_GAP * s);
         let low = viewport.1 - size.1 - BOTTOM_GAP * s;
         let halfway = (viewport.1 - size.1) / 2.0;
         match self {
@@ -403,18 +409,23 @@ mod test {
     use bevy::ui::UiScale;
     use bevy::window::PrimaryWindow;
 
-    /// The bag stands at the right and the shop at the left, so what is bought or sold
-    /// can be dragged from one to the other.
+    /// The bag stands at the right, a shop (254 wide) and a stall (467) at the left, so what
+    /// is bought or sold can be dragged from one to the other.
     #[test]
-    fn the_bag_and_the_shop_never_overlap() {
+    fn a_shop_and_a_stall_leave_the_bag_free() {
         let screen = (1440.0, 900.0);
-        for s in [1.0, 1.5] {
-            let (bag, shop) = ((388.0 * s, 408.0 * s), (254.0 * s, 370.0 * s));
+        for (s, width, gap) in [
+            (1.0, 254.0, 80.0),
+            (1.5, 254.0, 120.0),
+            (1.0, 467.0, 80.0),
+            (1.5, 467.0, 37.5),
+        ] {
+            let (bag, window) = ((388.0 * s, 408.0 * s), (width * s, 490.0 * s));
             let (bag_right, _) = Stand::Right.anchor(bag, screen, s, 0.0);
-            let (shop_right, _) = Stand::LeftMiddle.anchor(shop, screen, s, 0.0);
+            let (right, _) = Stand::LeftMiddle.anchor(window, screen, s, 0.0);
             assert_eq!(bag_right, 80.0 * s);
-            assert_eq!(screen.0 - shop_right - shop.0, 80.0 * s);
-            assert!(bag_right + bag.0 < shop_right);
+            assert_eq!(screen.0 - right - window.0, gap, "{width} at {s}");
+            assert!(bag_right + bag.0 <= right, "{width} at {s}");
         }
         assert_eq!(
             Stand::Right.anchor((388.0, 408.0), screen, 1.0, 0.0),

@@ -3,9 +3,8 @@
 //!
 //! Idea: pressing Esc in `GameWorld` toggles the menu, a window of the window
 //! service: the player's `ifsystemwnd.txt` (class `CIFSystemWnd`) places its
-//! buttons with their art and labels, and `ginterface.txt` gives the frame, the
-//! title and the place. What is left here is what a press does, read from
-//! `UiCommand`. Restart and Exit don't act immediately — they drive the SRO
+//! buttons with their art and labels, and `ginterface.txt` gives the frame and
+//! the title. What is left here is what a press does, read from `UiCommand`. Restart and Exit don't act immediately — they drive the SRO
 //! logout handshake: the button sends a `LogoutRequest` (mode Exit/Restart), the
 //! server replies with a countdown, and the authoritative `LogoutSuccess`
 //! (0x300A) triggers the actual quit (`AppExit`) or restart (disconnect + back
@@ -28,7 +27,7 @@ use packets::agent::prelude::{
     LogoutCancelRequest, LogoutCancelResponse, LogoutRequest, LogoutResponse, LogoutSuccess,
     LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART,
 };
-use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
+use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
 use sro_ui::command::{for_window, Btn, UiArt, UiCommand, WindowId};
 use sro_ui::windows::{UiAppExt, Windows};
 
@@ -155,6 +154,9 @@ pub struct SystemMenuState;
 impl WindowSpec for SystemMenu {
     const ID: WindowId = WindowId("system");
     const LAYOUT: LayoutRef = LayoutRef::Class("CIFSystemWnd");
+    /// The original puts it there on every screen; the register's `300,200` is
+    /// about the middle of one 800 wide [F OpenVSRO, e404152d5].
+    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
     type Zustand = SystemMenuState;
 
     fn bind(_: &SystemMenuState, b: &mut Bind) {
