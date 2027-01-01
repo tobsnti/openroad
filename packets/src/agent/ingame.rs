@@ -1153,12 +1153,22 @@ impl SelectEntityResponse {
         (hp > 0).then_some(hp)
     }
 
-    /// What an NPC or a gate building offers the character. The tail of one
-    /// starts with an empty vital mask and the count of its options
-    /// [V original handler].
+    /// What an NPC offers the character. Its tail starts with an empty vital mask
+    /// and the count of its options [V original handler].
     pub fn talk_options(&self) -> &[u8] {
         match &self.tail[..] {
             [0, count, rest @ ..] if self.result == 1 => {
+                rest.get(..usize::from(*count)).unwrap_or_default()
+            }
+            _ => &[],
+        }
+    }
+
+    /// The same of a gate building, whose tail starts with the count right away. `ahead` is how
+    /// many bytes this gate tells before that, as for [`Self::gate_ways`].
+    pub fn gate_services(&self, ahead: usize) -> &[u8] {
+        match self.tail.get(ahead..) {
+            Some([count, rest @ ..]) if self.result == 1 => {
                 rest.get(..usize::from(*count)).unwrap_or_default()
             }
             _ => &[],
@@ -4829,6 +4839,12 @@ mod test {
         let monster: SelectEntityResponse = monster.try_into().unwrap();
         assert!(monster.talk_options().is_empty());
         assert_eq!(monster.safe_trades(), None);
+
+        // and to one on the gate of Jangan
+        let gate = Bytes::from_static(&[1, 0x0C, 0, 0, 0, 2, 7, 8, 0, 0]);
+        let gate: SelectEntityResponse = gate.try_into().unwrap();
+        assert_eq!(gate.gate_services(0), [7, 8]);
+        assert!(gate.talk_options().is_empty());
 
         for of_town in [&[][..], &[0, 0]] {
             let tail = [&[0, 2, 1, 12, 0][..], of_town, &[0, 8, 3]].concat();

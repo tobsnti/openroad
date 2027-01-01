@@ -24,6 +24,9 @@ pub struct GateBuilding {
     /// `INS_QUEST_TELEPORT`). The vSRO server put the Jangan gate exactly
     /// there (`packet_dump/0x3019.log`) [V capture, peer vSRO].
     pub place: Option<(u16, Point)>,
+    /// How high it is above its place and how far it reaches to each side (cols 49 and 50).
+    pub height: f32,
+    pub radius: f32,
     /// The asset it is drawn with (col 52), of the few that do not stand on the map
     /// [F OpenVSRO, e404152d5].
     pub model: Option<String>,
@@ -54,7 +57,10 @@ pub struct GateBuildingRow {
     x: Option<f32>,
     y: Option<f32>,
     z: Option<f32>,
-    #[row(skip = 6)]
+    #[row(skip = 3)]
+    height: Option<f32>,
+    radius: Option<f32>,
+    #[row(skip = 1)]
     model: Option<String>,
     #[row(skip = 2)]
     fortress: Option<String>,
@@ -81,6 +87,8 @@ pub fn buildings(table: Table<GateBuildingRow>) -> HashMap<i32, GateBuilding> {
                 name_key: row.name_key,
                 kind: row.kind,
                 place,
+                height: row.height.unwrap_or_default(),
+                radius: row.radius.unwrap_or_default(),
                 model: named(row.model)
                     .map(|path| format!("data://res/{}", path.replace('\\', "/"))),
                 fortress: named(row.fortress),
@@ -100,8 +108,8 @@ pub fn parse(content: &str) -> Result<HashMap<i32, GateBuilding>, LoadError> {
 mod test {
     use super::*;
 
-    /// A row with its place in cols 41 and 43-45, its model in col 52 and its fortress in
-    /// col 55, as the user's data has them.
+    /// A row with its place in cols 41 and 43-45, the size of Jangan's gate in cols 49 and 50, its
+    /// model in col 52 and its fortress in col 55, as the user's data has them.
     fn placed(
         owner: &str,
         codename: &str,
@@ -111,6 +119,7 @@ mod test {
         let mut row = vec!["0"; 56];
         (row[0], row[1], row[2], row[5]) = ("1", owner, codename, "SN_GATE");
         (row[41], row[43], row[44], row[45]) = (place[0], place[1], place[2], place[3]);
+        (row[49], row[50]) = ("25", "10");
         (row[52], row[55]) = (model, fortress);
         row.join("\t")
     }
@@ -124,6 +133,8 @@ mod test {
             name_key: "SN_NPC_CH_GATE".to_owned(),
             kind: 0,
             place: None,
+            height: 0.0,
+            radius: 0.0,
             model: None,
             fortress: None,
         };
@@ -163,6 +174,10 @@ mod test {
             Some((0x8004, Point::new(-655.0, 7.0, -172.0)))
         );
         assert_eq!(place(19556), None);
+        assert_eq!(
+            (buildings[&2094].height, buildings[&2094].radius),
+            (25.0, 10.0)
+        );
         let fortress = |owner| buildings[&owner].fortress.clone();
         assert_eq!(fortress(2094).as_deref(), Some("FORTRESS_JANGAN"));
         assert_eq!(fortress(22896), None);

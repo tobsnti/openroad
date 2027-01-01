@@ -1832,7 +1832,8 @@ fn spawn_remote_entity(
                 .and_then(|key| names.name(key))
                 .unwrap_or("Teleport Gate")
                 .to_string();
-            commands.spawn((
+            let server_y = Some(transform.translation.y);
+            let mut gate = commands.spawn((
                 Name::from(format!("gate {}", entity.unique_id)),
                 DisplayName(display),
                 RemoteEntity::Npc,
@@ -1844,12 +1845,13 @@ fn spawn_remote_entity(
                 },
                 movement,
                 speed,
-                NeedsGroundSnap {
-                    server_y: Some(transform.translation.y),
-                },
                 transform,
                 Visibility::default(),
             ));
+            // A building stands at the height of the table, above the floor that one walks on.
+            if *opened_with != 0 {
+                gate.insert(NeedsGroundSnap { server_y });
+            }
         }
         SpawnKind::Skill { skill_id, .. } => {
             commands.spawn((

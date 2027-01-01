@@ -71,6 +71,8 @@ mod tests {
             name_key: format!("SN_{codename}"),
             kind: 0,
             place: None,
+            height: 0.0,
+            radius: 0.0,
             model: model.map(str::to_owned),
             fortress: None,
         }
