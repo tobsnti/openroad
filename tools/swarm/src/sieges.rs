@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use packets::agent::ingame::{GetUpRequest, TeleportRequest};
+use packets::agent::ingame::{GetUpRequest, SelectEntityRequest, TeleportRequest};
 use packets::agent::siege::SiegeUpdate;
 use packets::agent::siege_request::{SiegeAsk, SiegeRequest, SiegeResponse, SiegeReturnRequest};
 use packets::region::{region_id, REGION_SIZE};
@@ -466,6 +466,8 @@ pub struct Siege {
     returned: Option<Instant>,
     /// Whom it strikes, each with how far it is.
     foes: Vec<(u32, f64)>,
+    /// The NPC it has selected.
+    selected: Option<u32>,
 }
 
 impl Siege {
@@ -481,6 +483,7 @@ impl Siege {
             asked: None,
             returned: None,
             foes: Vec::new(),
+            selected: None,
         }
     }
 
@@ -574,6 +577,13 @@ impl Siege {
                         return self.ends(Goes::Done);
                     }
                 }
+            }
+            0xB045 if self.doing == Some(SiegeStep::Applies) => {
+                if let [2, lo, hi, ..] = data {
+                    return self.ends(refused(u16::from_le_bytes([*lo, *hi])));
+                }
+                self.selected = number(data, 1);
+                self.again = None;
             }
             0xB05E if self.doing == Some(SiegeStep::Applies) => {
                 let read = Packet::deserialize(opcode, Bytes::copy_from_slice(data));
@@ -690,7 +700,8 @@ impl Siege {
         }
     }
 
-    /// To the NPC that takes the applications, and there it asks once.
+    /// To the NPC that takes the applications, and there it asks once: an NPC does nothing for
+    /// whoever has not selected it.
     fn applies(&mut self, rules: &Rules, here: At) -> Goes {
         let official = self.board.siege.known().npcs.get(&rules.official).copied();
         let Some((target, its)) = official else {
@@ -700,6 +711,9 @@ impl Siege {
             return self.goes(rules, here, its, "the official");
         }
         self.again = Some(Instant::now() + WITHIN);
+        if self.selected != Some(target) {
+            return sends(SelectEntityRequest { unique_id: target });
+        }
         let (fortress_id, side) = (rules.fortress, 0);
         let ask = SiegeAsk::Apply { fortress_id, side };
         sends(SiegeRequest { target, ask })
