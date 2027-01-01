@@ -18,8 +18,11 @@ you see the repository for the first time.
    - the server: [Server](04-server.md) shows what is inside,
      [`server-features.md`](../server-features.md) how a feature is built, and
      [`server-database.md`](../server-database.md) how to run it on a database;
-   - the client: [`client-features.md`](../client-features.md), and
-     [`ui-windows.md`](../ui-windows.md) for its windows;
+   - the client: [Client](05-client.md) shows how it is built,
+     [Windows](05b-client-windows.md) the way of a click and of a setting, and
+     [Rendering](05c-client-rendering.md) the way of a frame;
+     [`client-features.md`](../client-features.md) has the steps to a new feature, and
+     [`ui-windows.md`](../ui-windows.md) the window service in detail;
    - the wire: [`net-framing.md`](../net-framing.md) and the list of all
      [opcodes](../protocol/opcodes.md);
    - the game's files: [Data](06-data.md) shows what is in which file and who reads it,
