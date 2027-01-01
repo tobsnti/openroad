@@ -44,10 +44,10 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::system_message::model::{
     format_template, SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::entities::{
     DisplayName, NetworkEntities, PlayersInSight, NO_SUCH_PLAYER_FALLBACK,
 };
-use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// A row of the player's `textuisystem.txt`: its key, and the English for where
@@ -289,15 +289,12 @@ fn merge_member(member: &mut PartyMemberCore, delta: &PartyMemberCore) {
 pub fn on_party_data(
     mut reader: MessageReader<PartyData>,
     mut roster: ResMut<PartyRoster>,
-    // A query, not a resource: the headless harness has no player entity, and
-    // an empty query is simply empty — a missing resource would panic the
-    // schedule instead.
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
 ) {
     for data in reader.read() {
         roster.apply_data(data);
-        if let Ok(name) = local.single() {
-            roster.learn_own_join_id(&name.0);
+        if let Some(name) = own_name.get() {
+            roster.learn_own_join_id(name);
         }
     }
 }

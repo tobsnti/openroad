@@ -7,16 +7,22 @@ the resolved dependency tree.
 
 OpenRoad itself is **GPL-3.0-or-later** throughout; see `LICENSE`.
 
+Copyright (C) 2026 The OpenRoad Authors. This program is distributed in the hope that it
+will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+more details. Unless you state otherwise, a contribution you submit for inclusion is
+licensed under the same terms.
+
 ## Vendored source
 
 | Component | Path | Upstream | Licence |
 |---|---|---|---|
 | Blowfish block cipher | `sro_formats/src/pk2/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
-| Blowfish block cipher | `client/src/net/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
+| Blowfish block cipher | `sro_net/src/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
 
 Both are adapted copies rather than verbatim ones: the API surface was reduced,
 and the SRO-specific key handling around them (the PK2 salt fold in
-`gen_final_blowfish_key_inplace`, the keyless `new` in the client copy) is
+`gen_final_blowfish_key_inplace`, the `new` without a salt in `sro_net`) is
 OpenRoad's own. Upstream's licence terms require the copyright notice to
 accompany the code, which is why each file carries a header. The full texts are in
 `licenses/RustCrypto-MIT.txt` and `licenses/RustCrypto-Apache-2.0.txt`.
@@ -26,9 +32,8 @@ GPL-3.0-or-later tree is fine — the notice obligation is what survives, and it
 satisfied above.
 
 > Known duplication: the two copies are near-identical, differing only in that
-> the client's `new` takes no salt. Collapsing them onto the upstream `blowfish`
-> crate would remove both the duplication and this attribution burden. (The
-> unused `blowfish` dependency `client` used to declare has been removed.)
+> the `new` in `sro_net` takes no salt. Collapsing them onto the upstream
+> `blowfish` crate would remove both the duplication and this attribution burden.
 
 ## Fonts
 
@@ -63,10 +68,13 @@ client renders from the game — models, textures, UI art, sounds, text data —
 read at runtime from PK2 archives the user supplies themselves. See
 `assets/PLACE_SILKROAD_ASSETS_HERE`.
 
-## Documentation sources
+## Taking something from another project
 
-Format and protocol documentation under `docs/` cites its sources per file.
-`CONTRIBUTING.md` lists each source's licence class and what that class permits — most
-importantly that sources with no declared licence are all-rights-reserved by
-default, so facts and field layouts may be learned from them but their text and
-code may not be copied.
+- **Facts** (opcodes, field orders, formulas, behaviour) may come from anywhere. The page or
+  the comment names the source.
+- **Code** may come from a project under MIT, Apache-2.0, DBAD, GPL-3.0 or AGPL-3.0, with the
+  header line that `CONTRIBUTING.md` describes and an entry above. Not from a source without a
+  licence, under GPL-2.0-only, or decompiled.
+- **AGPL-3.0 code** stays in `server/` and `tools/`. Its file starts with
+  `// SPDX-License-Identifier: AGPL-3.0-only` (or the source's version), its crate declares
+  `license = "GPL-3.0-or-later AND AGPL-3.0-only"`, and `deny.toml` allows that licence.

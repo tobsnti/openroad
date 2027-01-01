@@ -87,11 +87,13 @@ ignore = [
     # program on the user's session bus can cut the launcher off from that bus,
     # which it asks for the colour scheme and the file dialog, or crash the
     # launcher. The fixes are in zbus 5.19.2 and 6.10 and in zvariant 5.15.2, and
-    # both pin version 4 (2026-12-30). REMOVE with the launcher's next iced and
-    # rfd.
+    # both pin version 4 (2026-12-30). 0752 is a deadlock in a program that
+    # offers objects on the bus, which the launcher does not (2027-01-01). REMOVE
+    # with the launcher's next iced and rfd.
     "RUSTSEC-2026-0724",
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
+    "RUSTSEC-2026-0752",
 ]
 
 [sources]

@@ -65,4 +65,4 @@ pressed the button.
   gate/build shape. The range is a convention, not a rule.
 
 Measured 2026-11-04 against `sro_client.exe`, read as data with a linear sweep.
-The binary is not redistributed and is never executed.
+The binary was never executed.

@@ -74,7 +74,7 @@ data file carries, and the two supports for it are of different strength:
   the *original* client (`proxy*/c2s`), so the corpus proves our own
   arithmetic far better than it proves vanilla's.
 - **One named source:** `Silkroad-Developer-Community/OpenSilkroadMap`,
-  `map/src/coord.ts` (MIT) implements the same arithmetic independently.
+  `map/src/coord.ts` implements the same arithmetic independently.
   Running it against ours over those 37,085 frames agrees to 3.7e-12 du on
   37,071; the remaining 14 carry a region-local coordinate outside 0..1920,
   where their function switches to a different branch. Its published origins

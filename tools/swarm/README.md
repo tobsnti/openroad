@@ -23,7 +23,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file
-Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Five things may stand in it, alone or together:
+Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Six things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
@@ -45,6 +45,8 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Five things
   - A bot takes its next step once the answer to the last one came, or 35 seconds went by, 300 where monsters have to fall and 100 where a war has to end. Asked into a party, an academy, a guild, a union or a war it says yes, to any other question no.
   - At the end one line per step: `ablauf <role> step <i>: done <n> (ms p50 … p99 …) not done {…}`. Not done counts the server's refusals by their code, the steps without an answer and those that name a bot that is not in the world.
 - **Jobs:** `[jobs]`, bots with a job (section »Jobs«).
+
+- **Shops:** `[shops]`, the code names of the merchants all bots go to: `store` (sells what stacks), `smith` (sells weapons and repairs) and `warehouse` (`szenen/laden.toml`, section »Shops«).
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
@@ -82,6 +84,18 @@ How many bots there are, what their accounts are called and what they wear and c
 - A bot takes its next step once the server's answer came; after a refusal it waits 6 seconds, and without an answer it tries again after 10. Who gets no farther goes a little aside first.
 - The program asks the admin socket every second where the characters are and what lies on the ground.
 - At the end one line per job and step: `jobs <Job> <Step>: done <n> (ms p50 … p99 …) not done {…}`, with the refusals by their code. `Deliver` is a whole load, from where its first piece came until its last one is sold; `its animal is gone` counts the loads that got lost.
+
+## Shops
+Every bot goes to the potion merchant, the smith and the warehouse of Jangan, all of them at the same time:
+```
+swarm welt --bots 50 --vorlage szenen/laden.json > world.json
+OPENROAD_TEXTDATA_DIR=<the server's> swarm run --welt world.json --bots 50 --verhalten laden --admin <BENCH_ADMIN of the server> --hold 180
+```
+- It buys one piece, a whole stack and as many shields as its bag holds, sells, buys back what it sold, has one thing and then all repaired, and puts things and gold into the warehouse, moves them there and takes them out. In between it asks for what the server has to refuse: a ware it has too little gold for, a thing too many for a full bag, a merchant too far away and so on.
+- It keeps a book of its gold, its bag and its warehouse, reckoned from the tables in `OPENROAD_TEXTDATA_DIR`. A step is done when exactly those packets came that the book expects, a refusal with its code. Any other packet, or none for ten seconds, is a fault. The program names the step and the packet, the bot has its character sent anew and goes on with the next part.
+- Before the first step the server puts every bot on a place of its own near the scene's centre, and after the last one where it stands (`teleport` of the admin socket). Each time it sends all that the character has, and at the end that has to be what the book says.
+- At the end one line per step and answer (`shops buy: refused 0x180F 50 (ms p50 … p99 …)`), one per bot with its bill (`bill of …`) and the number of bots whose bill is right. If one has none or a step went wrong, the program ends with 1.
+- What a repair costs is only checked to lie within bounds. A store that takes a tax, or a server with other sell prices than the tables, makes the bills wrong.
 
 ## Probe
 A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:

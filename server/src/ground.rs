@@ -16,7 +16,7 @@ use std::path::Path;
 
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3A, Vec3Swizzles};
 use packets::region::{is_dungeon, region_id};
-use sro_formats::bms::navmesh::BmsNavMesh;
+use sro_formats::bms::navmesh::{zone_into, BmsNavMesh};
 use sro_formats::bms::parse_bms;
 use sro_formats::bsr::parse_bsr;
 use sro_formats::cpd;
@@ -65,11 +65,17 @@ pub struct Ground {
     named: HashMap<String, Named>,
 }
 
-/// Where an object with a name stands, and which of [`Ground::objects`] it is, if it has a
-/// mesh.
+/// Where an object with a name stands, and what of the ground it is, if it has a mesh.
 struct Named {
     at: Position,
-    object: Option<u32>,
+    piece: Option<Piece>,
+}
+
+/// A zone of the mesh of one of [`Ground::objects`].
+#[derive(Clone, Copy)]
+struct Piece {
+    object: u32,
+    zone: u8,
 }
 
 struct Region {
@@ -103,14 +109,16 @@ struct Object {
     transform: Affine3A,
     footprint: (Vec2, Vec2),
     mesh: u32,
-    /// Whether nobody comes onto it from beside it ([`Ground::shut`]).
-    is_shut: bool,
+    /// The zones of its mesh that nobody comes into from beside them ([`Ground::shut`]), a bit
+    /// for each.
+    shut: u64,
 }
 
 /// A piece of the ground with a name. The gates one walks through have one, each
 /// a square of two triangles, and places in the fortresses.
 struct Zone {
     name: String,
+    piece: Piece,
     /// As [`View`] sees them from the region.
     triangles: Vec<[Vec3; 3]>,
 }
@@ -164,10 +172,17 @@ impl Ground {
         ground.zones = ground.find_zones();
         let named = archive.read_file_bytes(Path::new("navmesh/objectstring.ifo"));
         let named = decode_textdata(&named.ok_or("navmesh/objectstring.ifo is missing")?);
+        let zones = ground.zones.values().flatten();
+        let floors = zones.map(|zone| (place_in_floor(&zone.name), zone.piece));
+        let floors: HashMap<String, Piece> = floors.collect();
         for object in named.lines().filter_map(NamedObject::parse) {
+            // It is an object of its own, whose mesh is one zone, or a piece of a floor.
+            let own = placed.get(&object.key).copied().flatten();
+            let own = own.map(|object| Piece { object, zone: 0 });
+            let of_floor = || floors.get(&object.name.to_ascii_lowercase()).copied();
             let named = Named {
                 at: place_of(&object),
-                object: placed.get(&object.key).copied().flatten(),
+                piece: own.or_else(of_floor),
             };
             ground.named.insert(object.name, named);
         }
@@ -322,9 +337,11 @@ impl Ground {
     /// Nobody comes onto the object `name` from beside it any more, or everybody does again.
     /// Who is on it may leave it either way [F OpenVSRO, e404152d5].
     pub(crate) fn shut(&mut self, name: &str, is_shut: bool) {
-        let object = self.named.get(name).and_then(|named| named.object);
-        if let Some(object) = object {
-            self.objects[object as usize].is_shut = is_shut;
+        let piece = self.named.get(name).and_then(|named| named.piece);
+        if let Some(Piece { object, zone }) = piece {
+            let shut = &mut self.objects[object as usize].shut;
+            *shut &= !(1 << zone);
+            *shut |= u64::from(is_shut) << zone;
         }
     }
 
@@ -335,9 +352,15 @@ impl Ground {
         let named = self.named.get(name)?;
         let view = View::from(self, from.region);
         let here = view.point(in_world(from));
-        let object = named.object.and_then(|object| view.object(object));
-        let outline = object.into_iter().flat_map(|(transform, meshes)| {
-            let edges = meshes.flat_map(|mesh| mesh.outline_edges.iter().map(move |e| (mesh, e)));
+        let piece = named.piece;
+        let object = piece.and_then(|piece| Some((view.object(piece.object)?, piece.zone)));
+        let outline = object.into_iter().flat_map(|((transform, meshes), zone)| {
+            let edges = meshes.flat_map(move |mesh| {
+                let edges = mesh.outline_edges.iter().chain(&mesh.inline_edges);
+                let around =
+                    edges.filter(move |edge| mesh.ways_in(edge).any(|(into, _)| into == zone));
+                around.map(move |edge| (mesh, edge))
+            });
             edges.map(move |(mesh, edge)| {
                 let corner = |vertex: u16| mesh.vertices[usize::from(vertex)].position;
                 [edge.src_vertex, edge.dst_vertex].map(|at| transform.transform_point3(corner(at)))
@@ -397,20 +420,23 @@ impl Ground {
         let mut zones = BTreeMap::<u16, Vec<Zone>>::new();
         for (region, object) in on_land.chain(rooms) {
             let mesh = &self.meshes[self.objects[object as usize].mesh as usize];
-            for (zone, name) in mesh.events.iter().enumerate() {
+            for (zone, name) in (0..=0x3F).zip(&mesh.events) {
                 let view = View::from(self, region);
                 let Some((transform, _)) = view.object(object) else {
                     continue;
                 };
+                let piece = Piece { object, zone };
                 let triangles = cells_of(mesh, zone).into_iter().map(|cell| {
                     let (a, b, c) = mesh.cell_triangle(&mesh.cells[cell]);
                     [a, b, c].map(|corner| transform.transform_point3(corner))
                 });
                 let triangles: Vec<_> = triangles.collect();
                 if !triangles.is_empty() {
-                    let name = name.clone();
-                    let zone = Zone { name, triangles };
-                    zones.entry(region).or_default().push(zone);
+                    zones.entry(region).or_default().push(Zone {
+                        name: name.clone(),
+                        piece,
+                        triangles,
+                    });
                 }
             }
         }
@@ -502,7 +528,7 @@ impl Object {
             transform,
             footprint: (min, max),
             mesh,
-            is_shut: false,
+            shut: 0,
         }
     }
 }
@@ -542,10 +568,8 @@ fn before_wall(view: &View, start: Vec3, at: Vec3, next: Vec2, on: Location<u32>
 /// zone in the low six bits of a byte, and 0x40 says that stepping on it leads
 /// in. An edge between two cells with such a byte leads into the one with the
 /// higher number [F OpenVSRO, e404152d5].
-fn cells_of(mesh: &BmsNavMesh, zone: usize) -> BTreeSet<usize> {
-    let leads_in = |byte: Option<u8>| {
-        byte.is_some_and(|byte| byte & 0x40 != 0 && usize::from(byte & 0x3F) == zone)
-    };
+fn cells_of(mesh: &BmsNavMesh, zone: u8) -> BTreeSet<usize> {
+    let leads_in = |byte: Option<u8>| zone_into(byte) == Some(zone);
     let cells = mesh.cells.iter().enumerate();
     let cells = cells.filter(|(_, cell)| leads_in(cell.event_zone));
     let edges = mesh.inline_edges.iter();
@@ -700,8 +724,8 @@ impl NavMeshes for View<'_> {
         Some((transform, std::iter::once(mesh)))
     }
 
-    fn is_shut(&self, object: u32) -> bool {
-        self.ground.objects[object as usize].is_shut
+    fn shut(&self, object: u32) -> u64 {
+        self.ground.objects[object as usize].shut
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {
@@ -719,6 +743,14 @@ fn placed(point: Point, like: Position) -> Position {
         z: local.z,
         ..like
     }
+}
+
+/// The place that the zone `name` of a floor is. Behind the place's own name it has how that is
+/// turned: `structure_pos_ht_gate_01_r90` [V PK2].
+fn place_in_floor(name: &str) -> String {
+    let name = name.to_ascii_lowercase();
+    let turned = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    turned.strip_suffix("_r").unwrap_or(&name).to_owned()
 }
 
 /// The place of `object`. What stands there faces as the object does, but the map counts a turn
@@ -812,7 +844,7 @@ impl Ground {
             transform: Affine3A::from_translation(middle),
             footprint: (middle.xz() - half, middle.xz() + half),
             mesh: self.meshes.len() as u32,
-            is_shut: false,
+            shut: 0,
         });
         self.meshes.push(mesh);
         let object = self.objects.len() as u32 - 1;
@@ -831,15 +863,16 @@ impl Ground {
 
     /// With an object `name` at `at`, which has no mesh.
     pub(crate) fn with_named(mut self, name: &str, at: Position) -> Ground {
-        let named = Named { at, object: None };
+        let named = Named { at, piece: None };
         self.named.insert(name.to_owned(), named);
         self
     }
 
     /// With the last floor ([`Ground::with_floor`]) as the object `name`, which stands at `at`.
     pub(crate) fn with_named_floor(mut self, name: &str, at: Position) -> Ground {
-        let object = Some(self.objects.len() as u32 - 1);
-        self.named.insert(name.to_owned(), Named { at, object });
+        let object = self.objects.len() as u32 - 1;
+        let piece = Some(Piece { object, zone: 0 });
+        self.named.insert(name.to_owned(), Named { at, piece });
         self
     }
 
@@ -978,6 +1011,35 @@ mod tests {
         assert!(is_free(&ground, west, edge));
         ground.shut("gate", false);
         assert!(is_free(&ground, west, east));
+    }
+
+    /// The gate may be a piece of a floor, here the half of it beyond the line from corner to
+    /// corner: from the other half nobody comes into it, and who stands in it gets out.
+    #[test]
+    fn a_shut_piece_of_a_floor_keeps_people_out_and_not_in() {
+        let floor = at(500.0, 900.0);
+        let ground = Ground::flat(REGION, 40.0, Vec::new()).with_floor(floor, 40.0, 0);
+        let mut ground = ground.with_named_floor("gate", floor);
+        ground.meshes[0].cells[1].event_zone = Some(0xC0);
+        ground.meshes[0].events.push("gate".to_owned());
+        let on_floor = |x, z| Position {
+            y: 40.0,
+            ..at(x, z)
+        };
+        let (beside, inside) = (on_floor(490.0, 890.0), on_floor(510.0, 910.0));
+        let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
+        assert!(is_free(&ground, beside, inside));
+        ground.shut("gate", true);
+        assert!(!is_free(&ground, beside, inside) && is_free(&ground, inside, beside));
+        let edge = ground.beside_named("gate", beside).unwrap();
+        assert!(is_free(&ground, beside, edge));
+    }
+
+    #[test]
+    fn a_floor_names_a_place_and_how_it_is_turned() {
+        for name in ["structure_pos_ht_gate_01_r90", "STRUCTURE_POS_HT_GATE_01"] {
+            assert_eq!(place_in_floor(name), "structure_pos_ht_gate_01");
+        }
     }
 
     /// Who walks on the land goes through under a bridge and does not come out on
@@ -1152,7 +1214,10 @@ mod tests {
         let table = refdata.teleports();
         let mut gates = BTreeSet::new();
         for (region, zone) in &ground.zones {
-            for Zone { name, triangles } in zone {
+            for Zone {
+                name, triangles, ..
+            } in zone
+            {
                 let mut points = table.info.iter();
                 let point = points.find(|(_, point)| point.codename.eq_ignore_ascii_case(name));
                 let links = point.and_then(|(id, _)| table.links.get(id));
@@ -1171,6 +1236,25 @@ mod tests {
             }
         }
         assert_eq!(gates.len(), 68);
+    }
+
+    /// Every place of a fortress that the map names is on its land and has a mesh, the heart and
+    /// the gates of Hotan too, which are pieces of its floor.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn the_places_of_the_fortresses_are_on_their_land() {
+        let [textdata, folder] = user_data();
+        let refdata = RefData::load(&textdata).unwrap();
+        let ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let places = refdata.siege_places.iter();
+        let named = places.filter_map(|place| Some((place, ground.named.get(&place.name)?)));
+        let named: Vec<_> = named.collect();
+        for (place, Named { at, piece }) in &named {
+            let fortress = refdata.fortress_at(at.region);
+            assert_eq!(fortress, Some(place.fortress_id), "{}", place.name);
+            assert!(piece.is_some(), "{}", place.name);
+        }
+        assert_eq!(named.len(), 146);
     }
 
     /// The dungeons of the user's data.

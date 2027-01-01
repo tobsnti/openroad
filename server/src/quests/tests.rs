@@ -1719,6 +1719,7 @@ fn a_text_says_how_often_a_quest_can_be_done() {
         ("Available Once", Some(1)),
         ("Available Once. Link (2 Quests)", Some(1)),
         ("Available 1 Time Only", Some(1)),
+        ("1 time only. Connective (Higher Zenith)", Some(1)),
         ("Available 3 Times", Some(3)),
         ("Available twice", Some(2)),
         ("Can be repeat", Some(0)),

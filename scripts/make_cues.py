@@ -3,8 +3,7 @@
 
 Each is a few struck notes of one scale, A major pentatonic, computed here from
 sines and from nothing else: no recording and no sound of the original goes in.
-So they are the project's own work, under its licence, and every run writes the
-same bytes.
+Every run writes the same bytes.
 
 Run: `python3 scripts/make_cues.py` (`--check` compares with the files instead)
 """

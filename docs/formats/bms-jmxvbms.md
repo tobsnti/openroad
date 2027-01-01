@@ -79,6 +79,13 @@ At `OcclusionPortals`: the portal polygons used for occlusion culling.
 At `NavMeshOffset`: the object-local navmesh — vertices, cells, edges and an
 `OutlineLookupGrid` giving an origin, width and height.
 
+### Zones
+
+With bit 2 of the header's `NavFlag` the edges are followed by a list of names, each of
+a zone of the mesh. Bit 1 gives every cell a byte, bit 0 every edge: its low six bits
+are the zone's place in the list, 0x40 says that one comes into the zone there and 0x80
+that one leaves it `[F OpenVSRO, e404152d5]`.
+
 ### OutlineLookupGrid cell size — measured, and not reliably recoverable
 
 The layout gives `Origin`, `Width` and `Height` but no cell size, so using the

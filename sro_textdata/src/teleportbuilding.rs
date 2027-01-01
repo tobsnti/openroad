@@ -35,6 +35,14 @@ pub struct GateBuilding {
     pub fortress: Option<String>,
 }
 
+impl GateBuilding {
+    /// Whether it is no gate, but what every door in a world is sent as. It is the one row of
+    /// TypeID 4/2.
+    pub fn is_door(&self) -> bool {
+        self.codename == "STORE_EVENTZONE_DEFAULT"
+    }
+}
+
 /// One row of `teleportbuilding.txt` as the file has it; the table hands
 /// out [`GateBuilding`]s, which put the place columns together.
 #[derive(Debug, Clone, Row)]

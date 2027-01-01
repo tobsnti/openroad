@@ -14,7 +14,8 @@
 //! enter the history via the 0xB025 ack path (`ChatState::pending`). The two
 //! halves need two different joins: the proximity channels give a `u32` sender
 //! id to compare against the local `NetworkId`, while party/guild/union/…
-//! give only a name, so those compare against the local `DisplayName`.
+//! give only a name, so those compare against the local `DisplayName`, and in
+//! a party and at a stall against the alias, if the player goes by one.
 
 use std::collections::HashSet;
 
@@ -26,6 +27,7 @@ use packets::agent::chat::{
 
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -46,6 +48,7 @@ pub fn on_chat_update(
     (entities, tables): (Res<NetworkEntities>, Res<Tables>),
     (names, kinds): (Query<&DisplayName>, Query<&RemoteEntity>),
     player: Query<(&NetworkId, Option<&DisplayName>), With<Player>>,
+    shown_name: ShownName,
     unheard: Unheard,
     mut history: ResMut<ChatHistory>,
     mut state: ResMut<ChatState>,
@@ -77,6 +80,10 @@ pub fn on_chat_update(
         // sender saw their own line twice (once from the ack, once from the
         // server's echo) while everyone else saw it once.
         if let Some(sender) = named_sender(msg) {
+            let own_name = match msg {
+                ChatUpdate::Party { .. } | ChatUpdate::Stall { .. } => shown_name.get(),
+                _ => own_name,
+            };
             if own_name == Some(sender) {
                 continue;
             }
@@ -309,8 +316,12 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::foes::WornSuit;
+    use crate::plugins::net::character_info::CharacterInfo;
     use crate::plugins::settings::options::GameOptions;
     use crate::plugins::textdata::ClientSpeechText;
+    use packets::agent::character_data::JobInfo;
+    use packets::agent::job::Job;
 
     fn chat_app() -> App {
         let mut app = App::new();
@@ -478,6 +489,48 @@ mod tests {
             .collect();
         assert_eq!(party.len(), 1, "our own echo survived");
         assert_eq!(party[0].sender.as_deref(), Some("priavte"));
+    }
+
+    /// In the suit of a job the party hears the player under his alias, and his guild under his
+    /// name: there an alias is the name of somebody else.
+    #[test]
+    fn our_own_line_goes_by_the_alias_only_in_the_party() {
+        let job = JobInfo {
+            job_name: "Fox".into(),
+            job_type: 1,
+            job_level: 1,
+            job_exp: 0,
+            job_contribution: 0,
+            job_reward: 0,
+        };
+        let info = CharacterInfo {
+            job: Some(job),
+            ..default()
+        };
+        let mut app = chat_app();
+        let own = (Player, NetworkId(42), DisplayName("Ahri".into()));
+        app.world_mut().spawn((own, info, WornSuit(Job::Trader)));
+        for sender in ["Fox", "Ahri"] {
+            let message = String::from("hi");
+            let sender = String::from(sender);
+            app.world_mut().write_message(ChatUpdate::Party {
+                sender: sender.clone(),
+                message: message.clone(),
+            });
+            app.world_mut()
+                .write_message(ChatUpdate::Guild { sender, message });
+        }
+        app.update();
+        let history = app.world().resource::<ChatHistory>();
+        let heard: Vec<_> = history
+            .iter()
+            .map(|line| (line.kind, line.sender.as_deref()))
+            .collect();
+        let expected = [
+            (ChatLineKind::Guild, Some("Fox")),
+            (ChatLineKind::Party, Some("Ahri")),
+        ];
+        assert_eq!(heard, expected);
     }
 
     /// Of a blocked player there is only what the whole world hears, and `/r` does not

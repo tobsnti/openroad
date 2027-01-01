@@ -95,7 +95,7 @@ pub(super) fn hits(
         };
         hits.push(SkillPartDamage {
             killing_blow: *hp == 0,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         });
     }
     (hits, dealt)

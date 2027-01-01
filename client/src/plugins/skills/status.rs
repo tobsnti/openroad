@@ -1226,7 +1226,7 @@ mod tests {
     #[test]
     fn a_buff_is_heard_as_it_begins() {
         let mut app = app_holding(None);
-        app.add_message::<WorldSound>();
+        app.init_resource::<Time>().add_message::<WorldSound>();
         let mut hides = vec!["0".to_string(); 119];
         (hides[1], hides[5]) = ("5".to_string(), "HIDE".to_string());
         let rows = [(5, test_row(hides))];
