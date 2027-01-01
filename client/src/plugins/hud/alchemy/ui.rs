@@ -236,11 +236,11 @@ fn page_description(page: AlchemyPage) -> (&'static str, &'static str) {
         ),
         AlchemyPage::AttGrant => (
             "UIIT_STT_ALCHEMYBOX_REINFORCE_ATTR_TEXT",
-            "Att.Grant   Some alchemy items add attributes to your equipment or change its basic stats.",
+            "Att.Grant: some alchemy items add attributes to your equipment or change its basic stats.",
         ),
         AlchemyPage::Elementation => (
             "UIIT_STT_ALCHEMYBOX_MATERIAL_PROCESSING_TEXT",
-            "Material Processing  Takes items apart or fuses them.",
+            "Material Processing: takes items apart or fuses them.",
         ),
     }
 }

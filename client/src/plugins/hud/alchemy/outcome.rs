@@ -449,7 +449,7 @@ mod test {
         // no parsable record: the outcome still reads, the number does not lie
         assert_eq!(
             lines(success, piece(3, 40), None),
-            ["Success! Endurability has been changed to [?]."]
+            ["It worked! The durability is now [?]."]
         );
     }
 

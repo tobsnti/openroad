@@ -77,7 +77,7 @@ mod tests {
         );
         assert_eq!(
             invitation("Master", &ui),
-            ["[Master] wants to join the Academy.", "Approve?"]
+            ["[Master] wants to join the Academy.", "Let them in?"]
         );
     }
 }
