@@ -55,7 +55,7 @@ regex = 'Val::Px\('
 # (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 373
+grenze = 370
 ziel = 0
 herkunft = "768 at the first count"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -344,7 +344,7 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 286
+grenze = 285
 ziel = 0
 herkunft = "329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }
