@@ -929,7 +929,7 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         code: 0x18E0,
         shown: Shown::Line,
         key: "UIIT_STT_FORT_ITEMUSE_ERROR_POSITION",
-        fallback: "You don't have a position to use the items.",
+        fallback: "You hold no position that allows these items.",
     },
     ErrorRow {
         code: 0x18E1,
@@ -953,7 +953,7 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         code: 0x18E4,
         shown: Shown::Line,
         key: "UIIT_STT_FORT_ITEMUSE_ERROR_ONLY_DEFENGUILD",
-        fallback: "Siege guild is not allowed to use this item.",
+        fallback: "Only the defenders can use this item.",
     },
     ErrorRow {
         code: 0x18E5,

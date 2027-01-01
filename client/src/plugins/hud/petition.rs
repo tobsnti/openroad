@@ -244,10 +244,7 @@ const INVITE_PLATE: (f32, f32) = (100.0, 24.0);
 const INVITE_PLATE_PADDING: [f32; 4] = [3.0, 7.0, 3.0, 6.0];
 const INVITE_ANYONE_Y: f32 = 121.0;
 const INVITE_BUTTONS_Y: f32 = 139.0;
-const PARTY_ANYONE: (&str, &str) = (
-    "UIIT_STT_PARTY_JOIN_ANYONE",
-    "Invitation of party member available",
-);
+const PARTY_ANYONE: (&str, &str) = ("UIIT_STT_PARTY_JOIN_ANYONE", "Every member may invite.");
 /// Shown in place of the inviter's name when their spawn id is not on screen.
 /// **Ours**: the original always has the entity (it renders the inviter), and
 /// no `UIIT_*` key covers "some player we cannot see".
@@ -1811,7 +1808,7 @@ mod test {
             let mut texts = world.query::<&Text>();
             let said: Vec<String> = texts.iter(world).map(|text| text.0.clone()).collect();
             let says = |line: &str| said.iter().any(|text| text == line);
-            assert!(says("[Someone] sent you  party invite."), "{said:?}");
+            assert!(says("[Someone] invites you to a party."), "{said:?}");
             assert!(says(PARTY_ASK.1), "{said:?}");
             assert!(shares.iter().all(|(_, line)| says(line)), "{said:?}");
             assert_eq!(says(PARTY_ANYONE.1), anyone, "{said:?}");
