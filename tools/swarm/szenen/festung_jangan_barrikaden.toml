@@ -184,13 +184,13 @@ barricades = [
     { place = 126, name = "a barricade", at = [17992, 35, 39, 1050] },
 ]
 
-# From the town to the gate in the south, and from where who died comes back.
 # The stairs in the west (111, 112) and in the east (113, 114), and those down to the heart (117, 118).
 [siege.works]
 manager = 19499
 aide = 19500
 places = [111, 112, 113, 114, 117, 118]
 
+# From the town to the gate in the south, and from where who died comes back.
 [[siege.ways]]
 points = [
     [25255, 1030, 0, 610], [25255, 1230, 0, 330], [25000, 170, -6, 1790],
