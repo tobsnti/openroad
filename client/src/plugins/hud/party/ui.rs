@@ -722,6 +722,8 @@ impl RowAction {
 }
 
 pub struct RowView {
+    /// The member's party JID, which says whose gauges a row has.
+    member_id: Option<u32>,
     button: Option<RowAction>,
     name: String,
     level: String,
@@ -772,6 +774,7 @@ pub fn compute_party_views(
                 let (hp, mp) = member_vitals(member, None, settings.smooth_vitals);
                 let is_local = local_name.is_some_and(|local| local == name);
                 RowView {
+                    member_id: member.member_id,
                     button: RowAction::of(row, member, is_local, we_lead),
                     is_local,
                     crown: member.member_id.is_some_and(|id| roster.is_leader(id)),
@@ -1175,6 +1178,7 @@ mod tests {
 
         let row = |is_local, hp| {
             Some(RowView {
+                member_id: None,
                 button: None,
                 name: String::new(),
                 level: String::new(),
