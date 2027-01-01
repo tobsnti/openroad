@@ -1124,7 +1124,8 @@ opens and the next ones wake. `server/src/trigger.rs` reads these triggers, and
 kind of event, condition or action that the server does not know yet gets a variant in
 `server/src/trigger.rs`; until then a trigger that waits for it is left out.
 
-The doors of a world stand in each copy of it on their own, shut at first (`server/src/door.rs`).
+The doors of a world stand in each copy of it on their own, shut at first (`server/src/door.rs`),
+but open if the user's data lacks the tables of the triggers, as nothing would ever open them.
 `world.switch_door(layer, name, is_open)` opens or shuts the one with this name in
 `eventzonedata.txt`, both for those who walk there and for those who see it (0x351E).
 

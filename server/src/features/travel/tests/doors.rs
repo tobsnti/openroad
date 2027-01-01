@@ -13,20 +13,18 @@ use crate::layer::Layer;
 use crate::refdata::RefData;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
+use crate::trigger;
 use crate::walk::in_world;
 use crate::world::{SessionId, World};
 
 const GATE: &str = "POS_STRUCTURE_GOD_BIG_GATE_TOGUI_1";
 const WRECK: &str = "POS_STRUCTURE_GOD_BIG_GATE_WRECK_B1_1";
 
-/// Hero stands before [`GATE`], on whose floor of 40 by 40 units it is in the way. World 63 begins
-/// there, and may have two copies. [`WRECK`] is in sight too, in another land.
-fn village() -> (World, SessionId, u32) {
-    let hero = character("Hero", 1800.0, 1419.0);
-    let gate = Position {
-        x: 1860.0,
-        ..hero.position
-    };
+/// World 63 begins before [`GATE`], on whose floor of 40 by 40 units it is in the way, and may have
+/// two copies. [`WRECK`] is in sight too, in another land.
+fn data() -> RefData {
+    let start = character("", 1800.0, 1419.0).position;
+    let gate = Position { x: 1860.0, ..start };
     let wreck = Position::at(REGION + 1, 100.0, 0.0, 1419.0);
     let mut refdata = RefData::default();
     // The user's building of every door (`teleportbuilding.txt`), and the doors themselves
@@ -49,10 +47,16 @@ fn village() -> (World, SessionId, u32) {
     let world = GameWorld {
         copies: 2,
         players: 1,
-        start: Some(hero.position),
+        start: Some(start),
         ..GameWorld::default()
     };
     refdata.worlds.insert(63, world);
+    refdata
+}
+
+/// Hero stands where world 63 of `refdata` begins.
+fn village(refdata: RefData) -> (World, SessionId, u32) {
+    let hero = character("Hero", 1800.0, 1419.0);
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
     (world, cast[0].0, cast[0].1)
 }
@@ -85,7 +89,7 @@ fn is_free(world: &World, layer: Layer) -> bool {
 /// land.
 #[test]
 fn a_copy_has_the_doors_of_its_land() {
-    let (mut world, h, _) = village();
+    let (mut world, h, _) = village(data());
     let hero = teleport(&mut world, h, 1800.0, 1419.0);
     let zones = |shown: Vec<(u32, u32, bool)>| -> Vec<u32> {
         shown.into_iter().map(|(_, zone, _)| zone).collect()
@@ -97,10 +101,25 @@ fn a_copy_has_the_doors_of_its_land() {
     assert_eq!(zones(shown(&mut world, h)), [236]);
 }
 
+/// Who has not exported the triggers yet has nothing that would open a door.
+#[test]
+fn without_the_tables_of_the_triggers_the_doors_stand_open() {
+    let mut refdata = data();
+    refdata.add_triggers(|_| "").unwrap();
+    assert_eq!(refdata.missing_triggers, trigger::FILES);
+    let (mut world, h, hero) = village(refdata);
+    let copy = open(&mut world, 63, 60_000, 60_000).unwrap();
+    go_in(&mut world, hero, copy);
+    arrive(&mut world, h);
+    let (_, zone, is_open) = shown(&mut world, h)[0];
+    assert_eq!((zone, is_open), (236, true));
+    assert!(is_free(&world, Layer::SHARED) && is_free(&world, copy));
+}
+
 /// Who sees a door is told once that it turns. The same door of another copy does not.
 #[test]
 fn a_door_is_opened_and_shut_in_one_copy_alone() {
-    let (mut world, h, hero) = village();
+    let (mut world, h, hero) = village(data());
     let [first, second] = [(); 2].map(|()| open(&mut world, 63, 60_000, 60_000).unwrap());
     go_in(&mut world, hero, first);
     arrive(&mut world, h);
@@ -121,7 +140,7 @@ fn a_door_is_opened_and_shut_in_one_copy_alone() {
 /// Who comes in later is shown a door as it is by then. In the next copy it is shut again.
 #[test]
 fn a_door_stays_as_it_is_until_its_copy_goes() {
-    let (mut world, h, hero) = village();
+    let (mut world, h, hero) = village(data());
     let copy = open(&mut world, 63, 60_000, 60_000).unwrap();
     world.switch_door(copy, GATE, true);
     go_in(&mut world, hero, copy);

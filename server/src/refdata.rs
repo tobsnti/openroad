@@ -781,6 +781,9 @@ pub struct RefData {
     pub(crate) worlds: HashMap<u16, GameWorld>,
     /// What happens in each world when something else does, by the world's id.
     pub(crate) triggers: HashMap<u16, Vec<Trigger>>,
+    /// Those of [`trigger::FILES`] that the user's data lacks. Without one of them nothing would
+    /// ever open a door, so then all stand open.
+    pub missing_triggers: Vec<&'static str>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
@@ -853,6 +856,7 @@ impl Default for RefData {
             nests: Vec::new(),
             worlds: HashMap::new(),
             triggers: HashMap::new(),
+            missing_triggers: Vec::new(),
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
@@ -2072,6 +2076,10 @@ impl RefData {
             let mut models = self.monsters.keys().copied();
             models.find(|model| self.code_name(*model) == Some(name))
         };
+        let missing = trigger::FILES
+            .into_iter()
+            .filter(|file| text(file).is_empty());
+        self.missing_triggers = missing.collect();
         self.triggers = trigger::read(text, model)?;
         Ok(())
     }

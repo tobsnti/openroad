@@ -74,6 +74,22 @@ pub(crate) enum Whom {
     Who,
 }
 
+/// The tables that [`read`] reads.
+pub(crate) const FILES: [&str; 12] = [
+    RefGameWorldBindTriggerCategory::FILES[0],
+    RefTriggerCategoryBindTrigger::FILES[0],
+    RefTrigger::FILES[0],
+    RefTriggerCommon::FILES[0],
+    RefTriggerBindEvent::FILES[0],
+    RefTriggerEvent::FILES[0],
+    RefTriggerBindCondition::FILES[0],
+    RefTriggerCondition::FILES[0],
+    RefTriggerConditionParam::FILES[0],
+    RefTriggerBindAction::FILES[0],
+    RefTriggerAction::FILES[0],
+    RefTriggerActionParam::FILES[0],
+];
+
 /// What each has, by its number, in the order of the rows.
 type Bound = HashMap<u32, Vec<u32>>;
 

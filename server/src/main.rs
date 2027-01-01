@@ -169,6 +169,13 @@ fn run() -> Result<(), String> {
         let chosen = refdata.switches.choose_original(&ids);
         chosen.map_err(|e| format!("OPENROAD_ORIGINAL: {e}"))?;
     }
+    if !refdata.missing_triggers.is_empty() {
+        eprintln!(
+            "missing in {textdata}: {} — `shard_export` (tools) writes them. Until then the doors \
+             of the Forgotten World stand open, and its later monsters do not come",
+            refdata.missing_triggers.join(", ")
+        );
+    }
     refdata.ground = ground(&refdata.regions)?;
     let start = start_position(&var("BENCH_START_POS")?)?;
     let store = store()?;

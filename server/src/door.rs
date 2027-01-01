@@ -1,6 +1,8 @@
 //! The doors that stand in a world until what it asks of those in it is done. Each layer has its
 //! own, shut at first [F OpenVSRO, e404152d5]: a shut one is in the way of everybody
 //! ([`Ground::shut`]), and an open one no client shows, though each that is near still knows it.
+//! Only where the user's data lacks what opens them ([`RefData::missing_triggers`]), they stand
+//! open from the first.
 //!
 //! [`Ground::shut`]: crate::ground::Ground::shut
 
@@ -66,13 +68,13 @@ pub(crate) fn entity(uid: u32, door: &Door) -> SpawnedEntity {
 /// The doors of `layer` stand in it. Nobody is there yet.
 fn put_up(world: &mut World, layer: Layer) {
     for door in doors_in(world.refdata(), layer) {
-        world.shut_object(layer, &door.name, true);
+        world.shut_object(layer, &door.name, !door.is_open);
         let uid = world.place(sight::square(door.position));
         world.state_mut::<Doors>().0.insert(uid, door);
     }
 }
 
-/// The doors of `layer`, shut: in a copy of a world those in the land that one comes into it in,
+/// The doors of `layer` at first: in a copy of a world those in the land that one comes into it in,
 /// which is all the land that the original gives the worlds with doors. The layer that all share
 /// has every one that the map has a place for.
 fn doors_in(refdata: &RefData, layer: Layer) -> Vec<Door> {
@@ -91,7 +93,7 @@ fn doors_in(refdata: &RefData, layer: Layer) -> Vec<Door> {
             zone: *zone,
             name: name.clone(),
             position,
-            is_open: false,
+            is_open: !refdata.missing_triggers.is_empty(),
         })
     });
     doors.collect()

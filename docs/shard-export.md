@@ -34,7 +34,8 @@ The worlds of which there are copies, such as dungeons and arenas:
 | `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefGameWorldNpc` | where something comes up in a world: the monsters of an arena, for which levels, and what a team gets for killing one, its flags, and the helpers of Haroeris and Seth |
 
 What happens in a world when something else does, such as a gate that opens when the monsters in
-front of it are dead. All of it is a trigger:
+front of it are dead. All of it is a trigger. Where one of these files is missing, the server names
+it at its start, and the doors of the Forgotten World stand open:
 
 | File | Table | Row type (`sro_textdata::trigger`) | Holds |
 |---|---|---|---|
