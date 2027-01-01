@@ -177,12 +177,13 @@ pub fn on_chat_update(
 ///
 /// Whispers are deliberately absent: an incoming whisper's `sender` is the
 /// *other* party, never us, and our own outgoing whisper is a `WhisperTo` line
-/// the ack already parks.
+/// the ack already parks. A call to everybody is absent too: it goes out with an
+/// item, so no 0xB025 brings the own line, and the server's echo is the only one
+/// [F OpenVSRO, e404152d5: CNetProcessIn::OnChatMessage].
 fn named_sender(msg: &ChatUpdate) -> Option<&str> {
     match msg {
         ChatUpdate::Party { sender, .. }
         | ChatUpdate::Guild { sender, .. }
-        | ChatUpdate::Global { sender, .. }
         | ChatUpdate::Stall { sender, .. }
         | ChatUpdate::Union { sender, .. }
         | ChatUpdate::Academy { sender, .. } => Some(sender.as_str()),
@@ -341,8 +342,8 @@ mod tests {
         log.iter().map(|line| line.text.as_str()).collect()
     }
 
-    /// The named channels are exactly the ones whose sender the server gives
-    /// us as a name — the set the own-echo filter has to cover.
+    /// The set the own-echo filter has to cover: the channels whose sender the
+    /// server gives us as a name, and whose own line comes with the 0xB025.
     #[test]
     fn only_the_channels_with_a_name_have_a_named_sender() {
         for msg in [
@@ -362,10 +363,6 @@ mod tests {
                 sender: "Ahri".into(),
                 message: "hi".into(),
             },
-            ChatUpdate::Global {
-                sender: "Ahri".into(),
-                message: "hi".into(),
-            },
             ChatUpdate::Stall {
                 sender: "Ahri".into(),
                 message: "hi".into(),
@@ -374,9 +371,14 @@ mod tests {
             assert_eq!(named_sender(&msg), Some("Ahri"), "{msg:?} carries a name");
         }
 
-        // the proximity channels are keyed by id, and a whisper's sender is
-        // the *other* party — filtering on it would eat incoming whispers
+        // the proximity channels are keyed by id, a whisper's sender is the
+        // *other* party — filtering on it would eat incoming whispers — and
+        // the own call to everybody is seen by this line alone
         for msg in [
+            ChatUpdate::Global {
+                sender: "Ahri".into(),
+                message: "hi".into(),
+            },
             ChatUpdate::All {
                 sender_id: 1,
                 message: "hi".into(),
