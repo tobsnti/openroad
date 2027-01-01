@@ -489,7 +489,7 @@ graphics:
   # softens, and a smoothing pass already runs over it.
   #
   # At 3440x1440 the frame is fill-bound - cost tracks pixels, not draw calls or
-  # geometry (docs/perf-baselines.md) - so this is the largest lever left. 0.85
+  # geometry - so this is the largest lever left. 0.85
   # is ~28% fewer 3D pixels; 0.75 is ~44% fewer.
   #
   # 1.0 (the default) retargets nothing at all and is byte-identical to having
@@ -590,9 +590,9 @@ combat:
   # both with a fixed dwell.
   #
   # It is derived rather than a constant because no packet in the capture corpus
-  # says how long a body stays down and the original's value lives in its code
-  # (docs/re/formats/anim-state-coverage.md §9). Both fallbacks are real game
-  # data. The column's unit is still unverified, so the derived value is clamped
+  # says how long a body stays down and the original's value lives in its code.
+  # Both fallbacks are real game data. The column's unit
+  # is still unverified, so the derived value is clamped
   # to 5s — see CharacterDataRow::knockdown_recover_secs.
   knockdown_hold_seconds: -1.0
 
@@ -772,8 +772,8 @@ dev_tools: false
 # Separate from dev_tools because that switch also brings the world inspector
 # and the navmesh debug draws, which between them cost double-digit FPS — so
 # every number taken through it described a build nobody plays. Leave this on
-# and dev_tools off to profile the shipping configuration
-# (docs/perf-baselines.md). Restart-only, same reason as above.
+# and dev_tools off to profile the shipping configuration.
+# Restart-only, same reason as above.
 diagnostics: false
 # Europe on a PK2 without European player rows: the data's usableresobjiddata.txt
 # names the ids 14875..=14900 as creatable, but characterdata has no rows for

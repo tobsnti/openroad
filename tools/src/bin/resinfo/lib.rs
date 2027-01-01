@@ -16,8 +16,8 @@ lazy_static! {
         Regex::new(r#"^(?P<name>[a-zA-Z0-9_]+):(?P<type>[a-zA-Z0-9_]+?)+$"#).expect("i failed");
     /// The trailing `\s*\.?` is not cosmetic: `Media/resinfo/ifallianceguild.txt:78`
     /// is the corpus's one malformed line — `SubSection=STRING,"".` with a stray
-    /// period after the closing quote (`docs/re/ui/hud-guild-diplomacy.md`, parser
-    /// hazards). Anchored strictly at `"$` it matches 3739 of 3740 value lines and
+    /// period after the closing quote (`docs/formats/resinfo.md`).
+    /// Anchored strictly at `"$` it matches 3739 of 3740 value lines and
     /// this one falls through to `Case::Unknown`, which `main` turns into a panic;
     /// a naive comma-split-and-strip instead reads the value as `.` and invents a
     /// child subtree named `.` under `GDR_ALLIANCE_INFO_NOT`. Accepting the period
