@@ -229,8 +229,11 @@ fn bag(weapons: &[Weapon]) -> Vec<Value> {
     out
 }
 
-/// The skills in the folder of the user's textdata, as the server reads them.
-pub fn read(folder: &Path) -> Result<SkillData, String> {
+/// The skills in the folder of the user's textdata, which the server reads too.
+pub fn read() -> Result<SkillData, String> {
+    let folder = std::env::var_os("OPENROAD_TEXTDATA_DIR");
+    let folder = folder.ok_or("OPENROAD_TEXTDATA_DIR, the folder of the textdata, is needed")?;
+    let folder = Path::new(&folder);
     let told = |e: std::io::Error| format!("{}: {e}", folder.display());
     let mut all = HashMap::new();
     for entry in std::fs::read_dir(folder).map_err(told)? {

@@ -31,6 +31,7 @@ mod link;
 mod matches;
 mod probe;
 mod scene;
+mod skills;
 mod welt;
 
 use std::collections::HashMap;
@@ -46,9 +47,10 @@ use bot::{Bot, Timings};
 use fight::{Field, Fighter, Rules};
 use jobs::{Jobs, Worker};
 use scene::Scene;
+use skills::{Pupil, Skills};
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 9] = [
+const SCENES: [(&str, &str); 10] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),
@@ -58,6 +60,7 @@ const SCENES: [(&str, &str); 9] = [
     ("jagdgruppe", include_str!("../szenen/jagdgruppe.toml")),
     ("akademie", include_str!("../szenen/akademie.toml")),
     ("gilde", include_str!("../szenen/gilde.toml")),
+    ("faehigkeiten", include_str!("../szenen/faehigkeiten.toml")),
 ];
 
 #[derive(Default)]
@@ -90,6 +93,7 @@ struct Options {
     board: Option<Arc<Board>>,
     /// What the bots with a job share.
     jobs: Option<Arc<Jobs>>,
+    skills: Option<Arc<Skills>>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -136,6 +140,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let fixture = serde_json::from_str(&text).map_err(|e| format!("{welt}: {e}"))?;
     let scene = Scene::parse(&scene)?;
     let crowd = scene.jobs.as_ref().map(jobs::Rules::crowd);
+    let crowd = crowd.or(scene.skills.as_ref().map(skills::Rules::crowd));
     let (all_bots, all_prefixes) = crowd.unwrap_or((1, "schwarm".to_owned()));
     let (bots, prefix) = (bots.unwrap_or(all_bots), prefix.unwrap_or(all_prefixes));
     let all = accounts::from_fixture(&fixture, &prefix)?;
@@ -156,7 +161,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     if admin.is_none() && steps.any(Step::needs_admin) {
         return Err("--admin <socket> is needed: it knows what no packet tells a bot".to_owned());
     }
-    if admin.is_none() && scene.jobs.is_some() {
+    if admin.is_none() && (scene.jobs.is_some() || scene.skills.is_some()) {
         return Err("--admin <socket> is needed: it knows where everybody is".to_owned());
     }
     let field = scene.fight.as_ref();
@@ -167,6 +172,10 @@ fn options(args: &[String]) -> Result<Options, String> {
         Arc::new(board)
     });
     let jobs = scene.jobs.as_ref().map(|rules| Arc::new(Jobs::new(rules)));
+    let skills = match &scene.skills {
+        Some(rules) => Some(Arc::new(Skills::new(rules, &skills::read()?))),
+        None => None,
+    };
     Ok(Options {
         address: SocketAddr::new(host, port),
         accounts,
@@ -177,6 +186,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         admin,
         board,
         jobs,
+        skills,
     })
 }
 
@@ -233,6 +243,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     bot.ablauf = board.map(|board| Runner::new(scene, board, number, &bot.name));
     let jobs = options.jobs.as_ref();
     bot.worker = jobs.and_then(|jobs| Worker::new(jobs, number, account));
+    let skills = options.skills.as_ref();
+    bot.pupil = skills.and_then(|skills| Pupil::new(skills, account));
     if let Err(why) = bot.start(scene) {
         fail(stats, &bot.name, why);
     }
@@ -315,6 +327,9 @@ fn run(options: Options) {
     if let Some((jobs, admin)) = options.jobs.clone().zip(options.admin.clone()) {
         follow(&stats, "the jobs", move || jobs.watch(&admin));
     }
+    if let Some((skills, admin)) = options.skills.clone().zip(options.admin.clone()) {
+        follow(&stats, "the skills", move || skills.watch(&admin));
+    }
     let mut threads = Vec::new();
     let pause = options.pause;
     for number in 0..bots {
@@ -332,6 +347,9 @@ fn run(options: Options) {
     }
     if let Some(jobs) = &options.jobs {
         jobs.print();
+    }
+    if let Some(skills) = &options.skills {
+        skills.print();
     }
     let _ = report;
     let failures = stats.failures.lock().expect("failures");

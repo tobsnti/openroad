@@ -9,15 +9,16 @@
 //! all in one square a crowd in which everyone sees everyone. Where the bots are not
 //! to be alike, the template has a list `reihe`: the bots take its entries by turns,
 //! each laid over the bot's own character.
-//! With `--scene` they are those who have a job in it (`jobs.rs`).
+//! With `--scene` they are those who have a job in it (`jobs.rs`) or cast its skills
+//! (`skills.rs`).
 
 use serde_json::{json, Map, Value};
 
 use packets::region::{region_id, sector, REGION_SIZE};
 
 use crate::accounts::{place, Place};
-use crate::jobs::Rules;
 use crate::scene::{Rng, Scene};
+use crate::skills;
 
 /// The side of a square of the server's sight, in the game's units (`SIDE`,
 /// `server/src/sight.rs`).
@@ -27,11 +28,12 @@ pub struct Options {
     bots: usize,
     per_square: usize,
     template: Option<String>,
-    jobs: Option<Rules>,
+    /// The entries that the scene makes.
+    people: Option<Vec<(String, Value)>>,
 }
 
 pub fn options(args: &[String]) -> Result<Options, String> {
-    let (mut bots, mut per_square, mut template, mut jobs) = (None, 2, None, None);
+    let (mut bots, mut per_square, mut template, mut scene) = (None, 2, None, None);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -46,11 +48,12 @@ pub fn options(args: &[String]) -> Result<Options, String> {
             "--vorlage" => template = Some(value.clone()),
             "--scene" => {
                 let text = std::fs::read_to_string(value).map_err(|e| format!("{value}: {e}"))?;
-                jobs = Some(
-                    Scene::parse(&text)?
-                        .jobs
-                        .ok_or(format!("{value} has no jobs"))?,
-                );
+                let Scene { jobs, skills, .. } = Scene::parse(&text)?;
+                scene = Some(match (jobs, skills) {
+                    (_, Some(rules)) => (rules.crowd().0, rules.people(&skills::read()?)),
+                    (Some(rules), _) => (rules.crowd().0, rules.people()),
+                    _ => return Err(format!("{value} has no jobs and no skills")),
+                });
             }
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -58,13 +61,13 @@ pub fn options(args: &[String]) -> Result<Options, String> {
     if per_square == 0 {
         return Err("--per-square is 1 or more".to_owned());
     }
-    let crowd = jobs.as_ref().map(|jobs| jobs.crowd().0);
+    let (crowd, people) = scene.unzip();
     let bots = bots.or(crowd).ok_or("--bots N or --scene FILE is needed")?;
     Ok(Options {
         bots,
         per_square,
         template,
-        jobs,
+        people,
     })
 }
 
@@ -94,8 +97,8 @@ fn lay_out(mut world: Value, options: &Options) -> Result<Value, String> {
         None => Vec::new(),
     };
     let mut turns = turns.into_iter().cycle();
-    if let Some(jobs) = &options.jobs {
-        entries.extend(jobs.people());
+    if let Some(people) = &options.people {
+        entries.extend(people.iter().cloned());
         return Ok(world);
     }
     let width = options.bots.to_string().len().max(3);
@@ -166,7 +169,7 @@ mod tests {
             bots,
             per_square,
             template: None,
-            jobs: None,
+            people: None,
         };
         build(&options).unwrap()
     }
@@ -200,7 +203,7 @@ mod tests {
             bots: 3,
             per_square: 2,
             template: None,
-            jobs: None,
+            people: None,
         };
         let world = lay_out(template, &options).unwrap();
         let level = |bot: &str| world[format!("charakter_schwarm{bot}")]["level"].clone();
