@@ -348,19 +348,20 @@ mod tests {
         assert_eq!(beside.path(), [TO]);
     }
 
-    /// The shortest ways are 220 and 283 long, and out of the pocket 403.
+    /// The shortest ways are 219 and 290 long, and out of the pocket 412. No step of 20 ends
+    /// on a wall itself: who stands there is on neither side of it.
     #[test]
     fn a_way_leads_around_a_wall() {
-        let end = Land::default().with_wall(&[(500.0, 455.0), (500.0, 900.0)]);
-        let middle = Land::default().with_wall(&[(500.0, 400.0), (500.0, 600.0)]);
+        let end = Land::default().with_wall(&[(505.0, 455.0), (505.0, 900.0)]);
+        let middle = Land::default().with_wall(&[(505.0, 395.0), (505.0, 605.0)]);
         let pocket = [
-            (350.0, 400.0),
-            (500.0, 400.0),
-            (500.0, 600.0),
-            (350.0, 600.0),
+            (350.0, 395.0),
+            (505.0, 395.0),
+            (505.0, 605.0),
+            (350.0, 605.0),
         ];
         let pocket = Land::default().with_wall(&pocket);
-        for (land, shortest) in [(end, 220.0), (middle, 283.0), (pocket, 403.0)] {
+        for (land, shortest) in [(end, 219.0), (middle, 290.0), (pocket, 412.0)] {
             let length = land.walked();
             assert!((shortest..shortest * 1.2).contains(&length), "{length}");
         }
