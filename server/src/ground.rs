@@ -16,7 +16,7 @@ use std::path::Path;
 
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3A, Vec3Swizzles};
 use packets::region::{is_dungeon, region_id};
-use sro_formats::bms::navmesh::{zone_into, BmsNavMesh};
+use sro_formats::bms::navmesh::{place_of_zone, zone_into, BmsNavMesh};
 use sro_formats::bms::parse_bms;
 use sro_formats::bsr::parse_bsr;
 use sro_formats::cpd;
@@ -174,7 +174,8 @@ impl Ground {
         let named = archive.read_file_bytes(Path::new("navmesh/objectstring.ifo"));
         let named = decode_textdata(&named.ok_or("navmesh/objectstring.ifo is missing")?);
         let zones = ground.zones.values().flatten();
-        let floors = zones.map(|zone| (place_in_floor(&zone.name), zone.piece));
+        let place = |zone: &str| place_of_zone(zone).to_ascii_lowercase();
+        let floors = zones.map(|zone| (place(&zone.name), zone.piece));
         let floors: HashMap<String, Piece> = floors.collect();
         for object in named.lines().filter_map(NamedObject::parse) {
             // It is an object of its own, whose mesh is one zone, or a piece of a floor.
@@ -757,14 +758,6 @@ fn placed(point: Point, like: Position) -> Position {
     }
 }
 
-/// The place that the zone `name` of a floor is. Behind the place's own name it has how that is
-/// turned: `structure_pos_ht_gate_01_r90` [V PK2].
-fn place_in_floor(name: &str) -> String {
-    let name = name.to_ascii_lowercase();
-    let turned = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    turned.strip_suffix("_r").unwrap_or(&name).to_owned()
-}
-
 /// The place of `object`. What stands there faces as the object does, but the map counts a turn
 /// from another side than a character's heading: a quarter further [F OpenVSRO, e404152d5].
 fn place_of(object: &NamedObject) -> Position {
@@ -1091,13 +1084,6 @@ mod tests {
         assert_eq!(free, [true, false, true]);
         ground.close(first);
         assert!(is_free(&ground, first));
-    }
-
-    #[test]
-    fn a_floor_names_a_place_and_how_it_is_turned() {
-        for name in ["structure_pos_ht_gate_01_r90", "STRUCTURE_POS_HT_GATE_01"] {
-            assert_eq!(place_in_floor(name), "structure_pos_ht_gate_01");
-        }
     }
 
     /// Who walks on the land goes through under a bridge and does not come out on

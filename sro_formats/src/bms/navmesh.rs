@@ -88,6 +88,14 @@ impl NavCell {
     }
 }
 
+/// The place that the zone `name` of a floor is. Behind the place's own name it has how that is
+/// turned: `structure_pos_ht_gate_01_r90` [V PK2].
+pub fn place_of_zone(name: &str) -> &str {
+    let turned = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let own = turned.strip_suffix("_r").or(turned.strip_suffix("_R"));
+    own.unwrap_or(name)
+}
+
 /// The zone that an event byte leads into: its lowest six bits are the zone, 0x40 is the way in
 /// and 0x80 the way out [F OpenVSRO, e404152d5].
 pub fn zone_into(event_zone: Option<u8>) -> Option<u8> {
@@ -283,6 +291,13 @@ impl BmsNavMesh {
         ways.filter_map(|(zone, cell)| Some((zone?, cell?)))
     }
 
+    /// The zones that are the place `name`, a bit for each.
+    pub fn zones_of_place(&self, name: &str) -> u64 {
+        let is_it = |zone: &String| place_of_zone(zone).eq_ignore_ascii_case(name);
+        let zones = (0..64).zip(&self.events).filter(|(_, zone)| is_it(zone));
+        zones.fold(0, |all, (bit, _)| all | 1 << bit)
+    }
+
     /// The zone that the cell is in. A mesh that names no zone is one itself, the first.
     pub fn zone_of(&self, cell: &NavCell) -> Option<u8> {
         cell.zone().or(self.events.is_empty().then_some(0))
@@ -312,4 +327,16 @@ fn parse_edges<T: Buf + BufExt>(cursor: &mut T, nav_flag: u32) -> Vec<NavEdge> {
         });
     }
     edges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_names_a_place_and_how_it_is_turned() {
+        for name in ["structure_pos_ht_gate_01_r90", "structure_pos_ht_gate_01"] {
+            assert_eq!(place_of_zone(name), "structure_pos_ht_gate_01");
+        }
+    }
 }
