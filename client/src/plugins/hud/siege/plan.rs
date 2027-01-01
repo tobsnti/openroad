@@ -705,6 +705,7 @@ mod tests {
             shows: format!("S{model}"),
             region: region_id(168, 97),
             at: [960.0, 0.0, 960.0],
+            yaw: 0.0,
         };
         let next = ["S200"; 4];
         let places = FortressPlaces::default()

@@ -431,6 +431,7 @@ mod tests {
             shows: "GATE_ONE".to_owned(),
             region: 0x4548,
             at: [0.0; 3],
+            yaw: 0.0,
         };
         let index = [("GATE_ONE".to_owned(), GATE as i32)];
         let tables = Tables {
