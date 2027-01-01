@@ -120,19 +120,27 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0011 | GPU capability baseline |
 | 0012 | Graphics presets and the configurable view range |
 | 0013 | Where the server work lives |
-| 0014 | One window renderer for all windows (proposed) |
-| 0015 | Server runtime: one writer, typed registrar (proposed) |
-| 0016 | Feature modules, cross-feature rules, extension points (proposed) |
-| 0017 | Wire identity: direction types, strict decoding, collection limits (proposed) |
-| 0018 | Persistence: one transaction per action, fail-closed (proposed) |
-| 0019 | Layers: worlds that lie over each other (proposed) |
-| 0020 | Connections are tasks on a few threads, tokio at the sockets only (proposed) |
-| 0021 | Positional sound and the distance curve (proposed) |
+| 0014 | One window renderer for all windows |
+| 0015 | Server runtime: one writer, typed registrar |
+| 0016 | Feature modules, cross-feature rules, extension points |
+| 0017 | Wire identity: direction types, strict decoding, collection limits |
+| 0018 | Persistence: one transaction per action, fail-closed |
+| 0019 | Layers: worlds that lie over each other |
+| 0020 | Connections are tasks on a few threads, tokio at the sockets only |
+| 0021 | Positional sound and the distance curve |
 | 0022 | The server reads the player's game files at its start |
 | 0023 | Client and server walk by the same rules |
 | 0024 | No request of a client may end the server |
 | 0025 | Crates have levels, and the shared ones do without Bevy |
 | 0026 | The client reads the archives directly, and a gap in them stops nothing |
+| 0027 | One reader for every table, and a line that does not read is an error |
+| 0028 | What no game file has comes from the owner's own database backup |
+| 0029 | Sight is a square and the eight around it |
+| 0030 | Quests come from the client's texts, and our own lists say what they leave out |
+| 0031 | A known deviation of the server has a switch |
+| 0032 | The gate runs on the developer's machine |
+| 0033 | Old ways shrink by a ratchet |
+| 0034 | The cost of a step is counted, and load comes from bots that speak the protocol |
 | 0040 | Scenes are states, and leaving one cleans up |
 | 0041 | Packets become messages |
 | 0042 | Net systems run without the HUD |
