@@ -606,7 +606,7 @@ pub fn on_delete_ack(
 /// Tell `text` as a notice over the world, where the original does
 /// [F OpenVSRO, e404152d5: CGInterface::ShowNotificationIfNonEmpty]. The rest of the client
 /// takes a toast of the warning kind for that.
-fn notice(
+pub(super) fn notice(
     toasts: &mut Option<MessageWriter<ShowToast>>,
     strings: Option<&ClientUiStrings>,
     (key, english): Text,

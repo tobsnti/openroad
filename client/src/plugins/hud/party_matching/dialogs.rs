@@ -56,11 +56,12 @@ use crate::plugins::hud::party::model::effective_setup;
 use crate::plugins::hud::party::ui::PartyWindowRequest;
 use crate::plugins::hud::party_matching::auto::{AutoQueue, Wish};
 use crate::plugins::hud::party_matching::model::{
-    ask_next, is_open, MatchDialog, MatchForm, PartyMatchState, HIGHEST_LEVEL, NO_RESULT, NO_TITLE,
-    PURPOSES, WRONG_LEVELS,
+    ask_next, is_open, notice, MatchDialog, MatchForm, PartyMatchState, HIGHEST_LEVEL, NO_RESULT,
+    NO_TITLE, PURPOSES, WRONG_LEVELS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::toast::ShowToast;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::net::party::{report_of, PartyCreateSetup, PartyRoster};
 use crate::plugins::textdata::{ClientMasteryData, ClientUiStrings, Tables};
@@ -1293,7 +1294,10 @@ fn on_dialog_button(
     fields: Query<(&FormField, &EditableText)>,
     tables: Res<Tables>,
     progress: Option<Res<PlayerProgress>>,
-    mut log: Option<ResMut<SystemMessageLog>>,
+    (mut log, mut toasts): (
+        Option<ResMut<SystemMessageLog>>,
+        Option<MessageWriter<ShowToast>>,
+    ),
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok(button) = buttons.get(activate.entity) else {
@@ -1311,9 +1315,11 @@ fn on_dialog_button(
             } else {
                 form.title.is_empty().then_some(NO_TITLE)
             };
-            // The dialog stays up, as in the original, and nothing goes out.
+            // The dialog stays up, as in the original, and nothing goes out. **Ours**: the
+            // notice too, since the board covers the system messages.
             if let Some(wrong) = wrong {
                 report_of(&mut log, Some(ui_strings), wrong, &[]);
+                notice(&mut toasts, Some(ui_strings), wrong);
                 return;
             }
             let setup = effective_setup(
@@ -1418,7 +1424,8 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<PartyMatchState>()
             .init_resource::<SystemMessageLog>()
-            .init_resource::<Tables>();
+            .init_resource::<Tables>()
+            .add_message::<ShowToast>();
         let (connection, _peer) = SilkroadConnection::loopback();
         app.world_mut().spawn((connection, AgentConnection));
         let parts = [FormField::LevelMin, FormField::LevelMax, FormField::Title];
@@ -1432,7 +1439,9 @@ mod tests {
             .id();
         app.world_mut().trigger(Activate { entity: ok });
         let log = app.world().resource::<SystemMessageLog>();
-        let said = log.iter().map(|line| line.text.clone()).collect();
+        let said = Vec::from_iter(log.iter().map(|line| line.text.clone()));
+        let noticed = app.world().resource::<Messages<ShowToast>>();
+        assert_eq!(noticed.len(), said.len());
         (queued::<AgentConnection>(app.world_mut()), said)
     }
 
