@@ -24,8 +24,7 @@
 //! instead of by a human at a mouse click; it is also what makes
 //! `combat::action_slot`'s busy timeout checkable
 //! (`grep -c 'releasing the slot'` over a run's log). Item-use (0x704C) is
-//! intentionally not driven here (needs itemdata from Data.pk2; see
-//! `docs/planning/ROADMAP_V2.md` Phase 2).
+//! intentionally not driven here (needs itemdata from Data.pk2).
 
 use std::env;
 use std::time::Duration;
@@ -406,7 +405,7 @@ fn netcheck_dump_group_spawns(
 // entity (0x7045 -> 0xB045) and attack it (0x7074 -> 0xB074). Item-use (0x704C) is deliberately NOT driven
 // here: resolving a real consumable slot -> packed type_id needs the client's
 // itemdata tables (Data.pk2), which the headless harness does not load, so it
-// belongs to a GUI play session (see docs/planning/ROADMAP_V2.md, Phase 2).
+// belongs to a GUI play session.
 // ---------------------------------------------------------------------------
 
 /// Shared state for the post-join action sequence.

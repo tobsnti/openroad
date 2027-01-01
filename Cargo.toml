@@ -75,10 +75,10 @@ codegen-units = 128
 #
 # `panic` stays `unwind` on purpose: Bevy's task pools and error handler rely on
 # unwinding. `strip = "debuginfo"` is explicit rather than left to the default because
-# linking this client with debuginfo has SIGBUSed a hosted GitHub runner before
-# (docs/planning/audit/sources/audit-build-test-deps.md) — the guarantee is load-bearing,
-# not cosmetic. It strips debuginfo only, not the symbol table, so a panic in a user's
-# shipped build still backtraces with function names, just without line numbers.
+# linking this client with debuginfo has SIGBUSed a hosted GitHub runner before — the
+# guarantee is load-bearing, not cosmetic. It strips debuginfo only, not the symbol table,
+# so a panic in a user's shipped build still backtraces with function names, just without
+# line numbers.
 [profile.release]
 lto = "thin"
 strip = "debuginfo"
