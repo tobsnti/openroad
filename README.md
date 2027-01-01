@@ -37,11 +37,11 @@ in a document.
   tie-breaker for every value we cannot otherwise derive — but where a modern engine can
   do better (rendering, UX, accessibility, portability, testability), we deliberately do,
   and say so. Wire compatibility with a real vSRO server is not negotiable.
-- SRO is a great game. We are big fans. This project is a fan project and does not aim to harm SRO. The goal is a cross-platform version of the game.
-- To access the structures without actively reverse engineering ourselves, we build on v1.188. There is enough publicly available material to read PK2 files. Network communication is designed accordingly, based on existing solutions. The goal is not to bypass protections of active SRO server operations.
-- The long-term goal is compatibility with other versions as well. v1.188 is only the first plugin.
-- This Rust-based client aims to work by simply being placed inside the Silkroad folder.
-- Users are responsible for downloading an appropriate SRO client version themselves. We do not provide links or downloads.
+- SRO is a great game, and we are big fans. The goal is a cross-platform version of it.
+- We build on v1.188, because its archives and its protocol are well documented in public.
+- The long-term goal is compatibility with other versions as well.
+- The client aims to work by simply being placed inside the Silkroad folder. It needs the files of an
+  installed v1.188 client, see [Game files](#game-files).
 
 ## Running a release build
 
