@@ -31,7 +31,7 @@ pub const EXIT: UiText = (
 
 const SPEECH: UiText = (
     "UIIT_MSG_FORTRESS_DUNGEON_INTRODUCE",
-    "Caves left for today - % d %s",
+    "Caves left for today - %d %s",
 );
 const IS_OPEN: UiText = (
     "UIIT_MSG_FORTRESS_DUNGEON_INTRODUCE_CREATED",
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(page(&SiegeDone::CaveOpened, &DialogPage::Options), None);
 
         let said = speech(&tables(), 1, cave(1, None, false));
-        let left = "Caves left for today - 1 No fortress instance dungeon has been created.";
+        let left = "Caves left for today - 1 There is no fortress dungeon yet.";
         assert_eq!(said, left);
     }
 }

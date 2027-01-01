@@ -125,7 +125,7 @@ fn line(entry: &GuildGpHistoryEntry, boxes: &BoxBuilder) -> String {
     let values = Vec::from_iter(values.iter().map(String::as_str));
     let template = boxes.text(
         "UIIT_MSG_GUILD_GP_HISTORY",
-        "[%s] gave up [%d] GP for [%s]. (%d/%d/%, d %d:%d)",
+        "[%s] paid [%d] GP for [%s]. (%d/%d/%d, %d:%d)",
     );
     format_template(&template, &values)
 }
@@ -174,7 +174,8 @@ mod tests {
             let world = app.world_mut();
             let mut texts = world.query::<&Text>();
             let texts = Vec::from_iter(texts.iter(world).map(|text| text.0.clone()));
-            let expected = "[Ann] gave up [300] GP for [Guild Growth]. (2026/12/28 12:5), [Bob] has spent [20] GP for [Guild Growth]. (2026/12/28 12:5)";
+            let expected = "[Ann] paid [300] GP for [Guild Growth]. (2026/12/28, 12:5)\n\n\
+                            [Bob] paid [20] GP for [Guild Growth]. (2026/12/28, 12:5)";
             assert!(texts.iter().any(|text| text == expected), "{texts:?}");
             press(world, true);
             let mut open = world.query::<&AtNpc>();

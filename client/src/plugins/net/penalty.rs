@@ -11,12 +11,12 @@ use crate::plugins::error_text::Shown;
 const SPEECH: Row = Row(
     Shown::Both,
     "UIIT_MSG_GM_PUNISHMENT_CHAT_BLOCK",
-    "A GM has blocked your chat until %d-%d-%d, % s %d:%d.",
+    "A GM has blocked your chat until %d-%d-%d, %s %d:%d.",
 );
 const TRADE: Row = Row(
     Shown::Both,
     "UIIT_MSG_GM_PUNISHMENT_TRADE_BLOCK",
-    "A GM has blocked your trading until %d-%d-%d, % s %d:%d.",
+    "A GM has blocked your trading until %d-%d-%d, %s %d:%d.",
 );
 
 pub struct PenaltyPlugin;

@@ -17,7 +17,7 @@ pub fn item_gained(name: &str, pieces: Option<u16>, ui: &ClientUiStrings) -> Sys
     };
     let template = ui.get_or(
         "UIIT_MSG_STATE_GET_ITEM_EXPENDABLE",
-        "You got [% s %d pieces].",
+        "You got [%s %d pieces].",
     );
     acquired(template, &[name, &pieces.to_string()])
 }
@@ -31,7 +31,7 @@ pub fn item_distributed(
 ) -> SystemMessageLine {
     let template = ui.get_or(
         "UIIT_MSG_PARTYGET_ITEM_EXPENDABLE",
-        "[% s %d pieces] goes to [%s].",
+        "[%s %d pieces] goes to [%s].",
     );
     SystemMessageLine {
         class: Some(SystemMessageClass::Party),

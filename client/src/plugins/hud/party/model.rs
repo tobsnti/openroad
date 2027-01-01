@@ -354,8 +354,8 @@ mod tests {
         assert_eq!(
             told,
             [
-                "[H P Potion 10 pieces] goes to [Kiro].",
-                "[B lade 1 pieces] goes to [Kiro].",
+                "[HP Potion 10 pieces] goes to [Kiro].",
+                "[Blade 1 pieces] goes to [Kiro].",
             ]
         );
     }

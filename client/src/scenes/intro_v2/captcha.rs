@@ -324,8 +324,10 @@ pub fn on_captcha_confirm_response(
                 commands.remove_resource::<CaptchaImageV2>();
             }
             Some(wrong_attempt) => {
-                let template =
-                    ui_strings.get_plain_or(ATTEMPTS_KEY, "Wrong image code. Tries allowed: %d, used: %d.");
+                let template = ui_strings.get_plain_or(
+                    ATTEMPTS_KEY,
+                    "Wrong image code. Tries allowed: %d, used: %d.",
+                );
                 info_text_writer.write(InfoTextV2Update(wrong_attempt_line(
                     &template,
                     wrong_attempt,

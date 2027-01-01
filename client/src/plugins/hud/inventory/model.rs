@@ -1103,10 +1103,10 @@ mod test {
         assert_eq!(
             system_messages(&app),
             [
-                "You got [H P Potion 20 pieces].",
-                "You got [H P Potion 30 pieces].",
+                "You got [HP Potion 20 pieces].",
+                "You got [HP Potion 30 pieces].",
                 "item [Blade]gained.",
-                "You got [H P Potion 5 pieces].",
+                "You got [HP Potion 5 pieces].",
             ]
         );
     }
