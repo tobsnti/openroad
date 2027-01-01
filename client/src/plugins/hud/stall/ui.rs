@@ -62,7 +62,7 @@ use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{stretched, SlotEdge};
+use crate::plugins::hud::slot::{stretched, SlotEdge, SlotPlus};
 use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
 use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
@@ -518,8 +518,11 @@ pub fn refresh_stall_window(
                         };
                         let edge = SlotEdge::of(item_row, Some(&row.item));
                         let edge = (edge, place.clone(), see_through);
-                        window.spawn((place, picture, pickable));
+                        window.spawn((place.clone(), picture, pickable));
                         window.spawn(edge);
+                        let over = (place, Pickable::IGNORE);
+                        let plus = SlotPlus::of(Some(&row.item));
+                        window.spawn(over).with_child(plus);
                     }
                     window.spawn(label(
                         row.name.clone(),

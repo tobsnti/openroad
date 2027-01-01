@@ -36,8 +36,9 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui::InteractionDisabled;
+use bevy::ui::{InteractionDisabled, VisualBox};
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::fit::FitText;
 
 use packets::agent::party::{
     PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchJoinResponse, PartyMatchListRequest,
@@ -186,6 +187,8 @@ const HEADERS: [(f32, f32, f32, &str, &str, &str, MatchSort); 8] = [
         MatchSort::Level,
     ),
 ];
+/// **Ours**: our face runs wider than the original's, and "Purpose" touched "Member".
+const HEADER_MARGIN: f32 = 3.0;
 /// `_SLOTLIST_DUMY` — `gil_shape.ddj` capping the chain over the scrollbar.
 const HEADER_DUMMY: (f32, f32, f32, f32) = (732.0, HEADER_Y, 16.0, HEADER_H);
 
@@ -402,7 +405,11 @@ pub fn spawn_match_window(
                 MatchHeader(sort),
                 Button,
                 Hovered::default(),
-                abs_node(rect, s),
+                // `FitText` keeps the words this far from the next header's
+                Node {
+                    padding: UiRect::horizontal(px(HEADER_MARGIN * s)),
+                    ..abs_node(rect, s)
+                },
             ));
             entity.observe(on_header_click);
             if let Some(art) = art {
@@ -416,6 +423,7 @@ pub fn spawn_match_window(
                     ImageNode {
                         image: asset_server.load(art),
                         image_mode: NodeImageMode::Stretch,
+                        visual_box: VisualBox::BorderBox,
                         ..default()
                     },
                 ));
@@ -436,6 +444,7 @@ pub fn spawn_match_window(
                     Text::new(ui_strings.get_or(key, fallback)),
                     TextColor(TEXT_COLOR),
                     text_line(&fonts, 0, Justify::Center, (0.0, 0.0, opaque_w, HEADER_H)),
+                    FitText::default(),
                 ));
             });
         }

@@ -482,7 +482,15 @@ fn build_enemy_page(
     let (fill, _) = windows.spawn(&gauge, root);
     windows.commands.entity(fill).insert(TwBarFill);
     if let (_, Some(percent)) = windows.spawn(&percent_label(gauge), root) {
-        windows.commands.entity(percent).insert(TwGaugePercent);
+        // the gauge is lower than the digits, so they also lie on the art around it
+        let shadow = TextShadow {
+            offset: Vec2::splat(look.scale),
+            color: Color::BLACK,
+        };
+        windows
+            .commands
+            .entity(percent)
+            .insert((TwGaugePercent, shadow));
     }
     let mut name = LayoutNode::from_element(name);
     let window = layouts.get(WINDOW_FILE, &files);

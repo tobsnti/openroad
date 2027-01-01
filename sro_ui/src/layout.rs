@@ -549,7 +549,13 @@ pub fn spawn_node(
             ..font.clone()
         };
         let (line, layout) = if has_lines(node) {
-            (LineHeight::default(), TextLayout::default())
+            // `justify_content` below places the block; within it the lines go the same way
+            let justify = match node.halign {
+                1 => Justify::Center,
+                2 => Justify::Right,
+                _ => Justify::Left,
+            };
+            (LineHeight::default(), TextLayout::justify(justify))
         } else {
             (LineHeight::Px(size), TextLayout::no_wrap())
         };

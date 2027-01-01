@@ -26,7 +26,6 @@ use packets::agent::prelude::{
     StorageTakeRequest,
 };
 
-use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
@@ -34,8 +33,8 @@ use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{HoverTeller, StorageState, STORAGE_SLOTS_PER_PAGE};
 use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
@@ -87,7 +86,6 @@ const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
 
 const NAME_COLOR: Color = Color::srgb_u8(255, 226, 123);
-const PRICE_COLOR: Color = Color::srgb_u8(255, 217, 83);
 
 #[derive(Component)]
 pub struct StorageWindowRoot;
@@ -182,12 +180,6 @@ pub fn sync_storage_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-
     commands.entity(window.content).with_children(|content| {
         // brighter backdrop across the whole pane (store-window precedent)
         content.spawn((
@@ -264,10 +256,6 @@ pub fn sync_storage_window(
                     let Some(icon) = row.and_then(|row| row.icon_path()) else {
                         continue;
                     };
-                    let opt_level = match &item.data {
-                        ItemTypeData::Equipment(eq) => eq.opt_level,
-                        _ => 0,
-                    };
                     cell_cmd.with_children(|slot| {
                         slot.spawn((
                             over_slot(),
@@ -280,20 +268,7 @@ pub fn sync_storage_window(
                         ));
                         slot.spawn(SlotEdge::of(row, Some(item)));
                         slot.spawn(StackCount::of(Some(item), item_data));
-                        if opt_level > 0 {
-                            slot.spawn((
-                                Text::new(format!("+{opt_level}")),
-                                text_font(font_index_px(1)),
-                                TextColor(PRICE_COLOR),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    right: Val::Px(2.0 * s),
-                                    top: Val::Px(1.0 * s),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        slot.spawn(SlotPlus::of(Some(item)));
                     });
                 }
             });

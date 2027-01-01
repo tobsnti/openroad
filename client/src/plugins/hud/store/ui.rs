@@ -52,7 +52,7 @@ use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
 use crate::plugins::hud::store::goods::GoodsPrices;
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
@@ -356,6 +356,7 @@ struct BuybackSlotArt {
     icon: Option<String>,
     edge: SlotEdge,
     count: StackCount,
+    plus: SlotPlus,
 }
 
 /// The filled slots of the strip from the left, each with the place of its item
@@ -369,6 +370,7 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
                 icon: row.and_then(|row| row.icon_path()),
                 edge: SlotEdge::of(row, Some(item)),
                 count: StackCount::of(Some(item), item_data),
+                plus: SlotPlus::of(Some(item)),
             };
             (index as u8, art)
         })
@@ -550,20 +552,7 @@ pub fn sync_store_window(
                                     Pickable::IGNORE,
                                 ));
                                 slot.spawn(SlotEdge::of(row, None));
-                                if good.opt_level > 0 {
-                                    slot.spawn((
-                                        Text::new(format!("+{}", good.opt_level)),
-                                        text_font(font_index_px(1)),
-                                        TextColor(PRICE_COLOR),
-                                        Node {
-                                            position_type: PositionType::Absolute,
-                                            right: Val::Px(2.0 * s),
-                                            top: Val::Px(1.0 * s),
-                                            ..default()
-                                        },
-                                        Pickable::IGNORE,
-                                    ));
-                                }
+                                slot.spawn(SlotPlus(good.opt_level));
                             });
                         }
                     }
@@ -736,6 +725,7 @@ pub fn sync_store_window(
                 }
                 slot.spawn(art.edge);
                 slot.spawn(art.count);
+                slot.spawn(art.plus);
             });
         }
     });
@@ -2194,12 +2184,14 @@ mod test {
             icon: Some(spear.to_string()),
             edge: SlotEdge::Rare,
             count: StackCount(Some(1)),
+            plus: SlotPlus(0),
         };
         // ref id 9 is not in itemdata: occupied, but no picture and no number
         let last = BuybackSlotArt {
             icon: None,
             edge: SlotEdge::None,
             count: StackCount(None),
+            plus: SlotPlus(0),
         };
         assert_eq!(strip, [(1, last), (0, first)]);
     }
