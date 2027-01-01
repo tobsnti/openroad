@@ -4,14 +4,15 @@
 //! Idea: pressing Esc in `GameWorld` toggles the menu, a window of the window
 //! service: the player's `ifsystemwnd.txt` (class `CIFSystemWnd`) places its
 //! buttons with their art and labels, and `ginterface.txt` gives the frame and
-//! the title. What is left here is what a press does, read from `UiCommand`. Restart and Exit don't act immediately — they drive the SRO
-//! logout handshake: the button sends a `LogoutRequest` (mode Exit/Restart), the
-//! server replies with a countdown, and the authoritative `LogoutSuccess`
-//! (0x300A) triggers the actual quit (`AppExit`) or restart (disconnect + back
-//! to the login scene). Esc during the countdown cancels the logout. `F10` asks
-//! in a box of its own and with a yes takes the way of Exit. Both
-//! countdown texts are the vanilla `UIIT_MSG_LOGOUT_REMAIN_TIME*` strings, which
-//! are mode-agnostic — one message for Exit and Restart alike.
+//! the title. What is left here is what a press does, read from `UiCommand`.
+//! Restart and Exit don't act immediately — they drive the SRO logout handshake:
+//! the button sends a `LogoutRequest` (mode Exit/Restart), the server replies with
+//! a countdown, and the authoritative `LogoutSuccess` (0x300A) triggers the actual
+//! quit (`AppExit`) or restart (disconnect + back to the login scene). Esc during
+//! the countdown cancels the logout. `F10` asks in a box of its own and with a yes
+//! takes the way of Exit. Both countdown texts are the vanilla
+//! `UIIT_MSG_LOGOUT_REMAIN_TIME*` strings, which are mode-agnostic — one message
+//! for Exit and Restart alike.
 
 use std::time::Duration;
 
