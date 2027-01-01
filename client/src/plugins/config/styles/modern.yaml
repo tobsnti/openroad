@@ -40,6 +40,8 @@ hud:
   target_percent: true
   # the time left of a buff as a number, too
   buff_time: true
+  # +N on every slot with an enhanced item
+  item_plus: true
   # the titles of the stalls do not cover each other
   spread_stall_titles: true
   # a window let go near an edge goes onto it

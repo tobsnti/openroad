@@ -58,7 +58,7 @@ use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotMark, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotMark, SlotPlus, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::store::quick::{QuickHand, QuickTrade};
 use crate::plugins::hud::underbar::model::PlayerProgress;
@@ -579,6 +579,7 @@ fn spawn_inventory_panel(
                     cell.spawn(clock(asset_server));
                     cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
+                    cell.spawn(SlotPlus::default());
                 });
             }
         });
@@ -723,6 +724,7 @@ fn spawn_equipment_panel(
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
                     cell.spawn(StackCount::default());
+                    cell.spawn(SlotPlus::default());
                 });
         }
 
@@ -1031,6 +1033,7 @@ pub fn refresh_inventory(
     >,
     mut edges: Query<&mut SlotEdge>,
     mut counts: Query<&mut StackCount>,
+    mut pluses: Query<&mut SlotPlus>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
     mut tab_labels: Query<(&InventoryTabLabel, &mut TextFont)>,
     mut gold: Query<(&mut Text, &mut TextColor), With<GoldText>>,
@@ -1060,6 +1063,7 @@ pub fn refresh_inventory(
         };
         let edge = SlotEdge::of(row, item);
         let count = StackCount::of(item, item_data);
+        let plus = SlotPlus::of(item);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1073,6 +1077,9 @@ pub fn refresh_inventory(
             }
             if let Ok(mut shown) = counts.get_mut(child) {
                 shown.set_if_neq(count);
+            }
+            if let Ok(mut shown) = pluses.get_mut(child) {
+                shown.set_if_neq(plus);
             }
             if let Ok(mut shown) = edges.get_mut(child) {
                 shown.set_if_neq(edge);
@@ -1089,6 +1096,7 @@ pub fn refresh_inventory(
         // loop needs the bag's count treatment too — without it an equipped
         // quiver rendered as a bare icon with no quantity at all.
         let count = StackCount::of(item, item_data);
+        let plus = SlotPlus::of(item);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1101,6 +1109,9 @@ pub fn refresh_inventory(
             }
             if let Ok(mut shown) = counts.get_mut(child) {
                 shown.set_if_neq(count);
+            }
+            if let Ok(mut shown) = pluses.get_mut(child) {
+                shown.set_if_neq(plus);
             }
             if let Ok(mut shown) = edges.get_mut(child) {
                 shown.set_if_neq(edge);

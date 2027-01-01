@@ -167,6 +167,9 @@ pub struct HudSettings {
     /// The time left of what works on the player stands as a short number under its icon
     /// (`hud::magic_state_board`). The original has the gauge alone.
     pub buff_time: bool,
+    /// Every slot with an enhanced item says its `+N` (`hud::slot::SlotPlus`). The original
+    /// says it in the tooltip alone.
+    pub item_plus: bool,
     /// The titles of the stalls that cover each other move apart, and farther ones are smaller
     /// (`hud::nameplates`). The original's lie over each other.
     pub spread_stall_titles: bool,
@@ -199,6 +202,7 @@ impl Default for HudSettings {
             gauge_glide: true,
             target_percent: true,
             buff_time: true,
+            item_plus: true,
             spread_stall_titles: true,
             window_snap: true,
             raise_on_click: true,

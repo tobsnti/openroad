@@ -3,16 +3,19 @@
 use std::sync::LazyLock;
 
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui::UiSystems;
 
-use packets::agent::character_data::{InventoryItem, COS_STATE_SUMMONED};
+use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_SUMMONED};
 use sro_textdata::media_path;
 
+use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::flipbook::{Flipbook, Sheet};
 use crate::plugins::hud::game_window::art_piece;
-use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::inventory::{awake_for, stack_count};
 use crate::plugins::textdata::ClientItemData;
 
@@ -89,6 +92,62 @@ fn write_stack_counts(
                 corner.spawn(art_piece(art, NodeImageMode::Stretch, rect, hud_scale()));
             }
         });
+    }
+}
+
+/// How far the item on a slot is enhanced, as a child of the slot: `+N` in its upper right corner,
+/// nothing at +0. Ours (`hud.item_plus`): the original says it in the tooltip alone
+/// [F OpenVSRO, e404152d5].
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[require(
+    Node = plus_line(),
+    Text,
+    TextFont = TextFont::from_font_size(plus_px()),
+    LineHeight = LineHeight::Px(plus_px()),
+    TextColor = TextColor(PLUS_COLOR),
+    TextLayout = TextLayout::justify(Justify::Right),
+    Pickable = Pickable::IGNORE
+)]
+pub struct SlotPlus(pub u8);
+
+const PLUS_COLOR: Color = Color::srgb_u8(255, 217, 83);
+
+fn plus_px() -> f32 {
+    text_px(font_index_px(1), hud_scale())
+}
+
+fn plus_line() -> Node {
+    Node {
+        height: Val::Auto,
+        padding: UiRect::all(percent(3)),
+        ..over_slot()
+    }
+}
+
+impl SlotPlus {
+    pub fn of(item: Option<&InventoryItem>) -> Self {
+        match item.map(|item| &item.data) {
+            Some(ItemTypeData::Equipment(equipment)) => Self(equipment.opt_level),
+            _ => Self(0),
+        }
+    }
+}
+
+/// Writes the levels that are new or have changed.
+fn write_slot_pluses(
+    mut pluses: Query<(&SlotPlus, &mut Text, &mut TextFont), Changed<SlotPlus>>,
+    config: Option<Res<ClientConfig>>,
+    fonts: Option<Res<FontAssets>>,
+) {
+    let on = config.is_none_or(|config| config.hud.item_plus);
+    for (&SlotPlus(level), mut text, mut font) in &mut pluses {
+        text.0 = match level {
+            1.. if on => format!("+{level}"),
+            _ => String::new(),
+        };
+        if let Some(fonts) = &fonts {
+            font.font = fonts.two.clone().into();
+        }
     }
 }
 
@@ -321,6 +380,7 @@ impl Plugin for SlotPlugin {
             PostUpdate,
             (
                 write_stack_counts,
+                write_slot_pluses,
                 (draw_slot_marks, blink).chain(),
                 (draw_slot_edges, run_slot_edges).chain(),
                 run_repair_flashes,
@@ -336,6 +396,7 @@ mod tests {
 
     use super::*;
     use crate::assets::textdata::{itemdata::ItemData, test_row};
+    use crate::plugins::config::tests::example_config;
     use crate::plugins::hud::store::ui::testing::stack;
 
     /// Item 7 lies in stacks of up to 50, item 8 alone.
@@ -422,6 +483,21 @@ mod tests {
         );
         assert_eq!(written(Some(7)), [at("7", 2.0)]);
         assert!(written(None).is_empty());
+    }
+
+    #[test]
+    fn an_enhanced_item_says_its_level_unless_the_style_is_the_original() {
+        for (item_plus, level, shown) in [(true, 3, "+3"), (true, 0, ""), (false, 3, "")] {
+            let mut config = example_config();
+            config.hud.item_plus = item_plus;
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default(), SlotPlugin))
+                .init_asset::<Image>()
+                .insert_resource(config);
+            let slot = app.world_mut().spawn(SlotPlus(level)).id();
+            app.update();
+            assert_eq!(app.world().get::<Text>(slot).unwrap().0, shown);
+        }
     }
 
     fn wolf(code: &str, icon: &str) -> ItemDataRow {
