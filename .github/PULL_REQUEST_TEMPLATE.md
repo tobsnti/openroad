@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- What does this change do, and why? Link the ticket: Closes #NN / Part of EP-XX. -->
+<!-- What does this change do, and why? Link the issue: Closes #NN / Part of #NN. -->
 
 ## Evidence
 

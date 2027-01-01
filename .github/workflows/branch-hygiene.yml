@@ -1,6 +1,6 @@
 # Weekly branch/issue hygiene robot.
 #
-# IDEA. EP-01 found 38 dead branches of 45 and 11 issues left open for work that had
+# IDEA. A count once found 38 dead branches of 45 and 11 issues left open for work that had
 # already merged. That mess is cheap to detect and expensive to let accumulate, so this
 # job re-derives both lists every week and keeps them in ONE tracking issue that it
 # edits in place — no issue spam, and deliberately no automation of the destructive
@@ -8,7 +8,7 @@
 #
 # It talks to the GitHub API only: no repository checkout, no cargo, no PK2 assets, no
 # network fetches — which is why it can run on a schedule in a repo whose real gate is
-# local `make ci` (Makefile:204-207). The sibling `build-*.yml` workflows do check out
+# local `make ci` (see the Makefile). The sibling `build-*.yml` workflows do check out
 # and compile, but only ever on manual dispatch, and they gate nothing — see
 # CONTRIBUTING.md.
 name: branch-hygiene
@@ -58,7 +58,7 @@ jobs:
           open_pr_heads = {p['headRefName'] for p in
                            gh('pr','list','--state','open','--limit','200','--json','headRefName')}
           # No --paginate here: with --jq it emits one JSON doc per page, which does
-          # not parse. 100 branches is far above this repo's ceiling (EP-01 capped it
+          # not parse. 100 branches is far above this repo's ceiling (once set
           # at 7); if it were ever exceeded the list would silently truncate, so the
           # count is asserted below.
           branches = gh('api', f'repos/{repo}/branches?per_page=100', '--jq', '[.[].name]')
