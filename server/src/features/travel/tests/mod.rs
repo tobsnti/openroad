@@ -1,4 +1,5 @@
 mod copies;
+mod doors;
 mod entry;
 mod exit;
 mod gates;
