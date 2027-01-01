@@ -7,7 +7,7 @@
 //! eight, as many as it takes: first the blessings, then the curses. That is what the
 //! original does [F OpenVSRO, e404152d5], and not the two rows of nine that
 //! `ifmagicstateboard.txt` has. Ours (`hud.buff_time`): the time left as a short number under
-//! each gauge, for which the rows stand further apart. Buff icons
+//! each gauge, for which the rows stand further apart; and a row ends before the target window. Buff icons
 //! are the buff skill's own icon (skilldata col 61); debuff icons come from
 //! the `icon/StateOdd/` status set. The board rebuilds when the buff/debuff
 //! set changes and the gauges and numbers track their timers every frame.
@@ -32,6 +32,8 @@ use packets::agent::prelude::{
     ActionCommand, Ailment, BadStatus, LinkInstance, ObjectActionRequest,
 };
 use sro_textdata::media_path;
+use sro_ui::fit::FitText;
+use sro_ui::screen::UiScreen;
 
 use self::question::Question;
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -46,6 +48,7 @@ use crate::plugins::hud::consignment::ui::icon;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::target_menu::TARGET_FRAME_W;
 use crate::plugins::net::academy::savings::{AcademyPoints, PointsFrom};
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::item_effects::ItemEffects;
@@ -64,7 +67,7 @@ use crate::plugins::textdata::Tables;
 const BOARD_POS: (f32, f32) = (220.0, 10.0);
 const SLOT: f32 = 20.0;
 const GAUGE_H: f32 = 4.0;
-/// How many icons a row has, how far they stand apart, and how much further down than their row
+/// How many icons a row has at most, how far they stand apart, and how much further down than their row
 /// the curses do [F OpenVSRO, e404152d5].
 const COLUMNS: usize = 8;
 const CELL: Vec2 = vec2(23.0, 27.0);
@@ -147,17 +150,30 @@ pub struct BoardSignature {
     mission_rewards: Vec<u32>,
     /// Whether the numbers stand under the gauges.
     times: bool,
+    columns: usize,
+}
+
+/// How many icons of a row stand left of the target window, which is in the middle of a screen
+/// `width` pixels of the original wide. **Ours**: the original lets that window cover the last ones.
+fn columns(width: f32) -> usize {
+    let room = (width - TARGET_FRAME_W) / 2.0 - BOARD_POS.0;
+    (((room + CELL.x - SLOT) / CELL.x) as usize).clamp(1, COLUMNS)
 }
 
 /// Where the icons of the blessings and of the curses stand, in pixels of the original. The curses
 /// begin under the rows of the blessings, of which there is always one.
-fn places(blessings: usize, curses: usize, times: bool) -> impl Iterator<Item = Vec2> {
+fn places(
+    blessings: usize,
+    curses: usize,
+    columns: usize,
+    times: bool,
+) -> impl Iterator<Item = Vec2> {
     let row_height = CELL.y + if times { TIME_H } else { 0.0 };
     let place = move |nth: usize, top: f32| {
-        let (column, row) = (nth % COLUMNS, nth / COLUMNS);
+        let (column, row) = (nth % columns, nth / columns);
         vec2(column as f32 * CELL.x, row as f32 * row_height + top)
     };
-    let rows = blessings.max(1).div_ceil(COLUMNS);
+    let rows = blessings.max(1).div_ceil(columns);
     let under = rows as f32 * row_height + CURSE_GAP;
     let blessings = (0..blessings).map(move |nth| place(nth, 0.0));
     blessings.chain((0..curses).map(move |nth| place(nth, under)))
@@ -207,9 +223,11 @@ pub fn update_magic_state_board(
     cam_query: Query<Entity, With<Camera2d>>,
     (asset_server, fonts): (Res<AssetServer>, Res<FontAssets>),
     config: Option<Res<ClientConfig>>,
+    screen: UiScreen,
     mut signature: Local<BoardSignature>,
     mut commands: Commands,
 ) {
+    let s = hud_scale();
     let current = BoardSignature {
         buffs: buffs
             .single()
@@ -231,13 +249,13 @@ pub fn update_magic_state_board(
         item_effects: effects.running(time.elapsed()).collect(),
         mission_rewards: missions.running(time.elapsed()).collect(),
         times: config.is_none_or(|config| config.hud.buff_time),
+        columns: screen.size().map_or(COLUMNS, |size| columns(size.x / s)),
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
         return;
     }
 
-    let s = hud_scale();
     let root = match root {
         Some(root) => root,
         None => {
@@ -296,7 +314,8 @@ pub fn update_magic_state_board(
     for ailment in BadStatus(current.ailments).ailments() {
         slots.push((Some(ailment_icon(ailment)), GaugeSource::Ailment(ailment)));
     }
-    let places = places(blessings, slots.len() - blessings, current.times);
+    let curses = slots.len() - blessings;
+    let places = places(blessings, curses, current.columns, current.times);
 
     commands
         .entity(root)
@@ -330,9 +349,19 @@ pub fn update_magic_state_board(
                     });
                 }
                 if current.times {
-                    board.spawn((
+                    // as wide as its icon, so that two numbers never touch
+                    let field = Node {
+                        position_type: PositionType::Absolute,
+                        left: px(x * s),
+                        top: px((y + SLOT + GAUGE_H) * s),
+                        width: px(SLOT * s),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    };
+                    let number = (
                         TimeLeft(source.clone()),
                         Text::default(),
+                        FitText::default(),
                         TextFont {
                             font: fonts.two.clone().into(),
                             font_size: FontSize::Px(text_px(font_index_px(TIME_FONT_INDEX), s)),
@@ -344,16 +373,9 @@ pub fn update_magic_state_board(
                             offset: Vec2::splat(s),
                             color: Color::BLACK,
                         },
-                        // as wide as the cell, in whose middle the icon stands
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px((x + (SLOT - CELL.x) / 2.0) * s),
-                            top: px((y + SLOT + GAUGE_H) * s),
-                            width: px(CELL.x * s),
-                            ..default()
-                        },
                         Pickable::IGNORE,
-                    ));
+                    );
+                    board.spawn((field, Pickable::IGNORE, children![number]));
                 }
                 // the time gauge: dark track under the icon, blue fill
                 // whose width tracks the remaining fraction
@@ -582,7 +604,7 @@ mod test {
     /// Without a blessing they stand where they do with one.
     #[test]
     fn a_full_row_goes_on_in_the_next() {
-        let at = |blessings, curses, times| Vec::from_iter(places(blessings, curses, times));
+        let at = |blessings, curses, times| Vec::from_iter(places(blessings, curses, 8, times));
         let nine = at(9, 9, false);
         assert_eq!(
             nine[7..10],
@@ -592,6 +614,19 @@ mod test {
         assert_eq!(at(8, 1, false)[8], vec2(0.0, 29.0));
         assert_eq!(at(0, 1, false), [vec2(0.0, 29.0)]);
         assert_eq!(at(9, 1, true)[8..], [vec2(0.0, 37.0), vec2(0.0, 76.0)]);
+    }
+
+    /// At 960 the eighth icon would be under the target window, at 800 the fourth.
+    #[test]
+    fn a_row_ends_before_the_target_window() {
+        assert_eq!([800.0, 960.0, 1024.0, 1920.0].map(columns), [3, 7, 8, 8]);
+        for width in [800.0, 960.0, 1024.0] {
+            let last = places(columns(width), 0, columns(width), true).last();
+            let right = BOARD_POS.0 + last.unwrap().x + SLOT;
+            assert!(right <= (width - TARGET_FRAME_W) / 2.0, "{width}");
+        }
+        let seven = Vec::from_iter(places(8, 0, 7, false));
+        assert_eq!(seven[7], vec2(0.0, 27.0));
     }
 
     #[test]
