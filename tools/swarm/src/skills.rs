@@ -716,7 +716,8 @@ impl Pupil {
         }
     }
 
-    /// What it does now. Until everybody is there who casts only tries what it lacks the MP for.
+    /// What it does now. Until everybody is there who casts only tries what it lacks the MP for,
+    /// all of that before it stands still for its cape, as it gets MP meanwhile.
     pub fn act(&mut self, now: Instant, signal: Option<Instant>) -> Vec<Packet> {
         let mut out = std::mem::take(&mut self.answers);
         let begun = signal.is_some_and(|signal| signal <= now);
@@ -742,7 +743,7 @@ impl Pupil {
         if let Some(caster) = &mut self.caster {
             let bare = self.buffs.is_empty();
             out.extend(caster.next(now, uid, self.wears && begun, bare));
-            if caster.is_busy() {
+            if !caster.idle {
                 return out;
             }
         }
@@ -786,6 +787,8 @@ struct Caster {
     moving: Option<Instant>,
     /// The HP and the bad states of those around it, as the server told them last.
     bars: HashMap<u32, (Option<u32>, u32)>,
+    /// There was nothing to try when it looked last.
+    idle: bool,
     /// It asked its friend into the party.
     asked_in: bool,
     /// The friend is dead, or is to be since then.
@@ -818,6 +821,7 @@ impl Caster {
             moves: VecDeque::new(),
             moving: None,
             bars: HashMap::new(),
+            idle: false,
             asked_in: false,
             dead: false,
             doomed: None,
@@ -850,10 +854,6 @@ impl Caster {
         let mut near: Vec<(f64, u32)> = all.filter(|(far, _)| *far <= NEAR).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.into_iter().map(|(_, uid)| uid).collect()
-    }
-
-    fn is_busy(&self) -> bool {
-        self.cast.is_some() || self.moving.is_some() || !self.moves.is_empty()
     }
 
     fn hears(&mut self, now: Instant, uid: u32, packet: &Packet) {
@@ -981,7 +981,9 @@ impl Caster {
             self.pause = Some(now + JOINS);
             return Some(PartyCreationRequest { unique_id, setup }.into());
         }
-        let Some((at, case, weapon, target)) = self.plan(now, uid, dressed) else {
+        let plan = self.plan(now, uid, dressed);
+        self.idle = plan.is_none();
+        let Some((at, case, weapon, target)) = plan else {
             self.dooms(now);
             let lacks =
                 |task: &Task| task.case != Case::Poor && self.mp < self.skill(task.skill).mp;
@@ -1148,7 +1150,7 @@ impl Caster {
 #[cfg(test)]
 mod tests {
     use packets::agent::ingame::{BuffAdd, EntityStateUpdate, LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
-    use packets::agent::inventory::InventoryOperationResponse;
+    use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
 
     use super::*;
 
@@ -1393,13 +1395,23 @@ mod tests {
 
         fn answers(&mut self, now: Instant, skills: &[Skill], asked: Packet) -> Vec<Packet> {
             match asked {
+                Packet::CapeRequest(CapeRequest { cape }) => {
+                    let unique_id = CASTER;
+                    vec![CapeResponse::Worn { unique_id, cape }.into()]
+                }
                 Packet::InventoryOperationRequest(InventoryOperationRequest::Move(step)) => {
                     if step.target == HAND {
                         self.weapon = step.source;
                     }
+                    let moved = InventoryOperationResult::Move {
+                        source: step.source,
+                        target: step.target,
+                        amount: step.amount,
+                        chained: Vec::new(),
+                    };
                     let moved = InventoryOperationResponse {
                         result: 1,
-                        operation: None,
+                        operation: Some(moved),
                         error: None,
                     };
                     vec![moved.into()]
@@ -1484,19 +1496,33 @@ mod tests {
             skill(6, &[Case::Dead]),
         ];
         let skills = skills(&all);
-        let (mut caster, mut server) = (Caster::new(Arc::clone(&skills), 0), Server::default());
-        let mut now = Instant::now();
-        // Ten minutes, of which it stands still for its cape in the first 20 seconds.
+        let account = Account {
+            user: Role::Caster.user(257),
+            password: String::new(),
+            place: None,
+            probe: String::new(),
+            weapon: String::new(),
+        };
+        let mut pupil = Pupil::new(&skills, &account).unwrap();
+        pupil.uid = Some(CASTER);
+        let (mut server, start) = (Server::default(), Instant::now());
+        // Ten minutes, of which the others take twenty seconds to come.
         for beat in 0..12_000 {
-            now += Duration::from_millis(50);
-            let asked = caster.next(now, CASTER, beat > 400, true);
-            let mut heard = asked.map_or(Vec::new(), |it| server.answers(now, &all, it));
+            let now = start + Duration::from_millis(50) * beat;
+            let asked = pupil.act(now, Some(start + Duration::from_secs(20)));
+            if asked.iter().any(|it| matches!(it, Packet::CapeRequest(_))) {
+                // While it stands still for its cape it gets MP.
+                let came = skills.came.lock().unwrap();
+                assert!((0..all.len()).all(|at| came.contains_key(&(0, at, Case::Poor))));
+            }
+            let answers = |it| server.answers(now, &all, it);
+            let mut heard: Vec<Packet> = asked.into_iter().flat_map(answers).collect();
             if skills.seen().doomed.pop().is_some() {
                 heard.push(server.friend(LIFE_STATE_DEAD));
             }
-            heard
-                .iter()
-                .for_each(|packet| caster.hears(now, CASTER, packet));
+            for (opcode, data) in heard.into_iter().map(Packet::into_serialize) {
+                pupil.hear(now, opcode, &data);
+            }
         }
         let came = skills.came.lock().unwrap();
         for (at, skill) in all.iter().enumerate() {
