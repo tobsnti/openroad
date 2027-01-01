@@ -11,7 +11,10 @@ you see the repository for the first time.
 2. [Building blocks](02-building-blocks.md): the crates, what each is for, and which may use
    which.
 
-3. Then the side you want to work on:
+3. [Runtime](03-runtime.md): what happens between client and server at a login, a blow, a
+   purchase and a teleport.
+
+4. Then the side you want to work on:
    - the server: [`server-features.md`](../server-features.md) shows how a feature is built,
      [`server-database.md`](../server-database.md) how to run it on a database;
    - the client: [`client-features.md`](../client-features.md), and
@@ -20,9 +23,8 @@ you see the repository for the first time.
      [opcodes](../protocol/opcodes.md);
    - the game's files: [`formats/`](../formats/README.md).
 
-4. Before the first change: [`AGENTS.md`](../../AGENTS.md) has the commands and the rules in
-   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green and which sources may be
-   used.
+5. Before the first change: [`AGENTS.md`](../../AGENTS.md) has the commands and the rules in
+   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green.
 
 ## The decisions behind it
 
