@@ -1118,6 +1118,16 @@ When its time is up, everybody in a copy goes back to where it was, and then the
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
 
+What goes on in a copy is in the user's data too: when the monsters before a door are dead, it
+opens and the next ones wake. `server/src/trigger.rs` reads these triggers, and
+`server/src/features/monster/trigger.rs` counts the dead of each copy and does what follows. A
+kind of event, condition or action that the server does not know yet gets a variant in
+`server/src/trigger.rs`; until then a trigger that waits for it is left out.
+
+The doors of a world stand in each copy of it on their own, shut at first (`server/src/door.rs`).
+`world.switch_door(layer, name, is_open)` opens or shuts the one with this name in
+`eventzonedata.txt`, both for those who walk there and for those who see it (0x351E).
+
 Who may go in is in the world's data too (`entry` and `lock` in `server/src/gameworld.rs`), and
 `server/src/features/travel/entry.rs` holds everybody to it. Who came into a copy of a world with a
 `lock` waits for so long before it may go into another copy of the worlds of that group. Its
