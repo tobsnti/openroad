@@ -40,7 +40,7 @@ const TALK_GAP_STOP: f32 = 24.0;
 const TALK_GAP_SLACK: f32 = 4.0;
 /// From how far the server lets it deal with an NPC [F OpenVSRO, e404152d5]. A
 /// gate building may be 20 farther away.
-const TALK_REACH: f32 = 300.0;
+pub const TALK_REACH: f32 = 300.0;
 /// How far from a stall's owner the original's client stops, and from how far
 /// the server lets a visitor in [F OpenVSRO, 3fd41c714].
 const STALL_GAP_STOP: f32 = 80.0;
