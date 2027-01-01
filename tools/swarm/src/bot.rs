@@ -25,6 +25,7 @@ use packets::Packet;
 use crate::ablauf::Runner;
 use crate::accounts::{Account, Place};
 use crate::fight::Fighter;
+use crate::jobs::Worker;
 use crate::link::{Link, LinkError};
 use crate::probe::{self, Probe};
 use crate::scene::{Action, CueAction, Rng, Scene, Start};
@@ -63,6 +64,8 @@ pub struct Bot {
     pub fighter: Option<Fighter>,
     /// Its part in the scene's ablauf.
     pub ablauf: Option<Runner>,
+    /// Its job.
+    pub worker: Option<Worker>,
     rng: Rng,
     sitting: bool,
     chat_index: u8,
@@ -265,6 +268,7 @@ impl Bot {
             quiet: (0, Instant::now()),
             fighter: None,
             ablauf: None,
+            worker: None,
             timings: Timings {
                 gateway: gateway_time,
                 agent: agent_time,
@@ -295,6 +299,9 @@ impl Bot {
                     }
                     if let Some(ablauf) = &mut self.ablauf {
                         ablauf.hear(Instant::now(), opcode, &data);
+                    }
+                    if let Some(worker) = &mut self.worker {
+                        worker.hear(Instant::now(), opcode, &data);
                     }
                     match opcode {
                         PET_DATA if data.len() >= 4 => {
@@ -367,7 +374,8 @@ impl Bot {
         }
     }
 
-    /// What it does in the fight now.
+    /// What it does for its job now, and only else what it does in the fight: a blow would end
+    /// what it began.
     pub fn fight(
         &mut self,
         now: Instant,
@@ -375,8 +383,16 @@ impl Bot {
         ready: Option<Instant>,
     ) -> Result<(), String> {
         let signal = self.signal(scene, ready);
-        let frames = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
-        for packet in frames {
+        let mut out = Vec::new();
+        if let Some(worker) = &mut self.worker {
+            let foes = worker.foes(now);
+            let fights = self.fighter.as_mut().is_some_and(|f| f.meets(now, foes));
+            out = worker.act(now, signal, fights);
+        }
+        if let Some(fighter) = self.fighter.as_mut().filter(|_| out.is_empty()) {
+            out = fighter.act(now, signal);
+        }
+        for packet in out {
             send(&mut self.link, packet)?;
         }
         Ok(())

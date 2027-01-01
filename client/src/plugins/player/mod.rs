@@ -15,6 +15,7 @@ use crate::assets::bsr::resource::{
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::core::chat::ChatAppExt;
 use crate::plugins::camera::shake::DelayedShake;
 use crate::plugins::combat::{Blow, DamagePopup, EntityDied, Fallen, HitcountSet, KnockdownHit};
 use crate::plugins::cos::CosEntity;
@@ -25,7 +26,6 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::hud::death::player_is_dead;
-use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
@@ -70,6 +70,7 @@ pub(crate) mod structure;
 use sit::{player_sits, Posture};
 
 use crate::core::animation::Gait;
+use crate::core::hands::hands_are_free;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -482,19 +483,22 @@ impl Plugin for PlayerPlugin {
             )
             // Optimistic: start moving on the click; the server response
             // reconciles (or a rejection stops the player) in game_scene. The
-            // server takes no step of who is dead, at a stall or sits.
+            // server takes no step of who is dead, at a stall or sits, and the original
+            // sends none while the hands are busy.
             .add_systems(
                 Update,
                 apply_local_move_order
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead))
-                    .run_if(not(is_at_a_stall))
+                    .run_if(hands_are_free)
                     .run_if(not(player_sits)),
             )
             .add_systems(
                 Update,
-                (sit::on_motion_update, sit::get_up_to_go).run_if(in_state(SceneState::GameWorld)),
+                (sit::on_motion_update, sit::get_up_to_go, sit::sit_by_chat)
+                    .run_if(in_state(SceneState::GameWorld)),
             )
+            .add_chat_command(sit::SIT_COMMAND)
             .add_systems(
                 Update,
                 steer::steer
@@ -1640,6 +1644,18 @@ fn rebuild_stance_on_weapon_change(
                 .try_remove::<(MovementAnims, OneShotAttack)>();
         }
     }
+}
+
+/// The clips of this body start anew, as those of one that just came: who died meanwhile lies
+/// there ([`lay_out_fallen_bodies`]).
+pub(crate) fn start_clips_anew(body: &mut EntityWorldMut) {
+    body.remove::<(
+        MovementAnims,
+        OneShotAttack,
+        ChargingCast,
+        KnockedDown,
+        DeadWrapper,
+    )>();
 }
 
 /// The group of the weapon and the set of the costume.

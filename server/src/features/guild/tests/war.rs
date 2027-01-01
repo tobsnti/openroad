@@ -69,8 +69,10 @@ fn a_war_begins_with_the_yes_of_the_other_master() {
     let head = [&[10][..], &hero_uid.to_le_bytes(), &text("OpenRoad")].concat();
     let question = (0x3080, [head, terms].concat());
     assert_eq!(told(&mut world, kiro), [question]);
+    assert!(!world.known_guild(1).unwrap().at_war);
 
     answer(&mut world, kiro, &[1, 1]);
+    assert!(world.known_guild(1).unwrap().at_war);
     let at_war = [peace(0, 1), peace(0, 2)];
     let sides = [1, 0, 0, 0, 2, 0, 0, 0];
     let began = |enemy: &str| {

@@ -18,18 +18,14 @@ a `u32`; `.bmt` uses six flag bits, not thirty-two; `.ddj`'s size field is
 unreliable).
 
 A few formats have **no openroad parser yet**. Those files say so at the top and
-mark their layout unverified — treat them as a lead, not a fact. Pages whose whole
-content would have been a restatement of an unlicensed upstream description, with
-nothing of our own added, are not kept here at all.
+mark their layout unverified — treat them as a lead, not a fact. A page that could only
+repeat what another site says is not kept here.
 
 Every file names the external reference it was cross-checked against. Where that
 is the [SilkroadDoc wiki](https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki),
-the citation is a pointer for the reader, not a statement that the text came from
-there: that wiki carries no licence, so this project takes **facts and field
-layouts** from it and does not copy its prose, pseudocode or ImHex patterns.
-The same rule governs every other unlicensed source — see
-[`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) for what each licence class permits
-and for the material this repository deliberately does not publish.
+the citation is a pointer for the reader: the page takes facts and field layouts from
+there, and its text is our own. How sources are named is in
+[`../../CONTRIBUTING.md`](../../CONTRIBUTING.md).
 
 ## Formats
 

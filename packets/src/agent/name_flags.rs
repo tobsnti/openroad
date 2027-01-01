@@ -1,5 +1,5 @@
-//! The marks by the name of a character. Others see them too: they are in its record
-//! ([`PlayerBytes::name_flags`](crate::agent::entity_spawn::PlayerBytes)).
+//! The marks by the name of a character and over its head. Others see them too: they are in its
+//! record ([`PlayerBytes::name_flags`](crate::agent::entity_spawn::PlayerBytes)).
 //!
 //! No frame of the two packets is captured. They are as the original client builds and
 //! reads them `[F OpenVSRO, e404152d5]`.
@@ -14,6 +14,9 @@ use sro_macro_derive::*;
 
 /// The sprout of a beginner.
 pub const NAME_FLAG_BEGINNER: u8 = 1;
+
+/// The mark over the head of a character that wants to help others.
+pub const NAME_FLAG_HELPER: u8 = 2;
 
 /// The highest level a character may ever have had for the sprout `[F OpenVSRO, e404152d5]`.
 pub const BEGINNER_MAX_LEVEL: u8 = 19;

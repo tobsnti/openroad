@@ -7,9 +7,21 @@
 //! control (no resinfo block has a sound key), so a click takes the row of the
 //! button family. Opening and closing a window already sound through the
 //! client's window order, which sees the windows of the window service too.
+//!
+//! The click belongs to a press of the button, not to every `Activate`: a
+//! shortcut raises `Activate` on a button as well (Escape on a window's (X),
+//! Enter on a dialog's OK, `focus`), and the original closes or confirms then
+//! without pressing the button, so without its click [F OpenVSRO, e404152d5].
+//! So the click listens to the player's input where `bevy_ui_widgets`' button
+//! turns it into `Activate`, under the button's own conditions.
 
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::ButtonState;
+use bevy::input_focus::FocusedInput;
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
+use bevy::ui::{InteractionDisabled, Pressed};
+use bevy::ui_widgets::Button;
 
 /// The object column of the UI rows of `effectsound.txt`.
 pub const UI_OBJECT: &str = "UI";
@@ -26,35 +38,100 @@ pub struct UiSound {
     pub source: Entity,
 }
 
-/// The message, and the click of every button: `Activate` is the widget's
-/// release inside an enabled button.
+/// The message, and the click of every button the player presses.
 pub struct UiSoundPlugin;
 
 impl Plugin for UiSoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<UiSound>().add_observer(click_sound);
+        app.add_message::<UiSound>()
+            .add_observer(click_on_release)
+            .add_observer(click_on_key);
     }
 }
 
-fn click_sound(activate: On<Activate>, mut sounds: MessageWriter<UiSound>) {
-    sounds.write(UiSound {
-        handle: BUTTON_CLICK,
-        source: activate.entity,
-    });
+/// Released inside a pressed, enabled button (`bevy_ui_widgets` 0.20.1,
+/// `button.rs:60-76`), the original's click.
+fn click_on_release(
+    click: On<PointerClick>,
+    buttons: Query<(Has<Pressed>, Has<InteractionDisabled>), With<Button>>,
+    mut sounds: MessageWriter<UiSound>,
+) {
+    let Ok((pressed, disabled)) = buttons.get(click.entity) else {
+        return;
+    };
+    if pressed && !disabled {
+        sounds.write(UiSound {
+            handle: BUTTON_CLICK,
+            source: click.entity,
+        });
+    }
+}
+
+/// Enter or Space on the focused, enabled button (`button.rs:39-58`). A
+/// deliberate deviation: the same press does not depend on the input device.
+fn click_on_key(
+    key: On<FocusedInput<KeyboardInput>>,
+    buttons: Query<Has<InteractionDisabled>, With<Button>>,
+    mut sounds: MessageWriter<UiSound>,
+) {
+    let input = &key.input;
+    let press = input.state == ButtonState::Pressed && !input.repeat;
+    let activates = press && matches!(input.key_code, KeyCode::Enter | KeyCode::Space);
+    let Ok(disabled) = buttons.get(key.focused_entity) else {
+        return;
+    };
+    if activates && !disabled {
+        sounds.write(UiSound {
+            handle: BUTTON_CLICK,
+            source: key.focused_entity,
+        });
+    }
 }
 
 #[cfg(test)]
 mod test {
     use std::collections::HashMap;
+    use std::time::Duration;
 
+    use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
+    use bevy::input::keyboard::Key;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerButton, PointerId};
+    use bevy::ui_widgets::Activate;
+    use bevy::window::Window;
     use sro_layout::preprocess::Defines;
     use sro_layout::tree::read_resinfo;
     use sro_textdata::effectsound::{EffectSoundTable, SoundAddress};
 
     use super::*;
 
-    /// PLAN M3.2h: a layout's button, activated, asks for the button
-    /// family's row, and the address it names is a row of the table.
+    fn sounds(world: &mut World) -> Vec<UiSound> {
+        world.resource_mut::<Messages<UiSound>>().drain().collect()
+    }
+
+    /// The mouse button released inside `button`, as picking reports it.
+    fn release_inside(world: &mut World, button: Entity) {
+        let target = NormalizedRenderTarget::Image(ImageRenderTarget {
+            handle: Handle::default(),
+            scale_factor: 1.0,
+        });
+        let location = Location {
+            target,
+            position: Vec2::ZERO,
+        };
+        world.trigger(PointerClick {
+            entity: button,
+            pointer: Pointer::new(PointerId::Mouse, location),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: Duration::from_millis(10),
+            count: 1,
+        });
+    }
+
+    /// PLAN M3.2h: a layout's button, pressed and released inside, asks for
+    /// the button family's row, and the address it names is a row of the table.
     #[test]
     fn a_button_click_asks_for_the_button_row() {
         let mut app = App::new();
@@ -81,9 +158,10 @@ mod test {
             1.0,
         );
         world.flush();
-        world.trigger(Activate { entity: button });
+        world.entity_mut(button).insert(Pressed);
+        release_inside(world, button);
 
-        let heard: Vec<UiSound> = world.resource_mut::<Messages<UiSound>>().drain().collect();
+        let heard = sounds(world);
         assert_eq!(
             heard,
             [UiSound {
@@ -99,6 +177,31 @@ mod test {
         .unwrap();
         let address = SoundAddress::new(UI_OBJECT, heard[0].handle);
         assert_eq!(table.sounds(&address).len(), 2);
+    }
+
+    /// The `Activate` of a shortcut (Escape on the (X), Enter on the OK)
+    /// presses no button and makes no click; Enter on the focused button is a
+    /// press and clicks.
+    #[test]
+    fn a_shortcut_makes_no_click_and_enter_on_the_focused_button_does() {
+        let mut app = App::new();
+        app.add_plugins(UiSoundPlugin);
+        let world = app.world_mut();
+        let window = world.spawn(Window::default()).id();
+        let button = world.spawn((Button, ChildOf(window))).id();
+        world.trigger(Activate { entity: button });
+        assert!(sounds(world).is_empty(), "a shortcut");
+
+        let enter = KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        };
+        world.trigger(FocusedInput::new(button, enter, window));
+        assert_eq!(sounds(world).len(), 1, "Enter on the focused button");
     }
 
     /// The handle against the player's table: the copy the client loads has

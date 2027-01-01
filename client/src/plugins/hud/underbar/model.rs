@@ -83,7 +83,7 @@ pub struct QuickSlots {
     /// e404152d5]. That the bar shows them meanwhile is **ours**. The data only
     /// puts them on the places of the ten that show.
     pub space: bool,
-    /// Absolute index of the armed slot (the arrow indicator), if any.
+    /// Absolute index of the slot used last (the arrow indicator), if any.
     ///
     /// Arming expires — see [`QuickSlots::arm`] and `ui::fade_armed_slot`.
     pub armed: Option<u8>,
@@ -91,7 +91,7 @@ pub struct QuickSlots {
     /// clock. `None` whenever `armed` is `None`; keep the two in step by
     /// arming through [`Self::arm`] rather than assigning the field.
     pub armed_at: Option<f64>,
-    /// Slot pressed while already armed — the activation fires on the
+    /// The slot the left button went down on — the activation fires on the
     /// matching `Click` (release without drag), so a press-and-drag lifts
     /// the slot content instead of casting.
     pub pending_activate: Option<u8>,
@@ -144,16 +144,13 @@ impl QuickSlots {
 
     /// Arm `index`, stamping the moment so the indicator can expire.
     ///
-    /// The single writer for both fields: arming is what the ring draws *and*
-    /// what a second mouse press casts from, so a stamp that drifted from
-    /// `armed` would leave a slot that fires with no ring to say so.
+    /// The single writer for both fields, so that the ring always has its age.
     pub fn arm(&mut self, index: u8, now: f64) {
         self.armed = Some(index);
         self.armed_at = Some(now);
     }
 
-    /// Drop the arming. The ring disappears with it, and the next press on
-    /// that slot arms again instead of casting.
+    /// Drop the arming. The ring disappears with it.
     pub fn disarm(&mut self) {
         self.armed = None;
         self.armed_at = None;

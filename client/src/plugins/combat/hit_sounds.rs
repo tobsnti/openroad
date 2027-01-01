@@ -102,6 +102,7 @@ pub(super) fn sound_hits(
                     emitter: *emitter,
                     path: row.path.clone(),
                     volume: row.gain(),
+                    varied: true,
                 };
                 commands.spawn(DelayedSound::new(*delay, sound));
             }

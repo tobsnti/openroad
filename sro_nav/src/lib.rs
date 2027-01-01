@@ -7,6 +7,7 @@ use sro_formats::nvm::REGION_SIZE;
 
 mod circle;
 pub mod edges;
+mod path;
 
 pub use circle::Circle;
 use edges::{classify_crossing, edge_param, segments_intersect, side_of, EdgeCross, EdgeProbe};
@@ -340,7 +341,7 @@ impl<M: NavMeshes> Walk<'_, M> {
                     flag: &edge.flag,
                 };
                 let is_stopped = match classify_crossing(a, b, &probe) {
-                    Some(EdgeCross::Blocked) => true,
+                    Some(EdgeCross::Blocked) => !lets_through(nav, edge, &probe, a),
                     Some(EdgeCross::Passable) => is_outside(nav, edge, &probe, a),
                     None => false,
                 };
@@ -470,7 +471,9 @@ impl<M: NavMeshes> Walk<'_, M> {
                     continue;
                 }
                 match crossing {
-                    Some(EdgeCross::Blocked) => return Some(ObjectCrossing::Blocked),
+                    Some(EdgeCross::Blocked) if !lets_through(nav, edge, &probe, a) => {
+                        return Some(ObjectCrossing::Blocked)
+                    }
                     // Crossing the border of the walkable area outwards.
                     Some(EdgeCross::Passable) if is_outline => {
                         // An Underpass outline edge is the fall-off boundary of
@@ -541,9 +544,7 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// A passable outline crossing alone isn't enough to conclude the mover
     /// went *in*: the same edge is crossed on the way out, and a segment can
     /// clip a corner. Asking whether a walkable triangle covers the
-    /// destination settles it, and avoids leaning on `NavEdge::src_cell` /
-    /// `dst_cell` side semantics — the same reasoning that made blocking
-    /// non-directional (see [`edges`]).
+    /// destination settles it.
     ///
     /// Ranking matches [`best_object_surface`](Self::best_object_surface): an
     /// object whose outline meets the seam just walked off wins outright,
@@ -902,15 +903,32 @@ fn on_movers_storey(
     (edge_y - mover_y).abs() <= OBJECT_BLOCK_Y_BAND
 }
 
+/// Whether a blocked `edge`, `probe` in the plane, holds back only who comes from its other
+/// side than `a`: each of the two block bits shuts one direction. Just 26 edges have only
+/// one of them, among them the rims of the start places in the arenas, which let out and
+/// not back in [V PK2].
+fn lets_through(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2) -> bool {
+    let side = side_of_cell(nav, edge.src_cell, probe, a);
+    side > 0.0 && !edge.flag.is_blocked_src_to_dst()
+        || side < 0.0 && !edge.flag.is_blocked_dst_to_src()
+}
+
 /// Whether `a` lies on the outer side of the outline `edge`, `probe` in the plane. Only its
-/// inner side has a cell, whose corners the line of the edge does not part.
+/// inner side has a cell.
 fn is_outside(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2) -> bool {
-    let cell = nav.cells.get(usize::from(edge.src_cell.min(edge.dst_cell)));
+    side_of_cell(nav, edge.src_cell.min(edge.dst_cell), probe, a) < 0.0
+}
+
+/// Positive if `a` lies on the same side of an edge, `probe` in the plane, as its `cell`,
+/// negative if on the other, and 0 without a cell. The line of the edge does not part the
+/// corners of the cell.
+fn side_of_cell(nav: &BmsNavMesh, cell: u16, probe: &EdgeProbe, a: Vec2) -> f32 {
     let side = |at: Vec2| side_of(probe.src, probe.dst, at);
     let corner = |vertex: u16| nav.vertices[usize::from(vertex)].position.xz();
     // The two corners on the edge itself count nothing.
     let inner = |cell: &NavCell| cell.vertices.map(corner).map(side).iter().sum::<f32>();
-    cell.is_some_and(|cell| inner(cell) * side(a) < 0.0)
+    let cell = nav.cells.get(usize::from(cell));
+    cell.map_or(0.0, |cell| inner(cell) * side(a))
 }
 
 /// The triangles a downward probe from `origin` along `dir` (object-local)

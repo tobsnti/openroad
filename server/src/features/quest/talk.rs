@@ -5,7 +5,7 @@
 //! character can say leads to what the NPC says next, so each step of the talk is a
 //! function and nothing has to be kept between them.
 
-use super::journal::{self, Journals};
+use super::journal::{self, Journal, Journals};
 use super::{hours, quest, reward, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
@@ -26,6 +26,8 @@ pub(super) enum Matter {
     Alone,
     /// It gave the quest to as many as can have it, and will give it again.
     Full,
+    /// The character did the quest today and can do it once a day.
+    Today,
     /// It gave the quest, which is not done, and what is left of it.
     Running(Left),
     /// It hands over once more what it does for the goal of this number: the character has
@@ -66,7 +68,8 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
         let times = |id| journal.map_or(0, |journal| journal.times(id));
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
-        let next = quest.after.iter().all(|(id, often)| times(*id) >= *often);
+        let done = |(id, often): (&u32, &u32)| times(*id) >= *often;
+        let next = quest.after.iter().all(|one| one.iter().any(done));
         let lost = |id: &u32| journal.is_some_and(|journal| journal.lost.contains(id));
         let next = next && quest.instead.iter().all(lost);
         let country = world.refdata().country(character.ref_id);
@@ -76,9 +79,12 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let place = |(_, trial)| trial::place(world, trial).is_some();
         let can = left && next && !lost(&quest.id) && fits && dressed;
         let can = can && quest.trial().is_none_or(place) && hours::is_given(world, quest);
+        let today = |journal: &Journal| journal.did_today(quest.id);
+        let waits = quest.is_daily() && journal.is_some_and(today);
         let offer = match alone && quest.is_hunt() {
             _ if hours::is_full(world, quest) => Matter::Full,
             true => Matter::Alone,
+            false if waits => Matter::Today,
             false => Matter::Offer {
                 again: times(quest.id) > 0,
             },
@@ -223,6 +229,7 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
         Matter::Offer { again: true } => quest.text(Text::Again),
         Matter::Alone => quest.text(Text::Alone),
         Matter::Full => quest.places.as_ref().map_or(NOTHING, |places| &places.full),
+        Matter::Today => quest.text(Text::Today),
         Matter::Running(left) => running(quest, left),
         Matter::Refill(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.again),
         Matter::Tomorrow(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.tomorrow),

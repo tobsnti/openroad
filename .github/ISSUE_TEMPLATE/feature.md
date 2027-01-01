@@ -22,4 +22,4 @@ labels: ''
 
 ## Evidence & pointers
 
-<!-- File paths, opcodes, docs/formats or docs/net-*.md refs, RESOURCES.md entries (respect license notes). -->
+<!-- File paths, opcodes, docs/formats or docs/net-*.md refs, RESOURCES.md entries. -->

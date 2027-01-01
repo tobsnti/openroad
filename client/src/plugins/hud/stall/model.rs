@@ -86,13 +86,6 @@ impl StallState {
     }
 }
 
-/// Whether the player stands at a stall, its own or another's. The server
-/// takes no step of it until the stall is closed or left
-/// [F OpenVSRO, 3fd41c714].
-pub fn is_at_a_stall(state: Option<Res<StallState>>) -> bool {
-    state.is_some_and(|state| state.open)
-}
-
 #[cfg(test)]
 pub(crate) fn test_row(name: &str, quantity: u16, price: u64) -> StallRow {
     use packets::agent::character_data::{ItemTypeData, RentInfo};

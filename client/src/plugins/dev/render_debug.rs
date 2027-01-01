@@ -121,14 +121,14 @@ fn seed_terrain_settings_from_config(
 ) {
     use crate::plugins::config::graphics::RenderMode;
     // The terrain lighting model no longer has its own persisted config
-    // field — it follows `graphics.render_mode` (Vanilla -> Baked, Pbr ->
-    // Dynamic), like every other mode-driven terrain param. These two are now
+    // field — it follows `graphics.render_mode` (Vanilla and Hybrid ->
+    // Baked, Pbr -> Dynamic), like every other mode-driven terrain param. These two are now
     // the only modes: the third one, `FlatBaked` (1), was removed in
     // ferdoran/openroad#5 — it was reachable only by cycling this panel, and
     // in `render_mode: pbr` it rendered the ground black.
     settings.terrain_lighting_mode = match config.graphics.render_mode {
         RenderMode::Pbr => 0,
-        RenderMode::Vanilla => 2,
+        RenderMode::Vanilla | RenderMode::Hybrid => 2,
     };
     settings.terrain_lightmap_flip_v = config.graphics.terrain.lightmap_flip_v;
     settings.enable_shadows = config.graphics.shadows.enabled;

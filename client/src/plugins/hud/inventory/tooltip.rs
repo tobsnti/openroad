@@ -8,8 +8,9 @@
 //!
 //! Idea: a single hidden panel (own root, above the window) is rebuilt when
 //! `InventoryState.hovered_slot` changes and follows the cursor clamped to
-//! the window. What the item's `variance` and its plus make of its stats is
-//! [`white_texts`]'s.
+//! the window. While Shift is held, a panel of the same rows stands beside it for each
+//! piece worn in the slot the item goes into ([`worn_beside`]). What the item's `variance`
+//! and its plus make of its stats is [`white_texts`]'s.
 
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -27,14 +28,15 @@ use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
 use crate::assets::FontAssets;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::features::devil_spirit::DEVIL_SPIRIT;
 use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::inventory::avatar;
+use crate::plugins::hud::inventory::avatar::{self, CostumeKind};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
-    equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer, MASTERIES,
+    equip_criteria, equip_slots, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer, MASTERIES,
 };
 use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
 use crate::plugins::hud::item_waits::ItemWaits;
@@ -46,7 +48,8 @@ use crate::plugins::hud::store::ui::priced;
 use crate::plugins::net::inventory::{max_durability, Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
+    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientTextNames, ClientUiStrings,
+    Tables,
 };
 
 mod devil_spirit;
@@ -55,10 +58,16 @@ mod item_set;
 #[derive(Component)]
 pub struct InventoryTooltipRoot;
 
+/// The row of the panels of what is worn, beside the tooltip.
+#[derive(Component)]
+pub struct WornTooltipRoot;
+
 const ROW_H: f32 = 18.0;
 /// Cursor offset and screen margin of the tooltip.
 const CURSOR_OFFSET: f32 = 18.0;
 const SCREEN_MARGIN: f32 = 4.0;
+/// Between the panels that stand side by side.
+const PANEL_GAP: f32 = 4.0;
 
 const NAME_COLOR: Color = Color::srgb(1.0, 0.85, 0.32);
 const TEXT_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
@@ -86,27 +95,39 @@ const HEADING_COLOR: Color = Color::srgb(0.937, 0.855, 0.643);
 /// Merging them would tie a future change to one to the other.
 const WARN_COLOR: Color = Color::srgb(0.95, 0.35, 0.35);
 
-pub fn spawn_tooltip(commands: &mut Commands, _asset_server: &AssetServer, camera: Entity) {
-    let s = hud_scale();
-    commands.spawn((
-        InventoryTooltipRoot,
-        Name::from("Inventory Tooltip"),
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(0.0),
-            top: Val::Px(0.0),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::all(Val::Px(6.0 * s)),
-            border: UiRect::all(Val::Px(1.0)),
-            ..default()
-        },
+/// The look of a panel, for the tooltip itself and for those of what is worn.
+fn panel_look() -> impl Bundle {
+    let node = Node {
+        flex_direction: FlexDirection::Column,
+        padding: UiRect::all(Val::Px(6.0 * hud_scale())),
+        border: UiRect::all(Val::Px(1.0)),
+        ..default()
+    };
+    (
+        node,
         BackgroundColor(Color::srgba(0.0, 0.0, 0.05, 0.88)),
         BorderColor::all(Color::srgb(0.45, 0.4, 0.25)),
-        Visibility::Hidden,
-        layer::TOOLTIP,
-        UiTargetCamera(camera),
         Pickable::IGNORE,
-    ));
+    )
+}
+
+pub fn spawn_tooltip(commands: &mut Commands, _asset_server: &AssetServer, camera: Entity) {
+    let hidden = (Visibility::Hidden, layer::TOOLTIP, UiTargetCamera(camera));
+    // the panels keep their own heights, and their upper edges are level
+    let place = Node {
+        position_type: PositionType::Absolute,
+        align_items: AlignItems::FlexStart,
+        column_gap: Val::Px(PANEL_GAP),
+        ..default()
+    };
+    let name = Name::from("Inventory Tooltip");
+    commands
+        .spawn((InventoryTooltipRoot, name, place.clone(), hidden.clone()))
+        .insert(Pickable::IGNORE);
+    let name = Name::from("Worn Tooltip");
+    commands
+        .spawn((WornTooltipRoot, name, place, hidden))
+        .insert(Pickable::IGNORE);
 }
 
 // --- Hover observers (attached to every slot cell by ui.rs) -----------------
@@ -161,6 +182,8 @@ pub fn on_slot_out(
 /// `Hovered`). The inventory wins when several are hovered, since it draws on
 /// top. A good is a catalog row rather than a real item and renders the reduced
 /// block (see [`catalog_tooltip_lines`]), in the shop with its prices below.
+///
+/// Holding Shift compares: what is worn in the place of the item is told beside it.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_tooltip(
     state: Res<InventoryState>,
@@ -173,11 +196,14 @@ pub fn refresh_tooltip(
     cos_state: Res<CosState>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
-    waits: Res<ItemWaits>,
-    time: Res<Time>,
-    mut told: Local<Option<u64>>,
-    roots: Query<Entity, With<InventoryTooltipRoot>>,
-    mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
+    (waits, time): (Res<ItemWaits>, Res<Time>),
+    keys: FixedKeys,
+    mut told: Local<(Option<u64>, bool)>,
+    mut roots: Query<(Entity, &mut Visibility), With<InventoryTooltipRoot>>,
+    mut worn_roots: Query<
+        (Entity, &mut Visibility),
+        (With<WornTooltipRoot>, Without<InventoryTooltipRoot>),
+    >,
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -209,17 +235,20 @@ pub fn refresh_tooltip(
     };
     let row = ref_id.and_then(|ref_id| item_data.get(&(ref_id as i32)));
     let reuse = row.and_then(|row| waits.told(row, time.elapsed()));
+    let compares = keys.held(FixedKey::Shift);
     if !state.is_changed()
         && !hovered_storage.is_changed()
         && !hovered_store.is_changed()
         && !pointed_good.is_changed()
         && changed.is_empty()
-        && reuse == *told
+        && (reuse, compares) == *told
     {
         return;
     }
-    *told = reuse;
-    let Ok(root) = roots.single() else {
+    *told = (reuse, compares);
+    let (Ok((root, mut visibility)), Ok((worn_root, mut worn_visibility))) =
+        (roots.single_mut(), worn_roots.single_mut())
+    else {
         return;
     };
     // The requirement lines are reddened for the criteria *this* character
@@ -270,77 +299,145 @@ pub fn refresh_tooltip(
             catalog_tooltip_lines(*ref_id, row, &tables, criteria(row), pets, reuse)
         }
         (None, ..) => {
-            for mut visibility in visibilities.iter_mut() {
-                *visibility = Visibility::Hidden;
-            }
+            *visibility = Visibility::Hidden;
+            *worn_visibility = Visibility::Hidden;
             return;
         }
     };
-    let of_its_set = row.and_then(|row| item_set::lines(row, inventory, &tables));
-    lines.extend(of_its_set.unwrap_or_default());
+    let of_its_set = |row: Option<&ItemDataRow>| {
+        row.and_then(|row| item_set::lines(row, inventory, &tables))
+            .unwrap_or_default()
+    };
+    lines.extend(of_its_set(row));
 
+    let compared = row.filter(|_| compares);
+    let worn = compared.map(|row| worn_beside(row, item, inventory, item_data));
+    let mut panels = Vec::new();
+    for worn in worn.unwrap_or_default() {
+        let row = item_data.get(&(worn.ref_id as i32));
+        let mut lines = tooltip_lines(worn, row, &tables, criteria(row), pets, None, inventory);
+        // no string of the data says it of a single item
+        lines.insert(1, ("Worn".to_string(), HEADING_COLOR));
+        lines.extend(of_its_set(row));
+        panels.push(lines);
+    }
+    *worn_visibility = if panels.is_empty() {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    spawn_panels(&mut commands, worn_root, panels, &fonts);
+    spawn_panels(&mut commands, root, vec![lines], &fonts);
+    *visibility = Visibility::Inherited;
+}
+
+/// What the player wears where an item like `row` goes: the costume of its kind, or what is in its
+/// slot, for a ring in both. `pointed` itself is not among them.
+fn worn_beside<'a>(
+    row: &ItemDataRow,
+    pointed: Option<&InventoryItem>,
+    own: &'a Inventory,
+    item_data: &ClientItemData,
+) -> Vec<&'a InventoryItem> {
+    let costume = CostumeKind::of(row.type_ids());
+    let costume = costume.and_then(|kind| avatar::worn(own, item_data, kind));
+    let slots = row.type_ids().and_then(equip_slots).unwrap_or_default();
+    let pieces = slots.iter().filter_map(|slot| own.get(*slot));
+    let is_pointed = |item: &InventoryItem| pointed.is_some_and(|it| std::ptr::eq(it, item));
+    let worn = costume.into_iter().chain(pieces);
+    worn.filter(|item| !is_pointed(item)).collect()
+}
+
+/// Fills `root` anew with a panel for each block of lines.
+fn spawn_panels(
+    commands: &mut Commands,
+    root: Entity,
+    panels: Vec<Vec<(String, Color)>>,
+    fonts: &FontAssets,
+) {
     let s = hud_scale();
-    let mut root_commands = commands.entity(root);
-    root_commands.despawn_related::<Children>();
-    root_commands.with_children(|panel| {
-        for (i, (text, color)) in lines.into_iter().enumerate() {
-            // The first line is the item name. Its bold comes from the UI face's
-            // own `wght` axis rather than a second font file — Arimo is variable,
-            // so one face covers both weights (see `BUNDLED_FALLBACK_FACE`).
-            let weight = if i == 0 {
-                FontWeight::BOLD
-            } else {
-                FontWeight::NORMAL
-            };
-            panel.spawn((
-                Text::new(text),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(font_index_px(0), s)),
-                    weight,
-                    ..default()
-                },
-                LineHeight::Px(ROW_H * s),
-                TextLayout::no_wrap(),
-                TextColor(color),
-                Node {
-                    height: Val::Px(ROW_H * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+    let mut root = commands.entity(root);
+    root.despawn_related::<Children>();
+    root.with_children(|root| {
+        for lines in panels {
+            root.spawn(panel_look()).with_children(|panel| {
+                for (i, (text, color)) in lines.into_iter().enumerate() {
+                    // The first line is the item name. Its bold comes from the UI face's
+                    // own `wght` axis rather than a second font file — Arimo is variable,
+                    // so one face covers both weights (see `BUNDLED_FALLBACK_FACE`).
+                    let weight = if i == 0 {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::NORMAL
+                    };
+                    panel.spawn((
+                        Text::new(text),
+                        TextFont {
+                            font: fonts.two.clone().into(),
+                            font_size: FontSize::Px(text_px(font_index_px(0), s)),
+                            weight,
+                            ..default()
+                        },
+                        LineHeight::Px(ROW_H * s),
+                        TextLayout::no_wrap(),
+                        TextColor(color),
+                        Node {
+                            height: Val::Px(ROW_H * s),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            });
         }
     });
-    for mut visibility in visibilities.iter_mut() {
-        *visibility = Visibility::Inherited;
-    }
+}
+
+/// Where the tooltip goes for a pointer at `cursor`, and beside it the panels of what is worn, if
+/// they show: both on one side of the pointer, the tooltip next to it, and all in the `window`.
+fn places(window: Vec2, cursor: Vec2, size: Vec2, worn: Option<Vec2>) -> (Vec2, Vec2) {
+    let beside = worn.map_or(0.0, |worn| worn.x + PANEL_GAP);
+    let height = worn.map_or(size.y, |worn| worn.y.max(size.y));
+    let room = (window - Vec2::new(size.x + beside, height) - SCREEN_MARGIN).max(Vec2::ZERO);
+    let y = (cursor.y + CURSOR_OFFSET).min(room.y);
+    // prefer left of the cursor (the vanilla tooltip side for a
+    // right-anchored window), fall back to the right
+    let left = cursor.x - CURSOR_OFFSET - size.x - beside;
+    let (x, worn_x) = if left >= 0.0 {
+        (left + beside, left)
+    } else {
+        let x = (cursor.x + CURSOR_OFFSET).min(room.x);
+        (x, x + size.x + PANEL_GAP)
+    };
+    (Vec2::new(x, y), Vec2::new(worn_x, y))
 }
 
 /// Follow the cursor while visible, clamped into the window.
 pub fn position_tooltip(
     screen: sro_ui::screen::UiScreen,
     mut roots: Query<(&mut Node, &ComputedNode, &Visibility), With<InventoryTooltipRoot>>,
+    mut worn_roots: Query<
+        (&mut Node, &ComputedNode, &Visibility),
+        (With<WornTooltipRoot>, Without<InventoryTooltipRoot>),
+    >,
 ) {
     let (Some(window), Some(cursor)) = (screen.size(), screen.cursor()) else {
         return;
     };
-    for (mut node, computed, visibility) in roots.iter_mut() {
-        if *visibility == Visibility::Hidden {
-            continue;
-        }
-        let size = computed.size * computed.inverse_scale_factor;
-        let max_x = (window.x - size.x - SCREEN_MARGIN).max(0.0);
-        let max_y = (window.y - size.y - SCREEN_MARGIN).max(0.0);
-        // prefer left of the cursor (the vanilla tooltip side for a
-        // right-anchored window), fall back to the right
-        let x = if cursor.x - size.x - CURSOR_OFFSET >= 0.0 {
-            cursor.x - size.x - CURSOR_OFFSET
-        } else {
-            (cursor.x + CURSOR_OFFSET).min(max_x)
-        };
-        let y = (cursor.y + CURSOR_OFFSET).min(max_y);
-        node.left = Val::Px(x);
-        node.top = Val::Px(y);
+    let (Ok((mut node, computed, visibility)), Ok((mut worn_node, worn_computed, worn_visibility))) =
+        (roots.single_mut(), worn_roots.single_mut())
+    else {
+        return;
+    };
+    if *visibility == Visibility::Hidden {
+        return;
+    }
+    let size = |computed: &ComputedNode| computed.size * computed.inverse_scale_factor;
+    let worn = (*worn_visibility != Visibility::Hidden).then(|| size(worn_computed));
+    let (at, worn_at) = places(window, cursor, size(computed), worn);
+    for (node, at) in [(&mut node, at), (&mut worn_node, worn_at)] {
+        node.left = Val::Px(at.x);
+        node.top = Val::Px(at.y);
     }
 }
 
@@ -1121,6 +1218,52 @@ mod test {
         pet_lines(row, state, name, ref_id, left, pets, &words)
     }
 
+    /// Beside a ring stand those of both hands, beside a worn one that of the other, and beside an
+    /// earring the one that is worn.
+    #[test]
+    fn what_is_worn_in_the_place_of_an_item_stands_beside_it() {
+        use crate::plugins::net::inventory::test::equipment;
+
+        let jewel = |sort: &str| -> ItemDataRow {
+            let mut fields = vec![String::from("0"); 161];
+            for (column, value) in [(9, "3"), (10, "1"), (11, "5"), (12, sort)] {
+                fields[column] = value.into();
+            }
+            crate::assets::textdata::test_row(fields)
+        };
+        let mut own = Inventory {
+            slots: vec![None; 14],
+            ..Default::default()
+        };
+        for slot in [9, 11, 12, 13] {
+            own.slots[usize::from(slot)] = Some(equipment(slot, 0));
+        }
+        let items = ClientItemData::default();
+        let beside = |sort, pointed| -> Vec<u8> {
+            let worn = worn_beside(&jewel(sort), own.get(pointed), &own, &items);
+            worn.into_iter().map(|item| item.slot).collect()
+        };
+        assert_eq!(beside("3", 13), [11, 12]);
+        assert_eq!(beside("3", 11), [12]);
+        assert_eq!(beside("1", 13), [9]);
+        assert_eq!(beside("1", 9), [0; 0]);
+        assert_eq!(beside("2", 13), [0; 0]);
+    }
+
+    /// Both stand on one side of the pointer and in the window, the tooltip next to the pointer.
+    #[test]
+    fn the_panels_stand_side_by_side_in_the_window() {
+        let window = Vec2::new(1000.0, 600.0);
+        let (size, worn) = (Vec2::new(200.0, 300.0), Vec2::new(150.0, 400.0));
+        let at = |x, y| places(window, Vec2::new(x, y), size, Some(worn));
+        let left = (Vec2::new(582.0, 118.0), Vec2::new(428.0, 118.0));
+        assert_eq!(at(800.0, 100.0), left);
+        let right = (Vec2::new(118.0, 196.0), Vec2::new(322.0, 196.0));
+        assert_eq!(at(100.0, 590.0), right);
+        let alone = places(window, Vec2::new(300.0, 100.0), size, None).0;
+        assert_eq!(alone, Vec2::new(82.0, 118.0));
+    }
+
     fn line(text: &str, color: Color) -> (String, Color) {
         (text.to_string(), color)
     }
@@ -1439,6 +1582,7 @@ mod test {
                 gold: 0,
             },
         ));
+        app.world_mut().spawn((WornTooltipRoot, Visibility::Hidden));
         let root = app
             .world_mut()
             .spawn((InventoryTooltipRoot, Visibility::Hidden))
@@ -1449,8 +1593,50 @@ mod test {
     fn tooltip_state(app: &App, root: Entity) -> (Visibility, usize) {
         let entity = app.world().entity(root);
         let visibility = *entity.get::<Visibility>().unwrap();
-        let lines = entity.get::<Children>().map_or(0, |c| c.len());
+        let lines = panel(app.world(), root).map_or(0, |lines| lines.len());
         (visibility, lines)
+    }
+
+    /// The lines of the first panel in `root`.
+    fn panel(world: &World, root: Entity) -> Option<&Children> {
+        let panels = world.get::<Children>(root)?;
+        world.get::<Children>(*panels.first()?)
+    }
+
+    /// The worn ring is told beside another one for as long as Shift is held.
+    #[test]
+    fn shift_tells_what_is_worn_beside_the_tooltip() {
+        use crate::plugins::net::inventory::test::equipment;
+
+        let (mut app, _) = tooltip_app(Some(13));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, "3"), (10, "1"), (11, "5"), (12, "3")] {
+            columns[column] = value.into();
+        }
+        let ring = crate::assets::textdata::test_row(columns);
+        let items = crate::assets::textdata::itemdata::ItemData([(1, ring)].into());
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
+        let world = app.world_mut();
+        let mut owns = world.query::<&mut Inventory>();
+        let mut own = owns.single_mut(world).unwrap();
+        for slot in [11, 13] {
+            own.slots[usize::from(slot)] = Some(equipment(slot, 0));
+        }
+        let mut worn = world.query_filtered::<Entity, With<WornTooltipRoot>>();
+        let worn = worn.single(world).unwrap();
+
+        app.update();
+        assert_eq!(tooltip_state(&app, worn).0, Visibility::Hidden);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ShiftLeft);
+        app.update();
+        assert_eq!(tooltip_state(&app, worn).0, Visibility::Inherited);
+        assert_eq!(color_of(&app, worn, "Worn"), HEADING_COLOR);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::ShiftLeft);
+        app.update();
+        assert_eq!(tooltip_state(&app, worn).0, Visibility::Hidden);
     }
 
     #[test]
@@ -1544,7 +1730,7 @@ mod test {
         });
         app.update();
         let world = app.world();
-        let mut lines = world.get::<Children>(root).unwrap()[..].iter();
+        let mut lines = panel(world, root).unwrap()[..].iter();
         let told = "Attribute Assimilation Probability: 20%";
         assert!(lines.any(|line| world.get::<Text>(*line).unwrap().0 == told));
     }
@@ -1620,7 +1806,7 @@ mod test {
         app.update();
         assert_eq!(tooltip_state(&app, root).0, Visibility::Inherited);
         let world = app.world();
-        let lines: Vec<&str> = world.get::<Children>(root).unwrap()[..]
+        let lines: Vec<&str> = panel(world, root).unwrap()[..]
             .iter()
             .map(|line| world.get::<Text>(*line).unwrap().as_str())
             .collect();
@@ -1652,7 +1838,7 @@ mod test {
             };
             app.update();
             let world = app.world();
-            let required = world.get::<Children>(root).unwrap()[..]
+            let required = panel(world, root).unwrap()[..]
                 .iter()
                 .find(|line| world.get::<Text>(**line).unwrap().0 == "Required level 5");
             world.get::<TextColor>(*required.unwrap()).unwrap().0
@@ -1755,7 +1941,7 @@ mod test {
     /// The colour of the line of the panel that says `text`.
     fn color_of(app: &App, root: Entity, text: &str) -> Color {
         let world = app.world();
-        let line = world.get::<Children>(root).unwrap()[..]
+        let line = panel(world, root).unwrap()[..]
             .iter()
             .find(|line| world.get::<Text>(**line).unwrap().0 == text);
         world.get::<TextColor>(*line.unwrap()).unwrap().0

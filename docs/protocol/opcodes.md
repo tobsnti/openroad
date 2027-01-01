@@ -92,8 +92,8 @@ implements none of it: its own launcher does an `SV.T` preflight. So the rows
 below are a reading, not a wiring.
 
 The original's own names for the chain, and the order it runs in, come from
-**JellyBitz/SilkroadLauncher** (MIT — portable; names, field order and control
-flow read, no code copied), `SilkroadLauncher/Network/DownloadModule.cs` and
+**JellyBitz/SilkroadLauncher** (names, field order and control flow read, no code
+copied), `SilkroadLauncher/Network/DownloadModule.cs` and
 `GatewayModule.cs`:
 
 `0x6005 SERVER_READY` → per file `0x6004 CLIENT_FILE_REQUEST` → n×
@@ -131,7 +131,7 @@ positive control for the search itself. Why they are absent is measured too: all
 **2,831** captured `0xA100` frames carry the body `0100` — result 1, up to date —
 so no recorded session ever had a file to fetch. The widths below therefore come
 from the user's own binaries (read statically, nothing executed) and the meanings
-from the MIT source; each row says which claim rests on which. The two binary
+from that source; each row says which claim rests on which. The two binary
 idioms are `MOV WORD PTR [reg], <opcode>` into the packet's opcode slot at
 `+0x1050` followed by payload writes, and `CMP WORD PTR [reg], <opcode>` in a
 dispatcher.
@@ -181,7 +181,7 @@ dispatcher.
 | `0xB021` | MovementResponse | S→C | wired | as `0x7021`; behind it `01` and the place it sets out from, which all 26 captured answers with a direction have |
 | `0x7023` | MovementStopRequest | C→S | wired | who goes in a direction stands `[F OpenVSRO, e404152d5]`; no capture |
 | `0xB023` | MovementPositionUpdate | S→C | wired |  |
-| `0x3028` | EntityPositionUpdate | S→C | wired | `{u16 region, f32 x, y, z, u16 heading, u32 unique id}`: where one is on its way, without stopping it `[V original handler]`. In no capture, though the vSRO server has code that sends it every five seconds for whoever goes in a direction `[F OpenVSRO, e404152d5]`; ours does not |
+| `0x3028` | EntityPositionUpdate | S→C | wired | `{u16 region, f32 x, y, z, u16 heading, u32 unique id}`: where one is on its way, without stopping it `[V original handler]`. In no capture, though the vSRO server has code that sends it every five seconds for whoever goes in a direction `[F OpenVSRO, e404152d5]`; ours does not. Who has marked a character with a `'hntp'` skill gets one whenever that comes into another square of 320 units `[F OpenVSRO, e404152d5]` |
 | `0xB024` | MovementAngleResponse | S→C | wired | turn-in-place; layout from the original's parser, still no capture |
 | `0x7024` | MovementAngleRequest | C→S | wired | the heading the client reports **while** turning; bare `u16`, no tail. 80 original-client frames in two sessions, all 2 bytes, 49 distinct values; each of the 24 `0x7021` frames with a direction there is followed 6-20 ms later by a `0x7024` with the same heading (22 of 24 within two units). Earlier "no builder, no capture" was xBot's `PacketBuilder.cs`, not the original |
 | `0x7158` | ClientSettingsSave | C→S | wired | the client's own settings, which the server keeps and sends back with the next `0x3013`, kind-discriminated: **0** = reset (`u8 mark`): all kept so far is void and the mark stands from now on; the original client sends `00 07` after GameReady when the mark of its record was not 7 (81 original frames, every one `00 07`; 13 of 308 captured records carry mark 0, none of them a quickslot, the rest 7), **1** = quickslot (`u8 slot, u8 kind, u32 data` — the same triple as the `hotkeys` record in `0x3013`; kind and data 0 empty it; 29 original frames), **2** = the three auto-potion words + delay: bit 15 on, bits 8–14 the percentage, low byte the quickslot (tens + 1, ones, a ten as 10), delay in 100 ms with bit 7 for the player's own (the one original frame, `02 11b2 4a01 4a00 05`, has the HP on at 50 % from slot 1). Meanings `[F OpenVSRO, e404152d5]`. Measured over every `0x7158.log` in the workspace (39 files): 118 frames, 112 independent, 118 of 118 c2s. Nothing answers it in any session |
@@ -262,7 +262,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7045` | SelectEntityRequest | C→S | wired |  |
-| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die, as it reads on past the fifth byte (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC has `00`, a `u8` count and the options it offers the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. A gate building has no `00` in front of its `u8` count (`02 07 08 00 00` at Jangan `[V capture, peer vSRO]`). A gate that a character opened has option 0x1C, and then where it leads: `u8` how many places, each with `u8` 2, its `u16` region and three `i32` `[F OpenVSRO, e404152d5]`. The gates of the desert, the one of the traders and hunters and the one of the thieves, put two `u16` in front of the count: how many players of the traders and hunters and how many of the thieves are in the hall and the temples, counted by their guild and not by the suit they wear. The gate of Seth puts two `u8` there: how many are in the first copy of its temple and how many may be in a copy `[F OpenVSRO, e404152d5]`. To a trader, an NPC with option 12 ends with `00`, `u8` how many safe trades a day has, `u8` how many the trader began today `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and the job state, 4 without the suit of a job. In the suit of one that byte is the job (1 trader, 2 thief, 3 hunter) and a `u8` level in it follows; who selects itself gets nothing behind the header `[F OpenVSRO, e404152d5]` |
+| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die, as it reads on past the fifth byte (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC has `00`, a `u8` count and the options it offers the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. A gate building has no `00` in front of its `u8` count (`02 07 08 00 00` at Jangan `[V capture, peer vSRO]`). A gate that a character opened has option 0x1C, and then where it leads: `u8` how many places, each with `u8` 2, its `u16` region and three `i32` `[F OpenVSRO, e404152d5]`. The gates of the desert, the one of the traders and hunters and the one of the thieves, put two `u16` in front of the count: how many players of the traders and hunters and how many of the thieves are in the hall and the temples, counted by their guild and not by the suit they wear. The gate of Seth puts two `u8` there: how many are in the first copy of its temple and how many may be in a copy `[F OpenVSRO, e404152d5]`. The gate to the Pharaoh's tombs puts one `u8` there: how many of the three are open to the character `[F OpenVSRO, e404152d5]`. To a trader, an NPC with option 12 ends with `00`, `u8` how many safe trades a day has, `u8` how many the trader began today `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and the job state, 4 without the suit of a job. In the suit of one that byte is the job (1 trader, 2 thief, 3 hunter) and a `u8` level in it follows; who selects itself gets nothing behind the header `[F OpenVSRO, e404152d5]`. A refusal is `02` and the `u16` reason: 3 for nobody there or one that the character cannot aim at, 0 for the hidden, 0x6008 for a structure of a fortress that is open, destroyed or not built `[F OpenVSRO, e404152d5]` |
 
 ## Combat & skills
 
@@ -286,6 +286,8 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a pet of the player's, whose id comes first; no capture has the second [F OpenVSRO, e404152d5]; any other sub-type, and any body that does not end where its fields do, is kept whole |
+| `0x3207` | DisguiseStarted | S→C | wired | `u32` unique id of a character and `u32` the model it has from now on because of `'msch'`: a monster's, or a player's with `u8` scale, `u8` count and that many `u32` items behind it. Who sees the character later finds the same in its record of the spawn, after the avatar items. From OpenVSRO, no capture |
+| `0x3208` | DisguiseEnded | S→C | experimental | no body. The original server sends it as such a look ends, the original client has no reader for it: it goes by the end of the skill (`0xB072`). Our server does not send it. From OpenVSRO, no capture |
 | `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`: 3 for the scroll that calls a guild together, 4 for that of its mercenaries, 5 for the way back to the fortress of its guild), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
@@ -348,7 +350,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x705A` | TeleportRequest | C→S | wired |  |
 | `0xB05A` | TeleportResponse | S→C | wired |  |
 | `0x705B` | TransitionCastingCancelRequest | C→S | wired | cancels a teleport/transition cast in progress |
-| `0xB05B` | TransitionCastingCancelResponse | S→C | wired | ack for the cancel above |
+| `0xB05B` | TransitionCastingCancelResponse | S→C | wired | `02` + `u16` 6 when there was nothing to cancel, of which the client shows nothing. A cancel that works has no answer: the state of who used the scroll (`0x30BF`, kind 11) goes back to 0 `[F OpenVSRO, e404152d5]` |
 | `0x7059` | TeleportRecallRequest | C→S | wired | designate a teleporter as the recall point |
 | `0xB059` | TeleportRecallResponse | S→C | wired | `01` alone, or `02` + u16 code (original reader and server) |
 | `0x34B5` | GameReset | S→C | wired | teleport handshake |
@@ -357,6 +359,15 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x7031` | RecallAnswer | C→S | experimental | both numbers of the question, and `1` yes or `0` no |
 | `0xB030` | RecallFailure | S→C | experimental | `02` + u16 code: why nobody is called |
 | `0xB031` | RecallAnswerAck | S→C | experimental | `01` for a yes and a no alike, or `02` + u16 code |
+| `0x7519` | PartyCallListRequest | C→S | experimental | the leader of a party asks an NPC of the Forgotten World who of it can come: the NPC |
+| `0xB519` | PartyCallListResponse | S→C | experimental | `01`, a count and each member: its account, `1` is here, `2` can come or `3` cannot, its level, and for how many minutes it is still kept out of the other copies; or `02` + u16 code |
+| `0x751A` | PartyCallRequest | C→S | experimental | the leader calls the member with this account |
+| `0x751A` | PartyCallQuestion | S→C | experimental | that member is asked: the number of the call, the account of the leader, seconds from a yes to the teleport, the leader's name. S→C in the 0x7xxx range, from the original client's handler |
+| `0xB51A` | PartyCallFailure | S→C | experimental | `02` + u16 code: why the member is not called |
+| `0x751C` | PartyCallAnswer | C→S | experimental | the number of the call, the account of who answers, and `1` yes or `0` no |
+| `0xB51C` | PartyCallAnswerAck | S→C | experimental | `01` for a yes, or `02` + u16 code; a no has no answer |
+| `0x751D` | WorldExitRequest | C→S | experimental | the way out of a part of the Forgotten World, at its NPC |
+| `0xB51D` | WorldExitResponse | S→C | experimental | `01`, or `02` + u16 code |
 | `0x703C` | StorageDataRequest | C→S | wired | NPC storage open |
 | `0xB03C` | StorageDataResponse | S→C | wired | storage-open error ack (repeat 0x703C refused) |
 | `0x3047` | StorageDataBegin | S→C | wired |  |
@@ -615,7 +626,7 @@ reads and builds them and the original server writes them [F OpenVSRO, e404152d5
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x7402` | NameFlagsRequest | C→S | experimental | `u8`: the marks the player wants by its name, bit 0 the sprout of a beginner; from OpenVSRO, no capture |
+| `0x7402` | NameFlagsRequest | C→S | experimental | `u8`: the marks the player wants, bit 0 the sprout of a beginner by its name, bit 1 the mark of a helper over its head; from OpenVSRO, no capture |
 | `0xB402` | NameFlagsUpdate | S→C | experimental | `u32` unique id, `u8`: the marks the character has now, for everyone who sees it; from OpenVSRO, no capture |
 | `0x7516` | CapeRequest | C→S | experimental | `u8 cape`: 1 red, 2 gray, 3 blue, 4 white, 5 yellow. 0 takes the cape off, or calls off the change that is under way |
 | `0xB516` | CapeResponse | S→C | experimental | `01`, `u32` unique id, `u8 cape`: the change is over, for everyone who sees the character. `02` and a `u16` (`0x8006` to `0x800B`): refused, for who asked |

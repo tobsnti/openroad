@@ -2,23 +2,28 @@
 //! seal that falls, of a structure that is destroyed, of an application and of a rank ([`news`]),
 //! the two counters of the war in the window of the player ([`countdown`]) and its rank there
 //! ([`rank`]), the window in which the master of a guild applies for it ([`apply`]), the button
-//! that takes a barricade down ([`barricade`]), the window of the taxes of a fortress ([`taxes`])
-//! and the one of its structures ([`plan`]).
+//! that takes a barricade down ([`barricade`]), and the windows of a fortress: of its taxes
+//! ([`taxes`]), its structures ([`plan`]), its wars ([`schedule`]) and of what its guild says of
+//! itself ([`greeting`]).
 
 mod apply;
 mod barricade;
 mod countdown;
 pub(super) mod forge;
+pub(super) mod greeting;
 pub(super) mod guards;
 mod news;
 mod plan;
 mod rank;
+pub(super) mod schedule;
 mod taxes;
+pub(super) mod tools;
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use packets::agent::siege_request::SiegeRequest;
 
+use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::net::siege::on_war_update;
 use crate::plugins::textdata::Tables;
@@ -65,7 +70,7 @@ impl Plugin for SiegeHudPlugin {
             // A structure that is built up is told by the name that it had before.
             news::tell_answers.before(on_war_update),
             barricade::show_button,
-            guards::post_guards,
+            (guards::post_guards, tools::use_on_chosen),
             countdown::tell_countdowns,
             countdown::spawn_icons,
             countdown::show_icon,
@@ -83,6 +88,10 @@ impl Plugin for SiegeHudPlugin {
             plan::on_tower_chosen,
             plan::ask_times,
         );
+        let greeting = (
+            (greeting::show_window, greeting::count_letters).chain(),
+            greeting::keep_enter.before(confirm_focused_dialog_on_enter),
+        );
         app.add_systems(
             OnEnter(SceneState::GameWorld),
             (
@@ -91,6 +100,7 @@ impl Plugin for SiegeHudPlugin {
                 taxes::request_layout,
                 plan::request_layout,
                 forge::request_layouts,
+                schedule::request_layout,
             ),
         )
         .add_systems(
@@ -99,7 +109,11 @@ impl Plugin for SiegeHudPlugin {
         )
         .add_systems(
             Update,
-            (told, applying, taxes, plan, forge).run_if(in_state(SceneState::GameWorld)),
+            (
+                (told, applying, taxes, plan, forge, greeting),
+                schedule::show_window,
+            )
+                .run_if(in_state(SceneState::GameWorld)),
         );
     }
 }

@@ -5,7 +5,7 @@
 //! thumb, and its arrows are above and below that
 //! [F OpenVSRO, e404152d5: `CIFVerticalScroll::DrawPrimaryTexture`, `Initialize`].
 
-use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit};
 use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -63,10 +63,10 @@ pub fn wheel_way(unit: MouseScrollUnit, y: f32, step: f32, list: &ComputedNode) 
 }
 
 /// The notches the wheel has turned, for what does not move by pixels.
-pub fn notches(wheel: &MouseWheel, pixels_per_line: MouseScrollPixelsPerLine) -> f32 {
-    match wheel.unit {
-        MouseScrollUnit::Line => wheel.y,
-        MouseScrollUnit::Pixel => wheel.y / pixels_per_line,
+pub fn notches(unit: MouseScrollUnit, y: f32, pixels_per_line: MouseScrollPixelsPerLine) -> f32 {
+    match unit {
+        MouseScrollUnit::Line => y,
+        MouseScrollUnit::Pixel => y / pixels_per_line,
     }
 }
 

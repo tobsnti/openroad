@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::pbr::MaterialPlugin;
 use bevy::prelude::*;
+use bevy::render::extract_resource::ExtractResource;
 use bevy::render::storage::ShaderBuffer;
+use bevy::render::RenderApp;
 
 use crate::assets::bms::LightPicture;
 use crate::assets::bmt::daylight::{DaylightExtension, SroDaylightMaterial};
@@ -27,8 +29,15 @@ use crate::plugins::texani::UvScrollSpeed;
 /// the south for a height of 1 (`97/168.t` in Map.pk2). Our west is +x.
 const TO_SUN: Vec3 = Vec3::new(-0.743, 0.641, 0.192);
 
-/// The light of the hour, in the colour values of the profile.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+/// Where the Sun stands while it casts beside the baked shadows (`RenderMode::Hybrid`).
+pub fn baked_sun() -> Transform {
+    Transform::default().looking_to(-TO_SUN, Vec3::Y)
+}
+
+/// The light of the hour, in the colour values of the profile. The ground gets its colours too
+/// (`write_terrain_daylight`), for the shadows of the characters.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+#[extract_app(RenderApp)]
 pub struct Daylight {
     /// On every side.
     pub sky: Vec3,
@@ -39,6 +48,11 @@ pub struct Daylight {
 }
 
 impl Daylight {
+    /// Sky and sun as the ground's shader reads them (`terrain_params[4]` and `[5]`).
+    pub fn colors(&self) -> [[f32; 4]; 2] {
+        [self.sky, self.sun].map(|color| color.extend(0.0).to_array())
+    }
+
     /// Must match the struct of the same name in `sro_daylight.wesl`; `snow` is the ground's
     /// [`TerrainSnowCover::amount`].
     fn to_buffer(self, snow: f32) -> ShaderBuffer {
@@ -187,6 +201,12 @@ fn light_buildings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bevy takes a light's back as the way to it.
+    #[test]
+    fn the_baked_sun_shines_from_where_the_shadows_say() {
+        assert!(baked_sun().back().distance(TO_SUN) < 1e-3);
+    }
 
     #[test]
     fn a_part_outside_shows_its_light_picture() {

@@ -563,6 +563,21 @@ fn answer(command: &str, running: &Running) -> Value {
                 }
             }
         }
+        Some("greeting") => {
+            let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+            let asked = match args[..] {
+                [id, "forbid"] => id.parse().ok().map(|id| (id, true)),
+                [id, "allow"] => id.parse().ok().map(|id| (id, false)),
+                _ => None,
+            };
+            let Some((id, is_forbidden)) = asked else {
+                return json!({"ok": false, "error": "usage: greeting <fortress> forbid|allow"});
+            };
+            match running.act(move |world| server::forbid_greeting(world, id, is_forbidden)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such fortress"}),
+            }
+        }
         Some("notice") => {
             let text = command["notice".len()..].trim().to_owned();
             if text.is_empty() {

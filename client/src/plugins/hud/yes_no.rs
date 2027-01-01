@@ -6,6 +6,12 @@
 //! gives the plate, `MsgBoxSimple` the words and the two buttons. The words break at the width of
 //! the file's one line and the box grows down by the lines they take. How many that is only the
 //! text layout knows, so a box shows once its words are laid out, a frame after it is asked.
+//!
+//! One box at a time: a question asked while another is up waits until that one is answered or
+//! taken back. Some questions come from outside, as the call of a party leader does, and must not
+//! take the place of one that its asker still waits for.
+
+use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use bevy::text::{LineHeight, TextLayoutInfo};
@@ -45,14 +51,20 @@ pub enum Asker {
     Arena,
     /// [`super::cos::unsummon_confirm`]: letting a transport go, which drops its goods.
     UnsummonTransport,
+    /// `features::forgotten_world`: coming when the leader of the party calls.
+    PartyCall,
+    /// [`super::npc_dialog::return_point`]: making a gate the return point.
+    ReturnPoint,
 }
 
 impl Asker {
-    /// The title of its box. The original calls the transport's question an agreement
-    /// (`textuisystem.txt` L1056) [F OpenVSRO, e404152d5].
+    /// The title of its box. The original calls the questions of the transport and of the return
+    /// point an agreement (`textuisystem.txt` L1056) [F OpenVSRO, e404152d5].
     fn title(self) -> UiText {
         match self {
-            Self::UnsummonTransport => ("UIIT_STT_AGREEMENT_BOX", "Agreement window"),
+            Self::UnsummonTransport | Self::ReturnPoint => {
+                ("UIIT_STT_AGREEMENT_BOX", "Agreement window")
+            }
             _ => TITLE,
         }
     }
@@ -65,49 +77,68 @@ pub struct Answered {
     pub yes: bool,
 }
 
-/// The question that is up. One at a time: a question asked while another is up takes its place.
+/// The question that is up, and behind it those that wait, at most one of each asker.
 #[derive(Resource, Default)]
 pub struct YesNo {
-    asked: Option<Question>,
-    /// How many lines its words take in the box, once they are laid out.
-    lines: Option<usize>,
+    asked: VecDeque<Question>,
+    /// How many were ever asked.
+    count: u32,
 }
 
 struct Question {
+    /// Tells its box from the box of another question, which may still fade out.
+    number: u32,
     asker: Asker,
     rows: &'static [UiText],
     /// What the words name, in the order of their `%s`.
     names: Vec<String>,
+    /// How many lines its words take in the box, once they are laid out.
+    lines: Option<usize>,
 }
 
 impl YesNo {
-    /// Ask the question in `rows`, a line of the box for each; the answer goes to `asker`.
+    /// Ask the question in `rows`, a line of the box for each; the answer goes to `asker`. It
+    /// takes the place of the one that `asker` has asked before, if that has no answer yet.
     pub fn ask(&mut self, asker: Asker, rows: &'static [UiText]) {
         self.ask_about(asker, rows, Vec::new());
     }
 
     /// The same for words that name something: `names` go where they have a `%s`.
     pub fn ask_about(&mut self, asker: Asker, rows: &'static [UiText], names: Vec<String>) {
-        *self = Self {
-            asked: Some(Question { asker, rows, names }),
+        self.count += 1;
+        let question = Question {
+            number: self.count,
+            asker,
+            rows,
+            names,
             lines: None,
         };
+        let mut asked = self.asked.iter_mut();
+        match asked.find(|asked| asked.asker == asker) {
+            Some(before) => *before = question,
+            None => self.asked.push_back(question),
+        }
     }
 
-    /// Take back the question of `asker`, if it is up.
+    /// Take back the question of `asker`, whether it is up or waits.
     pub fn withdraw(&mut self, asker: Asker) {
-        if matches!(&self.asked, Some(asked) if asked.asker == asker) {
-            *self = Self::default();
-        }
+        self.asked.retain(|asked| asked.asker != asker);
     }
 }
 
-#[derive(Component)]
-struct YesNoBox;
+/// The box of the question with this `number`, drawn for this many `lines`.
+#[derive(Component, Clone, Copy, PartialEq)]
+struct YesNoBox {
+    number: u32,
+    lines: Option<usize>,
+}
 
 /// The words of the box, with the height of one of their lines.
 #[derive(Component)]
-struct Words(f32);
+struct Words {
+    number: u32,
+    line: f32,
+}
 
 /// The four controls the box is drawn from.
 struct Rects {
@@ -171,12 +202,15 @@ fn lines(laid_out: &TextLayoutInfo, line: f32) -> usize {
 
 /// Count the lines of the words of a box that is not measured yet; it comes again that high.
 fn measure(words: Query<(&TextLayoutInfo, &Words)>, mut question: ResMut<YesNo>) {
-    if question.asked.is_none() || question.lines.is_some() {
+    let Some(asked) = question.asked.front_mut() else {
+        return;
+    };
+    if asked.lines.is_some() {
         return;
     }
-    for (laid_out, &Words(line)) in &words {
-        if laid_out.size.y > 0.0 {
-            question.lines = Some(lines(laid_out, line));
+    for (laid_out, &Words { number, line }) in &words {
+        if number == asked.number && laid_out.size.y > 0.0 {
+            asked.lines = Some(lines(laid_out, line));
         }
     }
 }
@@ -185,17 +219,20 @@ fn measure(words: Query<(&TextLayoutInfo, &Words)>, mut question: ResMut<YesNo>)
 /// Enter or click in that time answers nothing.
 fn draw(
     question: Res<YesNo>,
-    drawn: Query<Entity, (With<YesNoBox>, Without<FadeOut>)>,
+    drawn: Query<(Entity, &YesNoBox), Without<FadeOut>>,
     mut boxes: MessageBoxes,
 ) {
-    if question.is_changed() {
-        for old in &drawn {
-            boxes.commands.entity(old).queue(popup_closes);
+    let asked = question.asked.front();
+    let wanted = asked.map(|&Question { number, lines, .. }| YesNoBox { number, lines });
+    let mut is_drawn = false;
+    for (entity, &drawn) in &drawn {
+        if Some(drawn) == wanted {
+            is_drawn = true;
+        } else {
+            boxes.commands.entity(entity).queue(popup_closes);
         }
-    } else if !drawn.is_empty() {
-        return;
     }
-    let Some(asked) = &question.asked else {
+    let (Some(asked), Some(wanted), false) = (asked, wanted, is_drawn) else {
         return;
     };
     let ground = boxes.controls(GROUND_SECTION, &[GROUND]);
@@ -206,17 +243,18 @@ fn draw(
         error_once!("yes/no box: a control of {SECTION} or {GROUND_SECTION} has no Rect");
         return;
     };
-    let (size, placed) = rects.plan(question.lines.unwrap_or(1));
+    let number = asked.number;
+    let (size, placed) = rects.plan(asked.lines.unwrap_or(1));
     for (id, rect) in SHOWN.into_iter().zip(placed) {
         place(&mut controls, id, rect);
     }
 
-    let shown = match question.lines {
+    let shown = match asked.lines {
         Some(_) => Visibility::Inherited,
         None => Visibility::Hidden,
     };
     let gone_with = DespawnOnExit(SceneState::GameWorld);
-    let root = (YesNoBox, shown, gone_with, Name::from("Yes No Box"));
+    let root = (wanted, shown, gone_with, Name::from("Yes No Box"));
     let Some(on) = boxes.open(root, size, asked.asker.title()) else {
         return;
     };
@@ -227,13 +265,17 @@ fn draw(
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {
         let line = text_size();
         let look = (TextLayout::justify(Justify::Center), LineHeight::Px(line));
-        boxes.commands.entity(text).insert((look, Words(line)));
+        boxes
+            .commands
+            .entity(text)
+            .insert((look, Words { number, line }));
     }
     for (id, yes) in [(YES, true), (NO, false)] {
         let answer = move |_: On<Activate>,
                            mut question: ResMut<YesNo>,
                            mut answers: MessageWriter<Answered>| {
-            if let Some(Question { asker, .. }) = question.asked.take() {
+            let answered = question.asked.pop_front_if(|asked| asked.number == number);
+            if let Some(Question { asker, .. }) = answered {
                 answers.write(Answered { asker, yes });
             }
         };
@@ -243,7 +285,7 @@ fn draw(
 }
 
 fn forget(mut question: ResMut<YesNo>) {
-    *question = YesNo::default();
+    question.asked.clear();
 }
 
 pub struct YesNoPlugin;
@@ -320,6 +362,7 @@ pub(crate) mod testing {
 mod tests {
     use std::time::Duration;
 
+    use bevy::state::app::StatesPlugin;
     use sro_ui::fade::FadePlugin;
     use sro_ui::focus::{confirm_focused_dialog_on_enter, EnterConsumed};
     use sro_ui::windows::WindowFades;
@@ -402,6 +445,94 @@ mod tests {
         assert!(answers.is_empty(), "nobody has answered");
     }
 
+    const ONE: &[UiText] = &[("UIIT_MSG_ONE", "One.")];
+    const TWO: &[UiText] = &[("UIIT_MSG_TWO", "Two.")];
+
+    fn ask(app: &mut App, asker: Asker, rows: &'static [UiText]) {
+        app.world_mut().resource_mut::<YesNo>().ask(asker, rows);
+        app.update();
+    }
+
+    fn withdraw(app: &mut App, asker: Asker) {
+        app.world_mut().resource_mut::<YesNo>().withdraw(asker);
+        app.update();
+    }
+
+    fn words(app: &mut App) -> Option<String> {
+        text_on(app.world_mut(), WORDS)
+    }
+
+    #[test]
+    fn a_question_waits_until_the_one_before_it_is_answered() {
+        for button in [YES, NO] {
+            let mut app = asked();
+            let first = words(&mut app);
+            let first_box = control(app.world_mut(), button).expect("the box is drawn");
+            ask(&mut app, Asker::PartyCall, ONE);
+            ask(&mut app, Asker::Arena, TWO);
+            assert_eq!(words(&mut app), first);
+            let same_box = control(app.world_mut(), button);
+            assert_eq!(same_box, Some(first_box), "it is not drawn anew");
+            let mut askers = Vec::new();
+            for next in [Some("One."), Some("Two."), None] {
+                let entity = control(app.world_mut(), button).expect("the box is drawn");
+                app.world_mut().trigger(Activate { entity });
+                app.update();
+                assert_eq!(words(&mut app).as_deref(), next);
+                let mut answers = app.world_mut().resource_mut::<Messages<Answered>>();
+                askers.extend(answers.drain().map(|answer| answer.asker));
+            }
+            assert_eq!(askers, [Asker::SaleForGood, Asker::PartyCall, Asker::Arena]);
+        }
+    }
+
+    #[test]
+    fn a_question_that_waits_can_be_taken_back() {
+        let mut app = asked();
+        ask(&mut app, Asker::PartyCall, ONE);
+        ask(&mut app, Asker::Arena, TWO);
+        withdraw(&mut app, Asker::PartyCall);
+        withdraw(&mut app, Asker::SaleForGood);
+        assert_eq!(words(&mut app).as_deref(), Some("Two."));
+        withdraw(&mut app, Asker::Arena);
+        assert_eq!(words(&mut app), None);
+    }
+
+    /// Its new question comes where the old one was, up or waiting.
+    #[test]
+    fn who_asks_again_replaces_its_own_question() {
+        let mut app = asked();
+        ask(&mut app, Asker::PartyCall, ONE);
+        ask(&mut app, Asker::Arena, TWO);
+        ask(&mut app, Asker::SaleForGood, TWO);
+        assert_eq!(words(&mut app).as_deref(), Some("Two."));
+        ask(&mut app, Asker::PartyCall, ROWS);
+        withdraw(&mut app, Asker::SaleForGood);
+        let replaced = words(&mut app).expect("the call");
+        assert!(replaced.starts_with("The first row."), "{replaced}");
+        withdraw(&mut app, Asker::PartyCall);
+        withdraw(&mut app, Asker::Arena);
+        assert_eq!(words(&mut app), None, "each has asked once");
+    }
+
+    #[test]
+    fn no_question_outlives_the_world() {
+        let mut app = box_app();
+        app.add_plugins((StatesPlugin, YesNoPlugin))
+            .insert_state(SceneState::GameWorld);
+        ask(&mut app, Asker::SaleForGood, ROWS);
+        file_comes(&mut app);
+        ask(&mut app, Asker::PartyCall, ONE);
+        assert!(words(&mut app).is_some());
+        // A scene that draws the box as well.
+        app.world_mut()
+            .resource_mut::<NextState<SceneState>>()
+            .set(SceneState::UiTesting);
+        app.update();
+        app.update();
+        assert_eq!(words(&mut app), None);
+    }
+
     fn yes_at(app: &mut App) -> Option<Val> {
         let yes = control(app.world_mut(), YES)?;
         app.world().get::<Node>(yes).map(|node| node.top)
@@ -410,7 +541,7 @@ mod tests {
     /// The words of the box come out `lines` lines high, and it is drawn again.
     fn lay_out(app: &mut App, lines: f32) {
         let mut words = app.world_mut().query::<(Entity, &Words)>();
-        let (words, &Words(line)) = words.single(app.world()).expect("the words");
+        let (words, &Words { line, .. }) = words.single(app.world()).expect("the words");
         let size = Vec2::new(200.0, lines * line);
         let laid_out = TextLayoutInfo { size, ..default() };
         app.world_mut().entity_mut(words).insert(laid_out);
@@ -424,7 +555,7 @@ mod tests {
         assert_eq!(shown(&mut app), Visibility::Hidden);
         let one_line = yes_at(&mut app);
         lay_out(&mut app, 3.0);
-        assert_eq!(app.world().resource::<YesNo>().lines, Some(3));
+        assert_eq!(app.world().resource::<YesNo>().asked[0].lines, Some(3));
         assert_eq!(shown(&mut app), Visibility::Inherited);
         assert_ne!(yes_at(&mut app), one_line, "the buttons come down");
     }

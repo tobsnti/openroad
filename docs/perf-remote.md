@@ -22,7 +22,13 @@ useful calls, and everything is also reachable with plain `curl`.
    registers that resource unconditionally (three shipping culling systems read
    it as a plain `Res<_>`). Only the egui panel that edits it is dev-gated, and
    the CLI does not need the panel.
-2. Run the client (`make run world`). The server listens on
+2. Run the client without VSync and frame-rate caps:
+   `OPENROAD_UNCAPPED=1 make run world` (PowerShell: `$env:OPENROAD_UNCAPPED = 1`
+   first). The player's defaults wait for the display, so a reading without the
+   switch is the display's refresh rate. It outranks `config.yaml` and the saved
+   FPS Limit row. The log line `frame rate: present mode Immediate, cap 0 fps`
+   confirms it. `SCREENSHOT` runs and `SCENE=world_debug` are uncapped anyway.
+   The server listens on
    `http://127.0.0.1:15702/`; override the port with the `BRP_EXTRAS_PORT`
    env var on the client side. `brp_perf` honors `--port`, `$BRP_PORT`, and
    `$BRP_EXTRAS_PORT` (in that order).
@@ -552,7 +558,8 @@ spread instead of landing on a few frames. The live check is
 
 Bevy requests every optional GPU feature the adapter offers and the adapter's own
 limits, then picks code paths from them. Three environment variables (read once at
-startup, `render_plugin` in `client/src/main.rs`) take that apart for measurement:
+startup, `render_plugin` in `client/src/main.rs`) take that apart for measurement.
+Set `OPENROAD_UNCAPPED=1` beside them:
 
 | switch | effect |
 |---|---|
@@ -783,7 +790,12 @@ still evaluated one directional light. Vanilla now hides the sun's entity,
 and Bevy does not extract an invisible directional light. The fog's sun
 in-scattering needs the light, so it only shows in PBR mode; it defaults to 0.
 Not yet measured. `unlit_materials`, about 0.9 ms on the iGPU, bounds the
-saving from above.
+saving from above. The hybrid mode (`render_mode: hybrid`: the baked light, and
+shadow maps from the ten nearest characters) keeps the light at illuminance 0,
+because its shadow maps need it, and so pays for it again. There the baked
+ground and the buildings with a light picture also read those shadow maps
+(`assets/shaders/baked_shade.wesl`); in vanilla the same lines cost one branch
+on a uniform.
 
 **Mesh picking.** Bevy's `MeshRayCast` tests the ray against every mesh
 entity's AABB before it applies the `Pickable` filter, so the world selection

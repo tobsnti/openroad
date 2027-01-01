@@ -39,8 +39,8 @@ impl Plugin for UiV2Plugin {
                         .run_if(resource_exists::<FontAssets>.and_then(resource_exists::<Tables>)),
                 ),
             )
-            // `sro_ui` asks for the click of every button (`Activate`) as a
-            // `UiSound`; this one system plays it. See `play_ui_sounds`.
+            // `sro_ui` asks for the click of every button the player presses
+            // as a `UiSound`; this one system plays it. See `play_ui_sounds`.
             .add_plugins(sro_ui::sound::UiSoundPlugin)
             .add_systems(Update, play_ui_sounds);
     }
@@ -55,30 +55,26 @@ impl Plugin for UiV2Plugin {
 /// resource is read as `Option<Res<_>>` (same reason as the run condition on
 /// `sync_choice_confirm` above).
 ///
-/// **Why `Activate` and not `Added<Pressed>`.** The original pushes the handle
+/// **Why the release and not `Added<Pressed>`.** The original pushes the handle
 /// `snd_button_click` from two sites, and the interesting one sits in its
 /// *generic* button class rather than in any per-window call. That handler
-/// (`0x656160`) dispatches through the jump table at `0x656414` over
-/// `msg - 0x200`, i.e. `[MOUSEMOVE, LBUTTONDOWN, LBUTTONUP, DBLCLK]` =
-/// `[0x656324, 0x65619f, 0x656228, 0x65619f]`; the push at `0x65630c` lies
-/// inside the **`LBUTTONUP`** arm (`0x656228..0x656324`), behind the enabled
-/// byte (`cmp byte [esi+0x3d0], 0`, `0x656166`), the "was pressed" bit
-/// (`test al, 0x02`, `0x65626f`) and a vtable hit test (`call edx` +
-/// `test al, al`, `0x6562b7`). So the original's click is
-/// release-inside-an-enabled-button, not press. [V: `sro_client.exe` md5
+/// switches on the mouse message (`MOUSEMOVE`, `LBUTTONDOWN`, `LBUTTONUP`,
+/// `DBLCLK`), and the push lies inside the **`LBUTTONUP`** arm, behind the
+/// button's enabled flag, its "was pressed" bit and a hit test. So the
+/// original's click is release-inside-an-enabled-button, not press. [V: `sro_client.exe` md5
 /// 45513a60a109001bdfdae2ce68ac00a2, PE32 ImageBase `0x400000`]
 ///
 /// `bevy_ui_widgets` raises `Activate` under exactly those three conditions
 /// (`button.rs:60-76`: `PointerClick` with `Pressed` set and no
-/// `InteractionDisabled`), so the sound hangs on the measured semantics
-/// instead of a re-implementation of them. Two consequences, both wanted: the
+/// `InteractionDisabled`), and `sro_ui::sound` clicks under the same ones, on
+/// the `PointerClick` itself: Escape and Enter (`sro_ui::focus`) raise
+/// `Activate` too and press no button. Two consequences, both wanted: the
 /// pregame's click moves from mouse-down to mouse-up, and **every HUD button
 /// becomes audible**, because `ButtonSound` is set in `scenes/intro_v2/**` and
 /// nowhere else while 20 of the 46 `image_button` call sites live under
-/// `plugins/hud/`. Deliberate deviation: `button_on_key_event`
-/// (`button.rs:40-58`) also raises `Activate` for Enter/Space, so a
-/// keyboard-activated button sounds too — the same button press should not
-/// depend on the input device.
+/// `plugins/hud/`. Deliberate deviation: Enter/Space on the focused button
+/// (`button_on_key_event`, `button.rs:40-58`) sounds too — the same button
+/// press should not depend on the input device.
 ///
 /// Checkboxes and radios raise `ValueChange`, not `Activate`, and whether the
 /// original's `CIFCheckBox` inherits this click is not measured — so they stay
@@ -151,10 +147,9 @@ mod tests {
     /// by triggering `Activate` by hand — the question these tests answer is
     /// exactly *when* the widget raises it.
     ///
-    /// The original's generic button handler (`0x656160`) plays
-    /// `snd_button_click` (`0x65630c`) only from the `LBUTTONUP` arm of its
-    /// jump table (`0x656414`), behind the enabled byte `+0x3d0`, the "was
-    /// pressed" bit and a hit test. The tests below are that sentence, one
+    /// The original's generic button handler plays `snd_button_click` only
+    /// from its `LBUTTONUP` arm, behind the enabled flag, the "was pressed"
+    /// bit and a hit test. The tests below are that sentence, one
     /// clause each.
     fn click_app(enabled: bool, fx_enabled: bool, table: bool) -> (App, Entity) {
         let mut app = App::new();

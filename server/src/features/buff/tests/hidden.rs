@@ -71,6 +71,7 @@ fn nobody_aims_at_the_hidden_who_does_not_see_them() {
     assert_eq!(barred(&world, foe, Some(hero)), Some(0x3006));
     send(&mut world, b, select);
     assert_eq!(world.selecting(hero), []);
+    assert_eq!(frames(&mut world, b), [(0xB045, vec![2, 0, 0])]);
     send(&mut world, b, cast(9384));
     steps(&mut world, 2);
     assert_eq!(barred(&world, foe, Some(hero)), None);

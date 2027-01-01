@@ -11,6 +11,7 @@ use bevy::prelude::*;
 
 use packets::agent::chat::{ChatUpdate, WhisperBlockAction, WhisperBlockRequest};
 
+use crate::core::chat::{words_of, Case, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::hud::npc_dialog::guild_name::may_be_a_name;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -94,6 +95,41 @@ fn may_be_blocked(list: BlockList, name: &str) -> bool {
     let alias = name.strip_prefix('*').filter(|_| list == BlockList::Chat);
     let letters = alias.unwrap_or(name);
     !letters.is_empty() && may_be_a_name(letters)
+}
+
+/// The commands that put a name on one of the two block lists, or take it off
+/// [F OpenVSRO, e404152d5]: textuisystem L687
+/// `_BLOCK`, L688 `_ADMISSION`, L689 `_WHISPER_BLOCK` and L690
+/// `_WHISPER_ADMISSION`, in this order.
+const BLOCK_COMMANDS: [(&str, (BlockList, WhisperBlockAction)); 4] = [
+    ("/ban", (BlockList::Chat, WhisperBlockAction::Block)),
+    ("/unban", (BlockList::Chat, WhisperBlockAction::Unblock)),
+    ("/mute", (BlockList::Whispers, WhisperBlockAction::Block)),
+    (
+        "/unmute",
+        (BlockList::Whispers, WhisperBlockAction::Unblock),
+    ),
+];
+const BLOCK_WORDS: [&str; 4] = words_of(&BLOCK_COMMANDS);
+pub(crate) const BLOCK_COMMAND: ChatCommand = ChatCommand {
+    words: &BLOCK_WORDS,
+    case: Case::Exact,
+};
+
+/// A block command typed in the chat. A name is blocked whether or not somebody
+/// has it, so only the first word is the name.
+pub fn block_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    mut orders: MessageWriter<BlockOrder>,
+) {
+    for used in used.read() {
+        let (Some((list, action)), Some(name)) = (used.of(&BLOCK_COMMANDS), used.args.first())
+        else {
+            continue;
+        };
+        let name = name.clone();
+        orders.write(BlockOrder { list, action, name });
+    }
 }
 
 /// The server answers for its list (`net::on_whisper_block_response`). About this

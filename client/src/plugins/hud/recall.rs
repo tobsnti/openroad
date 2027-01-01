@@ -6,7 +6,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::Activate;
-use packets::agent::recall::{RecallAnswer, RecallAnswerAck, RecallQuestion};
+use packets::agent::recall::{RecallAnswer, RecallAnswerAck, RecallFailure, RecallQuestion};
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
@@ -48,7 +48,7 @@ impl Plugin for RecallPlugin {
         app.init_resource::<Recall>()
             .add_systems(
                 Update,
-                (ask, draw_question, go).chain().run_if(super::hud_scenes),
+                (nobody_called, (ask, draw_question, go).chain()).run_if(super::hud_scenes),
             )
             .add_systems(
                 OnExit(SceneState::GameWorld),
@@ -66,6 +66,13 @@ fn ask(mut questions: MessageReader<RecallQuestion>, time: Res<Time>, mut recall
         if timer.tick(time.delta()).is_finished() {
             *recall = Recall::Quiet;
         }
+    }
+}
+
+/// 0xB030: why the leader's call goes to nobody.
+fn nobody_called(mut failures: MessageReader<RecallFailure>, mut refusals: MessageWriter<Refusal>) {
+    for code in failures.read().filter_map(|failure| failure.error_code) {
+        refusals.write(Refusal::Guild(code));
     }
 }
 

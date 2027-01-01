@@ -32,7 +32,8 @@ use crate::plugins::hud::npc_dialog::cave::CaveState;
 use crate::plugins::hud::npc_dialog::flag_war::FlagWarHost;
 use crate::plugins::hud::npc_dialog::taxes::NpcTax;
 use crate::plugins::hud::npc_dialog::winch::WinchGate;
-use crate::plugins::net::entities::{CharacterRef, NetworkId};
+use crate::plugins::hud::shrine_war::told_ahead;
+use crate::plugins::net::entities::{CharacterRef, Gate, NetworkId};
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -69,6 +70,10 @@ pub const MAGIC_OPTION: u8 = 0x20;
 pub const CONSIGNMENT: u8 = 0x23;
 /// The option of the teleporter in the cave of a fortress [F OpenVSRO, e404152d5].
 pub const CAVE_EXIT: u8 = 0x28;
+/// The options of the two NPCs in a part of the Forgotten World: the one that calls a party in, and
+/// the teleporter [F OpenVSRO, e404152d5].
+pub const PARTY_CALL: u8 = 0x27;
+pub const WORLD_EXIT: u8 = 0x29;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +114,14 @@ impl NpcDialogState {
             NpcDialogState::Closed => None,
             NpcDialogState::Open { npc, .. } => Some(*npc),
         }
+    }
+
+    /// Whether the NPC has said something and waits for what the player says to it.
+    pub fn waits_for_an_answer(&self) -> bool {
+        let NpcDialogState::Open { page, .. } = self else {
+            return false;
+        };
+        matches!(page, DialogPage::Menu(_))
     }
 
     /// What the NPC offers, while the lines for it are showing.
@@ -181,7 +194,7 @@ pub fn on_talk_started(
 /// 0xB045: the NPC of the dialog says what it offers this character.
 pub fn on_select_answer(
     mut answers: MessageReader<SelectEntityResponse>,
-    npcs: Query<(&NetworkId, Option<&CharacterRef>)>,
+    npcs: Query<(&NetworkId, Option<&CharacterRef>, Has<Gate>)>,
     tables: Res<Tables>,
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
@@ -192,8 +205,15 @@ pub fn on_select_answer(
         let mut open = state.clone();
         if let NpcDialogState::Open { npc, offers, .. } = &mut open {
             let known = npcs.get(*npc).ok();
-            if let Some((_, model)) = known.filter(|(id, _)| id.0 == answer.unique_id) {
-                *offers = answer.talk_options().to_vec();
+            let known = known.filter(|(id, ..)| id.0 == answer.unique_id);
+            if let Some((_, model, is_gate)) = known {
+                *offers = match model.filter(|_| is_gate) {
+                    Some(building) => {
+                        let building = tables.teleport.owner_codename(building.0 as i32);
+                        answer.gate_services(told_ahead(building)).to_vec()
+                    }
+                    None => answer.talk_options().to_vec(),
+                };
                 trade.safe_trades = answer.safe_trades();
                 gate.0 = answer.gate_state();
                 arena.0 = answer.arena();
@@ -345,6 +365,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::siege::test::{jangan, NPC};
     use bytes::Bytes;
+    use packets::agent::entity_spawn::Pass;
     use packets::agent::flagwar::FlagWarOffer;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
@@ -394,6 +415,27 @@ mod test {
             };
             assert_eq!(read.contains(&TALK), offers, "{unique_id}: {options:?}");
         }
+    }
+
+    /// Witness: the answer of a vSRO server to a click on the gate of Jangan.
+    #[test]
+    fn a_gate_offers_its_services() {
+        let mut app = app();
+        let npc = app.world().resource::<NpcDialogState>().npc();
+        let gate = Gate {
+            pass: Pass::EVERYBODY,
+            opened_with: 0,
+        };
+        let parts = (CharacterRef(1), gate);
+        app.world_mut().entity_mut(npc.unwrap()).insert(parts);
+        app.world_mut().write_message(SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(&[2, 7, 8, 0, 0]),
+        });
+        app.update();
+        let state = app.world().resource::<NpcDialogState>();
+        assert_eq!(state.listed_offers(), [7, 8]);
     }
 
     /// The byte behind the options. The next NPC has nothing of it before it says so itself.

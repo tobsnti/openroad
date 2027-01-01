@@ -16,6 +16,20 @@ use crate::plugins::camera::CinematicCamera2;
 pub struct CameraFlight {
     keys: Vec<FlightKey>,
     secs: f32,
+    /// Whether the press that sent it off may still be read.
+    just_sent: bool,
+}
+
+impl CameraFlight {
+    /// Whether it was under way before this frame. Asked once a frame.
+    pub fn under_way(&mut self) -> bool {
+        !std::mem::take(&mut self.just_sent)
+    }
+
+    /// Arrives with the next [`fly_camera`].
+    pub fn skip(&mut self) {
+        self.secs = self.keys.last().map_or(0.0, |key| key.secs);
+    }
 }
 
 /// How much each of the four keys around `t` counts, `t` from 0 at the second to
@@ -83,7 +97,11 @@ impl LobbyCamera<'_, '_> {
     /// Sends it along `keys`, the first `behind` seconds already flown.
     pub fn fly(&mut self, keys: Vec<FlightKey>, behind: f32) {
         if let Ok((camera, ..)) = self.camera.single() {
-            let flight = CameraFlight { keys, secs: behind };
+            let flight = CameraFlight {
+                keys,
+                secs: behind,
+                just_sent: true,
+            };
             self.commands.entity(camera).insert(flight);
         }
     }
@@ -100,7 +118,11 @@ impl LobbyCamera<'_, '_> {
 /// Puts a camera at the first of `keys` and sends it on its way.
 pub fn set_off(commands: &mut Commands, camera: Entity, keys: Vec<FlightKey>) {
     let first = keys[0].shot;
-    let flight = CameraFlight { keys, secs: 0.0 };
+    let flight = CameraFlight {
+        keys,
+        secs: 0.0,
+        just_sent: true,
+    };
     let mut camera = commands.entity(camera);
     camera.insert((first.pose(), first, flight));
 }

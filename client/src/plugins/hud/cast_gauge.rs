@@ -20,6 +20,7 @@ use packets::agent::quest::{
 use sro_ui::gauge::Gauge;
 
 use crate::assets::resinfo::interface_text::Value;
+use crate::core::hands::HandsAppExt;
 use crate::net::out::NetOut;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{change, MessageBoxes};
@@ -73,8 +74,9 @@ pub struct Cast {
 }
 
 impl Cast {
-    /// Whether the character uses nothing but potions and cures meanwhile.
-    pub fn holds_items(&self) -> bool {
+    /// Whether it keeps the hands busy. The character uses nothing but potions and cures
+    /// meanwhile.
+    pub fn is_gathering(&self) -> bool {
         matches!(self.kind, CastKind::Gathering { .. })
     }
 }
@@ -136,7 +138,8 @@ impl Plugin for CastGaugePlugin {
             stop_gathering,
             clear,
         );
-        app.add_systems(OnEnter(SceneState::GameWorld), spawn_board)
+        app.hold_hands_while(|casts: Query<&Cast>| casts.iter().any(Cast::is_gathering))
+            .add_systems(OnEnter(SceneState::GameWorld), spawn_board)
             .add_systems(
                 Update,
                 (packets.chain(), draw_gauges, run_gauges)

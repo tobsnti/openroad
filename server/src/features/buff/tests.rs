@@ -25,6 +25,7 @@ use crate::store::{Character, Item};
 use crate::values::{self, maxima};
 use crate::world::{Event, Reason, SessionId, World};
 
+mod disguise;
 mod earned;
 mod feed;
 mod ground;

@@ -17,6 +17,10 @@
 //! per-spawn rarity byte). Selection ends on despawn, the X button, or Esc (see
 //! `toggle_system_window`'s priority), and the window closes with it.
 //!
+//! Ours (`hud.target_percent`): what is left of the life in percent, on the gauge of a monster
+//! and, as the plate of a player has no gauge, behind the name of a member of the party
+//! ([`update_target_percent`]).
+//!
 //! A player in the suit of a job has a page of its own, as in the original [F OpenVSRO,
 //! e404152d5]: the window's plate `GDR_TW_JOB_PLAYERWND` (196x58) and over it the controls of
 //! `iftw_jobplayer_trijob2.txt`, read from the player's own file once it has loaded. The window
@@ -26,11 +30,12 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui_widgets::Activate;
-use sro_layout::tree::LayoutNode;
+use sro_layout::tree::{Art, IRect, LayoutNode};
 use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
-use sro_ui::gauge::Gauge;
+use sro_ui::gauge::GaugeParts;
 use sro_ui::skin::ImageButtonStyle;
 use sro_ui::windows::{UiAppExt, WindowLook, WindowRoot, Windows};
 
@@ -40,12 +45,14 @@ use packets::agent::prelude::SelectEntityResponse;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::FontAssets;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::buff_viewer::{BuffViewer, Grid};
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::game_window::scaled;
+use crate::plugins::hud::gauge::Glide;
 use crate::plugins::hud::layout::{control_by_id, section_with, HudLayouts};
 use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -53,6 +60,7 @@ use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityVitals, MonsterRarity, NetworkEntities, RemoteEntity,
 };
+use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
@@ -84,6 +92,10 @@ const RARITY_ROW: (f32, f32, f32, f32) = (0.0, 54.0, 196.0, 16.0);
 /// `resinfo/iftw_*.txt`.
 const NAME_FONT_SIZE: f32 = font_index_px(0);
 const ICON_SIZE: f32 = 16.0;
+/// The font of the number on a gauge and the height of its box, those of `GDR_PMI_TXT_HP` in
+/// `ifplayerminiinfo.txt`.
+const PERCENT_FONT_INDEX: i32 = 1;
+const PERCENT_HEIGHT: i32 = 12;
 
 /// What works on the target stands under its plate, `GDR_TW_BUFF`
 /// [F OpenVSRO, e404152d5: CIFTargetWindow::SetTarget, CIFTargetWindow::SetTargetStatusIcons].
@@ -137,6 +149,12 @@ pub struct TwRarityText;
 pub struct TwCloseButton;
 #[derive(Component, Clone, Default)]
 pub struct TwBarFill;
+/// The percent of a monster, on the gauge.
+#[derive(Component)]
+struct TwGaugePercent;
+/// The percent of a member of the party, the end of the line of the name.
+#[derive(Component)]
+struct TwNamePercent;
 /// The [`BuffViewer`] of the target.
 #[derive(Component, Clone, Default)]
 pub struct TwBuffRow;
@@ -427,6 +445,7 @@ fn build_enemy_page(
     mut windows: FileWindows,
     layouts: Res<HudLayouts>,
     files: Res<Assets<InterfaceTextAsset>>,
+    look: Res<WindowLook>,
     roots: Query<Entity, (With<TargetWindowRoot>, Without<EnemyPageMade>)>,
 ) {
     let Ok(root) = roots.single() else {
@@ -453,10 +472,42 @@ fn build_enemy_page(
         ..default()
     };
     windows.commands.entity(gem).insert((TwGemIcon, art));
-    let (gauge, _) = windows.spawn(&LayoutNode::from_element(gauge), root);
-    windows.commands.entity(gauge).insert(TwBarFill);
+    let gauge = LayoutNode::from_element(gauge);
+    let (fill, _) = windows.spawn(&gauge, root);
+    windows.commands.entity(fill).insert(TwBarFill);
+    if let (_, Some(percent)) = windows.spawn(&percent_label(gauge), root) {
+        windows.commands.entity(percent).insert(TwGaugePercent);
+    }
     if let (_, Some(name)) = windows.spawn(&LayoutNode::from_element(name), root) {
-        windows.commands.entity(name).insert(TwNameText);
+        let size = text_px(NAME_FONT_SIZE, look.scale);
+        let font = TextFont {
+            font_size: FontSize::Px(size),
+            ..windows.font()
+        };
+        let percent = (TextSpan::default(), font, LineHeight::Px(size));
+        let mut name = windows.commands.entity(name);
+        name.insert(TwNameText).with_child((TwNamePercent, percent));
+    }
+}
+
+/// The label for the number on `gauge`: as wide as it, and in its middle, as the numbers of the
+/// player's own gauges. This gauge is lower than a line, so the digits fill the frame that the
+/// plate draws around it.
+fn percent_label(gauge: LayoutNode) -> LayoutNode {
+    let rect = IRect {
+        y: gauge.rect.y + (gauge.rect.h - PERCENT_HEIGHT) / 2,
+        h: PERCENT_HEIGHT,
+        ..gauge.rect
+    };
+    LayoutNode {
+        name: "Target Percent".into(),
+        class: "CIFStatic".into(),
+        rect,
+        art: Art::None,
+        font_index: PERCENT_FONT_INDEX,
+        halign: 1,
+        valign: 1,
+        ..gauge
     }
 }
 
@@ -486,7 +537,7 @@ fn shown_as(shown: bool) -> Visibility {
 }
 
 /// Drive the window from the selection: the plate of the target, its name, gem,
-/// class and gauge, refreshed in place. All writes compare first, so a still
+/// and class, refreshed in place. All writes compare first, so a still
 /// target costs a handful of equality checks.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_target_window(
@@ -498,7 +549,6 @@ pub fn update_target_window(
         &DisplayName,
         &RemoteEntity,
         Option<&MonsterRarity>,
-        Option<&EntityVitals>,
         Option<&CharacterRef>,
         Has<CosEntity>,
         Option<&WornSuit>,
@@ -506,17 +556,8 @@ pub fn update_target_window(
     mut root: Query<&mut Node, (With<TargetWindowRoot>, Without<TwPlate>)>,
     mut plates: Query<(&TwPlate, &Node, &mut Visibility), Without<TargetWindowRoot>>,
     mut texts: Query<&mut Text, (With<TwNameText>, Without<TwRarityText>)>,
-    mut fills: Query<
-        (Entity, &mut Gauge, &mut Visibility),
-        (With<TwBarFill>, Without<TwPlate>, Without<TwRarityRow>),
-    >,
-    kids: Query<&Children>,
-    mut bar_art: Query<&mut ImageNode, (Without<TwGemIcon>, Without<TwRarityIcon>)>,
     mut gems: Query<&mut ImageNode, (With<TwGemIcon>, Without<TwRarityIcon>)>,
-    mut rarity_rows: Query<
-        &mut Visibility,
-        (With<TwRarityRow>, Without<TwPlate>, Without<TwBarFill>),
-    >,
+    mut rarity_rows: Query<&mut Visibility, (With<TwRarityRow>, Without<TwPlate>)>,
     mut rarity_icons: Query<&mut ImageNode, (With<TwRarityIcon>, Without<TwGemIcon>)>,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
     jobs: Query<(), With<TwJobPage>>,
@@ -527,7 +568,7 @@ pub fn update_target_window(
         return;
     };
 
-    let Some((name, kind, rarity, vitals, char_ref, is_cos, suit)) =
+    let Some((name, kind, rarity, char_ref, is_cos, suit)) =
         selected.0.and_then(|entity| targets.get(entity).ok())
     else {
         return;
@@ -608,32 +649,115 @@ pub fn update_target_window(
             }
         }
     }
+}
 
-    // --- HP line ---
-    if let Ok((track, mut gauge, mut fill_visibility)) = fills.single_mut() {
-        // The player plate has no gauge at all — no gauge control in
-        // `iftw_player.txt`, no trough in the art — and remote player HP is not
-        // on the wire either, so it is hidden rather than drawn full. A COS
-        // follows: its HP is on the wire, but the groove (y 37..41 in
-        // `iftw_commonenemy.txt`) would hang off the 36 px player plate.
-        let shown = !interacts_as_character(kind, is_cos);
-        fill_visibility.set_if_neq(shown_as(shown));
-        if shown {
-            let art = if matches!(kind, RemoteEntity::Npc) {
-                &assets.hp_npc
-            } else {
-                &assets.hp
-            };
-            // the gauge's track holds its crop, the crop its art
-            let crop = kids.get(track).ok().and_then(|kids| kids.first().copied());
-            let image = crop.and_then(|crop| kids.get(crop).ok()?.first().copied());
-            if let Some(mut image) = image.and_then(|image| bar_art.get_mut(image).ok()) {
-                if image.image != *art {
-                    image.image = art.clone();
-                }
+/// The gauge: a monster has its life on it, an NPC is static and shows it full. It glides with
+/// `hud.gauge_glide`, but not from one target to the next.
+fn update_target_gauge(
+    selected: Res<SelectedEntity>,
+    assets: Option<Res<TargetWindowAssets>>,
+    config: Option<Res<ClientConfig>>,
+    targets: Query<(&RemoteEntity, Option<&EntityVitals>, Has<CosEntity>)>,
+    mut tracks: Query<(Entity, &GaugeParts, &mut Visibility), With<TwBarFill>>,
+    mut gauges: Query<&mut Glide>,
+    kids: Query<&Children>,
+    mut arts: Query<&mut ImageNode>,
+    mut commands: Commands,
+) {
+    let target = selected.0.and_then(|target| targets.get(target).ok());
+    let (Some(assets), Some((kind, vitals, is_cos)), Ok((track, parts, mut visibility))) =
+        (assets, target, tracks.single_mut())
+    else {
+        return;
+    };
+    // The player plate has no gauge at all — no gauge control in
+    // `iftw_player.txt`, no trough in the art — and remote player HP is not
+    // on the wire either, so it is hidden rather than drawn full. A COS
+    // follows: its HP is on the wire, but the groove (y 37..41 in
+    // `iftw_commonenemy.txt`) would hang off the 36 px player plate.
+    let shown = !interacts_as_character(kind, is_cos);
+    visibility.set_if_neq(shown_as(shown));
+    if !shown {
+        return;
+    }
+    let art = match kind {
+        RemoteEntity::Npc => &assets.hp_npc,
+        _ => &assets.hp,
+    };
+    // of the bar and of the pale one under it
+    for part in kids.iter_descendants(track) {
+        if let Ok(mut image) = arts.get_mut(part) {
+            if image.image != *art {
+                image.image = art.clone();
             }
-            // Monsters have live vitals; NPCs are static and show a full bar.
-            gauge.set_if_neq(Gauge(vitals.map_or(1.0, EntityVitals::fill)));
+        }
+    }
+    let glides = config.is_some_and(|config| config.hud.gauge_glide);
+    let share = vitals.map_or(1.0, EntityVitals::fill);
+    // a life that is told late is no loss either
+    let whose = selected.0.filter(|_| vitals.is_some()).map(Entity::to_bits);
+    match gauges.get_mut(parts.crop()) {
+        Ok(mut gauge) => {
+            gauge.set_if_neq(gauge.follow(whose, share, glides));
+        }
+        Err(_) => {
+            commands.entity(parts.crop()).insert(Glide::at(share));
+        }
+    }
+}
+
+/// What is left of the life of a target in percent, where the client knows it: of a monster by the
+/// maximum of its row and class, of a member of the party by the tens that the party is told. Who
+/// lives has one percent at least.
+fn percent_left(
+    kind: &RemoteEntity,
+    name: &str,
+    vitals: Option<&EntityVitals>,
+    roster: Option<&PartyRoster>,
+) -> Option<u64> {
+    match kind {
+        RemoteEntity::Monster => {
+            let EntityVitals { hp, max_hp } = *vitals.filter(|vitals| vitals.max_hp > 0)?;
+            let cut_off = u64::from(hp) * 100 / u64::from(max_hp);
+            Some(cut_off.clamp(u64::from(hp > 0), 100))
+        }
+        RemoteEntity::Player => {
+            let mut members = roster?.members.iter();
+            let member = members.find(|member| member.name.as_deref() == Some(name))?;
+            Some(u64::from(member.hp_mp()?.hp_percent()).min(100))
+        }
+        _ => None,
+    }
+}
+
+/// Writes the percent of the target (`hud.target_percent`), and nothing where it is not known.
+fn update_target_percent(
+    selected: Res<SelectedEntity>,
+    config: Option<Res<ClientConfig>>,
+    roster: Option<Res<PartyRoster>>,
+    targets: Query<(&RemoteEntity, &DisplayName, Option<&EntityVitals>)>,
+    mut on_gauge: Query<&mut Text, With<TwGaugePercent>>,
+    mut behind_name: Query<&mut TextSpan, With<TwNamePercent>>,
+) {
+    let on = config.is_none_or(|config| config.hud.target_percent);
+    let target = selected.0.filter(|_| on);
+    let (mut gauge, mut name) = (String::new(), String::new());
+    if let Some((kind, called, vitals)) = target.and_then(|target| targets.get(target).ok()) {
+        if let Some(percent) = percent_left(kind, &called.0, vitals, roster.as_deref()) {
+            match kind {
+                RemoteEntity::Player => name = format!(" {percent}%"),
+                _ => gauge = format!("{percent}%"),
+            }
+        }
+    }
+    for mut text in &mut on_gauge {
+        if text.0 != gauge {
+            text.0.clone_from(&gauge);
+        }
+    }
+    for mut span in &mut behind_name {
+        if span.0 != name {
+            span.0.clone_from(&name);
         }
     }
 }
@@ -895,6 +1019,7 @@ fn update_job_page(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::party::PartyMemberCore;
     use packets::agent::pet::CosKind;
 
     use super::*;
@@ -934,6 +1059,54 @@ mod tests {
         // it takes the player plate.
         assert_eq!(plate_for(&RemoteEntity::Npc, false, true), PLATE_PLAYER);
         assert_eq!(plate_for(&RemoteEntity::Npc, true, true), PLATE_PLAYER);
+    }
+
+    /// A monster has its percent on the gauge and a member of the party behind the name; a player
+    /// who is in no party with us, and a monster whose maximum is not known, have none.
+    #[test]
+    fn the_percent_stands_where_the_life_is_known() {
+        let mut app = App::new();
+        app.init_resource::<SelectedEntity>()
+            .add_systems(Update, update_target_percent);
+        let member = PartyMemberCore {
+            name: Some("Fox".into()),
+            // the HP in the low nibble, one more than its tens
+            hp_mp: Some(0xA9),
+            ..default()
+        };
+        app.insert_resource(PartyRoster {
+            members: vec![member],
+            ..default()
+        });
+        let world = app.world_mut();
+        world.spawn((TwGaugePercent, Text::default()));
+        world.spawn((TwNamePercent, TextSpan::default()));
+        let called = |name: &str| DisplayName(name.into());
+        let life = |hp| EntityVitals { hp, max_hp: 1000 };
+        let monster = RemoteEntity::Monster;
+        let targets = [
+            world.spawn((monster, called("Ghost"), life(1000))).id(),
+            world.spawn((monster, called("Ghost"), life(629))).id(),
+            world.spawn((monster, called("Ghost"), life(1))).id(),
+            world.spawn((monster, called("Ghost"), life(0))).id(),
+            world.spawn((monster, called("Fox"))).id(),
+            world.spawn((RemoteEntity::Player, called("Fox"))).id(),
+            world.spawn((RemoteEntity::Player, called("Owl"))).id(),
+        ];
+        let said = targets.map(|target| {
+            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
+            app.update();
+            let world = app.world_mut();
+            let mut gauge = world.query_filtered::<&Text, With<TwGaugePercent>>();
+            let gauge = gauge.single(world).unwrap().0.clone();
+            let mut name = world.query_filtered::<&TextSpan, With<TwNamePercent>>();
+            (gauge, name.single(world).unwrap().0.clone())
+        });
+        let said = said.each_ref().map(|(g, n)| (g.as_str(), n.as_str()));
+        let nothing = ("", "");
+        let monsters = [("100%", ""), ("62%", ""), ("1%", ""), ("0%", "")];
+        assert_eq!(said[..4], monsters);
+        assert_eq!(said[4..], [nothing, ("", " 80%"), nothing]);
     }
 
     /// `UIIT_STT_MOB_STRONG` (class 7) reads "Elite" in the shipped data, the
@@ -1197,7 +1370,7 @@ mod tests {
         app.init_resource::<SelectedEntity>()
             .init_resource::<PlayerVitals>()
             .init_resource::<crate::plugins::textdata::Tables>()
-            .add_systems(Update, update_target_window);
+            .add_systems(Update, (update_target_window, update_target_gauge));
         app.update();
     }
 }
@@ -1224,6 +1397,8 @@ impl Plugin for TargetWindowPlugin {
                     build_enemy_page,
                     wire_close_button,
                     update_target_window,
+                    update_target_gauge,
+                    update_target_percent,
                     bind_target_effects,
                     (remember_job_level, build_job_page, update_job_page).chain(),
                 )

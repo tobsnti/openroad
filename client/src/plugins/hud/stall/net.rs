@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use packets::agent::character_data::InventoryItem;
 
-use packets::agent::prelude::{CharacterDied, LogoutResponse};
+use packets::agent::prelude::{CharacterDied, GameReset, LogoutResponse};
 use packets::agent::stall::{
     StallBuyResponse, StallDestroyRequest, StallEntityAction, StallItemRow, StallLeaveRequest,
     StallLeaveResponse, StallTalkResponse,
@@ -268,15 +268,18 @@ pub fn on_stall_leave_response(
 }
 
 /// The server takes who dies or asks to log out off the stall. It does not tell a
-/// visitor so [F OpenVSRO, 3fd41c714]; that the window closes then is **Ours**.
+/// visitor so [F OpenVSRO, 3fd41c714]; that the window closes then is **Ours**, and that
+/// it closes for who is taken elsewhere.
 pub fn on_taken_off(
     mut deaths: MessageReader<CharacterDied>,
     mut logouts: MessageReader<LogoutResponse>,
+    mut resets: MessageReader<GameReset>,
     mut state: ResMut<StallState>,
 ) {
     let died = deaths.read().count() > 0;
     let leaves = logouts.read().filter(|answer| answer.result == 1).count() > 0;
-    if died || leaves {
+    let elsewhere = resets.read().count() > 0;
+    if died || leaves || elsewhere {
         *state = StallState::default();
     }
 }
@@ -681,7 +684,10 @@ mod test {
     /// Whom the server has at no stall any more is not held at the window.
     #[test]
     fn a_visitor_taken_off_the_stall_loses_the_window() {
-        let ends: [fn(&mut World); 3] = [
+        let ends: [fn(&mut World); 4] = [
+            |world| {
+                world.write_message(GameReset { region: 0x61A7 });
+            },
             |world| {
                 world.write_message(CharacterDied { death_cause: 4 });
             },

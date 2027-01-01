@@ -10,6 +10,9 @@
 //! `docs/formats/envi-jmxvenvi.md:20-23` marks them obsolete, "handled by
 //! regioninfo.txt & effectenvsnd.txt".
 //!
+//! While a creature is in sight that brings the music of its fight ([`Presence`]), that is
+//! heard instead, and after it the track of the zone from its beginning [F OpenVSRO, e404152d5].
+//!
 //! Stated openroad decisions (ADR-0009):
 //!
 //! * **The swap fades, as in the original.** The old track fades out and the
@@ -29,14 +32,15 @@ use crate::assets::textdata::zonesound::ZoneSound;
 use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::music_fade::MusicFadeOut;
 use crate::plugins::player_place::PlayerPlace;
+use crate::plugins::presence::Presence;
 use crate::plugins::settings::options::GameOptions;
 use crate::scenes::SceneState;
 
-/// Marker for the entity carrying the current zone's looping BGM.
+/// Marker for the entity carrying the looping BGM.
 #[derive(Component)]
 pub struct ZoneBackgroundMusic;
 
-/// Which region was last examined and which zone is currently sounding.
+/// Which region was last examined, whose zone's track it is, and what is heard.
 ///
 /// The region id is the *change detector* (cheap, once per sector crossing);
 /// the zone name is the *identity of the track*, which is what keeps the music
@@ -45,7 +49,11 @@ pub struct ZoneBackgroundMusic;
 pub struct ZoneBgmState {
     pub region: Option<u16>,
     pub zone: Option<String>,
-    /// The zone's track, waiting until no music fades out any more.
+    /// The zone's track.
+    pub track: Option<String>,
+    /// The track that is heard, or that waits in `pending`.
+    pub heard: Option<String>,
+    /// The next track, waiting until no music fades out any more.
     pub pending: Option<String>,
 }
 
@@ -81,17 +89,11 @@ pub fn zone_bgm_action(playing: Option<&str>, zone: Option<&ZoneSound>) -> ZoneB
     }
 }
 
-/// Hands the zone track over when the player crosses into a *different zone*:
-/// the old track fades, the new one waits in [`ZoneBgmState::pending`].
+/// Takes the track of the zone when the player crosses into a *different zone*.
 ///
 /// The region id gate keeps this to one table lookup per sector crossing;
 /// everything else is the pure [`zone_bgm_action`].
-pub fn update_zone_bgm(
-    place: PlayerPlace,
-    playing: Query<Entity, With<ZoneBackgroundMusic>>,
-    mut state: ResMut<ZoneBgmState>,
-    mut commands: Commands,
-) {
+pub fn update_zone_bgm(place: PlayerPlace, mut state: ResMut<ZoneBgmState>) {
     let Some(at) = place.get() else {
         return;
     };
@@ -116,16 +118,33 @@ pub fn update_zone_bgm(
         }
         ZoneBgmAction::Swap { zone, track } => {
             info!("zone {zone}: background music {track}");
-            for entity in playing.iter() {
-                commands
-                    .entity(entity)
-                    .remove::<ZoneBackgroundMusic>()
-                    .insert(MusicFadeOut::default());
-            }
-            state.pending = Some(track);
+            state.track = Some(track);
             state.zone = Some(zone);
         }
     }
+}
+
+/// Hands over to another track, when another is to be heard: the old one fades, and the new one
+/// waits in [`ZoneBgmState::pending`].
+fn swap_track(
+    presence: Res<Presence>,
+    playing: Query<Entity, With<ZoneBackgroundMusic>>,
+    mut state: ResMut<ZoneBgmState>,
+    mut commands: Commands,
+) {
+    let track = presence.music.as_ref().or(state.track.as_ref());
+    if track == state.heard.as_ref() {
+        return;
+    }
+    let track = track.cloned();
+    for entity in playing.iter() {
+        commands
+            .entity(entity)
+            .remove::<ZoneBackgroundMusic>()
+            .insert(MusicFadeOut::default());
+    }
+    state.pending = track.clone();
+    state.heard = track;
 }
 
 /// Starts the pending track once no music fades out any more, so the old track
@@ -174,7 +193,7 @@ impl Plugin for ZoneBgmPlugin {
             .add_systems(
                 Update,
                 // chained: the next track must see the fade the swap began
-                (update_zone_bgm, start_pending_zone_bgm)
+                (update_zone_bgm, swap_track, start_pending_zone_bgm)
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -243,6 +262,35 @@ mod test {
     /// A zone the table does not cover, and the one zone that has sectors but
     /// no `effectenvsnd` block, both keep whatever is playing rather than
     /// falling silent.
+    /// A fight comes into sight in the middle of the zone's track.
+    #[test]
+    fn the_music_of_a_fight_is_heard_as_long_as_who_brings_it_is_there() {
+        let zone = || Some("music://china_field.ogg".to_string());
+        let fight = || Some("music://roc_battle.ogg".to_string());
+        let mut app = App::new();
+        app.init_resource::<Presence>()
+            .insert_resource(ZoneBgmState {
+                track: zone(),
+                ..default()
+            })
+            .add_systems(Update, swap_track);
+        let mut hear = |music: Option<String>| {
+            let playing = app.world_mut().spawn(ZoneBackgroundMusic).id();
+            app.world_mut().resource_mut::<Presence>().music = music;
+            app.update();
+            let fades = app.world().entity(playing).contains::<MusicFadeOut>();
+            app.world_mut().despawn(playing);
+            let mut state = app.world_mut().resource_mut::<ZoneBgmState>();
+            (state.pending.take(), fades)
+        };
+
+        assert_eq!(hear(None), (zone(), true));
+        assert_eq!(hear(None), (None, false), "it goes on");
+        assert_eq!(hear(fight()), (fight(), true));
+        assert_eq!(hear(fight()), (None, false));
+        assert_eq!(hear(None), (zone(), true));
+    }
+
     #[test]
     fn a_zone_without_a_track_keeps_the_current_music() {
         let table = table();

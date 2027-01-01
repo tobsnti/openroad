@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::journal::{Journal, Journals};
+use super::journal::{Finished, Journal, Journals};
 use crate::persist::rows::{Reader, Rows, Table};
 use crate::persist::{Persist, Record};
 use crate::store::Store;
@@ -17,7 +17,7 @@ static GOALS: Table = Table {
 static FINISHED: Table = Table {
     name: "finished_quests",
     key: 2,
-    columns: &["character_id", "quest_id", "times"],
+    columns: &["character_id", "quest_id", "times", "day"],
     unique: &[],
 };
 
@@ -48,8 +48,13 @@ impl Record for Journal {
                 rows.add(&GOALS, row);
             }
         }
-        for (quest, times) in &self.finished {
-            let row = vec![character.into(), (*quest).into(), (*times).into()];
+        for (quest, Finished { times, day }) in &self.finished {
+            let row = vec![
+                character.into(),
+                (*quest).into(),
+                (*times).into(),
+                (*day).into(),
+            ];
             rows.add(&FINISHED, row);
         }
         for quest in &self.lost {
@@ -75,7 +80,9 @@ impl Persist for Journals {
         for row in store.read(&FINISHED, &[])? {
             let mut row = Reader::new(&FINISHED, &row);
             let journal = journals.entry(row.take()?).or_default();
-            journal.finished.insert(row.take()?, row.take()?);
+            let quest = row.take()?;
+            let (times, day) = (row.take()?, row.take()?);
+            journal.finished.insert(quest, Finished { times, day });
         }
         for row in store.read(&LOST, &[])? {
             let mut row = Reader::new(&LOST, &row);

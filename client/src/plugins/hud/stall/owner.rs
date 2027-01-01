@@ -31,6 +31,8 @@ use packets::agent::stall::{
 };
 use packets::agent::stall_network::stall_network_entry;
 
+use crate::core::chat::{Case, ChatCommand, ChatCommandUsed};
+use crate::core::hands::Hands;
 use crate::net::out::NetOut;
 use crate::plugins::capes::OutfitChange;
 use crate::plugins::error_text::Refusal;
@@ -48,12 +50,29 @@ use crate::plugins::player::Player;
 use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::textdata::{item_name, Tables};
 
-/// `/Stall [title]` was typed. Carried as a message so the chat module keeps
-/// knowing nothing about the stall wire.
+/// The stall is to open, from the menu or from `/Stall [title]`.
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct OpenStallCommand {
     /// Without one the player is asked for it first.
     pub title: Option<String>,
+}
+
+/// `UIIT_STT_CHAT_COMMAND_STREETSTORE`, textuisystem L669: `/Stall [title]`.
+pub(crate) const STALL_COMMAND: ChatCommand = ChatCommand {
+    words: &["/Stall"],
+    case: Case::Exact,
+};
+
+/// `/Stall` typed in the chat opens the stall as the menu does.
+pub(crate) fn stall_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    mut openings: MessageWriter<OpenStallCommand>,
+) {
+    for used in used.read().filter(|used| STALL_COMMAND.owns(used)) {
+        let title = used.rest();
+        let title = (!title.is_empty()).then_some(title);
+        openings.write(OpenStallCommand { title });
+    }
 }
 
 /// The title we asked for, held until `0xB0B1` accepts it. `0xB0B1` is
@@ -87,11 +106,13 @@ const CHANGING: u16 = 0x1834;
 pub struct MayOpen<'w, 's> {
     player: Query<'w, 's, (Has<WornSuit>, Has<OutfitChange>), With<Player>>,
     alchemy: Res<'w, AlchemyState>,
+    hands: Option<Res<'w, Hands>>,
     refusals: MessageWriter<'w, Refusal>,
 }
 
 impl MayOpen<'_, '_> {
-    /// Whether the player may be asked for a title; if it may not, it is told why.
+    /// Whether the player may be asked for a title; if it may not, it is told why. Only of its
+    /// busy hands the original says nothing.
     fn ask(&mut self) -> bool {
         let (suit, changes) = self.player.single().unwrap_or_default();
         let refused = if suit {
@@ -101,7 +122,7 @@ impl MayOpen<'_, '_> {
         } else if changes {
             Refusal::ItemOperation(CHANGING)
         } else {
-            return true;
+            return self.hands.as_deref().is_none_or(Hands::are_free);
         };
         self.refusals.write(refused);
         false

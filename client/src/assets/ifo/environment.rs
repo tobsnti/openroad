@@ -7,7 +7,7 @@ use bytes::Buf;
 
 use crate::assets::read_str_and_jump;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[allow(dead_code)]
 pub struct ColorGraph {
     pub key_count: i32,
@@ -41,7 +41,7 @@ impl ColorGraph {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[allow(dead_code)]
 pub struct FloatGraph {
     pub key_count: i32,
@@ -167,7 +167,7 @@ impl From<&mut Cursor<&[u8]>> for Environment {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[allow(dead_code)]
 pub struct EnvironmentProfile {
     pub id: u16,
@@ -183,8 +183,9 @@ pub struct EnvironmentProfile {
     pub diffuse_color: ColorGraph,
     pub object_ambient_color: ColorGraph,
     /// Inferred (no official name — SilkroadDoc calls it Graph4): white at noon, warm
-    /// at dawn/dusk, dark navy at night, near-black in dungeon profiles — the tint for
-    /// the scrolling cloud layers. See docs/formats/envi-jmxvenvi.md.
+    /// at dawn/dusk, dark navy at night, near-black in dungeon profiles — the tint of
+    /// the cloud layer [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58690-58692]. See
+    /// docs/formats/envi-jmxvenvi.md.
     pub cloud_color: ColorGraph,
     pub terrain_ambient_color: ColorGraph,
     pub terrain_shadow_color: ColorGraph, //added in fileVersion 1003
@@ -194,14 +195,14 @@ pub struct EnvironmentProfile {
     pub fog_near_plane: FloatGraph,
     pub fog_far_plane: FloatGraph,
     pub fog_color: ColorGraph,
-    /// Inferred (Graph10/Graph11): per-layer cloud opacities — Graph10 varies with
-    /// daylight around its authoring default of 0.5 (the small cloud1.ddj layer),
-    /// Graph11 hovers near 1.0 with default 0.9 (the large cloud99.ddj layer).
+    /// Graph10/Graph11. Not cloud opacities despite the names: G10 < G11 in all 2940
+    /// samples (60 profiles, 49 times a day), as for a fog start and end
+    /// [F sro-remake-browser, 098ca2fba: docs/TERRAIN.md:289-296]. Unused.
     pub cloud_near_alpha: FloatGraph,
     pub cloud_far_alpha: FloatGraph,
-    /// Unknown purpose: oscillates between -1 and 1 with many keys and no consistent
-    /// day-cycle correlation (gentle in towns, wild in some wilderness profiles) —
-    /// possibly wind / cloud-scroll modulation.
+    /// Opacity of the cloud layer, as (v + 1) / 2
+    /// [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58690-58692]: many keys between -1 and
+    /// 1, gentle in towns, wild in some wilderness profiles.
     pub graph12: FloatGraph, //added in fileVersion 1001
     pub sky_bottom_color: ColorGraph, //added in fileVersion 1002
     pub water_color: ColorGraph,      //added in fileVersion 1002

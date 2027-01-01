@@ -3,6 +3,27 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-31 · [#616](https://github.com/tobsnti/openroad/pull/616) Guards, flags and a cave for the fortresses, and sleep, fear and poison for everybody
+
+- **Fortresses:** the guild that holds a fortress posts guards in it, archers and spearmen in Jangan, daggers and chakrams in
+  Hotan. In a war the master calls a monster of his level with a tablet, and a flag strengthens whoever of the guild stands
+  near it. Each side wears its colour over its armour. Whoever breaks a tower, a gate or the heart, or fells a guard or an
+  enemy, is paid at once, and the guild that holds the fortress at the end gets its reward. Twice a day it opens the Cave of
+  Discipline, for itself and its union.
+- **States:** root, sleep, fear, short sight, darkness, disease, panic, combustion and time bombs work on monsters, pets and
+  players. A confused monster turns on whoever is nearest, a frightened one runs.
+- **Skills of Europe:** the rogue's poison traps lie on the ground, the wizard's lies unseen and goes off under who comes near.
+  Mirage, Phantasma and Discord Wave make monsters forget whom they were after, and a bard gets MP from the hits of a friend.
+- **Fights:** a spell whose target is gone breaks off, and the character lowers its hands. A monster ends its blow before it
+  turns to the next.
+- **Sound:** every blow, voice and step sounds like who makes it and what he holds, a step also like the ground, and sand and
+  snow keep the tracks. The New Year rockets are heard.
+- **Arenas:** scrolls, job suits and the search for a party rest while you play in one, and the game says so.
+- **Playing:** the size of the interface changes at once, everywhere. A refused job suit, trade or item says why. In the lobby
+  the windows stand at the edges of the screen as they did in the original, and a sitting character keeps its head.
+- **Bots:** they sign up for the Battle Arena and the flag war and play them to the reward, and they measure how long the
+  server takes for a step.
+
 ## 2026-12-31 · [#613](https://github.com/tobsnti/openroad/pull/613) Europeans, arenas, and monsters that turn you to stone
 
 - **Europe:** you can create and play the 26 European characters, each people with its own starting towns, masteries and

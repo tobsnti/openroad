@@ -40,7 +40,7 @@ impl Plugin for CharSelectUiPreviewPlugin {
     }
 }
 
-fn dummy_character() -> LobbyCharacter {
+pub(crate) fn dummy_character() -> LobbyCharacter {
     LobbyCharacter {
         ref_obj_id: 1907,
         name: "Testcharacter".to_string(),

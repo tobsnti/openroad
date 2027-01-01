@@ -1,5 +1,6 @@
 use crate::plugins::config::ClientConfig;
 use crate::plugins::settings::options::GameOptions;
+use crate::start_error;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PresentMode, PrimaryWindow, VideoModeSelection, WindowMode};
 use serde_derive::Deserialize;
@@ -48,9 +49,10 @@ impl WindowModeConfig {
 ///
 /// Idea: this is the VSync switch, and it is also one half of the pipeline's
 /// shape. `immediate` presents as soon as a frame is ready (tearing, lowest
-/// latency, and the only mode that reports a true throughput number, which is
-/// why every reading in `docs/perf-baselines.md` was taken on it); `fifo` waits
-/// for the display's refresh, which is what most players mean by VSync.
+/// latency, and the only mode that reports a true throughput number, so a
+/// measurement asks for it: [`WindowSettings::uncapped`]); `fifo` waits for the
+/// display's refresh, which is what most players mean by VSync. The original
+/// waits too: it leaves the interval at Direct3D's default [F OpenVSRO, e404152d5].
 ///
 /// **The configured value is a request, not a fact.** Bevy falls back when the
 /// surface does not support a mode: `Immediate` degrades to `Fifo`, and bevy
@@ -74,8 +76,7 @@ impl WindowModeConfig {
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PresentModeConfig {
-    /// Present immediately; may tear. The default, and what this shipped with.
-    #[default]
+    /// Present immediately; may tear.
     Immediate,
     /// Wait for vblank. Ordinary VSync.
     Fifo,
@@ -85,7 +86,8 @@ pub enum PresentModeConfig {
     /// Replace the queued frame instead of blocking. VSync without the
     /// frame-rate quantisation, where supported.
     Mailbox,
-    /// `fifo_relaxed` if available, else `fifo`.
+    /// `fifo_relaxed` if available, else `fifo`. The default.
+    #[default]
     AutoVsync,
     /// `immediate`, else `mailbox`, else `fifo`.
     AutoNoVsync,
@@ -111,8 +113,7 @@ pub struct WindowSettings {
     pub mode: WindowModeConfig,
     pub title: String,
     pub monitor: MonitorSelection,
-    /// See [`PresentModeConfig`]. Defaulted so an existing `config.yaml` that
-    /// predates this field keeps the behaviour it had.
+    /// See [`PresentModeConfig`].
     #[serde(default)]
     pub present_mode: PresentModeConfig,
     /// Swapchain depth: how many frames the GPU may be working on before the
@@ -140,11 +141,45 @@ pub struct WindowSettings {
     pub fps_limit: f32,
     /// Cap on the frame rate while the window is in the background; 0 =
     /// Bevy's own background rate (about 60 Hz, `WinitSettings::game`). Live.
-    #[serde(default)]
+    /// 30 keeps names and chat readable beside another window at half the work;
+    /// the original draws nothing there [F OpenVSRO, e404152d5].
+    #[serde(default = "default_unfocused_fps_limit")]
     pub unfocused_fps_limit: f32,
+    /// A run that measures or takes a picture: no VSync and no cap, whatever the
+    /// file and the saved options say. Set in `main`, not configured.
+    #[serde(skip)]
+    pub uncapped: bool,
+}
+
+fn default_unfocused_fps_limit() -> f32 {
+    30.0
+}
+
+/// Whether this run asked for [`WindowSettings::uncapped`]. A picture is taken with nobody
+/// there, so its window has no focus and may be covered.
+pub fn uncapped_run() -> bool {
+    std::env::var("OPENROAD_UNCAPPED").is_ok_and(|v| v == "1") || start_error::unattended()
 }
 
 impl WindowSettings {
+    /// The present mode in effect.
+    pub fn present_mode(&self) -> PresentMode {
+        if self.uncapped {
+            PresentMode::Immediate
+        } else {
+            self.present_mode.to_present_mode()
+        }
+    }
+
+    /// The caps in effect, with the focus and without; 0 = none.
+    pub fn fps_caps(&self) -> (f32, f32) {
+        if self.uncapped {
+            (0.0, 0.0)
+        } else {
+            (self.fps_limit, self.unfocused_fps_limit)
+        }
+    }
+
     /// The validated swapchain depth. `Some(0)` is not a shallower swapchain,
     /// it is an invalid surface configuration, so it degrades to the default
     /// with a warning rather than reaching wgpu.
@@ -384,7 +419,7 @@ pub(crate) fn apply_present_mode(
     config: Res<ClientConfig>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
-    let wanted = config.window_settings.present_mode.to_present_mode();
+    let wanted = config.window_settings.present_mode();
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
@@ -526,6 +561,7 @@ mod tests {
             max_frame_latency: None,
             fps_limit: 0.0,
             unfocused_fps_limit: 0.0,
+            uncapped: false,
         };
 
         assert_eq!(
@@ -656,6 +692,7 @@ mod tests {
             max_frame_latency: None,
             fps_limit: 0.0,
             unfocused_fps_limit: 0.0,
+            uncapped: false,
         };
 
         assert_eq!(
@@ -689,6 +726,7 @@ mod tests {
             max_frame_latency: None,
             fps_limit: 0.0,
             unfocused_fps_limit: 0.0,
+            uncapped: false,
         };
 
         assert_eq!(
@@ -732,14 +770,22 @@ mod tests {
         }
     }
 
-    /// The default must be the behaviour this shipped with, or every frame-time
-    /// reading in docs/perf-baselines.md silently stops being comparable.
+    /// The player gets VSync and a slower background; a run that measures gets neither, or its
+    /// numbers are the display's.
     #[test]
-    fn the_defaults_are_the_behaviour_this_shipped_with() {
-        assert_eq!(
-            PresentModeConfig::default().to_present_mode(),
-            PresentMode::Immediate
-        );
+    fn a_player_is_capped_and_a_measurement_is_not() {
+        let mut settings = example_config().window_settings;
+        assert_eq!(settings.present_mode(), PresentMode::AutoVsync);
+        assert_eq!(settings.fps_caps(), (0.0, 30.0));
+
+        settings.fps_limit = 60.0;
+        settings.uncapped = true;
+        assert_eq!(settings.present_mode(), PresentMode::Immediate);
+        assert_eq!(settings.fps_caps(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_swapchain_depth_is_wgpus_own_unless_set() {
         let settings = settings_with_latency(None);
         assert_eq!(
             settings.frame_latency(),
@@ -770,6 +816,7 @@ mod tests {
             max_frame_latency,
             fps_limit: 0.0,
             unfocused_fps_limit: 0.0,
+            uncapped: false,
         }
     }
 }

@@ -35,7 +35,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-pub(in crate::plugins::hud) use gate::GateUsers;
+pub(in crate::plugins::hud) use gate::{told_ahead, GateUsers};
 
 /// How often the open window asks for the points.
 const POINTS_EVERY: Duration = Duration::from_secs(10);

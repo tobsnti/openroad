@@ -311,7 +311,8 @@ impl MessageBoxes<'_, '_> {
     }
 
     /// A field in a control for one line of up to `longest` characters, with `text` in it. The
-    /// control's own alignment says how high the line lies.
+    /// control's own alignment says how high the line lies. Most of these controls are edits in the
+    /// file and come with a field that knows no length: it would take half the place.
     pub fn field(
         &mut self,
         control: Entity,
@@ -320,6 +321,7 @@ impl MessageBoxes<'_, '_> {
         justify: Justify,
     ) -> EntityCommands<'_> {
         let font = self.font();
+        self.commands.entity(control).despawn_children();
         self.commands.spawn((
             TextInput,
             EditableText {
@@ -418,6 +420,22 @@ mod tests {
         world.run_system_once(write).unwrap();
         assert_eq!(world.get::<Text>(edit).unwrap().0, "30");
         assert!(world.get::<EditableText>(edit).is_none());
+    }
+
+    #[test]
+    fn a_field_is_the_only_one_in_its_control() {
+        let mut app = box_app();
+        let world = app.world_mut();
+        let of_the_file = (TextInput, EditableText::new(""));
+        let control = world.spawn(Node::default()).with_child(of_the_file).id();
+        let ask = move |mut boxes: MessageBoxes| {
+            boxes.field(control, "30", 3, Justify::Left);
+        };
+        world.run_system_once(ask).unwrap();
+        let fields = world.get::<Children>(control).unwrap();
+        assert_eq!(fields.len(), 1);
+        let field = world.get::<EditableText>(fields[0]).unwrap();
+        assert_eq!(field.value().to_string(), "30");
     }
 }
 

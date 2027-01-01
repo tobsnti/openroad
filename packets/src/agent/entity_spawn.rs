@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
 
 use crate::agent::character_data::{EntityMovement, EntityState};
+use crate::agent::disguise::{Figure, Mask};
 use crate::hexdump;
 
 use crate::agent::pet::CosKind;
@@ -194,14 +195,6 @@ pub struct PlayerBytes {
     /// The [`ArenaSide::byte`](crate::agent::barena::ArenaSide::byte) of the team it fights in
     /// [F OpenVSRO, e404152d5].
     pub team: u8,
-}
-
-/// The mask a player wears [V original handler]: its ref id and, when the
-/// mask is a player model, a byte and a list of u32 values, meanings [U].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mask {
-    pub ref_id: u32,
-    pub model: Option<(u8, Vec<u32>)>,
 }
 
 /// One entity to spawn.
@@ -872,15 +865,15 @@ fn read_mask(r: &mut Reader, resolver: &impl RefResolver) -> Option<Option<Mask>
         return Some(None);
     }
     let ref_id = r.u32()?;
-    let model = if resolver.resolve(ref_id) == RefType::Player {
-        let byte = r.u8()?;
+    let figure = if resolver.resolve(ref_id) == RefType::Player {
+        let scale = r.u8()?;
         let count = r.u8()?;
-        let values = (0..count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
-        Some((byte, values))
+        let worn = (0..count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
+        Some(Figure { scale, worn })
     } else {
         None
     };
-    Some(Some(Mask { ref_id, model }))
+    Some(Some(Mask { ref_id, figure }))
 }
 
 /// Read a `u8`-count-prefixed equipment list, appending each item's
@@ -2452,7 +2445,10 @@ mod test {
         };
         let worn = Mask {
             ref_id: PLAYER_REF,
-            model: Some((3, vec![10, 20])),
+            figure: Some(Figure {
+                scale: 3,
+                worn: vec![10, 20],
+            }),
         };
         let title = ("Cheap".to_owned(), 77);
         assert_eq!((mask.as_ref(), stall.as_ref()), (Some(&worn), Some(&title)));

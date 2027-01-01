@@ -1,15 +1,13 @@
 //! Character-creation sub-screen of the intro v2 flow.
 //!
-//! Idea: reuse the char-select 3d stage (same camera, world origin and model
-//! spawn path) to show a *live* preview of the picked starter body + gear, and
+//! Idea: show a *live* preview of the picked starter body + gear, built like the
+//! characters of the lineup and seen by a camera of its own (`char_preview`), and
 //! drive the whole screen off a single [`CharCreateSelection`] resource — a
 //! change to it re-spawns the preview and re-highlights the toggles, mirroring
 //! how the char-select selection UI keys off `SelectedCharacterV2`. On submit it
 //! sends the `Create` lobby action (with `CheckName` for a pre-submit
 //! availability probe) over the still-open agent connection and, on success,
 //! returns to a freshly-listed `CharacterList`.
-
-use std::f32::consts::PI;
 
 use bevy::prelude::*;
 use bevy::text::EditableText;
@@ -20,19 +18,22 @@ use sro_ui::windows::Windows;
 
 use packets::agent::prelude::*;
 
+use crate::assets::char_select_scene::{CameraShot, CreationPlace};
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
-use crate::plugins::world_origin::WorldOrigin;
+use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::util::mesh::mirrored;
 
 use super::assets::IntroV2Assets;
 use super::char_create_confirm_window::{CharCreateConfirmWindow, CreateConfirm};
 use super::char_explain_window::CharExplain;
-use super::char_rotate_window::{CharRotateWindow, ZoomFaces};
+use super::char_preview::{stage, CharCreatePreviewView};
+use super::char_rotate_window::CharRotateWindow;
 use super::character_select;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
@@ -89,18 +90,6 @@ impl CharCreateSelection {
 #[derive(Component)]
 pub struct CharCreatePreview(StarterRefs);
 
-/// How the preview is being looked at, driven by the original's
-/// `Section = Rotate` controls: an accumulated yaw and the zoom toggle.
-/// Kept as a resource (not on the preview entity) because the preview is
-/// re-spawned on every selection change and the view must survive that.
-#[derive(Resource, Default)]
-pub struct CharCreatePreviewView {
-    /// Yaw added to the podium pose, in radians.
-    pub yaw: f32,
-    /// `GDR_BTN_ZOOM` state: the art swaps `zoomin` <-> `zoomout`.
-    pub zoomed_in: bool,
-}
-
 /// Marker on the name `EditableText`.
 #[derive(Component, Default, Clone)]
 pub struct NameInput;
@@ -153,24 +142,6 @@ fn thumb_share(index: usize, count: usize) -> f32 {
     }
     index.min(count - 1) as f32 / (count - 1) as f32
 }
-
-/// Yaw applied per rotate click. **Deviation / openroad choice:** the resinfo
-/// tree authors the buttons but not what they do — no step, speed or limit
-/// ships anywhere in the data (`docs/re/ui/scene-intro-character-create.md`
-/// §9). 15 deg is a 24-click full turn, which reads as a deliberate step on
-/// both mouse and keyboard rather than a spin.
-pub(super) const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
-/// Dolly of the zoomed-in create camera along its own view axis, in world
-/// units. **Deviation / openroad choice:** `zoomin.ddj`/`zoomout.ddj` prove
-/// the control is a two-state toggle, but no distance ships. The create pose
-/// stands ~44 units off the podium (`assets/char_selects/*.selection`:
-/// `create_camera_transforms` z 697.6 vs `char_*_offset.z 654/644`), so 15 units is a
-/// readable close-up that cannot pass through the body.
-const PREVIEW_ZOOM_DOLLY: f32 = 15.0;
-/// The original shows the new character through a camera of its own, with 45°
-/// instead of the stage's 60° [F OpenVSRO, e404152d5]; the create pose is made
-/// for that.
-const PREVIEW_FOV: f32 = PI / 4.0;
 
 /// The height and the volume slider go from 0 to 4 [F OpenVSRO, e404152d5].
 const SHAPE_STEPS: usize = 5;
@@ -549,84 +520,58 @@ pub fn enter_character_create(
     }
 }
 
-/// `OnEnter(CharacterCreate)`: snaps the stage camera to the scene data's held
-/// creation pose (`create_camera_transforms`) instead of replaying the
-/// char-select fly-in. A single keyframe cannot form a tween, so a pose-set is
-/// the correct mechanism; an empty keyframe list falls back to the lineup's
-/// end pose.
-pub fn set_create_camera_pose(
-    mut cam_query: Query<(&mut Transform, &mut Projection), With<CinematicCamera2>>,
+/// How the camera of the world stands during the creation: where it looks at
+/// first, in radians, and how long it takes for each more
+/// [F OpenVSRO, e404152d5].
+const WORLD_YAW: f32 = 0.390955;
+const WORLD_SECS_PER_RADIAN: f32 = 30.0;
+/// How far it stands off the point it turns around [F OpenVSRO, e404152d5].
+const WORLD_DISTANCE: f32 = 0.1;
+
+/// Where the world is seen from while a character of `race` is made.
+pub fn creation_place(scene: &ActiveCharSelectSceneV2, race: Race) -> &CreationPlace {
+    match race {
+        Race::Chinese => &scene.0.creation_china,
+        Race::European => &scene.0.creation_europe,
+    }
+}
+
+/// `OnEnter(CharacterCreate)`, first: moves the origin of the world to the place of
+/// the picked people.
+pub fn set_origin_to_creation(
+    selection: Option<Res<CharCreateSelection>>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    mut origin: ResMut<WorldOrigin>,
+    mut terrain: Query<&mut Transform, With<Terrain>>,
+) {
+    let race = selection.map_or_else(Race::default, |picked| picked.race);
+    let anchor = creation_place(&scene, race).sro();
+    set_world_origin(anchor, &mut origin, &mut terrain);
+}
+
+/// Lets the camera of the world look slowly around the place of the people.
+pub fn turn_world_camera(
+    time: Res<Time>,
+    selection: Res<CharCreateSelection>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
+    mut camera: Query<&mut Transform, With<CinematicCamera2>>,
 ) {
-    let Ok((mut transform, mut projection)) = cam_query.single_mut() else {
+    let Ok(mut transform) = camera.single_mut() else {
         return;
     };
-    if let Projection::Perspective(lens) = &mut *projection {
-        lens.fov = PREVIEW_FOV;
-    }
-    let Some((translation, rotation)) = create_camera_pose(&scene, &origin) else {
-        return;
+    let shot = CameraShot {
+        point: origin.to_render(creation_place(&scene, selection.race).sro()),
+        pitch: 0.0,
+        yaw: WORLD_YAW + time.elapsed_secs() / WORLD_SECS_PER_RADIAN,
+        distance: WORLD_DISTANCE,
     };
-    transform.translation = translation;
-    transform.rotation = rotation;
-}
-
-/// The held creation pose, with the lineup's end pose as the fallback.
-fn create_camera_pose(
-    scene: &ActiveCharSelectSceneV2,
-    origin: &WorldOrigin,
-) -> Option<(Vec3, Quat)> {
-    scene.0.create_camera_pose(origin.0).or_else(|| {
-        let pose = scene.0.row_shot(origin.0)?.pose();
-        Some((pose.translation, pose.rotation))
-    })
-}
-
-/// Applies `Section = Rotate`'s state: the accumulated yaw turns the preview
-/// on the podium, and the zoom toggle dollies the create camera along its own
-/// view axis (so the pose the scene data holds stays the anchor — the zoom is
-/// an offset from it, never a second source of truth). The zoom button's
-/// faces swap `zoomin` <-> `zoomout` with the state ([`ZoomFaces`]).
-pub fn apply_preview_view(
-    view: Res<CharCreatePreviewView>,
-    scene: Res<ActiveCharSelectSceneV2>,
-    origin: Res<WorldOrigin>,
-    mut preview: Query<&mut Transform, With<CharCreatePreview>>,
-    mut camera: Query<&mut Transform, (With<CinematicCamera2>, Without<CharCreatePreview>)>,
-    mut zoom_button: Query<(&mut ImageButtonStyle, &mut ZoomFaces)>,
-) {
-    for mut transform in preview.iter_mut() {
-        transform.rotation = preview_rotation(view.yaw);
-    }
-    if let (Ok(mut transform), Some((translation, rotation))) =
-        (camera.single_mut(), create_camera_pose(&scene, &origin))
-    {
-        let dolly = if view.zoomed_in {
-            PREVIEW_ZOOM_DOLLY
-        } else {
-            0.0
-        };
-        transform.translation = translation + rotation * (Vec3::NEG_Z * dolly);
-        transform.rotation = rotation;
-    }
-    for (mut style, mut faces) in zoom_button.iter_mut() {
-        if faces.zoomed_in != view.zoomed_in {
-            std::mem::swap(&mut *style, &mut faces.other);
-            faces.zoomed_in = view.zoomed_in;
-        }
-    }
-}
-
-/// The podium pose (`PI`, facing the camera) plus the user's accumulated yaw.
-fn preview_rotation(yaw: f32) -> Quat {
-    Quat::from_rotation_y(PI + yaw)
+    *transform = shot.pose();
 }
 
 /// Re-spawns the 3d preview whenever another model or other gear is picked (and
 /// once on enter, via the resource-added change); a new shape goes on the one that
-/// stands there. Centers a single body like a one-entry char-select lineup, reusing
-/// the same mirroring + equipment path.
+/// stands there. Mirroring and equipment are those of the lineup.
 pub fn update_preview(
     selection: Res<CharCreateSelection>,
     view: Res<CharCreatePreviewView>,
@@ -668,13 +613,12 @@ pub fn update_preview(
         return;
     };
 
-    let begin = scene.0.char_start_offset() * Vec3::new(-1.0, 1.0, 1.0);
-    let end = scene.0.char_end_offset() * Vec3::new(-1.0, 1.0, 1.0);
-    let base = origin.to_render(scene.0.cam_base() * Vec3::new(-1.0, 1.0, 1.0)) + begin;
-    let pos = base + (end - begin) / 2.0;
+    let Some(stage) = stage(&scene, &origin, selection.race) else {
+        return;
+    };
     // The re-spawn keeps whatever the rotate buttons have set, so changing
-    // gender or gear does not snap the body back to the podium pose.
-    let transform = Transform::from_translation(pos).with_rotation(preview_rotation(view.yaw));
+    // gender or gear does not turn the body back.
+    let transform = view.figure(&stage);
 
     let gear = [refs.chest, refs.pants, refs.boots, refs.weapon];
     let char_entity = commands
@@ -1091,28 +1035,6 @@ mod tests {
         assert_eq!(selection.shape, BodyShape(0x24));
         selection.set_row(SliderRow::Volume, 1);
         assert_eq!(selection.shape, BodyShape(0x14));
-    }
-
-    /// Rotating is a symmetric step around the podium pose, and the podium
-    /// pose itself (facing the camera) is what a fresh screen shows.
-    #[test]
-    fn rotating_right_then_left_returns_to_the_podium_pose() {
-        let podium = preview_rotation(0.0);
-        assert!(podium.angle_between(Quat::from_rotation_y(PI)) < 1e-5);
-
-        let view = CharCreatePreviewView::default();
-        assert_eq!(view.yaw, 0.0);
-        assert!(!view.zoomed_in);
-
-        let turned = preview_rotation(PREVIEW_ROTATE_STEP);
-        assert!(
-            turned.angle_between(podium) > 1e-3,
-            "a click turns the body"
-        );
-        let back = preview_rotation(PREVIEW_ROTATE_STEP - PREVIEW_ROTATE_STEP);
-        assert!(back.angle_between(podium) < 1e-5);
-        // 24 clicks are a full turn (the stated openroad step choice)
-        assert!(((PI / PREVIEW_ROTATE_STEP) - 12.0).abs() < 1e-5);
     }
 
     /// The CH garment captions are `Protector` and `Armor` in the data, not the

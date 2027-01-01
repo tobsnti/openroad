@@ -1,13 +1,16 @@
 # ADR 0004: User-Supplied Assets and Install Location
 
-Date: 2026-02-09
+Date: 2026-02-09, wording revised 2027-01-01
 Status: Accepted
 
 ## Context
-The project is open source and should not redistribute proprietary assets. The client is intended to operate using an existing SRO installation that the user provides.
+Everything the client draws and plays is in the archives of a Silkroad installation. The player
+already has one.
 
 ## Decision
-Do not ship or link SRO client assets. The client is designed to work when placed inside the Silkroad folder, using user-provided PK2 files and configuration.
+The client reads the game's files from that installation and brings none of its own. It works when
+placed inside the Silkroad folder, and the folder can be set.
 
 ## Consequences
-Users are responsible for obtaining a compatible SRO client. The repository remains clear of proprietary assets, and deployment requires local configuration and PK2 files.
+The player needs an installation of v1.188. Running the client needs a local configuration with the
+path of the PK2 files and their key.

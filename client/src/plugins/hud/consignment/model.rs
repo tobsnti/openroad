@@ -664,13 +664,16 @@ pub fn on_settled(
 /// 0xB50C.
 pub fn on_found(
     mut answers: MessageReader<ConsignmentSearchResponse>,
+    tables: Res<Tables>,
     mut state: ResMut<Consignment>,
     mut refusals: MessageWriter<Refusal>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for answer in answers.read() {
         match answer {
             ConsignmentSearchResponse::Found { pages, goods, .. } => {
                 state.search.answered(Some(*pages), goods.clone());
+                state.search.tell_if_empty(&mut log, &tables.ui_strings);
             }
             ConsignmentSearchResponse::Refused { code } => {
                 refusals.write(Refusal::Consignment(*code));

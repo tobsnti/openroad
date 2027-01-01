@@ -14,7 +14,7 @@
 //! buttons orbit the camera around it via [`PaperDollYaw`].
 
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::RenderLayers;
+use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::camera::RenderTarget;
 use bevy::light::AmbientLight;
 use bevy::math::Vec3A;
@@ -279,7 +279,7 @@ pub fn maintain_paperdoll_clone(
 }
 
 /// Marks a clone as [`Dressed`] once its body is there and none of its items waits for a
-/// model. The mark counts from the next frame on, when [`tag_paperdoll_meshes`] has had
+/// model. The mark counts from the next frame on, when [`tag_meshes`] has had
 /// what was put on last.
 pub fn mark_dressed_paperdoll(
     clones: Query<
@@ -308,11 +308,11 @@ pub fn mark_dressed_paperdoll(
     }
 }
 
-/// Move every clone mesh onto the PaperDoll layer (exclusively) as it streams
-/// in, hiding the clone from the main camera.
+/// Moves every mesh under a `Root` onto the layer `LAYER` (exclusively) as it
+/// streams in, hiding it from the main camera.
 #[allow(clippy::type_complexity)]
-pub fn tag_paperdoll_meshes(
-    clones: Query<Entity, With<PaperDollClone>>,
+pub fn tag_meshes<Root: Component, const LAYER: Layer>(
+    roots: Query<Entity, With<Root>>,
     children: Query<&Children>,
     // effect particles (item glows) render by layer too
     meshes: Query<
@@ -321,14 +321,14 @@ pub fn tag_paperdoll_meshes(
     >,
     mut commands: Commands,
 ) {
-    let doll_layer = RenderLayers::layer(CameraLayers::PaperDoll.into());
-    for root in clones.iter() {
+    let layer = RenderLayers::layer(LAYER);
+    for root in roots.iter() {
         for entity in children.iter_descendants(root) {
             match meshes.get(entity) {
-                Ok(Some(layers)) if *layers == doll_layer => {}
+                Ok(Some(layers)) if *layers == layer => {}
                 Ok(_) => {
                     // try_insert: a particle may go in the same frame
-                    commands.entity(entity).try_insert(doll_layer.clone());
+                    commands.entity(entity).try_insert(layer.clone());
                 }
                 Err(_) => {}
             }

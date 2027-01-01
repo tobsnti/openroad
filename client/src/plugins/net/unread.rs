@@ -21,13 +21,12 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x2113, "XTrapIdentification"),
     (0xA100, "PatchResponse"),
     (0xA104, "NoticeResponse"),
-    (0x3405, "PenaltyNotice"),
+    // The original shows nothing of a refusal, and its server never says yes: that the scroll
+    // stops is told by the state of its user (0x30BF) [F OpenVSRO, e404152d5].
     (0xB05B, "TransitionCastingCancelResponse"),
-    (0xB059, "TeleportRecallResponse"),
-    (0xB030, "RecallFailure"),
-    // Nothing that a player sees follows from it in the original: who is an enemy
-    // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
-    (0x30EF, "GuildRelationUpdate"),
+    // It does not say who looks like itself again. That goes by the end of the skill behind the
+    // look, in the original too [F OpenVSRO, e404152d5].
+    (0x3208, "DisguiseEnded"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
     // The mark of a caught monster, on a body that goes in the same moment. The companion that

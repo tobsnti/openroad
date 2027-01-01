@@ -315,21 +315,15 @@ impl ExchangeState {
         msg.code.map(Refusal::ItemOperation)
     }
 
-    /// 0xB084 — ack for our exit. The window closes on the ack, not on the
-    /// click, so a refused exit keeps the trade visible instead of desyncing us
-    /// from a trade the server still considers open.
+    /// 0xB084 — the answer to our exit. A vSRO server refuses it only if it has no
+    /// such trade [F OpenVSRO, e404152d5], so the trade is over either way. The original
+    /// leaves the window open then; **ours** closes, or it would hold the hands for good.
     pub fn apply_exit_response(&mut self, msg: &ExchangeExitResponse) -> Option<Refusal> {
-        if msg.result != 1 {
-            warn!(
-                "exchange: exit refused (0xB084 code {:?}) — window stays open",
-                msg.error_code
-            );
-            return msg.error_code.map(Refusal::ItemOperation);
-        }
         if self.session.take().is_some() {
-            info!("exchange: exited (0xB084)");
+            info!("exchange: exited (0xB084, error {:?})", msg.error_code);
         }
-        None
+        let refused = msg.error_code.filter(|_| msg.result != 1);
+        refused.map(Refusal::ItemOperation)
     }
 
     /// 0xB081 — the inviter's side of our own 0x7081.

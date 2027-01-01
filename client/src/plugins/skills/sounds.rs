@@ -29,6 +29,7 @@ pub(super) fn sound_in(delay: f32, who: Entity, path: &str, commands: &mut Comma
         emitter: who,
         path: path.to_string(),
         volume: 1.0,
+        varied: false,
     };
     commands.spawn((DelayedSound::new(delay, sound), ChildOf(who)));
 }

@@ -2,6 +2,7 @@ use crate::plugins::player::Player;
 use crate::AppMode;
 use crate::GameState;
 use bevy::anti_alias::fxaa::Fxaa;
+use bevy::anti_alias::smaa::Smaa;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::camera::{ClearColorConfig, Hdr, ImageRenderTarget, RenderTarget};
@@ -19,19 +20,21 @@ use std::f32::consts::{PI, TAU};
 
 pub mod arrival;
 pub mod obstacle;
+pub mod picture;
 mod reach;
 pub mod shake;
 pub mod told;
 use obstacle::Obstacles;
+use picture::PictureControls;
 
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
 #[derive(Component, Default)]
 pub struct DebugCamera;
-use crate::plugins::config::graphics::BloomSettings;
+use crate::plugins::config::graphics::{BloomSettings, EdgeSmoothing};
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::RiderOf;
-use crate::plugins::cursor::{pointer_over_list, GameCursorCamera};
+use crate::plugins::cursor::{pointer_over_wheel_taker, GameCursorCamera, TakesWheel};
 use crate::plugins::environment::reflections::sky_reflection_env_light;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::scroll_bar::notches;
@@ -49,7 +52,8 @@ pub struct PlayerCamera;
 
 /// Distance the follow camera starts at [F OpenVSRO, e404152d5: CCharacterDependentData].
 const CAMERA_START_DISTANCE: f32 = 40.0;
-/// Radians of rotation per pixel of mouse movement while orbiting (right button held).
+/// Radians of rotation per pixel of mouse movement while orbiting (right button held), as in
+/// the original on both axes [V original client]; `input.camera_sensitivity` multiplies it.
 const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
 /// Pitch (angle above the horizontal plane, radians) the camera starts at [F OpenVSRO,
 /// e404152d5: CCharacterDependentData].
@@ -117,7 +121,9 @@ pub enum CameraLayers {
     Portrait = 1,
     /// Offscreen full-body player view for the inventory equipment panel.
     PaperDoll = 2,
-    // 3-6 free
+    /// The character in the creation, over the world.
+    Creation = 3,
+    // 4-6 free
     // 7-10 reserved for UI Stuff
     Ui = 8,
     LoadingScreen = 9,
@@ -184,7 +190,8 @@ impl From<Layer> for CameraLayers {
         match item {
             0 => CameraLayers::Main,
             1 => CameraLayers::Portrait,
-            //2..7 => CameraLayers::xxx,
+            3 => CameraLayers::Creation,
+            //2, 4..7 => CameraLayers::xxx,
             8 => CameraLayers::Ui,
             9 => CameraLayers::LoadingScreen,
             10 => CameraLayers::Debug,
@@ -267,7 +274,7 @@ impl Plugin for CameraPlugin {
         require_screen_space_transmission(app);
         app
             // TODO: ThirdPersonCameraPlugin removed - no Bevy 0.16 compatible version
-            .add_plugins(FreeCameraPlugin)
+            .add_plugins((FreeCameraPlugin, picture::PicturePlugin))
             // The 2d UI camera, moved here with `setup_ui_camera` (#56-C).
             .add_systems(OnEnter(GameState::Loading), setup_ui_camera)
             .init_resource::<CameraRig>()
@@ -747,7 +754,7 @@ fn fit_to_texture_limit(window_physical: UVec2, scale: f32) -> f32 {
 /// `Projection` change detection is another of those conditions, and it is the
 /// one thing here we own, so touching it is how this code says "my target's
 /// dimensions moved". Pinned by `restoring_to_native_must_notify_the_camera`.
-fn retarget_notify(projection: &mut Mut<Projection>) {
+pub(crate) fn retarget_notify(projection: &mut Mut<Projection>) {
     projection.set_changed();
 }
 
@@ -916,27 +923,27 @@ fn apply_render_scale(
         {
             return;
         }
-        // Resize in place: the cameras already hold this handle, so they stay
-        // valid. The image has no pixels (see `render_scale_image`), so
-        // `resize` only changes its description and the renderer builds a new
-        // texture.
-        if let Some(mut image) = images.get_mut(&state.image) {
-            image.resize(Extent3d {
-                width: size.x,
-                height: size.y,
-                depth_or_array_layers: 1,
-            });
-        }
-        for (_, mut target, mut projection) in &mut world_cameras {
-            if let RenderTarget::Image(image_target) = &mut *target {
-                image_target.scale_factor = target_scale_factor;
+        // Another size is another image, not this one resized. Bevy draws a sprite
+        // with a material, which keeps the texture it was prepared with: the
+        // image changing under it does not prepare it again, and the blit would
+        // show the last frame of the old texture from then on.
+        let image = images.add(render_scale_image(size, config.graphics.bloom.enabled));
+        for (entity, mut target, mut projection) in &mut world_cameras {
+            // the portrait and the paper doll draw into images too, their own
+            if late.contains(&entity) || scaled.contains(entity) {
+                *target = RenderTarget::Image(ImageRenderTarget {
+                    handle: image.clone(),
+                    scale_factor: target_scale_factor,
+                });
                 retarget_notify(&mut projection);
             }
         }
         if let Ok((mut sprite, mut transform)) = blit.single_mut() {
+            sprite.image = image.clone();
             sprite.custom_size = Some(logical);
             transform.translation = Vec3::new(0.0, 0.0, BLIT_Z);
         }
+        state.image = image;
         state.scale = scale;
         state.window_physical = window_physical;
         state.window_scale_factor = window_scale_factor;
@@ -1034,14 +1041,8 @@ const BLIT_Z: f32 = -999.0;
 /// into an 8-bit image would clip exactly the highlights bloom exists to catch,
 /// so the format follows the bloom setting rather than being a fixed default.
 ///
-/// The image holds no pixels. A `RENDER_WORLD`-only image gives its pixels to
-/// the renderer on the first extraction, and the renderer then refuses every
-/// later extraction of an image that has none (`AlreadyExtracted`), so a resize
-/// of an image that began with pixels never reaches the GPU texture.
-/// [`apply_render_scale`] resizes this one in place at every dynamic-resolution
-/// step and window size. Without pixels each extraction is accepted and a
-/// changed size gets a new texture. The cameras draw into it every frame, so it
-/// needs no fill.
+/// The image holds no pixels: the cameras draw into it every frame, so it needs
+/// no fill.
 fn render_scale_image(size: UVec2, hdr: bool) -> Image {
     let format = if hdr {
         TextureFormat::Rgba16Float
@@ -1074,7 +1075,7 @@ fn render_scale_image(size: UVec2, hdr: bool) -> Image {
 /// Unlike `Msaa` these need no cross-camera agreement — they do not participate
 /// in the shared main texture's `(target, usage, format, msaa)` key — so they
 /// are inserted at the spawn sites rather than driven by a system.
-fn main_view_render_settings(
+pub(crate) fn main_view_render_settings(
     config: &ClientConfig,
 ) -> (
     bevy::light::ShadowFilteringMethod,
@@ -1089,8 +1090,8 @@ fn main_view_render_settings(
 }
 
 /// Keep every camera that draws to the window on the configured sample count
-/// (`graphics.msaa`), FXAA switch (`graphics.fxaa`) and sharpening
-/// (`graphics.sharpening`), at spawn and again on every config edit, and give
+/// (`graphics.msaa`), edge smoothing (`graphics.edge_smoothing`), sharpening
+/// (`graphics.sharpening`) and picture (`graphics.picture`), at spawn and again on every config edit, and give
 /// a new camera the switches it only takes at spawn: `depth_prepass` and
 /// `sky_reflections`.
 ///
@@ -1113,10 +1114,10 @@ fn main_view_render_settings(
 /// **What follows an edit.** Bevy switches all three on a running camera
 /// (`bevy-0.20.1/examples/3d/anti_aliasing.rs:66-141`, `:239-247`), and the
 /// pipelines of this crate re-specialize on the view key every frame
-/// (`map::terrain::render`, `effects::instanced`). `fxaa` goes through
+/// (`map::terrain::render`, `effects::instanced`). FXAA goes through
 /// `Fxaa::enabled` instead of removing the component, because only the spawn
 /// sites know which camera carries the pass at all (the terrain benchmark
-/// camera carries none), and bevy skips a disabled pass and its pipeline
+/// camera carries none, and so gets no [`Smaa`] either), and bevy skips a disabled pass and its pipeline
 /// (`bevy_anti_alias-0.20.1/src/fxaa/node.rs:22`, `mod.rs:200`). The depth
 /// prepass, occlusion culling and the sky probe stay spawn-only; re-adding the
 /// probe would need the image only the spawn sites build.
@@ -1186,17 +1187,32 @@ fn apply_window_camera_msaa(
                 bevy::light::EnvironmentMapLight,
             )>();
         }
-        // `graphics.fxaa`: the spawn sites attach the pass, this switches it.
+        // `graphics.edge_smoothing`: `Fxaa` from the spawn site marks the cameras
+        // that are smoothed at all; at most one of the two passes runs on them.
         if let Some(mut fxaa) = fxaa {
-            fxaa.enabled = config.graphics.fxaa.0;
+            let smoothing = config.graphics.edge_smoothing;
+            fxaa.enabled = smoothing == EdgeSmoothing::Fxaa;
+            if smoothing == EdgeSmoothing::Smaa {
+                commands.entity(entity).insert(Smaa::default());
+            } else {
+                commands.entity(entity).remove::<Smaa>();
+            }
         }
         // The sharpening pass (see the note above). Inserted rather than
-        // switched, unlike `fxaa`, because it carries a strength and the
+        // switched, unlike FXAA, because it carries a strength and the
         // spawn sites have no config to carry it from.
         if is_3d {
             commands
                 .entity(entity)
                 .insert(config.graphics.sharpening.to_cas());
+            match PictureControls::from_settings(config.graphics.picture) {
+                Some(controls) => {
+                    commands.entity(entity).insert(controls);
+                }
+                None => {
+                    commands.entity(entity).remove::<PictureControls>();
+                }
+            }
         }
     }
 }
@@ -1355,7 +1371,11 @@ fn follow_player_camera(
     player_query: Query<(&Transform, Option<&RiderOf>), (With<Player>, Without<PlayerCamera>)>,
     rides: Query<(&Transform, Head), Without<PlayerCamera>>,
     mut camera_query: Query<&mut Transform, With<PlayerCamera>>,
-    (hover_map, nodes, parents): (Res<HoverMap>, Query<&Node>, Query<&ChildOf>),
+    (hover_map, nodes, parents): (
+        Res<HoverMap>,
+        Query<(&Node, Has<TakesWheel>)>,
+        Query<&ChildOf>,
+    ),
     system_messages: Query<
         &bevy::ui::RelativeCursorPosition,
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
@@ -1364,21 +1384,26 @@ fn follow_player_camera(
     // how high over the ground it looked in the last frame, and where it was from there
     mut last: Local<Option<(f32, CameraRig)>>,
 ) {
-    let roles = mouse_camera_roles(
-        config.input.mouse_scheme,
-        options.keymap.mouse_shortcut_swapped,
-    );
+    let input = &config.input;
+    let roles = mouse_camera_roles(input.mouse_scheme, options.keymap.mouse_shortcut_swapped);
 
-    // The wheel over a list or over the system messages scrolls that, not the
+    // The wheel over a list, a map or the system messages moves that, not the
     // camera.
-    let over_list = pointer_over_list(hover_map, nodes, parents)
+    let is_taken = pointer_over_wheel_taker(hover_map, nodes, parents)
         || system_messages.iter().any(|cursor| cursor.cursor_over());
     for event in scroll.read() {
-        if over_list || !roles.wheel_changes_view {
+        if is_taken || !roles.wheel_changes_view {
             continue;
         }
         // Scrolling up (positive) pulls the camera in.
-        rig.pull(notches(event, *pixels_per_line));
+        rig.pull(
+            notches(event.unit, event.y, *pixels_per_line),
+            input.camera_farthest,
+        );
+    }
+    // The options may take the far end in while the camera is out there.
+    if rig.distance > input.camera_farthest {
+        rig.pull(0.0, input.camera_farthest);
     }
 
     // Orbit only while the right button is held (left click is move-to); when
@@ -1387,14 +1412,17 @@ fn follow_player_camera(
     // drag rather than banking it, so switching back to Free does not snap.
     let axes = sight_axes(options.camera.sight);
     if roles.right_button_changes_view && buttons.pressed(MouseButton::Right) {
-        let delta: Vec2 = motion.read().map(|m| m.delta).sum();
+        let mut turn: Vec2 = motion.read().map(|m| m.delta).sum();
+        turn *= CAMERA_ORBIT_SENSITIVITY * input.camera_sensitivity;
+        if input.camera_invert_y {
+            turn.y = -turn.y;
+        }
         if axes.yaw_is_free {
-            rig.yaw -= delta.x * CAMERA_ORBIT_SENSITIVITY;
+            rig.yaw -= turn.x;
         }
         if axes.pitch_is_free {
-            // Drag down (delta.y positive) tilts the camera overhead toward top-down.
-            rig.pitch = (rig.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY)
-                .clamp(reach::LOWEST, reach::HIGHEST);
+            // Drag down (positive) tilts the camera overhead toward top-down.
+            rig.pitch = (rig.pitch + turn.y).clamp(reach::LOWEST, reach::HIGHEST);
         }
     } else {
         motion.clear();
@@ -1722,6 +1750,42 @@ mod test {
         assert!(many.x < 0.0, "{many}");
     }
 
+    /// The three rows of the View tab: how far a drag turns, which way is up, how far out.
+    #[test]
+    fn the_camera_follows_its_options() {
+        let drag = |sensitivity: f32, invert_y: bool| {
+            let (mut app, _) = following();
+            let world = app.world_mut();
+            let mut config = world.resource_mut::<ClientConfig>();
+            config.input.camera_sensitivity = sensitivity;
+            config.input.camera_invert_y = invert_y;
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Right);
+            world.write_message(MouseMotion {
+                delta: Vec2::new(10.0, 20.0),
+            });
+            app.update();
+            let rig = app.world().resource::<CameraRig>();
+            [rig.yaw, rig.pitch - CAMERA_START_PITCH]
+        };
+        let near = |[yaw, pitch]: [f32; 2], [x, y]: [f32; 2]| {
+            assert!((yaw - x).abs() < 1e-5 && (pitch - y).abs() < 1e-5);
+        };
+        near(drag(1.0, false), [-0.05, 0.1]);
+        near(drag(2.0, false), [-0.1, 0.2]);
+        near(drag(1.0, true), [-0.05, -0.1]);
+
+        let (mut app, _) = following();
+        app.world_mut().resource_mut::<CameraRig>().distance = 400.0;
+        app.update();
+        assert_eq!(app.world().resource::<CameraRig>().distance, 400.0);
+        let mut config = app.world_mut().resource_mut::<ClientConfig>();
+        config.input.camera_farthest = 150.0;
+        app.update();
+        assert_eq!(app.world().resource::<CameraRig>().distance, 150.0);
+    }
+
     /// Who gets into a saddle, or out of it, is there from one frame to the next.
     /// The view gets there in a third of a second and looks as far down as before.
     #[test]
@@ -1776,7 +1840,7 @@ mod render_scale_tests {
     use bevy::picking::pointer::{Location, PointerMap};
     use bevy::window::{PrimaryWindow, WindowRef};
 
-    use crate::plugins::config::graphics::{FxaaSetting, MsaaSamples, RenderScale, Sharpening};
+    use crate::plugins::config::graphics::{MsaaSamples, RenderScale, Sharpening};
 
     /// The shipped example, as everywhere else in the tree: `ClientConfig` has
     /// no `Default`, and the example is the only config whose values are
@@ -2101,17 +2165,49 @@ mod render_scale_tests {
         }
     }
 
-    /// `apply_render_scale` resizes the offscreen image in place. That reaches
-    /// the GPU only for an image without pixels: the renderer takes the pixels
-    /// of a `RENDER_WORLD` image on the first extraction and then refuses every
-    /// later extraction of an image that has none (`AlreadyExtracted`).
+    /// Another scale is another image, for the blit and for every camera on it, also
+    /// for one that came in the same frame. The blit would show the old texture for
+    /// good if the image were resized in place. An offscreen rig keeps its own.
     #[test]
-    fn the_offscreen_image_carries_no_pixels_so_it_can_be_resized() {
-        for hdr in [false, true] {
-            let image = render_scale_image(UVec2::new(64, 64), hdr);
-            assert!(image.data.is_none(), "hdr {hdr}");
-            assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
+    fn another_scale_is_another_image_for_the_cameras_and_the_blit() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        fn shown(world: &World, camera: Entity) -> ImageRenderTarget {
+            match world.get::<RenderTarget>(camera) {
+                Some(RenderTarget::Image(target)) => target.clone(),
+                other => panic!("{other:?}"),
+            }
         }
+        let at = |scale| {
+            let mut config = test_config();
+            config.graphics.render_scale = RenderScale(scale);
+            config
+        };
+        let camera = |target: RenderTarget| (Camera3d::default(), target, Projection::default());
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.spawn((Window::default(), PrimaryWindow));
+        let rig = RenderTarget::Image(Handle::<Image>::default().into());
+        let rig = world.spawn(camera(rig)).id();
+        let view = world.spawn(camera(RenderTarget::default())).id();
+        world.insert_resource(at(0.5));
+        world.run_system_once(apply_render_scale).unwrap();
+        let before = shown(&world, view);
+
+        let late = world.spawn(camera(RenderTarget::default())).id();
+        world.insert_resource(at(0.75));
+        world.run_system_once(apply_render_scale).unwrap();
+
+        let now = shown(&world, view);
+        assert_ne!(now.handle, before.handle);
+        assert_eq!(shown(&world, late), now);
+        let blit = world.resource::<RenderScaleState>().blit;
+        assert_eq!(world.get::<Sprite>(blit).unwrap().image, now.handle);
+        let image = world.resource::<Assets<Image>>().get(&now.handle).unwrap();
+        let window = Window::default();
+        let window = UVec2::new(window.physical_width(), window.physical_height());
+        assert_eq!(image.size(), render_scale_target(window, 1.0, 0.75).0);
+        assert_eq!(shown(&world, rig).scale_factor, 1.0);
     }
 
     /// The pass belongs to the camera that renders the world, and to no other:
@@ -2168,7 +2264,7 @@ mod render_scale_tests {
         );
     }
 
-    /// `msaa`, `fxaa` and `sharpening` follow an edit on cameras that already
+    /// `msaa`, `edge_smoothing` and `sharpening` follow an edit on cameras that already
     /// exist: the main view, and a view `apply_render_scale` took off the
     /// window, which has to agree again once it goes back. FXAA is switched,
     /// not removed, so it can come back on. An offscreen rig stays untouched.
@@ -2205,7 +2301,7 @@ mod render_scale_tests {
             let mut config = app.world_mut().resource_mut::<ClientConfig>();
             // 2: no preset uses it, so `preset: auto` cannot have set it already.
             config.graphics.msaa = MsaaSamples(2);
-            config.graphics.fxaa = FxaaSetting(false);
+            config.graphics.edge_smoothing = EdgeSmoothing::Off;
             config.graphics.sharpening = Sharpening(0.0);
         }
         app.update();
@@ -2219,8 +2315,58 @@ mod render_scale_tests {
         }
         assert!(world.get::<ContrastAdaptiveSharpening>(portrait).is_none());
 
-        app.world_mut().resource_mut::<ClientConfig>().graphics.fxaa = FxaaSetting(true);
+        // (value, FXAA runs, SMAA runs), each reached from the one before
+        for (smoothing, fxaa, smaa) in [
+            (EdgeSmoothing::Fxaa, true, false),
+            (EdgeSmoothing::Smaa, false, true),
+            (EdgeSmoothing::Off, false, false),
+            (EdgeSmoothing::Smaa, false, true),
+            (EdgeSmoothing::Fxaa, true, false),
+        ] {
+            let mut config = app.world_mut().resource_mut::<ClientConfig>();
+            config.graphics.edge_smoothing = smoothing;
+            app.update();
+            let world = app.world();
+            for camera in [main, scaled] {
+                let passes = (
+                    world.get::<Fxaa>(camera).unwrap().enabled,
+                    world.get::<Smaa>(camera).is_some(),
+                );
+                assert_eq!(passes, (fxaa, smaa), "{smoothing:?}");
+            }
+            assert!(world.get::<Smaa>(portrait).is_none());
+        }
+    }
+
+    /// `graphics.picture` reaches the world cameras that already exist, and only those: neutral
+    /// hangs nothing on them, a change does, and back at neutral it is gone.
+    #[test]
+    fn the_picture_controls_come_and_go_with_the_setting() {
+        let mut app = App::new();
+        app.insert_resource(test_config())
+            .add_systems(Update, apply_window_camera_msaa);
+        let window = || RenderTarget::Window(bevy::window::WindowRef::Primary);
+        let offscreen = RenderTarget::Image(ImageRenderTarget {
+            handle: Handle::default(),
+            scale_factor: 1.0,
+        });
+        let world = app.world_mut();
+        let main = world.spawn((Camera3d::default(), window())).id();
+        let ui = world.spawn((Camera2d, window())).id();
+        let portrait = world.spawn((Camera3d::default(), offscreen)).id();
         app.update();
-        assert!(app.world().get::<Fxaa>(main).unwrap().enabled);
+        let has = |app: &App, camera| app.world().get::<PictureControls>(camera).is_some();
+        assert!(!has(&app, main), "neutral");
+
+        let contrast = |app: &mut App, value| {
+            let mut config = app.world_mut().resource_mut::<ClientConfig>();
+            config.graphics.picture.contrast = value;
+            app.update();
+        };
+        contrast(&mut app, 1.3);
+        assert!(has(&app, main));
+        assert!(!has(&app, ui) && !has(&app, portrait));
+        contrast(&mut app, 1.0);
+        assert!(!has(&app, main), "neutral again");
     }
 }

@@ -25,6 +25,7 @@ mod tables;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod tombs;
 mod tools;
 mod trial;
 mod turns;
@@ -46,6 +47,7 @@ pub(crate) fn register(r: &mut Registrar) {
     reward::register(r);
     snare::register(r);
     talk::register(r);
+    tombs::register(r);
     tools::register(r);
     trial::register(r);
     turns::register(r);

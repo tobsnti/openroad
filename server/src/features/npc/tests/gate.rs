@@ -36,8 +36,7 @@ const LINKS: &str = "1\t1\t2\t5000\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\
 const NPCPOS: &str = "2003\t25000\t332.73001\t0.0\t1406.7\r\n";
 
 const JANGAN_GATE: u32 = 2094;
-/// `STORE_TOMB_GATE_IN` (`teleportbuilding.txt`), one of the four gates whose
-/// selection the original client reads with more fields.
+/// `STORE_TOMB_GATE_IN` (`teleportbuilding.txt`), whose point is not here.
 const TOMB_GATE: u32 = 27744;
 /// `STORE_TD_GATE`, whose point offers 9 and owns no link.
 const TD_GATE: u32 = 2197;
@@ -289,17 +288,6 @@ fn a_gate_without_a_teleport_service_refuses_with_3() {
     let answer = |code| wire(Packet::TeleportResponse(TeleportResponse::Status { code }));
     assert_eq!(ask(ROC_GATE), [answer(3)]);
     assert_eq!(ask(TD_GATE)[0], answer(1));
-}
-
-/// The tomb's gate, selected, is not answered: what the original client reads
-/// for it is [U].
-#[test]
-fn a_gate_of_the_four_read_further_is_not_answered() {
-    let (mut world, s, _, _) = entered(by_the_tomb());
-    let tomb = gate(&world, TOMB_GATE);
-    let select = SelectEntityRequest { unique_id: tomb };
-    send(&mut world, s, Packet::SelectEntityRequest(select));
-    assert_eq!(frames(&mut world, s), []);
 }
 
 /// By Jangan's gate, one that Hero opened to the first room of the Forgotten World.

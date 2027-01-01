@@ -52,6 +52,7 @@ pub mod focus;
 pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
+pub mod gather;
 pub mod gauge;
 pub mod global_chat;
 pub mod gold_amount;
@@ -69,12 +70,14 @@ pub mod layer;
 pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
+pub mod marked;
 pub mod market_search;
 pub mod match_clock;
 pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
 pub mod nameplates;
+pub mod next_target;
 pub mod npc_dialog;
 pub mod page_spin;
 pub mod page_strip;
@@ -260,6 +263,7 @@ impl Plugin for HudPlugin {
                 // The gauges that glide to their share.
                 gauge::GaugePlugin,
                 yes_no::YesNoPlugin,
+                marked::MarkedPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -431,7 +435,10 @@ mod test {
         // of the two windows has a state of its own and runs its one system.
         // `file_window` and `layout_window` build a window from a file of the player for the module
         // that owns it: a parameter for its systems and functions.
-        const HELPERS: [&str; 14] = [
+        // `gather` is what the pickup key of `action` starts: `ActionPlugin` registers its state
+        // and its systems, in the order with its own.
+        // `next_target` is the system of one key, which `ShortcutsPlugin` registers.
+        const HELPERS: [&str; 16] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -446,6 +453,8 @@ mod test {
             "market_search",
             "file_window",
             "layout_window",
+            "gather",
+            "next_target",
         ];
 
         let registry = registry();

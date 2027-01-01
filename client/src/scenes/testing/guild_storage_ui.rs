@@ -6,16 +6,18 @@
 //! server, `GuildStorageState` is empty and the window never appears at all —
 //! which is exactly what the gallery run showed.
 //!
-//! Everything here is **mock**: the session's npc is a placeholder entity (no
-//! npc is spawned in this scene), and the ref ids are real itemdata rows so
-//! the cells resolve icons and names from the player's own data rather than
-//! from invented strings.
+//! Everything here is **mock**: the NPC is an entity without a body, and the ref
+//! ids are real itemdata rows so the cells resolve icons and names from the
+//! player's own data rather than from invented strings.
 
 use bevy::prelude::*;
 
 use packets::agent::character_data::{EquipmentData, InventoryItem, ItemTypeData, RentInfo};
 
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::guild_storage::model::{GuildStorageSession, GuildStorageState};
+use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState};
+use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::Inventory;
 use crate::scenes::SceneState;
 
@@ -32,7 +34,14 @@ const CH_SPEAR: u32 = 3632; // ITEM_CH_SPEAR_01_A
 const CH_SHIELD: u32 = 3681; // ITEM_CH_SHIELD_01_A
 const HP_POTION: u32 = 4; // ITEM_ETC_HP_POTION_01
 
-fn seed_mock_guild_storage(mut state: ResMut<GuildStorageState>) {
+const NPC_ID: u32 = 9998;
+
+fn seed_mock_guild_storage(
+    mut commands: Commands,
+    mut state: ResMut<GuildStorageState>,
+    mut dialog: ResMut<NpcDialogState>,
+    mut selected: ResMut<SelectedEntity>,
+) {
     let equipment = |slot: u8, ref_id: u32, opt_level: u8| InventoryItem {
         slot,
         rent: RentInfo::default(),
@@ -76,11 +85,17 @@ fn seed_mock_guild_storage(mut state: ResMut<GuildStorageState>) {
         slots[slot] = Some(item);
     }
 
+    // The storage closes with the talk to its NPC, and the talk with the selection.
+    let npc = commands.spawn(NetworkId(NPC_ID)).id();
+    selected.0 = Some(npc);
+    *dialog = NpcDialogState::Open {
+        npc,
+        page: DialogPage::Options,
+        offers: vec![],
+    };
     state.session = Some(GuildStorageSession {
-        // no npc exists in this scene; the field only matters for the 0x7251
-        // close, which a preview never sends
-        npc: Entity::PLACEHOLDER,
-        npc_id: 0,
+        npc,
+        npc_id: NPC_ID,
     });
     state.items = Inventory {
         slots,
@@ -89,4 +104,25 @@ fn seed_mock_guild_storage(mut state: ResMut<GuildStorageState>) {
     };
     state.synced = true;
     state.active_page = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+    use crate::plugins::hud::guild_storage::model::close_guild_storage_with_dialog;
+
+    #[test]
+    fn the_storage_of_the_preview_stays_open() {
+        let mut world = World::new();
+        world.init_resource::<GuildStorageState>();
+        world.init_resource::<NpcDialogState>();
+        world.init_resource::<SelectedEntity>();
+        world.run_system_once(seed_mock_guild_storage).unwrap();
+        world
+            .run_system_once(close_guild_storage_with_dialog)
+            .unwrap();
+        assert!(world.resource::<GuildStorageState>().session.is_some());
+    }
 }

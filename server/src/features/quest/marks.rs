@@ -124,7 +124,7 @@ fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
         Matter::Running(_) | Matter::Refill(_) | Matter::Tomorrow(_) | Matter::Visited(_) => {
             QUEST_MARK_OPEN
         }
-        Matter::Offer { .. } | Matter::Alone | Matter::Full => match level {
+        Matter::Offer { .. } | Matter::Alone | Matter::Full | Matter::Today => match level {
             _ if level < quest.level => QUEST_MARK_HARD,
             _ if level > quest.level + EASY => return None,
             _ => QUEST_MARK_NEW,

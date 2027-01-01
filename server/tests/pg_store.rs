@@ -135,6 +135,7 @@ fn item(serial: u64, slot: u8, ref_id: u32, count: u16) -> Item {
         blue: BlueValues::of(&vec![blue; usize::from(slot % 13)]).unwrap(),
         bought_by: slot.into(),
         awake_until: u64::from(slot) << 32,
+        mask: u32::from(slot) << 8,
     }
 }
 
@@ -649,6 +650,7 @@ const POTIONS: Item = Item {
     blue: BlueValues::NONE,
     bought_by: 0,
     awake_until: 0,
+    mask: 0,
 };
 
 /// The same with trades: the twins trade a stack of potions and 100 gold back

@@ -8,6 +8,7 @@ pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
 use crate::plugins::hud::market_search;
 
 /// The merchant who sells the goods of the players for them: what the account has there and what a
@@ -23,6 +24,7 @@ impl Plugin for ConsignmentPlugin {
             .init_resource::<boxes::Question>()
             .init_resource::<details::PointedGood>()
             .init_resource::<alarm::Notice>()
+            .hold_hands_while(|state: Res<model::Consignment>| state.npc.is_some())
             .add_systems(
                 Update,
                 (

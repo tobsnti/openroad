@@ -242,6 +242,9 @@ const BAR_CLASS: &str = "CIFBarWnd";
 const BAR_MARGIN: i32 = 5;
 /// A grid of slot cells: its prefix names cell images, not a frame.
 const LATTICE_CLASS: &str = "CIFLattice";
+/// The art of a tick box that names none, as the five of the message filter
+/// [F OpenVSRO, e404152d5].
+const CHECK_BOX_ART: &str = "interface\\ifcommon\\com_checkbutton_off.ddj";
 
 /// A resinfo `DDJ` value as an asset path, by the one rule of the data.
 pub use sro_textdata::media_path;
@@ -259,6 +262,10 @@ fn is_a(node: &LayoutNode, class: &str) -> bool {
 
 fn node_art(node: &LayoutNode) -> Art {
     match &node.art {
+        tree::Art::None if kind_of(&node.class) == Some(Kind::Check) => Art::Image {
+            path: media_path(CHECK_BOX_ART),
+            tiled: false,
+        },
         tree::Art::None => Art::None,
         tree::Art::Frame { prefix } => Art::Frame {
             prefix: media_path(prefix),
@@ -966,6 +973,16 @@ mod test {
             art_of(control(section, "GDR_TILE").unwrap()),
             Art::Image { tiled: true, .. }
         ));
+        // a tick box without art of its own has that of its class
+        let mut tick = control(section, "GDR_LABEL").unwrap().clone();
+        tick.typ = "CIFCheckBox".into();
+        assert_eq!(
+            art_of(&tick),
+            Art::Image {
+                path: "media://interface/ifcommon/com_checkbutton_off.ddj".into(),
+                tiled: false
+            }
+        );
     }
 
     #[test]
