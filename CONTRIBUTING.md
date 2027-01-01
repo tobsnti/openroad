@@ -14,13 +14,16 @@ build on a push or a pull request, and no status check is required to merge, so 
 is local and it is `make ci`:
 
 ```
-make ci   # check-target-dir + fmt-check + warnings (builds the workspace)
-          # + opcodes + addresses + re-tools + reference-data + deny + test
+make ci
 ```
+
+It checks the formatting and the rules of the repository, builds without warnings and runs every
+test. [Quality](docs/architecture/07-quality.md#what-make-ci-asks) lists the steps and says when
+each one is red.
 
 Run it before opening a PR, on the toolchain `rust-toolchain.toml` pins (currently **stable**,
 which has to be **1.97.1 or newer** — see `rust-version` in `Cargo.toml`).
-The PR template's Definition-of-Done checklist is the same gate spelled out step by step.
+The PR template asks for it in its *Definition of Done*.
 
 The `.github/workflows/build-{linux,windows,macos}.yml` workflows cross-build the client
 for the three supported targets and upload a zip per platform, but they run on

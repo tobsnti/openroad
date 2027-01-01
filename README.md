@@ -67,8 +67,8 @@ table: [`docs/RUNNING.md`](docs/RUNNING.md).
 ## Our own server
 
 `server/` is a game server written from scratch, in one process: gateway, agent and one
-simulation thread that owns the world. It shares its packets, tables and walking rules with
-the client. Accounts live in memory or in PostgreSQL
+simulation thread that owns the world. It runs on macOS and Linux. It shares its packets,
+tables and walking rules with the client. Accounts live in memory or in PostgreSQL
 ([`docs/server-database.md`](docs/server-database.md)). Its settings are listed at the top
 of [`server/src/main.rs`](server/src/main.rs); how a feature is built is in
 [`docs/server-features.md`](docs/server-features.md).
@@ -393,18 +393,11 @@ before pushing:
 make ci
 ```
 
-That runs the full gate: `cargo fmt --all --check`, the workspace build with the
-Rust warning policy (`scripts/check_warnings.py` — rejects every compiler warning
-except unread struct-field diagnostics retained for parsed but not yet consumed SRO
-data; it reads the diagnostics of `cargo build`, so it is also the build step), the
-opcode-ledger check, the address ratchet (`scripts/check_re_addresses.py` — the
-original binary's addresses and source-file names still in the tree may only go
-down, per directory), the `scripts/re/` tool tests, the reference-data column check
-(`scripts/re/check_reference_data.py` — asserts our textdata column indices against
-the SQL `SELECT` order in `SR_Db2Media/Settings.cs`; skips with exit 0 unless
-`SRO_REFS_PATH` or `<refs>` holds that checkout), and `cargo test --workspace`. The pieces are also available individually as `make fmt-check`,
-`make warnings`, `make opcodes`, `make addresses`, `make re-tools`,
-`make reference-data`, `make test`, `make build`.
+That is the whole gate: the formatting, a build without warnings, the rules of the
+repository (levels of the crates, edges between features, the list of opcodes, counts that
+may only go down) and every test. [Quality](docs/architecture/07-quality.md#what-make-ci-asks)
+lists the steps and says when each one is red. A step also runs alone, such as
+`make warnings`, `make ratchets` or `make test`.
 
 The gate starts with `make check-target-dir`, which refuses to run when
 `CARGO_TARGET_DIR` points at a dir a *different* git worktree of this repo already
