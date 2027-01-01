@@ -30,8 +30,7 @@ use sro_macro_derive::*;
 /// The pseudo inventory slot gold pickups report (skrillax `GOLD_SLOT`).
 pub const INVENTORY_SLOT_GOLD: u8 = 0xFE;
 
-/// A sell ack's buy-back number when the sold item cannot be bought back
-/// (`docs/re/systems/npc-shop.md` §3).
+/// A sell ack's buy-back number when the sold item cannot be bought back.
 pub const BUYBACK_SLOT_NONE: u8 = 0xFF;
 
 /// 0x7034 — client → server inventory operation, discriminated on the leading
@@ -615,8 +614,7 @@ pub struct StoreBuyBackResponse {
 /// than "this server does not implement 0x704C".
 ///
 /// Every variant starts with the same head — `slot u8`, `type_id u16 LE` (the
-/// packed TypeInfo word, `docs/net-item-use-0x704c.md`) — and differs in the
-/// tail:
+/// packed TypeInfo word) — and differs in the tail:
 ///
 /// | variant | tail | builder |
 /// |---|---|---|
@@ -916,9 +914,8 @@ pub struct ItemUseEffect {
 
 /// 0xB04C — server → client item-use result. `result == 1` is success (the used
 /// `slot`, the NEW stack count, and the echoed `type_id`); anything else is a
-/// u16 error code (§1.5, e.g. [`ITEM_USE_ERROR_REUSE_DELAY`]). The "else = error"
-/// discrimination is not a clean value tag, so the wire impls are hand-written
-/// (`docs/re/DRAFT_LAYOUTS.md` §1.6).
+/// u16 error code (e.g. [`ITEM_USE_ERROR_REUSE_DELAY`]). The "else = error"
+/// discrimination is not a clean value tag, so the wire impls are hand-written.
 ///
 /// The vSRO server answers in this shape: 18 of 18 successes in
 /// `packet_dump/0xb04c.log` echo the slot and the type, and every refusal is
@@ -1145,7 +1142,7 @@ pub enum InventoryOperationResult {
     StorageGoldToInventory { amount: u64 },
     /// Op 29 — a move inside the **guild** warehouse: `source, target,
     /// amount u16` — the same shape as op 1, only the container differs
-    /// (xBot `PacketParser.cs:2142-2194`, GPL-3.0, cited).
+    /// (xBot `PacketParser.cs:2142-2194`).
     GuildStorageToGuildStorage { source: u8, target: u8, amount: u16 },
     /// Op 30 — a deposit into the guild warehouse: inventory slot, guild
     /// slot; whole record, the inventory slot is cleared (`:2195-2207`).
@@ -1163,8 +1160,7 @@ pub enum InventoryOperationResult {
     InventoryGoldToStorage { amount: u64 },
     /// Op 17 — the pick pet grabbed an item off the ground straight into the
     /// **pet's** bag: `cosUid:u32, slot:u8, <item body>`
-    /// (`docs/re/systems/pet-pick-cos.md` §3, xBot
-    /// `PacketParser.cs:1983-1986`). The item body is the same
+    /// (xBot `PacketParser.cs:1983-1986`). The item body is the same
     /// type-dependent record op 6 carries, so it is kept raw and decoded
     /// through [`Self::pet_pickup_item`] rather than as a fixed stack read.
     ///
@@ -1599,7 +1595,7 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             },
             // --- guild warehouse (ops 29..=33). Same four shapes as the NPC
             // storage ops above, only the container differs; the ack bodies
-            // are xBot's reading (`PacketParser.cs:2142-2232`, GPL-3.0, cited)
+            // are xBot's reading (`PacketParser.cs:2142-2232`)
             // and the server's [F OpenVSRO, 3fd41c714]; no capture holds one.
             29 if value.len() >= 6 => InventoryOperationResult::GuildStorageToGuildStorage {
                 source: value[2],
@@ -1620,7 +1616,7 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             33 if value.len() >= 10 => InventoryOperationResult::GuildStorageGoldToInventory {
                 amount: u64::from_le_bytes(value[2..10].try_into().unwrap()),
             },
-            // --- pick-pet / COS bag ops (`docs/re/systems/pet-pick-cos.md` §3)
+            // --- pick-pet / COS bag ops
             17 if value.len() >= 7 => InventoryOperationResult::GroundToPet {
                 cos_unique_id: u32::from_le_bytes(value[2..6].try_into().unwrap()),
                 slot: value[6],
@@ -2039,7 +2035,7 @@ pub struct EntityUnequip {
 /// 0x3052 — server → client: the authoritative durability of one slot's
 /// equipment. Dump-verified against `packet_dump/0x3052.log` (five samples,
 /// all exactly 5 bytes; slots 1 and 6, values falling 49→47→46 as the gear
-/// wears). See `docs/net-inventory-events-0x3040.md`.
+/// wears).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct InventoryItemDurabilityUpdate {
     pub slot: u8,
@@ -2055,9 +2051,8 @@ pub const MAX_MAGPARAM_PER_ITEM: usize = 12;
 ///
 /// **The second byte is a bitmask, not a discriminator.** The original client
 /// checks it with eight independent bit tests and reads
-/// one block per set bit in a fixed order (`[V original handler]`; see
-/// `docs/net-inventory-events-0x3040.md` in the local RE
-/// store). xBot reads it as a `switch` and gets away with it only because the
+/// one block per set bit in a fixed order (`[V original handler]`).
+/// xBot reads it as a `switch` and gets away with it only because the
 /// two cases it handles happen to be single-bit — and this type followed xBot:
 /// a combined push such as `0x18` (durability + quantity) decoded to "unknown
 /// type, no fields" and dropped both. Six of the eight bits were unmodelled,
@@ -2558,8 +2553,8 @@ mod tests {
         }
     }
 
-    /// Four COS-bag ops of `docs/re/systems/pet-pick-cos.md` §3, each with
-    /// the exact body the doc records — and each round-tripping, which is what
+    /// Four COS-bag ops, each with its exact body
+    /// — and each round-tripping, which is what
     /// proves no field was invented or dropped. The fifth is
     /// [`a_move_inside_a_pets_bag_is_op_16`].
     #[test]
@@ -2626,9 +2621,9 @@ mod tests {
     }
 
     /// Ops 26/27 carry **no** quantity, so a pet<->inventory move is
-    /// whole-slot only; the move inside the bag (op 16) names one
-    /// (`pet-pick-cos.md` §3, second trap). Pinned on the byte lengths so a
-    /// later "helpful" quantity field cannot be added silently.
+    /// whole-slot only; the move inside the bag (op 16) names one.
+    /// Pinned on the byte lengths so a later "helpful"
+    /// quantity field cannot be added silently.
     #[test]
     fn pet_inventory_moves_carry_no_quantity() {
         let whole_slot = Bytes::from_static(&[0x01, 26, 0x39, 0x05, 0, 0, 4, 13]);

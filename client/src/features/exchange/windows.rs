@@ -1,4 +1,4 @@
-//! The trade window as data (KONZEPT/06 §6.4.5, §6.4.8): what the trade writes
+//! The trade window as data: what the trade writes
 //! onto the controls of `ifexchange.txt` (class `CIFExchange`).
 //!
 //! Idea: the layout says where each control stands, how large it is and what
@@ -36,7 +36,7 @@ const MY_TITLE: &str = "GDR_EXCHANGE_MY_SUBFRAME";
 /// The renderer has no such rule yet, so it stays hidden; shown, it would cover
 /// the partner's grid.
 const PARTNER_TIP: &str = "GDR_EXCHANGE_USER_NAME";
-/// The two grids of 6 x 2; the slots over them are their cells (§6.2.3).
+/// The two grids of 6 x 2; the slots over them are their cells.
 const OTHER_GRID: &str = "GDR_EXCHANGE_LAT_OTHER";
 const MY_GRID: &str = "GDR_EXCHANGE_LAT_MY";
 /// The sums of gold (`exc_box.ddj`). `…_MYGOLD` and `…_OTHERGOLD` beside them
@@ -144,7 +144,7 @@ mod test {
     fn a_new_trade_binds_its_names_empty_cells_and_free_buttons() {
         let names = TradeNames {
             own_line: String::from("[Ann - Foxes]'s item"),
-            partner_line: String::from("[Bob - Did not join any guild]'s item"),
+            partner_line: String::from("[Bob - Not in a guild]'s item"),
         };
         let b = bound(&trade(ExchangeSession {
             names,
@@ -158,7 +158,7 @@ mod test {
             [
                 ctl(
                     OTHER_TITLE,
-                    Op::Text("[Bob - Did not join any guild]'s item".into())
+                    Op::Text("[Bob - Not in a guild]'s item".into())
                 ),
                 ctl(MY_TITLE, Op::Text("[Ann - Foxes]'s item".into())),
                 ctl(PARTNER_TIP, Op::Visible(false)),

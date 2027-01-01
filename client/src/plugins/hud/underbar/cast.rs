@@ -40,12 +40,12 @@ use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::inventory::ui::wear_request;
 use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::siege::guards::{FLAG, GUARD, TABLET};
+use crate::plugins::hud::siege::offers::{ShowPlaces, BUILDER};
 use crate::plugins::hud::siege::tools::{BOMB, REPAIR_TOOL};
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
-use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::textdata::Tables;
@@ -136,7 +136,7 @@ impl SlotUse<'_> {
 /// connection* when the same request was repeated. The block is gone by
 /// request: it made experimenting with a refusing item impossible, and the one
 /// refusal it was built for turned out to be server state that never clears
-/// (see `docs/net-item-use-0x704c.md`, the 0x18A5 timeline). The exposure it
+/// (the 0x18A5 timeline). The exposure it
 /// covered is real but is the server's to fix; the client should not silently
 /// swallow the player's clicks for half a minute.
 #[derive(Resource, Default)]
@@ -147,7 +147,7 @@ pub struct ItemUseGate {
 
 /// Pack an item's four TypeInfo ids into the 0x704C `type_id` word.
 ///
-/// Layout per `docs/net-item-use-0x704c.md` (SPEC-correct, Hyperbot/SilkroadDoc):
+/// Layout (SPEC-correct, Hyperbot/SilkroadDoc):
 /// `| TID4(5b@11) | TID3(4b@7) | TID2(2b@5) | TID1(3b@2) | 00 |`, the low 2 bits
 /// (item BindItem/CashItem) zero.
 pub(crate) fn pack_type_id(tid1: u32, tid2: u32, tid3: u32, tid4: u32) -> u16 {
@@ -227,11 +227,11 @@ pub fn dispatch_item_use(
     tables: Res<Tables>,
     (chosen, summoned): (Res<CosBarSubject>, Res<ActiveCosList>),
     casts: Query<&Cast>,
-    places: FreePlaces,
+    mut commands: Commands,
     mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
-    let held = casts.iter().any(Cast::is_gathering);
+    let held = casts.iter().any(Cast::holds_hands);
     let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok(inventory) = players.single() else {
@@ -305,10 +305,9 @@ pub fn dispatch_item_use(
         // Adding the bias here would land 13 slots past the item, and the same
         // holds for `target_slot`.
         //
-        // `WithTarget` for what a COS gets, `WithPlace` for what builds in a
-        // fortress, `WithSlot` when the caller named a target item (the revival
-        // flow), else `Simple` — the no-tail class the underbar can drive
-        // (potions, pills, plain scrolls). `WithName` is sent by the box in which
+        // `WithTarget` for what a COS gets, `WithSlot` when the caller named a target
+        // item (the revival flow), else `Simple` — the no-tail class the underbar can
+        // drive (potions, pills, plain scrolls). `WithName` is sent by the box in which
         // the player writes it (`hud::global_chat`).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
@@ -327,18 +326,11 @@ pub fn dispatch_item_use(
                     }
                 }
             }
-            ((3, 3, 3, 8), _) => match places.for_item(&tables, row) {
-                Some((fortress, place)) => ItemUseRequest::WithPlace {
-                    slot,
-                    type_id,
-                    fortress,
-                    place,
-                },
-                None => {
-                    refusals.write(NO_PLACE);
-                    continue;
-                }
-            },
+            // The player shows first where it builds.
+            (BUILDER, _) => {
+                commands.trigger(ShowPlaces(*request));
+                continue;
+            }
             (_, Some(target_slot)) => ItemUseRequest::WithSlot {
                 slot,
                 type_id,
@@ -375,7 +367,11 @@ pub fn log_item_use_response(
                     "item use rejected: code {code:#06x} for item {:?} (0xB04C)",
                     gate.in_flight.take(),
                 );
-                let refusal = Refusal::ItemOperation(*code);
+                // Whoever drinks an essence is refused for what its skill is refused for.
+                let refusal = match code {
+                    0x3000..=0x30FF => Refusal::SkillUse(*code),
+                    _ => Refusal::ItemOperation(*code),
+                };
                 refusals.write(refusal);
                 // The original says nothing for a code without a text. A press
                 // that does nothing looks like a broken client, so the player
@@ -574,10 +570,17 @@ mod tests {
     }
 
     /// The original has a text for a second horse and none for a scroll during
-    /// a teleport: there the player reads the code. A quest has its own words.
+    /// a teleport: there the player reads the code. A quest has its own words, and
+    /// an essence those of its skill.
     #[test]
     fn an_item_that_is_refused_says_why() {
-        let codes = [0x185C, 0x1869, ITEM_USE_ERROR_QUEST];
+        let told = [
+            Refusal::ItemOperation(0x185C),
+            Refusal::ItemOperation(0x1869),
+            Refusal::ItemOperation(ITEM_USE_ERROR_QUEST),
+            Refusal::SkillUse(0x3031),
+        ];
+        let codes = [0x185C, 0x1869, ITEM_USE_ERROR_QUEST, 0x3031];
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ItemUseGate>()
@@ -591,7 +594,7 @@ mod tests {
         }
         app.update();
 
-        assert_eq!(refusals_told(&mut app), codes.map(Refusal::ItemOperation));
+        assert_eq!(refusals_told(&mut app), told);
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(lines, ["The server refused this item (code 0x1869)."]);

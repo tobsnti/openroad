@@ -51,7 +51,7 @@ mod tests {
     /// asserts its key mapping without simulating pointer input.
     #[test]
     fn a_wired_control_carries_its_resolved_text() {
-        let text = "Able to control the game's resolution.";
+        let text = "Sets the game's resolution.";
         assert_eq!(wired(text), Some(TooltipSource(Tooltip::plain(text))));
     }
 }

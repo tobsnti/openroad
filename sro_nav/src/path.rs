@@ -209,8 +209,8 @@ mod tests {
     struct Land {
         walls: Vec<(Vec2, Vec2)>,
         circle: Option<Circle>,
-        /// The middle of a floor of 80 by 80 units.
-        bridge: Option<(Vec3, BmsNavMesh)>,
+        /// Floors of 80 by 80 units, each with its middle.
+        floors: Vec<(Vec3, BmsNavMesh)>,
         steps: Cell<u32>,
     }
 
@@ -219,9 +219,20 @@ mod tests {
         Vec2::new(REGION_SIZE - x, z)
     }
 
+    fn edge(src_vertex: u16, dst_vertex: u16, src_cell: u16, dst_cell: u16, flag: u8) -> NavEdge {
+        NavEdge {
+            src_vertex,
+            dst_vertex,
+            src_cell,
+            dst_cell,
+            flag: NavMeshEdgeFlag(flag),
+            event_zone: None,
+        }
+    }
+
     impl NavMeshes for Land {
         type Region = Self;
-        type Object = ();
+        type Object = usize;
 
         fn regions(&self, _: Vec2, _: Vec2) -> impl Iterator<Item = (Vec3, &Self)> {
             std::iter::once((Vec3::X * REGION_SIZE, self))
@@ -239,12 +250,12 @@ mod tests {
             land.walls.iter().copied()
         }
 
-        fn objects(&self, _: Vec2, _: Vec2) -> impl Iterator<Item = ()> {
-            self.bridge.iter().map(|_| ())
+        fn objects(&self, _: Vec2, _: Vec2) -> impl Iterator<Item = usize> {
+            0..self.floors.len()
         }
 
-        fn object(&self, (): ()) -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)> {
-            let (middle, mesh) = self.bridge.as_ref()?;
+        fn object(&self, at: usize) -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)> {
+            let (middle, mesh) = self.floors.get(at)?;
             let transform = Affine3A::from_translation(*middle);
             Some((transform, std::iter::once(mesh)))
         }
@@ -266,21 +277,18 @@ mod tests {
             self
         }
 
-        fn with_bridge(mut self, x: f32, z: f32) -> Self {
+        fn with_bridge(self, x: f32, z: f32) -> Self {
+            self.with_floor(x, z, edge(0, 2, 0, 1, 0))
+        }
+
+        /// A floor of two cells, the first one towards +x and -z, and the edge between them.
+        fn with_floor(mut self, x: f32, z: f32, between: NavEdge) -> Self {
             let half = 40.0;
             let vertices = [(-half, -half), (half, -half), (half, half), (-half, half)];
             let vertices = vertices.map(|(x, z)| NavVertex {
                 position: Vec3::new(x, 0.0, z),
                 bisector_index: 0,
             });
-            let edge = |src_vertex, dst_vertex, src_cell, dst_cell| NavEdge {
-                src_vertex,
-                dst_vertex,
-                src_cell,
-                dst_cell,
-                flag: NavMeshEdgeFlag(0),
-                event_zone: None,
-            };
             let cells = [[0, 1, 2], [0, 2, 3]].map(|vertices| NavCell {
                 vertices,
                 flag: 0,
@@ -290,12 +298,12 @@ mod tests {
                 vertices: vertices.into(),
                 cells: cells.into(),
                 outline_edges: vec![
-                    edge(0, 1, 0, NO_CELL),
-                    edge(1, 2, 0, NO_CELL),
-                    edge(2, 3, 1, NO_CELL),
-                    edge(3, 0, 1, NO_CELL),
+                    edge(0, 1, 0, NO_CELL, 0),
+                    edge(1, 2, 0, NO_CELL, 0),
+                    edge(2, 3, 1, NO_CELL, 0),
+                    edge(3, 0, 1, NO_CELL, 0),
                 ],
-                inline_edges: vec![edge(0, 2, 0, 1)],
+                inline_edges: vec![between],
                 events: Vec::new(),
                 outline_lookup: OutlineLookupGrid {
                     origin: Vec2::ZERO,
@@ -306,7 +314,7 @@ mod tests {
                 bounds: (Vec3::new(-half, 0.0, -half), Vec3::new(half, 0.0, half)),
                 index: None,
             };
-            self.bridge = Some((Vec3::new(x, 0.0, z), mesh));
+            self.floors.push((Vec3::new(x, 0.0, z), mesh));
             self
         }
 
@@ -348,19 +356,20 @@ mod tests {
         assert_eq!(beside.path(), [TO]);
     }
 
-    /// The shortest ways are 220 and 283 long, and out of the pocket 403.
+    /// The shortest ways are 219 and 290 long, and out of the pocket 412. No step of 20 ends
+    /// on a wall itself: who stands there is on neither side of it.
     #[test]
     fn a_way_leads_around_a_wall() {
-        let end = Land::default().with_wall(&[(500.0, 455.0), (500.0, 900.0)]);
-        let middle = Land::default().with_wall(&[(500.0, 400.0), (500.0, 600.0)]);
+        let end = Land::default().with_wall(&[(505.0, 455.0), (505.0, 900.0)]);
+        let middle = Land::default().with_wall(&[(505.0, 395.0), (505.0, 605.0)]);
         let pocket = [
-            (350.0, 400.0),
-            (500.0, 400.0),
-            (500.0, 600.0),
-            (350.0, 600.0),
+            (350.0, 395.0),
+            (505.0, 395.0),
+            (505.0, 605.0),
+            (350.0, 605.0),
         ];
         let pocket = Land::default().with_wall(&pocket);
-        for (land, shortest) in [(end, 220.0), (middle, 283.0), (pocket, 403.0)] {
+        for (land, shortest) in [(end, 219.0), (middle, 290.0), (pocket, 412.0)] {
             let length = land.walked();
             assert!((shortest..shortest * 1.2).contains(&length), "{length}");
         }
@@ -385,6 +394,33 @@ mod tests {
         let river = || Land::default().with_wall(&[(500.0, -50.0), (500.0, 2000.0)]);
         assert!(river().with_bridge(500.0, 700.0).walked() < 480.0);
         assert_eq!(river().path(), [TO], "and straight on without one");
+    }
+
+    /// As around the start places of the arenas, each of which stands there in copies.
+    #[test]
+    fn a_block_bit_shuts_one_direction() {
+        let (first, second) = (Vec3::new(520.0, 0.0, 480.0), Vec3::new(480.0, 0.0, 520.0));
+        for (src, dst) in [(0, 2), (2, 0)] {
+            for (flag, from, to) in [(1, first, second), (2, second, first)] {
+                let floor = |land: Land| land.with_floor(500.0, 500.0, edge(src, dst, 0, 1, flag));
+                let land = floor(floor(Land::default()));
+                let step = |from: Vec3, to: Vec3| {
+                    Walk(&land).step(from, to.xz(), Location::OnObject { object: 0 })
+                };
+                assert!(matches!(step(from, to), Step::Moved { .. }));
+                assert!(matches!(step(to, from), Step::Blocked));
+            }
+        }
+    }
+
+    #[test]
+    fn a_way_leads_over_an_edge_only_where_it_is_open() {
+        let river = |flag| {
+            let land = Land::default().with_wall(&[(500.0, -50.0), (500.0, 2000.0)]);
+            land.with_floor(500.0, 700.0, edge(0, 2, 0, 1, flag))
+        };
+        assert!(river(2).walked() < 480.0);
+        assert_eq!(river(1).path(), [TO]);
     }
 
     #[test]

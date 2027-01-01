@@ -1,7 +1,7 @@
 # ADR 0017: Wire identity: one opcode table with direction types, strict decoding, collection limits
 
 Date: 2026-12-22
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -60,3 +60,18 @@ allocation of that size.
 - Check: a ratchet counts rows without direction (must be 0); a round trip over
   the recorded frames must be byte-identical; compile-fail tests cover wrong
   direction and a missing collection bound.
+
+## Amendment (2027-01-01): what was built
+
+The table, the two types for the direction, the limits of the lists and the strict decoding are
+there as decided ([`identity.rs`](../../packets/src/identity.rs)). A massive packet may have 1 MiB
+([`stream.rs`](../../sro_net/src/stream.rs)). These parts came out differently:
+
+- **Nothing reads the rate class yet** (decisions 1 and 4). What protects the server is the number
+  of frames of one connection that may wait for the world (`INBOUND` in
+  [`runtime.rs`](../../server/src/runtime.rs)). The chat counts its lines by itself.
+- **There are two formats of a recording** (decision 6). The client writes a file for each opcode,
+  and the server one for each session, with both directions in their order
+  ([what runs when](../architecture/03-runtime.md)).
+- **The list for people, [`opcodes.md`](../protocol/opcodes.md), is written by hand** (decision 6).
+  `make opcodes` is red when it and the table disagree.

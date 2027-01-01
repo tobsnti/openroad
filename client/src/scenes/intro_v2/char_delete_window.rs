@@ -62,14 +62,14 @@ impl DeleteWarning {
         let (question, words, button, word) = if restore {
             (
                 "UIO_STT_CHAR_RECOVERY_CONFIRM",
-                "The character will be restored.",
+                "This brings the character back.",
                 "UIO_STT_CHAR_RECOVERY",
                 "Restore",
             )
         } else {
             (
                 "UIO_STT_CHAR_DEL_CONFIRM",
-                "The character will be deleted.",
+                "This deletes the character.",
                 "UIO_SELCHAR_CTL_DELETE",
                 "Delete",
             )

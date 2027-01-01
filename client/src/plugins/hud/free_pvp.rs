@@ -1,5 +1,4 @@
 //! Free-PvP panel — `res_ui/frpvp.2dt`, root `CNIFFreeBattlePvp` id 187.
-//! Doc: `docs/re/ui/frpvp-window.md`.
 //!
 //! It only shows and is clicked: the cape the player wears is its [`WornCape`],
 //! and `plugins/capes.rs` carries out a [`CapeOrder`]. The action "Free PvP"
@@ -19,7 +18,7 @@
 //! * **Rows are ordered by `y`, never by record index or `Id`.** The five cape
 //!   icons are records 11, 13, 12, 14, 15 but run red(111) / gray(141) /
 //!   blue(172) / white(202) / yellow(232) down the panel — sorting by index puts
-//!   blue above gray (doc §3a, the `targetmenu.2dt` trap).
+//!   blue above gray (the `targetmenu.2dt` trap).
 //! * **A row's cape comes from its art**, `frpvp_{red,gray,blue,white,yellow}`,
 //!   not from its position in the file.
 //!
@@ -32,7 +31,7 @@
 //!
 //! * **Button state art (`_focus/_press/_disable`) is resolved by suffix**, not
 //!   by four hardcoded paths — the descriptor names only the base art, and the
-//!   original resolves the states by the same convention (doc §3c).
+//!   original resolves the states by the same convention.
 //! * **The rows and the button have no tooltip.** The original explains each cape
 //!   in one; this HUD has none for plain text yet.
 
@@ -101,8 +100,8 @@ struct FreePvpCollapse;
 
 /// The rows of a `frpvp.2dt`-shaped descriptor, top to bottom.
 ///
-/// Sorted by `y` and keyed by art, because the record order is neither
-/// (doc §3a). Returns the cape, its icon rect and the icon's art path.
+/// Sorted by `y` and keyed by art, because the record order is neither.
+/// Returns the cape, its icon rect and the icon's art path.
 fn rows(descriptor: &JMXV2DT) -> Vec<(Cape, Rect, String)> {
     let mut rows: Vec<(Cape, Rect, String)> = descriptor
         .entries()

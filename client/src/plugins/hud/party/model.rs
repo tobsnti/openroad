@@ -22,8 +22,7 @@ use crate::plugins::textdata::{item_name, ClientMasteryData, Tables};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
 /// the party's own maximum, confirmed three independent ways — the EXP-shared
-/// capacity rule, this 1+7 layout, and the dead legacy tree's `PNAME0..7`
-/// (`docs/re/ui/hud-party-window.md` §3h).
+/// capacity rule, this 1+7 layout, and the dead legacy tree's `PNAME0..7`.
 pub const PARTY_ROWS: usize = 8;
 
 /// Whether the party window is up. Toggled by `KeyParty` and by the under-bar
@@ -32,9 +31,6 @@ pub const PARTY_ROWS: usize = 8;
 #[derive(Resource, Default, Debug)]
 pub struct PartyWindowState {
     pub open: bool,
-    /// The member whose row context menu is open, if any — the payload of the
-    /// page's claim on the shared popup (see `hud::context_menu::ContextMenuOwner`).
-    pub context_member: Option<u32>,
 }
 
 /// The `KeyParty` shortcut, `P` unless the player rebound it.
@@ -112,7 +108,7 @@ pub fn on_party_distribution(
 ///
 /// Row 0 is vanilla's pinned header row and belongs to the party leader: the
 /// slot template declares **no** crown control while the header does, so a
-/// leader sitting in a slot could never render one (§3b). Two consequences
+/// leader sitting in a slot could never render one. Two consequences
 /// worth stating:
 ///
 /// - when the leader is unknown — a roster-only push carries no
@@ -283,7 +279,7 @@ pub fn effective_setup(roster: Option<&PartyRoster>, pending: PartySetup) -> Par
 /// each — and each reads either "auto share" or "free-for-all" off its own
 /// `PartySetup` bit. The strings are looked up, never hardcoded: this run of
 /// keys appears in no resinfo file at all, so the original assigns them in code
-/// and they are the only place the wording lives (§3h).
+/// and they are the only place the wording lives.
 pub fn mode_keys(setup: PartySetup) -> (&'static str, &'static str) {
     (
         if setup.is_item_shared() {
@@ -354,8 +350,8 @@ mod tests {
         assert_eq!(
             told,
             [
-                "Item [HP Potion 10 pieces]is distributed to [Kiro].",
-                "Item [Blade 1 pieces]is distributed to [Kiro].",
+                "[HP Potion 10 pieces] goes to [Kiro].",
+                "[Blade 1 pieces] goes to [Kiro].",
             ]
         );
     }

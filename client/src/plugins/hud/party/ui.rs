@@ -28,22 +28,19 @@
 //! The header row is transcribed **separately** from the slot template on
 //! purpose. It looks like the same row translated, and it is not: the ten
 //! shared controls sit at five distinct x-offsets and four distinct y-offsets
-//! from their slot counterparts (`docs/re/ui/hud-party-window.md` §3b). A dev
-//! who offsets one to get the other is wrong on eight of the ten.
+//! from their slot counterparts. A dev who offsets one
+//! to get the other is wrong on eight of the ten.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
+use packets::agent::party::PartyMemberCore;
 
 use crate::assets::resinfo::interface_text::{InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::config::hud::PartyPortraitSource;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::hud::context_menu::{
-    close_context_menus, spawn_context_menu, ContextMenuItem, ContextMenuOwner, ContextMenuRoot,
-    ContextMenuRow,
-};
 use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::layout::{section_with, spawn_controls, HudLayouts};
@@ -53,10 +50,9 @@ use crate::plugins::hud::party::model::{
 };
 use crate::plugins::hud::player_mini_info::{gauge_fill, PlayerVitals};
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::net::entities::DisplayName;
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::party::{PartyAction, PartyCreateSetup, PartyRoster};
-use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout (vanilla page space, used verbatim; see the module doc) ----------
@@ -136,7 +132,7 @@ const HEADER_TEXT_COLOR: Color = Color::srgb_u8(255, 255, 148);
 /// typo in the shipped data; its RGB still reads as the header's yellow.)
 const TEXT_COLOR: Color = Color::srgb_u8(255, 255, 255);
 /// The slots' `pt_button`.
-const LEAVE_COLOR: Color = Color::srgb_u8(254, 245, 218);
+const BUTTON_COLOR: Color = Color::srgb_u8(254, 245, 218);
 
 // --- Markers ----------------------------------------------------------------
 
@@ -165,9 +161,11 @@ pub struct PartyRaceMark(pub usize);
 pub struct PartyCrown(pub usize);
 #[derive(Component)]
 pub struct PartyMasteryIcon(pub usize, pub usize);
-/// The row's own `pt_button` — "Leave", and only on the local player's row.
+/// The `pt_button` of a row, shown while it does something ([`RowAction`]).
 #[derive(Component)]
-pub struct PartyLeaveButton(pub usize);
+pub struct PartyRowButton(pub usize);
+#[derive(Component)]
+pub struct PartyRowButtonText(pub usize);
 /// `true` = the EXP line, `false` = the item line.
 #[derive(Component)]
 pub struct PartyModeText(pub bool);
@@ -328,6 +326,7 @@ pub fn spawn_party_window(
             text_line(&fonts, 0, Justify::Left, H_NAME),
         ));
         content.spawn((
+            PartyHeaderDeco,
             Text::new(level_label),
             TextColor(HEADER_TEXT_COLOR),
             text_line(&fonts, 0, Justify::Left, H_LEVEL_LABEL),
@@ -369,7 +368,7 @@ pub fn spawn_party_window(
                 ));
             }
         }
-        spawn_row_button(content, &asset_server, &fonts, 0, H_BUTTON, &ui_strings, s);
+        spawn_row_button(content, &asset_server, &fonts, 0, H_BUTTON, s);
 
         // --- slot rows (1..=7) ---------------------------------------------
         for row in 1..PARTY_ROWS {
@@ -385,7 +384,6 @@ pub fn spawn_party_window(
                     },
                     Visibility::Hidden,
                 ))
-                .observe(on_party_row_click)
                 .with_children(|slot| {
                     let simg = |rect: (f32, f32, f32, f32), path: String| {
                         (
@@ -459,7 +457,7 @@ pub fn spawn_party_window(
                             ));
                         }
                     }
-                    spawn_row_button(slot, &asset_server, &fonts, row, S_BUTTON, &ui_strings, s);
+                    spawn_row_button(slot, &asset_server, &fonts, row, S_BUTTON, s);
                 });
         }
     });
@@ -594,24 +592,17 @@ fn spawn_gauge<M: Component>(
         });
 }
 
-/// The row's `pt_button`. It reads "Leave" because that is what all seven slot
-/// rows declare in the data, and it is shown only on the local player's own
-/// row: leaving is the only thing this button can mean, and vanilla's kick
-/// ("Banish") is a runtime context-menu item bound in no resinfo file at all
-/// (`docs/re/ui/hud-party-window.md` §3b).
-#[allow(clippy::too_many_arguments)]
 fn spawn_row_button(
     parent: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
     fonts: &FontAssets,
     row: usize,
     rect: (f32, f32, f32, f32),
-    ui_strings: &ClientUiStrings,
     s: f32,
 ) {
     parent
         .spawn((
-            PartyLeaveButton(row),
+            PartyRowButton(row),
             Button,
             Hovered::default(),
             ImageButtonStyle {
@@ -628,15 +619,12 @@ fn spawn_row_button(
             abs_node(rect, s),
             Visibility::Hidden,
         ))
-        .observe(on_leave_button)
+        .observe(on_row_button)
         .with_children(|button| {
             button.spawn((
-                Text::new(
-                    ui_strings
-                        .get_or("UIIT_CTL_LEAVE_PARTY", "Leave")
-                        .to_string(),
-                ),
-                TextColor(LEAVE_COLOR),
+                PartyRowButtonText(row),
+                Text::default(),
+                TextColor(BUTTON_COLOR),
                 text_line(fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
             ));
         });
@@ -704,10 +692,39 @@ impl PartyRowViews {
     }
 }
 
+/// What the button of a row does. In the header the leader dissolves the party, in the rows below
+/// he throws the member out, and everybody else leaves by his own row [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RowAction {
+    Dissolve,
+    /// The member with this party JID.
+    Banish(u32),
+    Leave,
+}
+
+impl RowAction {
+    fn of(row: usize, member: &PartyMemberCore, is_local: bool, we_lead: bool) -> Option<Self> {
+        match (row, we_lead) {
+            (0, _) => we_lead.then_some(Self::Dissolve),
+            (_, true) => member.member_id.map(Self::Banish),
+            (_, false) => is_local.then_some(Self::Leave),
+        }
+    }
+
+    /// The key of its text, and ours without the player's data.
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Dissolve => ("UIIT_STT_PARTY_DISSOLVE", "Dissolve"),
+            Self::Banish(_) => ("UIIT_CTL_BAN_PARTY", "Banish"),
+            Self::Leave => ("UIIT_CTL_LEAVE_PARTY", "Leave"),
+        }
+    }
+}
+
 pub struct RowView {
-    /// The member's party JID — what a kick names. `None` when the presence
-    /// mask never carried one, which is what disables Banish on that row.
+    /// The member's party JID, which says whose gauges a row has.
     member_id: Option<u32>,
+    button: Option<RowAction>,
     name: String,
     level: String,
     guild: String,
@@ -730,7 +747,7 @@ pub fn compute_party_views(
     pending: Option<Res<PartyCreateSetup>>,
     config: Res<ClientConfig>,
     tables: Res<Tables>,
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
     mut views: ResMut<PartyRowViews>,
 ) {
     let char_data = &tables.character_data;
@@ -739,11 +756,13 @@ pub fn compute_party_views(
         return;
     };
     let settings = &config.hud.party;
-    let local_name = local.single().ok().map(|name| name.0.as_str());
+    let local_name = own_name.get();
+    let we_lead = we_lead(&roster, local_name);
 
     views.rows = roster_rows(&roster)
         .iter()
-        .map(|member| {
+        .enumerate()
+        .map(|(row, member)| {
             member.map(|member| {
                 let row_char = member.model_id.and_then(|id| char_data.get(&(id as i32)));
                 let name = member.name.clone().unwrap_or_default();
@@ -753,9 +772,11 @@ pub fn compute_party_views(
                 // `member_vitals` regardless means the setting keeps exactly
                 // one consumer rather than two that can disagree.
                 let (hp, mp) = member_vitals(member, None, settings.smooth_vitals);
+                let is_local = local_name.is_some_and(|local| local == name);
                 RowView {
                     member_id: member.member_id,
-                    is_local: local_name.is_some_and(|local| local == name),
+                    button: RowAction::of(row, member, is_local, we_lead),
+                    is_local,
                     crown: member.member_id.is_some_and(|id| roster.is_leader(id)),
                     level: member
                         .level
@@ -801,8 +822,23 @@ pub fn refresh_party_text(
         (&PartyModeText, &mut Text),
         (Without<PartyName>, Without<PartyLevel>, Without<PartyGuild>),
     >,
+    mut buttons: Query<
+        (&PartyRowButtonText, &mut Text),
+        (
+            Without<PartyName>,
+            Without<PartyLevel>,
+            Without<PartyGuild>,
+            Without<PartyModeText>,
+        ),
+    >,
 ) {
     let ui_strings = &tables.ui_strings;
+    for (marker, mut text) in buttons.iter_mut() {
+        if let Some(action) = views.get(marker.0).and_then(|row| row.button) {
+            let (key, fallback) = action.label();
+            text.0 = ui_strings.get_or(key, fallback).to_string();
+        }
+    }
     for (marker, mut text) in names.iter_mut() {
         text.0 = views
             .get(marker.0)
@@ -836,7 +872,7 @@ pub fn refresh_party_text(
 pub fn refresh_party_visuals(
     views: Res<PartyRowViews>,
     asset_server: Res<AssetServer>,
-    mut slots: Query<(&PartyRowSlot, &mut Visibility), Without<PartyLeaveButton>>,
+    mut slots: Query<(&PartyRowSlot, &mut Visibility), Without<PartyRowButton>>,
     mut portraits: Query<(&PartyPortrait, &mut ImageNode, &mut Visibility), Without<PartyRowSlot>>,
     mut races: Query<
         (&PartyRaceMark, &mut ImageNode, &mut Visibility),
@@ -865,7 +901,7 @@ pub fn refresh_party_visuals(
     // exclusive in practice, so one side of each pair carrying the exclusion is
     // enough — the row/deco queries already exclude this one.
     mut buttons: Query<
-        (&PartyLeaveButton, &mut Visibility),
+        (&PartyRowButton, &mut Visibility),
         (
             Without<PartyPortrait>,
             Without<PartyRaceMark>,
@@ -882,7 +918,7 @@ pub fn refresh_party_visuals(
             Without<PartyRaceMark>,
             Without<PartyCrown>,
             Without<PartyMasteryIcon>,
-            Without<PartyLeaveButton>,
+            Without<PartyRowButton>,
         ),
     >,
 ) {
@@ -933,7 +969,7 @@ pub fn refresh_party_visuals(
         }
     }
     for (marker, mut visibility) in buttons.iter_mut() {
-        *visibility = visible(views.get(marker.0).is_some_and(|row| row.is_local));
+        *visibility = visible(views.get(marker.0).is_some_and(|row| row.button.is_some()));
     }
 }
 
@@ -1014,8 +1050,18 @@ fn on_close_button(_: On<Activate>, mut state: ResMut<PartyWindowState>) {
     state.open = false;
 }
 
-fn on_leave_button(_: On<Activate>, mut actions: MessageWriter<PartyAction>) {
-    actions.write(PartyAction::Leave);
+fn on_row_button(
+    activate: On<Activate>,
+    buttons: Query<&PartyRowButton>,
+    views: Res<PartyRowViews>,
+    mut actions: MessageWriter<PartyAction>,
+) {
+    let row = buttons.get(activate.entity).ok();
+    let action = row.and_then(|row| views.get(row.0)?.button);
+    actions.write_batch(action.map(|action| match action {
+        RowAction::Banish(member) => PartyAction::Kick(member),
+        RowAction::Dissolve | RowAction::Leave => PartyAction::Leave,
+    }));
 }
 
 fn on_footer_button(
@@ -1030,121 +1076,6 @@ fn on_footer_button(
             PartyButton::Match => PartyWindowRequest::Match,
         });
     }
-}
-
-/// Right-clicking a member row opens the Banish / Leave menu.
-///
-/// This is where vanilla puts the kick, and where it was missing: Banish is a
-/// **runtime** menu item — `UIIT_CTL_BAN_PARTY` appears in no resinfo and no
-/// 2dt file — so the original assembles this menu in code, exactly as the
-/// quick-party board already does. Until now this page attached observers only
-/// to its close, leave and footer buttons, so a leader had no way to kick
-/// anybody from the window that lists the party.
-///
-/// Row 0 is the leader/local slot and is not a `PartyRowSlot` at all, so only
-/// rows 1..7 carry this.
-#[allow(clippy::too_many_arguments)]
-fn on_party_row_click(
-    click: On<PointerPress>,
-    slots: Query<&PartyRowSlot>,
-    views: Res<PartyRowViews>,
-    roster: Option<Res<PartyRoster>>,
-    tables: Res<Tables>,
-    asset_server: Res<AssetServer>,
-    fonts: Res<FontAssets>,
-    cameras: Query<Entity, With<Camera2d>>,
-    local: Query<&DisplayName, With<Player>>,
-    roots: Query<Entity, With<ContextMenuRoot>>,
-    mut owner: ResMut<ContextMenuOwner>,
-    mut state: ResMut<PartyWindowState>,
-    mut commands: Commands,
-) {
-    let ui_strings = &tables.ui_strings;
-    if click.button != PointerButton::Secondary {
-        return;
-    }
-    let (Ok(slot), Some(camera), Some(roster)) =
-        (slots.get(click.entity), cameras.iter().next(), roster)
-    else {
-        return;
-    };
-    let Some(view) = views.get(slot.0) else {
-        return;
-    };
-    close_context_menus(&mut commands, &roots, &mut owner);
-    state.context_member = view.member_id;
-
-    let local_name = local.single().ok().map(|name| name.0.as_str());
-    let items = [
-        ContextMenuItem {
-            label: ui_strings
-                .get_or("UIIT_CTL_BAN_PARTY", "Banish")
-                .to_string(),
-            // Kicking is the leader's privilege, it needs a JID to name, and
-            // nobody kicks themselves — the row for the local player offers
-            // Leave, which is the same verb the row's own button carries.
-            enabled: we_lead(&roster, local_name) && view.member_id.is_some() && !view.is_local,
-        },
-        ContextMenuItem {
-            label: ui_strings
-                .get_or("UIIT_CTL_LEAVE_PARTY", "Leave")
-                .to_string(),
-            enabled: true,
-        },
-    ];
-    // Anchored to the row's own left edge inside the page, in window space —
-    // the popup is a screen-space child of the camera, not of the row.
-    let s = hud_scale();
-    let y = SLOT_TOP + (slot.0 as f32 - 1.0) * SLOT_PITCH;
-    spawn_context_menu(
-        &mut commands,
-        &asset_server,
-        &fonts,
-        camera,
-        Val::Px((SLOT_X + SLOT_W / 2.0) * s),
-        Val::Px(y * s),
-        Val::Px(0.0),
-        &items,
-        s,
-    );
-    *owner = ContextMenuOwner::PartyRoster;
-}
-
-/// Fire the picked row and close the menu.
-///
-/// Polled rather than observed for the same reason the quick board's twin is:
-/// every surface spawns the same `ContextMenuRow` components, and
-/// [`ContextMenuOwner`] is what keeps one click from being read by two pollers.
-pub fn pick_party_row_menu(
-    buttons: Res<ButtonInput<MouseButton>>,
-    rows: Query<(&ContextMenuRow, &Hovered)>,
-    roots: Query<Entity, With<ContextMenuRoot>>,
-    mut owner: ResMut<ContextMenuOwner>,
-    mut state: ResMut<PartyWindowState>,
-    mut actions: MessageWriter<PartyAction>,
-    mut commands: Commands,
-) {
-    if !buttons.just_released(MouseButton::Left) || *owner != ContextMenuOwner::PartyRoster {
-        return;
-    }
-    let picked = rows
-        .iter()
-        .find(|(_, hovered)| hovered.get())
-        .map(|(row, _)| row.0);
-    match picked {
-        Some(0) => {
-            if let Some(member) = state.context_member {
-                actions.write(PartyAction::Kick(member));
-            }
-        }
-        Some(1) => {
-            actions.write(PartyAction::Leave);
-        }
-        _ => {}
-    }
-    // any left click dismisses the menu, picked or not
-    close_context_menus(&mut commands, &roots, &mut owner);
-    state.context_member = None;
 }
 
 /// The footer's three verbs, as one message so the window does not have to know
@@ -1225,6 +1156,20 @@ mod tests {
             .expect("the party painters must build a valid schedule");
     }
 
+    #[test]
+    fn the_button_of_a_row_is_for_the_leader_or_for_oneself() {
+        let member = PartyMemberCore {
+            member_id: Some(7),
+            ..default()
+        };
+        let action = |row, is_local, we_lead| RowAction::of(row, &member, is_local, we_lead);
+        assert_eq!(action(0, true, true), Some(RowAction::Dissolve));
+        assert_eq!(action(0, false, false), None);
+        assert_eq!(action(1, false, true), Some(RowAction::Banish(7)));
+        assert_eq!(action(1, true, false), Some(RowAction::Leave));
+        assert_eq!(action(1, false, false), None);
+    }
+
     /// The player's own row has the HP of the player's panel, 75 of 100, and glides there. What the
     /// server tells of the others is there at once, and so is the own HP in the row of the leader.
     #[test]
@@ -1234,6 +1179,7 @@ mod tests {
         let row = |is_local, hp| {
             Some(RowView {
                 member_id: None,
+                button: None,
                 name: String::new(),
                 level: String::new(),
                 guild: String::new(),
@@ -1315,7 +1261,7 @@ mod tests {
     }
 
     /// Row 0 is the pinned header and is laid out by hand — it is NOT the slot
-    /// template offset. This pins the claim the RE doc proves, so a later
+    /// template offset. This pins that, so a later
     /// "simplification" that derives one from the other fails here first.
     #[test]
     fn the_header_row_is_not_the_slot_template_translated() {

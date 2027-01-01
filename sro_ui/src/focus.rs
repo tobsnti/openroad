@@ -1,4 +1,4 @@
-//! Which window Escape closes, and which dialog Enter confirms (KONZEPT/06 §6.2.8).
+//! Which window Escape closes, and which dialog Enter confirms.
 //!
 //! It is the foremost one that is open, the focused one for short. Which one that is
 //! follows from the layers and the order of the windows the client keeps, and is read

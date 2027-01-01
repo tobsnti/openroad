@@ -1,10 +1,11 @@
 //! A character comes into the world, from the lobby or from a teleport.
 //!
 //! Its client is sent the character record (0x34A5, 0x3013, 0x34A6) and the
-//! in-game time (0x3020). It then loads the world and says so with 0x3012.
-//! Until then the session gets no other frame: a chat or notice frame in that
-//! window crashes the original client, whose chat path reads the guild window
-//! before it exists [V original handler].
+//! in-game time (0x3020). It then loads the world and says so with 0x3012; our
+//! client says so once it has the whole record, and loads on. Until then the
+//! session gets no other frame: a chat or notice frame in that window crashes
+//! the original client, whose chat path reads the guild window before it exists
+//! [V original handler].
 //!
 //! The record is built from the stored character. What the store does not
 //! hold yet is set to what a character without it carries in the 243 captured

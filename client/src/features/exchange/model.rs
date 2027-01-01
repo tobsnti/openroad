@@ -15,8 +15,7 @@
 //! put in or taken back with the whole list of our side in 0x308C, and gold in
 //! 0xB034.
 //!
-//! Wire layouts: `packets::agent::exchange`. Lifecycle + xBot citations:
-//! `docs/re/systems/exchange.md`. Window layout: `docs/re/ui/exchange-window.md`.
+//! Wire layouts: `packets::agent::exchange`.
 
 use bevy::prelude::*;
 
@@ -35,14 +34,14 @@ use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::textdata::{ClientItemData, ClientUiStrings};
 
 /// Slots per side. `ifexchange.txt` declares 12 per pane (ids 100-111 and
-/// 200-211); the 0x308C capacity-12 assumption in `docs/re/systems/exchange.md`
-/// §9.9 is the same number seen from the wire.
+/// 200-211); the capacity of 12 assumed for 0x308C
+/// is the same number seen from the wire.
 pub const EXCHANGE_SLOTS: usize = 12;
 
 /// `UIIT_MSG_DEAL_ASKING`, textuisystem L1714 — the inviter's own "waiting for
 /// an answer" line, with `%s` for the target. The invitee's side of the same
 /// exchange is `UIIT_MSG_DEAL_ASK` (L1713), which `hud::petition` uses.
-pub const DEAL_ASKING: (&str, &str) = ("UIIT_MSG_DEAL_ASKING", "Applying for a trade to [%s].");
+pub const DEAL_ASKING: (&str, &str) = ("UIIT_MSG_DEAL_ASKING", "You ask [%s] for a trade.");
 
 /// The open trade, or `None` when no window is up.
 #[derive(Resource, Default)]
@@ -87,8 +86,7 @@ impl ExchangeSession {
     }
 
     /// Confirm is offered until our own side locks. There is no unconfirm
-    /// opcode in the family — backing out after the lock means exiting
-    /// (`docs/re/systems/exchange.md` §3, "No unconfirm opcode").
+    /// opcode in the family — backing out after the lock means exiting.
     pub fn can_confirm(&self) -> bool {
         !self.own_confirmed
     }
@@ -130,7 +128,7 @@ pub struct TradeNames {
 
 /// `[F OpenVSRO, e404152d5: CIFExchange::BuildNameLine]`
 pub fn owner_line(name: &str, guild: Option<&str>, ui_strings: &ClientUiStrings) -> String {
-    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Did not join any guild");
+    let none = ui_strings.get_or("UIIT_STT_WITH_OUT_GUILD", "Not in a guild");
     ui_strings
         .get_or("UIIT_STT_SOMEONESITEM_GUILD", "[%s - %s]'s item")
         .replacen("%s", name, 1)
@@ -152,10 +150,9 @@ fn cells<'a>(
     shown
 }
 
-/// The transitions, one per packet. They are pure, so a test needs no app
-/// (KONZEPT/06 §6.4.1). What the state cannot do itself stays with
-/// `super::net`, which reads the packets: it looks up who trades, tells a
-/// refusal and settles the bag.
+/// The transitions, one per packet. They are pure, so a test needs no app.
+/// What the state cannot do itself stays with `super::net`, which reads the
+/// packets: it looks up who trades, tells a refusal and settles the bag.
 impl ExchangeState {
     /// Open the trade against `partner`, unless it is already open: a server
     /// may announce one trade on both 0xB081 and 0x3085 (ours did), and the
@@ -204,8 +201,8 @@ impl ExchangeState {
         };
         if items.len() > EXCHANGE_SLOTS {
             // The 12-slot capacity is [S], inferred from the window grid
-            // rather than observed (docs/re/systems/exchange.md §9.9). If the
-            // server ever exceeds it, that assumption is wrong and the extra
+            // rather than observed. If the server ever exceeds
+            // it, that assumption is wrong and the extra
             // records would render nowhere — so say so instead of dropping
             // them silently.
             warn!(
@@ -473,7 +470,7 @@ pub(crate) mod test {
         assert_eq!(
             session.names,
             TradeNames {
-                own_line: String::from("[Ann - Did not join any guild]'s item"),
+                own_line: String::from("[Ann - Not in a guild]'s item"),
                 partner_line: String::from("[Bob - Foxes]'s item"),
             }
         );
@@ -495,7 +492,7 @@ pub(crate) mod test {
         let strings = ClientUiStrings::default();
         let ann = |guild| owner_line("Ann", guild, &strings);
         assert_eq!(ann(Some("Foxes")), "[Ann - Foxes]'s item");
-        assert_eq!(ann(None), "[Ann - Did not join any guild]'s item");
+        assert_eq!(ann(None), "[Ann - Not in a guild]'s item");
     }
 
     /// The anti-scam gate is the whole point of the two-stage lock: approve

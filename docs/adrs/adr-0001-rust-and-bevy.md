@@ -11,3 +11,9 @@ Use Rust as the primary language and Bevy as the game engine. The client is stru
 
 ## Consequences
 We depend on the Rust nightly toolchain and Bevy release cadence. Most systems are implemented as ECS systems and Bevy plugins, which encourages modularity but requires Bevy-specific patterns and APIs.
+
+## Amendment (2027-01-01): the stable toolchain
+
+The project builds with stable Rust ([`rust-toolchain.toml`](../../rust-toolchain.toml)), and no
+crate uses a feature of nightly. The oldest version that works is `rust-version` in
+[`Cargo.toml`](../../Cargo.toml).

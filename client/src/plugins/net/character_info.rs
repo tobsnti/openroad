@@ -4,12 +4,17 @@
 //! (from CHARACTER_DATA, 0x3013), but remote players and NPCs share the same
 //! wire blocks, so the same components will carry their data later.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::character_data::{
     ActiveQuest, CharacterStats, CollectedTalismans, EntityState, InventoryItem, JobInfo,
     KnownSkill, Mastery, ParsedCharacterInfo, PlayerExtras,
 };
+
+use crate::plugins::foes::WornSuit;
+use crate::plugins::net::entities::DisplayName;
+use crate::plugins::player::Player;
 
 /// The character record the server sent for this entity. Sections the parser
 /// could not extract stay `None`/empty (see `packets::agent::character_data`).
@@ -66,6 +71,28 @@ impl From<&ParsedCharacterInfo> for CharacterInfo {
             extras: info.extras.clone(),
             body_state: info.state.as_ref().map(|s| s.body_state),
         }
+    }
+}
+
+type Names = (
+    &'static DisplayName,
+    Option<&'static WornSuit>,
+    Option<&'static CharacterInfo>,
+);
+
+/// The name that the others read over the player's head: in the suit of a job his alias. The
+/// server goes by it wherever strangers meet, as in a party and in its chat, so there the player
+/// finds himself by it.
+#[derive(SystemParam)]
+pub struct ShownName<'w, 's>(Query<'w, 's, Names, With<Player>>);
+
+impl ShownName<'_, '_> {
+    /// None while there is no player, as in the headless harness.
+    pub fn get(&self) -> Option<&str> {
+        let (name, suit, info) = self.0.single().ok()?;
+        let job = suit.and(info).and_then(|info| info.job.as_ref());
+        let alias = job.map(|job| job.job_name.as_str());
+        Some(alias.filter(|alias| !alias.is_empty()).unwrap_or(&name.0))
     }
 }
 
@@ -133,5 +160,37 @@ impl MovementSpeed {
     /// a walk/run toggle is a follow-up.
     pub fn current(&self) -> f32 {
         self.run
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use packets::agent::job::Job;
+
+    /// The alias shows only while the suit is worn.
+    #[test]
+    fn the_suit_of_a_job_shows_the_alias() {
+        let mut world = World::new();
+        let job = JobInfo {
+            job_name: "Fox".into(),
+            job_type: 1,
+            job_level: 1,
+            job_exp: 0,
+            job_contribution: 0,
+            job_reward: 0,
+        };
+        let info = CharacterInfo {
+            job: Some(job),
+            ..default()
+        };
+        let player = world.spawn((Player, DisplayName("Ann".into()), info)).id();
+        let shown = |world: &mut World| {
+            let name = |name: ShownName| name.get().map(String::from);
+            world.run_system_cached(name).expect("it runs")
+        };
+        assert_eq!(shown(&mut world).as_deref(), Some("Ann"));
+        world.entity_mut(player).insert(WornSuit(Job::Trader));
+        assert_eq!(shown(&mut world).as_deref(), Some("Fox"));
     }
 }

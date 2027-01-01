@@ -31,11 +31,11 @@ pub const POSTS: [Post; 5] = [
         number: 2,
         name: (
             "UIIT_STT_FORT_GUILD_SUBCOMMANDER",
-            "Deputy commander at fortress war",
+            "Second in command in the fortress war",
         ),
         about: (
             "UIIT_MSG_TP_FORT_GUILD_SUBCOMMANDER",
-            "The position assists the commander (guild chief) during fortress war.",
+            "Helps the commander (the guild master) in the fortress war.",
         ),
         places: 4,
         of_fortress: false,
@@ -48,7 +48,7 @@ pub const POSTS: [Post; 5] = [
         ),
         about: (
             "UIIT_MSG_TP_FORT_GUILD_BATTLEMANAGER",
-            "You are allowed to appoint the position only when occupying a fortress.",
+            "You can give this position only while your guild holds a fortress.",
         ),
         places: 1,
         of_fortress: true,
@@ -61,7 +61,7 @@ pub const POSTS: [Post; 5] = [
         ),
         about: (
             "UIIT_MSG_TP_FORT_GUILD_PRODUCTMANAGER",
-            "You are allowed to appoint the position only when occupying a fortress.",
+            "You can give this position only while your guild holds a fortress.",
         ),
         places: 1,
         of_fortress: true,
@@ -74,7 +74,7 @@ pub const POSTS: [Post; 5] = [
         ),
         about: (
             "UIIT_MSG_TP_FORT_GUILD_TRAINERMANAGER",
-            "You are allowed to appoint the position only when occupying a fortress.",
+            "You can give this position only while your guild holds a fortress.",
         ),
         places: 1,
         of_fortress: true,
@@ -84,7 +84,7 @@ pub const POSTS: [Post; 5] = [
         name: ("UIIT_STT_FORT_GUILD_ENGINEER", "Military engineer"),
         about: (
             "UIIT_MSG_TP_FORT_GUILD_ENGINEER",
-            "This position is capable of using the siege weapons during Fortress War.",
+            "Whoever holds this position can use siege weapons in the fortress war.",
         ),
         places: 10,
         of_fortress: false,
@@ -185,8 +185,8 @@ mod tests {
     fn the_master_reads_what_became_of_the_post() {
         let mut app = guild_of_smith();
         for (authority, expected) in [
-            (32, "[Military engineer] position is provided to [Smith]."),
-            (0, "Position of [Smith] is removed."),
+            (32, "The position [Military engineer] goes to [Smith]."),
+            (0, "[Smith] has lost the position."),
         ] {
             let given = SiegePost {
                 guild_id: 42,

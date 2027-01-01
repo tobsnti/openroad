@@ -1,7 +1,7 @@
 # ADR 0015: Server runtime: one writer, typed registrar, no ECS and no async in the world
 
 Date: 2026-12-22
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -65,3 +65,22 @@ trade, stall, storage) and is told apart by a sub-kind byte.
 - Check: no `unreachable!` in handlers; a feature registers with one call; the
   structs in `world.rs` get no more fields (both counted in `scripts/ratchets.toml`);
   step time is measured before a limit is set.
+
+## Amendment (2027-01-01): what was built
+
+One thread steps the world, and the registrar is the only way in. These parts came out differently:
+
+- **There are two limits for the frames of a connection** (decision 1): 256 may wait for the world
+  ([`runtime.rs`](../../server/src/runtime.rs)), and 4,096 for the client
+  ([`outbox.rs`](../../server/src/outbox.rs)), because a single step can send very many. Who passes
+  one of them is cut off.
+- **The ticket can be used once, and that is all** (decision 5). It is bound to no address and does
+  not run out.
+- **The settings come from the environment** (decision 5). One that is needed and missing ends the
+  start with a message. There is no `--config`. The head of [`main.rs`](../../server/src/main.rs)
+  lists them.
+- **The test helpers are commands on a Unix socket** (decision 5), which `BENCH_ADMIN` names, and
+  not a Cargo feature.
+- **A panic of the world or of the store ends the process** (decision 6). One in the thread of a
+  connection takes only that connection with it (`end_on_panic` in `runtime.rs`).
+- **There is no watchdog** (decision 6). A step that hangs holds the server until somebody ends it.

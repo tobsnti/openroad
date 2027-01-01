@@ -6,15 +6,15 @@
 //! already load into [`ClientGameGuide`]. So this file is only the surface:
 //! a navigation drawer that walks the tree and a page pane that shows the
 //! selected leaf's body. The tree is walked from the leaves' parent column —
-//! the categories' own child count disagrees with reality six times
-//! (`docs/re/ui/game-guide-window.md` §3d), so it is never the source here.
+//! the categories' own child count disagrees with reality six times,
+//! so it is never the source here.
 //!
 //! Geometry is the descriptor's, expressed **page-local**: the authored window
 //! nests an `int_window_` frame `GDR_GUIDE_FRAME_1` at `13,40,395,401` inside
 //! the `mframe_wnd_` shell, and every page rect below is `authored - (13, 40)`.
 //! Our own framed window supplies the shell, so the nesting is not reproduced.
 //!
-//! Three stated deviations (all from the unit doc's §5 "Deviation, if any"):
+//! Three stated deviations:
 //!
 //! * **The drawer is docked, not hung off the window.** The original puts
 //!   `GDR_GUIDE_MENU` at `-206,45,213,390`, i.e. its entire navigation lives
@@ -163,7 +163,7 @@ pub struct DrawerRow {
 ///
 /// This is the whole navigation model, kept as a pure function so the tree
 /// walk is testable without an `App`. Leaves are matched by their parent
-/// column (§3d) — the categories' stated child count is a checksum the loader
+/// column — the categories' stated child count is a checksum the loader
 /// already exposes, never the source of the tree.
 pub fn drawer_rows(nodes: &[GuideNode], expanded: &HashSet<u32>) -> Vec<DrawerRow> {
     let mut rows = Vec::new();

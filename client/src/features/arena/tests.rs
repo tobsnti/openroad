@@ -17,6 +17,8 @@ use crate::plugins::net::guild::GuildRoster;
 /// The two windows, by their numbers in the files.
 const RULES: u32 = 162;
 const MEMBERS: u32 = 160;
+/// The first row of games in the window with the rules.
+const FIRST_ROW: i32 = 10;
 
 const SCORE: ArenaRound = ArenaRound {
     kind: ArenaKind::Random,
@@ -68,9 +70,9 @@ fn choose(app: &mut App, round: ArenaRound) {
 
 fn rules_come(app: &mut App) {
     use Jmxv2dtType::*;
-    let row = rules::FIRST_ROW as u32;
+    let row = FIRST_ROW as u32;
     let parts = [
-        part(CNIFSlot, rules::FIRST_ROW, RULES, 0),
+        part(CNIFSlot, FIRST_ROW, RULES, 0),
         part(CNIFBarWnd, rules::PLATE, row, RULES),
         part(CNIFStatic, rules::NAME, row, RULES),
         part(CNIFTextBox, rules::DESCRIPTION, RULES, 0),
@@ -153,14 +155,14 @@ fn a_yes_registers_for_the_game_that_is_picked() {
     choose(&mut app, SCORE);
     rules_come(&mut app);
     pick(&mut app, "Score");
-    let goal = "Earn points in a limited time by killing players and monsters. The team with the \
-                most points wins the match.";
+    let goal =
+        "Kill players and monsters for points before the time is up. More points win the match.";
     assert!(text(&mut app, goal).is_some());
 
     click(&mut app, RULES, rules::REGISTER);
     yes_no::file_comes(&mut app);
     let question = text_on(app.world_mut(), yes_no::WORDS);
-    let expected = "Do you want to enter [Random matching Arena-Score]?";
+    let expected = "Enter [Random matching Arena-Score] now?";
     assert_eq!(question.as_deref(), Some(expected));
     answer(&mut app, yes_no::NO);
     assert_eq!(sent(&mut app), []);
@@ -277,12 +279,12 @@ fn the_messages_tell_of_a_round() {
     let log = app.world().resource::<SystemMessageLog>();
     let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
     let expected = [
-        "Battle Arena [Random matching Arena-Score] registration has begun.",
-        "To participate in the Battle Arena, please speak with the town's Battle Arena NPC.",
-        "[Random matching Arena] Registration has been completed.",
-        "The Battle Arena has started.",
+        "You can now register for the Battle Arena [Random matching Arena-Score].",
+        "The Battle Arena NPC in town signs you up.",
+        "[Random matching Arena] You are registered.",
+        "The Battle Arena is on.",
         "Earn [6]points.",
-        "The Battle Arena has ended.",
+        "The Battle Arena is over.",
     ];
     assert_eq!(lines, expected);
 }

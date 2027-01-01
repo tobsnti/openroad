@@ -1,7 +1,9 @@
 # Documentation
 
-What is new in each merge is in [`../CHANGELOG.md`](../CHANGELOG.md), and the film of the game
-as it is now is at the top of [`../README.md`](../README.md).
+New here? Begin with [`architecture/`](architecture/README.md): what the parts are, how they fit
+together and where to change something. What is new in each merge is in
+[`../CHANGELOG.md`](../CHANGELOG.md), and what the game can do now is at the top of
+[`../README.md`](../README.md).
 
 The documentation openroad publishes is deliberately small: what a user needs to
 run a build, what a contributor needs to work on the code, the decisions that
@@ -10,6 +12,32 @@ shaped the architecture, and the file/wire formats our own parsers implement.
 Working notes — session reports, roadmaps, dashboards and reverse-engineering
 evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 § "What this repository does not publish" for why.
+
+## Architecture
+- [`architecture/README.md`](architecture/README.md) — the way in for somebody who sees the
+  repository for the first time, and how these pages are kept
+- [`architecture/08-glossary.md`](architecture/08-glossary.md) — the words in the code, those of
+  the game and the German ones too
+- [`architecture/01-context.md`](architecture/01-context.md) — what the project is, what stands
+  around it, what it needs from the player and what it does not do
+- [`architecture/02-building-blocks.md`](architecture/02-building-blocks.md) — the crates, their
+  levels, and where something new goes
+- [`architecture/03-runtime.md`](architecture/03-runtime.md) — what happens between client and
+  server at a login, a blow, a purchase and a teleport
+- [`architecture/04-server.md`](architecture/04-server.md) — the inside of the server: its
+  threads, a step of the world, how a feature hangs in, what is stored
+- [`architecture/05-client.md`](architecture/05-client.md) — how the client is built: its
+  crates, the start, the scenes, the way of a packet
+- [`architecture/05b-client-windows.md`](architecture/05b-client-windows.md) — how a window, a
+  key press and a setting travel through the client
+- [`architecture/05c-client-rendering.md`](architecture/05c-client-rendering.md) — how the
+  client draws the world: the way of a frame, light, shadows, effects, shaders
+- [`architecture/06-data.md`](architecture/06-data.md) — what is in which file of the game, and
+  who reads it
+- [`architecture/07-quality.md`](architecture/07-quality.md) — how we know that it works: the
+  gate, the tests, what they need and what they cannot see
+- [`architecture/09-process.md`](architecture/09-process.md) — the way of a change, from the idea
+  to `main`, and how it is taken back
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned
@@ -81,7 +109,7 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 |---|---|
 | 0001 | Rust and Bevy |
 | 0002 | PK2 access and the v1.188 basis |
-| 0003 | Networking and non-circumvention |
+| 0003 | Networking on public protocol knowledge |
 | 0004 | User-supplied assets and install location |
 | 0005 | Launcher GUI framework (iced) |
 | 0006 | Floating world origin |
@@ -92,11 +120,29 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0011 | GPU capability baseline |
 | 0012 | Graphics presets and the configurable view range |
 | 0013 | Where the server work lives |
-| 0014 | One window renderer for all windows (proposed) |
-| 0015 | Server runtime: one writer, typed registrar (proposed) |
-| 0016 | Feature modules, cross-feature rules, extension points (proposed) |
-| 0017 | Wire identity: direction types, strict decoding, collection limits (proposed) |
-| 0018 | Persistence: one transaction per action, fail-closed (proposed) |
-| 0019 | Layers: worlds that lie over each other (proposed) |
-| 0020 | Connections are tasks on a few threads, tokio at the sockets only (proposed) |
-| 0021 | Positional sound and the distance curve (proposed) |
+| 0014 | One window renderer for all windows |
+| 0015 | Server runtime: one writer, typed registrar |
+| 0016 | Feature modules, cross-feature rules, extension points |
+| 0017 | Wire identity: direction types, strict decoding, collection limits |
+| 0018 | Persistence: one transaction per action, fail-closed |
+| 0019 | Layers: worlds that lie over each other |
+| 0020 | Connections are tasks on a few threads, tokio at the sockets only |
+| 0021 | Positional sound and the distance curve |
+| 0022 | The server reads the player's game files at its start |
+| 0023 | Client and server walk by the same rules |
+| 0024 | No request of a client may end the server |
+| 0025 | Crates have levels, and the shared ones do without Bevy |
+| 0026 | The client reads the archives directly, and a gap in them stops nothing |
+| 0027 | One reader for every table, and a line that does not read is an error |
+| 0028 | What no game file has comes from the owner's own database backup |
+| 0029 | Sight is a square and the eight around it |
+| 0030 | Quests come from the client's texts, and our own lists say what they leave out |
+| 0031 | A known deviation of the server has a switch |
+| 0032 | The gate runs on the developer's machine |
+| 0033 | Old ways shrink by a ratchet |
+| 0034 | The cost of a step is counted, and load comes from bots that speak the protocol |
+| 0040 | Scenes are states, and leaving one cleans up |
+| 0041 | Packets become messages |
+| 0042 | Net systems run without the HUD |
+| 0043 | Keys are actions |
+| 0044 | Texts and sounds come from the player's data |

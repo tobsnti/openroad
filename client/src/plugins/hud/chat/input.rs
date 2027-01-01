@@ -724,10 +724,10 @@ mod tests {
         let trades: Vec<_> = trades.iter().map(|ask| (ask.target, ask.action)).collect();
         assert_eq!(trades, [(player, TargetAction::Exchange)]);
         enter(&mut app, "/party Ann");
+        assert_eq!(drained::<PartyAction>(&mut app), [PartyAction::Invite(7)]);
         enter(&mut app, "/party");
         enter(&mut app, "/LeaveTheParty now");
-        let party = [PartyAction::Invite(7), PartyAction::Leave];
-        assert_eq!(drained::<PartyAction>(&mut app), party);
+        assert_eq!(drained::<PartyAction>(&mut app), [PartyAction::Leave]);
         enter(&mut app, "/guild Ann");
         assert_eq!(drained::<GuildAction>(&mut app), [GuildAction::Invite(7)]);
         enter(&mut app, "/ban Ann please");

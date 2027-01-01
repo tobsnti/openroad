@@ -9,9 +9,9 @@ use serde::Deserialize;
 /// — `textuisystem.txt:233-234` (`UIO_MSG_AUTOLOGIN`, `UIO_STT_AUTOLOGIN`) — but
 /// it is a **login queue**: when a shard is full the client refuses login and
 /// retries on a timer with a user cancel. It stores no credential, has no
-/// toggle and no UI tree, and it is **not implemented here**
-/// (`docs/re/ui/scene-intro-autologin.md`). This block is openroad-only dev
-/// convenience and is named so the two cannot be confused; the old `autologin:`
+/// toggle and no UI tree, and it is **not implemented here**.
+/// This block is openroad-only dev convenience and is named
+/// so the two cannot be confused; the old `autologin:`
 /// key still deserializes so existing `config.yaml` files keep working.
 #[derive(Deserialize, Debug, Default)]
 pub struct DevFastLoginSettings {

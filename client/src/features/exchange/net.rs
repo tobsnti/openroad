@@ -1,4 +1,4 @@
-//! The trade's packets in (KONZEPT/06 §6.4.1): one system per message, each
+//! The trade's packets in: one system per message, each
 //! hands its packet to a transition of [`ExchangeState`] and does only what
 //! the state cannot: looking up who trades, telling a refusal and settling the
 //! bag. They run in every scene, so the trade follows the server whatever is

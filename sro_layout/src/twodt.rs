@@ -412,10 +412,10 @@ pub enum Jmxv2dtType {
 }
 
 impl Jmxv2dtType {
-    /// The control class the type stands for. Types 0-19 after A5b §2.2, where
-    /// two sources agree [F Reimagined UiLayout2dt.h, 0caa0d1ab; F TheOpenSRO
-    /// docs/protocol/2DT_FORMAT.md, e34d6276a]; 20 only from this reader's own
-    /// enum, and no corpus record uses it.
+    /// The control class the type stands for. Types 0-19 where
+    /// two sources agree [F Reimagined UiLayout2dt.h, 0caa0d1ab; F
+    /// TheOpenSRO docs/protocol/2DT_FORMAT.md, e34d6276a]; 20 only from this
+    /// reader's own enum, and no corpus record uses it.
     pub fn class_name(&self) -> &'static str {
         match self {
             Self::CNIFMainFrame => "CNIFMainFrame",

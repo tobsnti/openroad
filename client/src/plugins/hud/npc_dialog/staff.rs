@@ -28,7 +28,7 @@ const FEE: UiText = (
 );
 const QUESTION: UiText = (
     "UIIT_MSG_FORT_MANAGER_EMPLOY_WINDOW_IMPROVE",
-    "Do you want to employ [%s]?\\n[%s]gold and [%d]GP are demanded for employing.",
+    "Hire [%s]?\\nIt costs [%s] gold and [%d] GP.",
 );
 
 /// What each of them costs, which the server takes [F OpenVSRO, e404152d5].

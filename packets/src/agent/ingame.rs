@@ -108,7 +108,7 @@ pub struct CelestialUpdate {
 /// [V] — the six captured samples in `packet_dump/0x34be.log` decode to
 /// 2026-08-10 11:29:22 … 12:19:22, exactly ten minutes apart and matching the
 /// dump's own timestamps to the second (the server's clock runs 7 h behind the
-/// capture host's UTC). See `docs/net-celestial-0x3020.md`.
+/// capture host's UTC).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
 pub struct ServerTime {
     pub packed: u32,
@@ -594,7 +594,7 @@ pub const BARS_FLAG_UNKNOWN16: u8 = 0x08;
 /// Which [`EntityBarsUpdate::bad_status`] bits carry a trailing `u8` level.
 ///
 /// [V original handler]: the original reads one level byte per
-/// set bit that also lies in this mask (`docs/re/net/inbound/entity.md`). The
+/// set bit that also lies in this mask. The
 /// level-less bits are exactly the six elemental/DoT states plus Petrify —
 /// which is independent corroboration of the SPEC bit ORDER in [`BadStatus`],
 /// since two unrelated artifacts have to agree for that partition to line up.
@@ -606,8 +606,7 @@ pub const BAD_STATUS_LEVELED: u32 = 0x017F_EFC0;
 /// **`flag` is a BITMASK, not an enum** [V original handler]: the original runs
 /// four independent bit tests in this order: `0x01` HP
 /// u32, `0x02` MP u32, `0x08` u16, `0x04` bad-status `u32` mask followed by
-/// `popcount(mask & `[`BAD_STATUS_LEVELED`]`)` level bytes
-/// (`docs/re/net/inbound/entity.md`).
+/// `popcount(mask & `[`BAD_STATUS_LEVELED`]`)` level bytes.
 ///
 /// This corrects an earlier enum reading (xBot `SRTypes.cs`: HP=1, MP=2,
 /// HPMP=3, BadStatus=4, EntityHPMP=5) which happened to round-trip because
@@ -776,8 +775,7 @@ impl FalconStrike {
 /// The 0x3057 abnormal-state bitmask.
 ///
 /// **The bit → ailment mapping is `[U]`, SPEC-derived**, from ducksoup's
-/// `GlobalEnums.cs` (`docs/re/notes/death-resurrect.md`,
-/// `docs/re/DRAFT_LAYOUTS.md`). Only **Burn (`0x8`) is capture-confirmed** —
+/// `GlobalEnums.cs`. Only **Burn (`0x8`) is capture-confirmed** —
 /// see the [`EntityBarsUpdate`] doc. The ordering is independently corroborated
 /// by [`BAD_STATUS_LEVELED`], whose level-less bits land exactly on the six
 /// elemental/DoT states plus Petrify; that agreement between the RE'd read rule
@@ -960,7 +958,7 @@ pub struct CharacterStatsUpdate {
 //
 // Four small S→C pushes seen in a single live world-join capture against the
 // maintainer's own vSRO 1.188 server (2026-08-07; see
-// docs/net-captured-opcodes.md and PR #179). Bodies were decoded from the
+// PR #179). Bodies were decoded from the
 // pre-deserialization bytes in packet_dump/ and cross-referenced against the
 // go-sro opcode filter and skrillax's silkroad-protocol. Only empty-list
 // branches were observed for the two roster/cooldown packets, so their entry
@@ -1077,7 +1075,7 @@ pub struct SelectEntityRequest {
 /// 249, 2062 — not go-sro's hardcoded zero.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct SelectEntityResponse {
-    /// 1 = ok, anything else = failure (tail then carries an error byte).
+    /// 1 = ok, 2 = refused, and the tail is the reason then ([`Self::refused`]).
     pub result: u8,
     /// Echo of the selected unique id (0 on failure).
     pub unique_id: u32,
@@ -1085,7 +1083,26 @@ pub struct SelectEntityResponse {
     pub tail: Bytes,
 }
 
+/// Why a click picks nobody ([`SelectEntityResponse::refused`]) [F OpenVSRO, e404152d5]: there is
+/// no such object, or the character cannot aim at it.
+pub const SELECT_NO_TARGET: u16 = 3;
+/// It is hidden from the character.
+pub const SELECT_HIDDEN: u16 = 0;
+/// It is a structure of a fortress that is open, destroyed or not built.
+pub const SELECT_VACANT: u16 = 0x6008;
+
 impl SelectEntityResponse {
+    /// The answer to a click that picks nobody. The original's client reads the two bytes of the
+    /// reason, and lets its player click on no NPC while it waits for an answer
+    /// [F OpenVSRO, e404152d5].
+    pub fn refused(reason: u16) -> Self {
+        SelectEntityResponse {
+            result: 2,
+            unique_id: 0,
+            tail: Bytes::copy_from_slice(&reason.to_le_bytes()),
+        }
+    }
+
     /// The answer to a click on a player. `job` is the job state it is shown at: 4 without
     /// the suit of a job, else the job (1 trader, 2 thief, 3 hunter) and then `level` is how
     /// far it came in it [F OpenVSRO, e404152d5].
@@ -1134,12 +1151,22 @@ impl SelectEntityResponse {
         (hp > 0).then_some(hp)
     }
 
-    /// What an NPC or a gate building offers the character. The tail of one
-    /// starts with an empty vital mask and the count of its options
-    /// [V original handler].
+    /// What an NPC offers the character. Its tail starts with an empty vital mask
+    /// and the count of its options [V original handler].
     pub fn talk_options(&self) -> &[u8] {
         match &self.tail[..] {
             [0, count, rest @ ..] if self.result == 1 => {
+                rest.get(..usize::from(*count)).unwrap_or_default()
+            }
+            _ => &[],
+        }
+    }
+
+    /// The same of a gate building, whose tail starts with the count right away. `ahead` is how
+    /// many bytes this gate tells before that, as for [`Self::gate_ways`].
+    pub fn gate_services(&self, ahead: usize) -> &[u8] {
+        match self.tail.get(ahead..) {
+            Some([count, rest @ ..]) if self.result == 1 => {
                 rest.get(..usize::from(*count)).unwrap_or_default()
             }
             _ => &[],
@@ -1223,6 +1250,25 @@ impl SelectEntityResponse {
         users.filter(|_| self.result == 1)
     }
 
+    /// The ways of a gate that says itself where it leads, in the order of its lines. `ahead` is
+    /// how many bytes this gate tells before its services, and `taxed` whether it stands in the
+    /// town of a fortress [F OpenVSRO, e404152d5].
+    pub fn gate_ways(&self, ahead: usize, taxed: bool) -> Vec<GateWay> {
+        let read = || {
+            let mut tail = Cursor::new(&self.tail, "ways of a gate");
+            tail.take(ahead)?;
+            let services = tail.u8()?;
+            tail.take(usize::from(services) + if taxed { 2 } else { 0 })?;
+            let ways = tail.u8()?;
+            let ways = (0..ways).map(|_| GateWay::read(&mut tail));
+            ways.collect::<Result<_, SerializationError>>()
+        };
+        match self.result {
+            1 => read().unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     /// What the gate of Seth told before its options, if it is that ([`SethGateUsers`]).
     pub fn seth_gate_users(&self) -> Option<SethGateUsers> {
         let users = SethGateUsers::read(&self.tail).ok();
@@ -1234,6 +1280,32 @@ impl SelectEntityResponse {
     pub fn open_tombs(&self) -> Option<u8> {
         let open = self.tail.first().filter(|_| self.result == 1);
         open.copied()
+    }
+}
+
+/// Where a way of a gate leads, as the gate names it [F OpenVSRO, e404152d5].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GateWay {
+    /// The place that the character came from.
+    LastPlace,
+    /// The key of the text that names it.
+    Named(String),
+    /// A point in this region.
+    Region(u16),
+}
+
+impl GateWay {
+    fn read(tail: &mut Cursor) -> Result<Self, SerializationError> {
+        match tail.u8()? {
+            0 => Ok(Self::LastPlace),
+            1 => Ok(Self::Named(tail.string()?)),
+            2 => {
+                let region = tail.u16()?;
+                tail.take(12)?;
+                Ok(Self::Region(region))
+            }
+            kind => Err(SerializationError::UnknownVariation(kind.into(), "GateWay")),
+        }
     }
 }
 
@@ -1446,9 +1518,8 @@ pub const ACTION_ERROR_INVALID_DISTANCE: u16 = 0x07;
 /// and each builder writes its fields individually,
 /// one sized write at a time [V original builder]. There is no generic
 /// "`u16` + ASCII message" envelope — xBot's `SendGMCommand` writes one, but
-/// that is a bot-side helper, not this client, and the `docs/re` builder census
-/// agrees: 34 distinct 0x7010 builders, every one `{u16 sub_id, …typed args}`
-/// (`docs/re/net/outbound/session-lifecycle.md` §0x7010).
+/// that is a bot-side helper, not this client, and the builder census
+/// agrees: 34 distinct 0x7010 builders, every one `{u16 sub_id, …typed args}`.
 ///
 /// The two toggles carry no args; the server flips the state and echoes it back
 /// as a 0x30BF body-state update rather than in the ack.
@@ -1682,8 +1753,7 @@ impl From<GmCommand> for Bytes {
     }
 }
 
-/// 0xB010 — server → client GM command result ([V original handler];
-/// `docs/re/net/inbound/misc-debug.md` §0xb010).
+/// 0xB010 — server → client GM command result ([V original handler]).
 ///
 /// `result` is 1 = ok / 2 = fail. The `u16` after it echoes the request's
 /// sub-command on success. On failure it is a code ([`gm_error`]) or, for some
@@ -1907,10 +1977,10 @@ impl From<ObjectActionResponse> for Bytes {
 /// One damage value inside a [`SkillPartDamage`] hit.
 ///
 /// The `kind` byte is kept **raw**. The server resolves an outcome enum
-/// internally (1 hit / 2 miss / 4 crit / 5 block / 6 parry / 8 defense,
-/// `docs/combat-math-server-spec.md` §2) whose numbering is NOT the numbering
+/// internally (1 hit / 2 miss / 4 crit / 5 block / 6 parry / 8 defense)
+/// whose numbering is NOT the numbering
 /// of this wire byte — on the wire, `2` is the critical marker. Only `1` and
-/// `2` have ever been captured (169 hit records, spec §5), so any other value
+/// `2` have ever been captured (169 hit records), so any other value
 /// is an outcome we have never seen: collapsing it to a bool would rewrite it
 /// as an ordinary hit on the way back out.
 ///
@@ -1945,11 +2015,6 @@ impl DamageValue {
         self.kind & !Self::BERSERK == Self::KIND_CRITICAL
     }
 
-    /// Whether it says of no damage at all, not even of 0.
-    pub fn is_states_alone(&self) -> bool {
-        self.kind & Self::STATES_ALONE != 0
-    }
-
     /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
@@ -1976,20 +2041,19 @@ pub struct HitPosition {
 /// catch-all [V original handler], not a set of bit tests: arms 0 and 7 are
 /// 9 bytes, arms 4 and 5 are 23, and every other value reads nothing at all.
 /// A bit test on `0x08` agrees with the catch-all only by luck and reads
-/// arms 4/5 fourteen bytes short, desynchronising the rest of the packet
-/// (`docs/re/net/inbound/skill-combat.md`, 0xB070).
+/// arms 4/5 fourteen bytes short, desynchronising the rest of the packet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitEffect {
-    /// Arm 0 — plain damage: the packed damage word plus one unnamed `u32`
-    /// (zero in all 145 captured `0xb070` lines, kept so a non-zero value
-    /// survives a round trip).
-    Damage { value: DamageValue, unknown: u32 },
+    /// Arm 0 — plain damage: the packed damage word and `states`, the mask of what the hit
+    /// brought upon its target, as [`BadStatus`] has them [F OpenVSRO, e404152d5] (zero
+    /// in all 145 captured `0xb070` lines).
+    Damage { value: DamageValue, states: u32 },
     /// Arms 4 and 5 — arm 0 plus where the target slides to
     /// [V original handler]: [`HIT_ARM_DOWN`] and [`HIT_ARM_BACK`].
     Displaced {
         arm: u8,
         value: DamageValue,
-        unknown: u32,
+        states: u32,
         pos: HitPosition,
     },
     /// Arm 7 — the wall that the target holds took the hit: how much, how much it still
@@ -2023,7 +2087,7 @@ impl SkillPartDamage {
     pub fn hit(value: DamageValue) -> Self {
         SkillPartDamage {
             killing_blow: false,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         }
     }
 
@@ -2031,7 +2095,7 @@ impl SkillPartDamage {
     pub fn killing_blow(value: DamageValue) -> Self {
         SkillPartDamage {
             killing_blow: true,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         }
     }
 
@@ -2054,6 +2118,17 @@ impl SkillPartDamage {
             }
         )
     }
+
+    /// Whether it was to bring states alone and brought none, for its target resists them
+    /// [F OpenVSRO, e404152d5].
+    pub fn is_resisted(&self) -> bool {
+        match self.effect {
+            HitEffect::Damage { value, states } | HitEffect::Displaced { value, states, .. } => {
+                value.kind & DamageValue::STATES_ALONE != 0 && states == 0
+            }
+            HitEffect::Walled { .. } | HitEffect::NoPayload { .. } => false,
+        }
+    }
 }
 
 /// Hit arm 2 — **the defender took no damage**. The record is the flag byte
@@ -2068,11 +2143,11 @@ impl SkillPartDamage {
 /// tail filler. Contrast [`HIT_ARM_DEAD_TARGET`].
 ///
 /// **Which** avoidance it is stays `[U]`. The original's internal resolver enum
-/// numbers `2 = MISS`, `5 = BLOCK`, `6 = PARRY`, `8 = defense`
-/// (`docs/re/gamedata/combat-outcome-resolver.md` §3′), but that enum is not
-/// this wire byte's numbering — the wire carries no discriminator and no
+/// numbers `2 = MISS`, `5 = BLOCK`, `6 = PARRY`, `8 = defense`,
+/// but that enum is not this wire byte's numbering
+/// — the wire carries no discriminator and no
 /// amount, so miss, parry and block are indistinguishable here. The client
-/// presents it as BLOCK (`docs/combat-math-server-spec.md` §5).
+/// presents it as BLOCK.
 pub const HIT_ARM_AVOIDED: u8 = 2;
 
 /// Hit arm 4 — the hit knocked its target down, which then lies until its client lets it get
@@ -2251,15 +2326,15 @@ impl ObjectActionUpdate {
         let effect = match arm {
             0 => HitEffect::Damage {
                 value: Self::parse_damage_word(r)?,
-                unknown: r.u32().ok()?,
+                states: r.u32().ok()?,
             },
             4 | 5 => {
                 let value = Self::parse_damage_word(r)?;
-                let unknown = r.u32().ok()?;
+                let states = r.u32().ok()?;
                 HitEffect::Displaced {
                     arm,
                     value,
-                    unknown,
+                    states,
                     pos: Self::parse_place(r)?,
                 }
             }
@@ -2305,18 +2380,15 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
     buf.put_u8(arm | if hit.killing_blow { 0x80 } else { 0 });
     let word = |v: &DamageValue| (v.amount & 0x00FF_FFFF) << 8 | v.kind as u32;
     match &hit.effect {
-        HitEffect::Damage { value, unknown } => {
+        HitEffect::Damage { value, states } => {
             buf.put_u32_le(word(value));
-            buf.put_u32_le(*unknown);
+            buf.put_u32_le(*states);
         }
         HitEffect::Displaced {
-            value,
-            unknown,
-            pos,
-            ..
+            value, states, pos, ..
         } => {
             buf.put_u32_le(word(value));
-            buf.put_u32_le(*unknown);
+            buf.put_u32_le(*states);
             pos.serialize_to(buf);
         }
         HitEffect::Walled { value, left, holds } => {
@@ -3007,9 +3079,9 @@ impl From<MasteryLevelDownResponse> for Bytes {
 // --- Stat point allocation (0x7050/0x7051) ----------------------------------
 //
 // Capture-VERIFIED on vSRO 1.188 (2026-08-06): empty 0x7050 requests ack
-// `01` on success and `02 7406` when the wallet is empty
-// (docs/net-stats-0x7050-0x7051.md). The stat-point balance and the new
-// STR/INT arrive separately (0x304E StatPoints, 0x303D stats refresh), so
+// `01` on success and `02 7406` when the wallet is empty.
+// The stat-point balance and the new STR/INT arrive
+// separately (0x304E StatPoints, 0x303D stats refresh), so
 // the acks carry no payload on success. 0x7051 (INT) shares the shape but
 // is uncaptured.
 
@@ -3260,8 +3332,7 @@ impl From<TeleportResponse> for Bytes {
 /// `[V original builder]`: the original builds it in two places, both times
 /// opening 0x705B with no payload, and the surrounding UI strings are
 /// `UIIT_STT_TRANSITION_CANCEL` (the button) and
-/// `UIIT_MSG_TRANSITION_CANCEL_RESULT` (the ack's message). See
-/// `docs/re/net/outbound/progression-teleport.md`.
+/// `UIIT_MSG_TRANSITION_CANCEL_RESULT` (the ack's message).
 ///
 /// ⚠️ **vSRO never writes the [`TransitionCastingCancelResponse`]**, so a
 /// go-sro-derived server is expected to ignore this. Do not read silence as a
@@ -3337,7 +3408,7 @@ pub const MOTION_STATE_SIT: u8 = 4;
 /// `packet_dump/0x30bf.log` bodies), goes `1` when a fight starts, and whose
 /// `→ 0` transition lands in the same millisecond as a death in 6 of 8 cases —
 /// i.e. at every captured death. Read as the in-combat flag the spawn record
-/// also carries; `[S meaning from timing]`, see `docs/net-death-resurrect.md` §4.
+/// also carries; `[S meaning from timing]`.
 pub const STATE_KIND_COMBAT: u8 = 8;
 
 /// Body-state values (kind 4), from skrillax's `BodyState`. The three that
@@ -3350,8 +3421,7 @@ pub const BODY_STATE_BERSERK: u8 = 1;
 pub const BERSERK_SECONDS: u32 = 60;
 /// Post-resurrect invulnerability (skrillax: `Untouchable`). All three captured
 /// revives set it in the same millisecond as life→alive and clear it after
-/// 6.13–6.29 s; it occurs nowhere else in the capture
-/// (`docs/net-death-resurrect.md` §2).
+/// 6.13–6.29 s; it occurs nowhere else in the capture.
 pub const BODY_STATE_UNTOUCHABLE: u8 = 2;
 pub const BODY_STATE_GM_INVINCIBLE: u8 = 3;
 pub const BODY_STATE_GM_INVISIBLE: u8 = 4;
@@ -3704,8 +3774,7 @@ impl From<BuffRemainTime> for Bytes {
 ///
 /// Value evidence, separated by how strong it is:
 /// - `4` sit/stand toggle — **[V capture, peer original client]**, 7 frames of the
-///   1.188 client through the proxy chain documented in
-///   `capture-orig/STATE.md` (`dump/S1-alchemy`, `dump/S2-progress`,
+///   1.188 client in our recording (`dump/S1-alchemy`, `dump/S2-progress`,
 ///   2026-09-29). Every one of those seven is `04`.
 /// - `2` walk and `3` run — **[F OpenVSRO, e404152d5]**, whose server takes them
 ///   as [`MOTION_STATE_WALK`] and [`MOTION_STATE_RUN`]. Two one-byte `02` frames
@@ -3928,8 +3997,7 @@ impl EntityStateUpdate {
 
     /// The entity just revived (life state → alive) — the local player's
     /// respawn/get-up signal (#143). SPEC-derived: a live capture must confirm
-    /// the server sends this to the reviving player itself (see
-    /// docs/re/notes/death-resurrect.md).
+    /// the server sends this to the reviving player itself.
     pub fn is_revive(&self) -> bool {
         self.kind == STATE_KIND_LIFE && self.value == LIFE_STATE_ALIVE
     }
@@ -4000,7 +4068,7 @@ impl EntityStateUpdate {
 ///
 /// Direction caveat: 0x3053 sits in the 0x3xxx range this repo otherwise treats
 /// as S→C, but death/resurrect is the documented C→S exception (two independent
-/// sources agree). See docs/re/notes/death-resurrect.md.
+/// sources agree).
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
 pub struct GetUpRequest {
     pub option: u8,
@@ -4261,8 +4329,8 @@ pub struct InvitePetition {
     /// One of the `PETITION_*` constants.
     pub petition: u8,
     /// UNKNOWN whether this is a spawn id or a petition token
-    /// (docs/net-invite-0x3080.md §7) — it is echoed by nothing, so the
-    /// server correlates the answer by session either way.
+    /// — it is echoed by nothing, so the server
+    /// correlates the answer by session either way.
     pub unique_id: u32,
     /// Party petitions only (`PARTY_CREATION`/`PARTY_INVITATION`): the
     /// `PARTY_SETUP_*` flags. Capacity is 8 when `EXP_SHARED` is set, else 4.
@@ -4766,6 +4834,12 @@ mod test {
         assert!(monster.talk_options().is_empty());
         assert_eq!(monster.safe_trades(), None);
 
+        // and to one on the gate of Jangan
+        let gate = Bytes::from_static(&[1, 0x0C, 0, 0, 0, 2, 7, 8, 0, 0]);
+        let gate: SelectEntityResponse = gate.try_into().unwrap();
+        assert_eq!(gate.gate_services(0), [7, 8]);
+        assert!(gate.talk_options().is_empty());
+
         for of_town in [&[][..], &[0, 0]] {
             let tail = [&[0, 2, 1, 12, 0][..], of_town, &[0, 8, 3]].concat();
             let to_trader = SelectEntityResponse {
@@ -4943,6 +5017,29 @@ mod test {
         assert_eq!([told(1), told(0)], [Some(2), None]);
     }
 
+    /// Witness: the client's reader of a selected gate [F OpenVSRO, e404152d5]. There is no
+    /// capture of one.
+    #[test]
+    fn a_selected_gate_tells_where_it_leads() {
+        let ways = |ahead, taxed, tail: &[u8]| {
+            let answer = SelectEntityResponse {
+                result: 1,
+                unique_id: 12,
+                tail: Bytes::copy_from_slice(tail),
+            };
+            answer.gate_ways(ahead, taxed)
+        };
+        let place = [2_u8, 0xE4, 0x7E, 39, 4, 0, 0, 0xB5, 2, 0, 0, 0x65, 4, 0, 0];
+        let hole = [&[1, 0x1C, 1][..], &place].concat();
+        assert_eq!(ways(0, false, &hole), [GateWay::Region(32484)]);
+        // Two bytes before the services, a tax behind them, and the other two kinds.
+        let more = [5, 32, 1, 0x1C, 10, 0, 2, 0, 1, 2, 0, b'S', b'N'];
+        let named = GateWay::Named("SN".into());
+        assert_eq!(ways(2, true, &more), [GateWay::LastPlace, named]);
+        // A gate of a town has only its services and the tax.
+        assert_eq!(ways(0, true, &[2, 7, 8, 0, 0]), []);
+    }
+
     /// Real captured C->S frames, so the two discriminants this window now
     /// reaches are pinned against the wire and not against our own encoder.
     /// `packet_dump/c2s/0x7074.log`: 1075 frames across nine dump trees, of
@@ -4953,8 +5050,8 @@ mod test {
     /// sourced only [V original builder], which is why it is pinned by
     /// the hand-built frame above rather than by a capture.
     /// The one byte, against the frames themselves. The seven `04` lines come
-    /// off the **original** 1.188 client (`capture-orig/STATE.md` documents the
-    /// proxy chain); `02` has two undocumented-session frames; `03` has none
+    /// off the **original** 1.188 client in our recording;
+    /// `02` has two undocumented-session frames; `03` has none
     /// anywhere, which is why it is marked [U] on the constant.
     /// The test this whole `inbound`/`outbound` split exists for, and the only
     /// thing that type-checks that macro arm: Rust compiles a macro arm when it
@@ -5444,9 +5541,8 @@ mod test {
 
     /// Real `packet_dump/0xb070.log` lines (vSRO 1.188, 2026-08-11), one
     /// critical killing blow and one ordinary hit, plus a synthetic line
-    /// carrying an outcome byte we have never captured. The census behind the
-    /// "only 1 and 2 exist so far" claim is in
-    /// `docs/combat-math-server-spec.md` §5.
+    /// carrying an outcome byte we have never captured: only
+    /// 1 and 2 exist so far.
     #[test]
     fn damage_kind_byte_is_preserved_from_captured_lines() {
         // 01 3002 <skill 40> <src> <inst 0x3ad> <tgt> 01 | 01 01 <tgt>
@@ -5515,7 +5611,7 @@ mod test {
 
     /// #547 — the per-hit record is a tagged record whose damage is a `u24`
     /// packed behind a state byte, and whose arm is `flags & 0x7F`, not a bit
-    /// test ([V original handler], `docs/re/net/inbound/skill-combat.md` 0xB070).
+    /// test ([V original handler]).
     #[test]
     fn hit_record_damage_is_a_u24_behind_a_state_byte() {
         // real packet_dump/0xb071.log line: one hit, state 1, damage 0x5F = 95
@@ -5569,7 +5665,7 @@ mod test {
                         kind: DamageValue::KIND_NORMAL,
                         amount: 95,
                     },
-                    unknown: 0xFF,
+                    states: 0xFF,
                 },
             }
         );
@@ -5702,7 +5798,7 @@ mod test {
                             kind: DamageValue::KIND_NORMAL,
                             amount: 95,
                         },
-                        unknown: 0,
+                        states: 0,
                         pos: HitPosition {
                             region: 0x2f,
                             x: -125,
@@ -7709,8 +7805,8 @@ mod test {
         let back: Bytes = decoded.into();
         assert_eq!(back, wire);
     }
-    /// Real `packet_dump/0x30bf.log` bodies from the 2026-08-12 death capture
-    /// (`docs/net-death-resurrect.md`): the four state deltas a death and the
+    /// Real `packet_dump/0x30bf.log` bodies from the 2026-08-12 death capture:
+    /// the four state deltas a death and the
     /// following resurrection produce for the local player `111483`.
     #[test]
     fn death_and_resurrect_state_deltas_decode_from_the_capture() {

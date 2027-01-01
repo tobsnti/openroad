@@ -1,6 +1,6 @@
-//! "Build every layout" (KONZEPT/06 §6.7.1, stage a): every resinfo file,
+//! "Build every layout": every resinfo file,
 //! every `.2dt` file and the window register of the player's data read into
-//! trees, checked against the counts of A5b. A data run, so `#[ignore]` in a
+//! trees, checked against known counts. A data run, so `#[ignore]` in a
 //! plain `cargo test`; missing data is a failure, not a skip.
 //!
 //! Idea: one walk collects the counts and every error as text; the data test
@@ -168,7 +168,7 @@ fn every_layout_builds() {
         errors,
         ..
     } = &report;
-    // [F A5b B2, B3] and our own runs (M1.18-M1.20)
+    // the counts of our own runs
     assert_eq!((*layouts, *other, *controls), (236, 11, 3602));
     assert_eq!(
         (*twodt_files, *records, depths[0], *unknown_types),

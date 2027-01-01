@@ -169,7 +169,7 @@ mod tests {
             let mut texts = world.query::<&Text>();
             let texts: Vec<_> = texts.iter(world).map(|text| text.0.as_str()).collect();
             for line in [
-                "Deputy commander at fortress war (3)",
+                "Second in command in the fortress war (3)",
                 "Fortress war administrator (1)",
                 "Military engineer (10)",
                 "No position",

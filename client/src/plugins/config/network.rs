@@ -23,9 +23,8 @@ pub struct NetworkSettings {
     /// identity/login opcodes (`ENCRYPTED_SEND_OPCODES`), leave everything
     /// else cleartext. Off by default: without it we send the account password
     /// in plaintext (#243), but the maintainer's server accepts our plaintext
-    /// login today and it is unverified that it accepts an encrypted one
-    /// (`docs/re/net/encryption-policy.md` UNKNOWN-1). Turn on once one live
-    /// login confirms it.
+    /// login today and it is unverified that it accepts an encrypted one.
+    /// Turn on once one live login confirms it.
     #[serde(default)]
     pub outbound_encryption: bool,
 }

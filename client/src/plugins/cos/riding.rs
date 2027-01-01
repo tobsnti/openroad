@@ -9,9 +9,9 @@
 //!
 //! The rider sits on the mount's **`saddle` bone**: every rideable COS
 //! skeleton in the 1.188 corpus carries one (`c_horse` bind position
-//! `(0.00, 17.32, 0.27)`, parented to `Bip01 Spine`, so it bobs with the gait)
-//! — see `docs/re/systems/mount.md`. We *sample* that bone rather than
-//! parenting the rider under it: the body wrapper carries the SRO X-mirror
+//! `(0.00, 17.32, 0.27)`, parented to `Bip01 Spine`, so it bobs with the gait).
+//! We *sample* that bone rather than parenting the rider
+//! under it: the body wrapper carries the SRO X-mirror
 //! (`scale.x = -1`), which would mirror the rider, and a parented rider would
 //! die with the mount.
 //!

@@ -1,4 +1,4 @@
-//! A window as data plus one pure function (KONZEPT/06 §6.3.1-§6.3.2): a
+//! A window as data plus one pure function: a
 //! `WindowSpec` names its layout and turns its feature's state into `Bind`
 //! operations.
 //!
@@ -273,7 +273,7 @@ impl RowBind<'_> {
 }
 
 /// The targets of `b` whose control is not in `window`: the key test of a
-/// window against its layout (§6.3.6). Cells and rows are checked by their
+/// window against its layout. Cells and rows are checked by their
 /// lattice or list; their index is the renderer's to check.
 pub fn missing_keys<'a>(b: &'a Bind, window: &LayoutWindow) -> Vec<&'a Target> {
     fn has(nodes: &[LayoutNode], k: &CtlKey) -> bool {

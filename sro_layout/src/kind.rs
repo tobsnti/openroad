@@ -1,18 +1,16 @@
-//! The building block of each control class (KONZEPT/06 §6.2.2 "Widget-Satz").
+//! The building block of each control class.
 //!
 //! Idea: ONE table from class name to building block, here and not in
 //! `sro_ui`, so that tools read the mapping the renderer uses. Each widget
-//! group of PLAN M3.2d brings its rows; a class without a row is drawn as
-//! image and text, as before. A `.2dt` class (`CNIF…`) has the row of its
-//! resinfo class; what else a `.2dt` needs comes with spike P9 (§6.3.5).
+//! group brings its rows; a class without a row is drawn as
+//! image and text. A `.2dt` class (`CNIF…`) has the row of its resinfo class.
 
 /// A building block of the renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// A push button.
     Button,
-    /// A window's close button: a button, until the window service (M3.2f)
-    /// closes the window with it.
+    /// A window's close button: the window service closes the window with it.
     Close,
     /// The button of a drop-down list: a button, until the list comes.
     DropDown,

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """`make gate small` and `make gate full`: the named gates with a timing line.
 
-small  cargo check --workspace, then the ratchets, the provenance gate, the crate
-       layers and the server's features: the gate for every commit.
+small  cargo check --workspace, then the paths to documents, the ratchets, the
+       provenance gate, the crate layers and the server's features: the gate for
+       every commit.
 full   `make ci`, then the two live smokes (`testbench.py run --wait 40`, with
        and without `--actions`), the gate for every PR. A heavy run: start it
-       inside the machine lock (/Users/a/maschine/ABSPRACHE.md).
+       inside the machine lock.
 
 Each step's output goes through unchanged; at the end the last lines of every
 step are quoted again, so a PR text can cite them. Every run, red or green or
@@ -31,15 +32,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STAND = Path(
-    os.environ.get("GATE_STAND", "/Users/a/Projects/openroad-re/konzept/messungen/stand.tsv")
-)
-TESTBENCH = os.environ.get("OPENROAD_TESTBENCH", "/Users/a/Projects/openroad-re/tools/testbench.py")
+# The test bench and its records are not in this repository; they stand beside it.
+LOCAL = Path.home() / "Projects/openroad-re"
+STAND = Path(os.environ.get("GATE_STAND", LOCAL / "konzept/messungen/stand.tsv"))
+TESTBENCH = os.environ.get("OPENROAD_TESTBENCH", str(LOCAL / "tools/testbench.py"))
 HEADER = "datum\tpr\tcommit\ttor\tsekunden\twartezeit_s\tergebnis"
 QUOTE_LINES = 12
 
 SMALL = [
     ("check", ["cargo", "check", "--workspace"]),
+    ("doc-references", [sys.executable, "scripts/check_doc_references.py"]),
     ("ratchets", [sys.executable, "scripts/ratchets.py"]),
     ("provenance", [sys.executable, "scripts/check_provenance.py"]),
     ("layers", ["cargo", "xtask", "layers"]),
@@ -54,7 +56,7 @@ SMOKE_OK = [
 ]
 SMOKE_ACTIONS_OK = SMOKE_OK + [r"unparsed spawn records = 0, undecided spawn batches = 0"]
 
-# The scene "spielbar" (KONZEPT/07 A10b): the --actions run says it in the client's own log,
+# The scene "spielbar": the --actions run says it in the client's own log,
 # and the inventory step is a test that `make ci` runs.
 SPIELBAR_EVENTS = [
     "spielbar: angemeldet",
@@ -62,7 +64,7 @@ SPIELBAR_EVENTS = [
     "spielbar: chat_gesendet",
 ]
 SPIELBAR_TEST = r"test .*spielbar_the_inventory_key_opens_the_inventory \.\.\. ok"
-BENCH = Path(os.environ.get("OPENROAD_BENCH_OUT", "/Users/a/Projects/openroad-re/studio/bench"))
+BENCH = Path(os.environ.get("OPENROAD_BENCH_OUT", LOCAL / "studio/bench"))
 
 
 class Red(Exception):
@@ -144,7 +146,7 @@ def steps(gate: str, quotes: list[tuple[str, str]]) -> float | None:
             run_step(name, cmd, quotes)
         return None
     if os.environ.get("SCHWERLAST_GEHALTEN") != "1":
-        print("note: `gate full` is a heavy run; start it inside the machine lock (ABSPRACHE.md §1)")
+        print("note: `gate full` is a heavy run; start it inside the machine lock")
     ci_output = run_step("make ci", ["make", "ci"], quotes)
     smoke("smoke", TAGS[0], False, quotes)
     begun = time.monotonic()

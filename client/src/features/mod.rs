@@ -1,4 +1,4 @@
-//! The client's features, one folder each (KONZEPT/06 §6.4.1).
+//! The client's features, one folder each.
 //!
 //! Idea: a feature hangs itself into the app in one place only, its own
 //! plugin, and the app reaches every feature through this one group, a line
@@ -11,7 +11,8 @@ mod arena;
 pub mod devil_spirit;
 pub mod exchange;
 mod flag_war;
-mod forgotten_world;
+pub mod forgotten_world;
+mod gates;
 mod honor_ranking;
 pub mod item_sets;
 pub mod missions;
@@ -29,6 +30,7 @@ plugin_group! {
         exchange:::ExchangePlugin,
         flag_war:::FlagWarPlugin,
         forgotten_world:::ForgottenWorldPlugin,
+        gates:::GatesPlugin,
         honor_ranking:::HonorRankingPlugin,
         item_sets:::ItemSetsPlugin,
         missions:::MissionsPlugin,

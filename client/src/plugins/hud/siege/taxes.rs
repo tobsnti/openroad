@@ -75,7 +75,7 @@ const TITLE: UiText = (
 const QUESTION: [UiText; 3] = [
     (
         "UIIT_MSG_FORT_MANAGER_TAXCHANGE_WINDOW1",
-        "Do you want to adjust tax rate of [%s]?",
+        "Change the taxes of [%s]?",
     ),
     (
         "UIIT_MSG_FORT_MANAGER_TAXCHANGE_WINDOW2",
@@ -90,7 +90,7 @@ const QUESTION: [UiText; 3] = [
 const SAME_RATE: Row = Row(
     Shown::Line,
     "UIIT_MSG_FORT_MANAGER_TAX_ERROR_03",
-    "You are not allowed to change the tax rate to an identical rate.",
+    "The tax rate is already at that value.",
 );
 
 /// On the root of the window: the NPC that it is for, and the rate that the slider stands at.
@@ -479,7 +479,7 @@ mod tests {
         };
         assert_eq!(request, SiegeRequest { target: UID, ask });
         let want = [
-            "Do you want to adjust tax rate of [Jangan Fortress]?",
+            "Change the taxes of [Jangan Fortress]?",
             "Current tax rate [5]%",
             "Changed tax rate [6]%",
         ];

@@ -275,8 +275,7 @@ try {
     #
     # over readings taken in ONE session, which is what makes it trustworthy --
     # comparing a windowed run against a fullscreen one crosses power plan,
-    # camera direction and server population all at once, and those are exactly
-    # the confounders docs/perf-baselines.md warns about.
+    # camera direction and server population all at once.
     #
     # The slope is what render_scale (and every other per-pixel lever: shadow
     # filtering, tonemapping, MSAA) can buy. The intercept is what none of them

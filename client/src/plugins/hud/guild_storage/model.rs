@@ -36,12 +36,11 @@ use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
-/// "At the moment guild member %s is using guild storage, so it cannot be
-/// opened." — the original formats exactly this key with the name the 0xB250
-/// in-use arm carries (`textuisystem.txt:1423`).
+/// The storage is shut because a member is at it. The original fills exactly
+/// this key with the name the 0xB250 in-use arm carries
+/// (`textuisystem.txt:1423`).
 pub const IN_USE_KEY: &str = "UIIT_MSG_GUILD_WAREHOUSE_USE";
-pub const IN_USE_FALLBACK: &str =
-    "At the moment guild member %s is using guild storage, so it cannot be opened.";
+pub const IN_USE_FALLBACK: &str = "%s is at the guild storage right now, so you have to wait.";
 
 /// The server has the storage open for this character already.
 const STORAGE_OPEN_ALREADY: u16 = 0x4C47;
@@ -436,8 +435,7 @@ mod tests {
         answer(&mut app, in_use);
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
-        let line =
-            "At the moment guild member Grunt is using guild storage, so it cannot be opened.";
+        let line = "Grunt is at the guild storage right now, so you have to wait.";
         assert_eq!(lines, [line]);
     }
 
@@ -457,8 +455,7 @@ mod tests {
     /// The 0x3255 chunks are meaningless alone. Drive the real systems in
     /// their registered order with a section split across two packets: an
     /// unordered (or unbuffered) consumer decodes "0 bytes" here — the exact
-    /// defect `docs/net-storage-0x3047-0x3049.md:162-165` records for the
-    /// personal family.
+    /// defect the personal family showed.
     #[test]
     fn the_guild_item_stream_is_buffered_across_chunks_before_it_parses() {
         use bytes::Bytes;

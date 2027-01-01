@@ -1,4 +1,4 @@
-//! The mark by a beginner's name: who sees it, and how long it lasts.
+//! The marks of a beginner and of a helper: who has one, who sees it, and how long it lasts.
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::name_flags::{NameFlagsRequest, NameFlagsUpdate};
@@ -53,23 +53,37 @@ fn a_character_is_a_beginner_up_to_level_19() {
     assert_eq!(wish(&mut world, hero, 1), []);
 }
 
+/// Anyone can have it, a beginner along with the sprout. Whoever asks for both and is no beginner
+/// gets neither.
+/// Witness: [F OpenVSRO, e404152d5] alone.
+#[test]
+fn a_character_of_any_level_is_a_helper() {
+    let (mut world, hero, uid) = at_level(19);
+    assert_eq!(wish(&mut world, hero, 3), has(uid, 3));
+    grant(&mut world, uid, 228_490);
+    assert_eq!(told(&mut world, hero), has(uid, 2));
+    assert_eq!(wish(&mut world, hero, 0), has(uid, 0));
+    assert_eq!(wish(&mut world, hero, 3), []);
+    assert_eq!(wish(&mut world, hero, 2), has(uid, 2));
+}
+
 /// Hero comes back with its mark after the server ended and another one started. His own record
 /// has it, and that for who sees him. Once he is erased, the store would refuse a row that is
 /// left.
 #[test]
 fn the_mark_is_in_the_records_and_outlives_the_server() {
     let (mut world, hero, _) = at_level(1);
-    wish(&mut world, hero, 1);
+    wish(&mut world, hero, 3);
     let mut world = on_store(world.take_store(), RefData::default(), |_| {});
     let hero = loading(&mut world, "Hero");
     let sent = frames(&mut world, hero);
-    assert_eq!(own_record(&world, &sent).stats.unwrap().name_flags, 1);
+    assert_eq!(own_record(&world, &sent).stats.unwrap().name_flags, 3);
     world.disconnect(hero);
     let (hero, uid) = enter(&mut world, "Hero");
     let shown = sight::character(&world, uid, world.player(uid).unwrap());
     let SpawnKind::Player { bytes, .. } = shown.kind else {
         panic!("a character is shown as a player");
     };
-    assert_eq!(bytes.name_flags, 1);
+    assert_eq!(bytes.name_flags, 3);
     erase(&mut world, hero, uid);
 }

@@ -3,7 +3,7 @@
 //!
 //! Idea: `0x30C8 PetData` / `0x30C9 PetUpdate` were already decoded by the
 //! `packets` crate and then **thrown away** — nothing in `client/` read either
-//! (`docs/re/ui/cos-pet-window.md` §7, #656). This resource is the consumer: it
+//! (#656). This resource is the consumer: it
 //! keeps the wire's own types rather than a flattened copy, so the info page
 //! renders what the server actually said and nothing more.
 //!
@@ -325,7 +325,7 @@ pub fn on_pet_update(
                     // [F OpenVSRO, e404152d5: CCOSDataMgr::OnCosHungerChanged]
                     log.tell(tables.ui_strings.get_message_or(
                         "UIIT_MSG_COSPETERR_HGP_30LOW",
-                        "All stats are lowered by 50% when the pet's HGP is lower than 30%.",
+                        "Below 30% HGP the pet loses 50% of its stats.",
                     ));
                 }
             }
@@ -459,7 +459,7 @@ impl Cos {
 }
 
 /// Apply the pet bag ops of `0xB034`
-/// (`docs/re/systems/pet-pick-cos.md` §3) to the summoned COS's bag — and, for
+/// to the summoned COS's bag — and, for
 /// the three that cross the container boundary, to the player's own inventory.
 ///
 /// Both sides are applied **here**, in one system, on purpose: ops 26 and 27

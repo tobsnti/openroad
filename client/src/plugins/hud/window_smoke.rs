@@ -53,7 +53,7 @@ use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, Not
 use super::consignment::model::Consignment;
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::CosUnsummonConfirm;
-use super::exchange::model::ExchangeState;
+use super::exchange::model::{ExchangeSession, ExchangeState};
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
 use super::free_pvp::FreePvpState;
@@ -977,6 +977,14 @@ const HOLDS: [(&str, Change, Change); 10] = [
     ),
 ];
 
+/// A message that nobody reads goes with the next fixed step. Each frame here is longer than one.
+fn hands_app() -> App {
+    let frame = std::time::Duration::from_millis(20);
+    let mut app = hud_app();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+    app
+}
+
 /// A few frames on, whether the hands are free.
 fn free_after_a_while(app: &mut App) -> bool {
     for _ in 0..3 {
@@ -990,7 +998,7 @@ fn free_after_a_while(app: &mut App) -> bool {
 #[test]
 fn the_hands_are_busy_from_its_begin_to_its_end() {
     for (what, begin, end) in HOLDS {
-        let mut app = hud_app();
+        let mut app = hands_app();
         let carried_out = |app: &mut App| {
             app.world_mut()
                 .write_message(ActionOrder(ACTION_COMMAND_FREE_PVP));
@@ -1014,7 +1022,7 @@ fn busy_hands_open_nothing_else() {
             // They would close.
             continue;
         }
-        let mut app = hud_app();
+        let mut app = hands_app();
         let opened = |app: &mut App| {
             app.world_mut().write_message(ToggleStallNetwork);
             key(app, KeyCode::KeyY, ButtonState::Pressed);
@@ -1163,6 +1171,38 @@ fn an_item_let_go_goes_to_what_is_under_the_pointer() {
         );
         let carried = world.resource::<InventoryState>().drag;
         assert_eq!(carried, None, "still carried over {under:?}");
+    }
+}
+
+/// The one button of a trade says what it does, and the word to wait comes with our approval.
+#[test]
+fn a_trade_asks_for_the_approval_before_it_waits() {
+    for (own_confirmed, own_approved, caption) in [
+        (false, false, "Confirm"),
+        (true, false, "Approve"),
+        (true, true, "Approve"),
+    ] {
+        let mut app = hud_app();
+        let session = ExchangeSession {
+            own_confirmed,
+            partner_confirmed: true,
+            own_approved,
+            ..default()
+        };
+        app.world_mut().resource_mut::<ExchangeState>().session = Some(session);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<Entity, With<ExchangeWindowRoot>>();
+        let window = windows.single(world).expect("the trade");
+        let mut children = world.query::<&Children>();
+        let parts: Vec<_> = children.query(world).iter_descendants(window).collect();
+        let texts = parts.into_iter().filter_map(|part| world.get::<Text>(part));
+        let said = Vec::from_iter(texts.map(|text| text.0.as_str()));
+        let captions = said.iter().filter(|s| ["Confirm", "Approve"].contains(s));
+        assert_eq!(Vec::from_iter(captions), [&caption]);
+        let waits = said.contains(&"The other player has yet to agree.");
+        assert_eq!(waits, own_approved);
     }
 }
 

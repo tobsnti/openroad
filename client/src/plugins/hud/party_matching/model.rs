@@ -9,10 +9,12 @@
 
 use bevy::prelude::*;
 
+use packets::agent::job::Job;
 use packets::agent::party::{
     PartyMatchCreationResponse, PartyMatchDeleteResponse, PartyMatchEditedResponse,
     PartyMatchEntry, PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchJoinRequest,
-    PartyMatchListResponse, PartySetup,
+    PartyMatchListResponse, PartySetup, PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_QUEST,
+    PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
 };
 
 use crate::core::keys::{KeyAction, KeyActionPressed};
@@ -58,14 +60,18 @@ pub const NO_TITLE: Text = (
     "UIIT_MSG_PARTYMATCH_RECORD_ERROR_TITLE",
     "The party needs a title.",
 );
+pub const WRONG_LEVELS: Text = (
+    "UIIT_MSG_PARTYMATCH_RECORD_ERROR_LEVEL",
+    "The levels do not fit together.",
+);
 pub const IN_PARTY: Text = (
     "UIIT_MSG_PARTYMATCH_JOIN_ERROR_PARTY",
-    "You are already in a party.",
+    "You have a party already.",
 );
 
 const REFUSED: Text = (
     "UIIT_MSG_PARTYERR_CREATE_PARTY_REFUSED",
-    "The request for the party denied.",
+    "Your party request was turned down.",
 );
 pub const NO_REPLY: Text = (
     "UIIT_MSG_PARTYMATCH_JOIN_NOREPLY",
@@ -84,6 +90,44 @@ pub const NO_RESULT: Text = (
     "UIIT_MSG_PARTYMATCH_PSEARCH_NORESULT",
     "No entry of this page fits.",
 );
+
+/// What a party is put up for, each at its number on the wire [F OpenVSRO, e404152d5:
+/// CIFPartyMatchRegister::OnCreate]. The English is ours, for where no textdata is loaded.
+pub const PURPOSES: [Text; 4] = [
+    ("UIIT_CTL_PARTYMATCH_PSEARCH_OBJECTCOMBAT", "Hunting"),
+    ("UIIT_STT_QUEST", "Quest"),
+    (
+        "UIIT_CTL_PARTYMATCH_PSEARCH_FIND_OBJECTTRADER",
+        "Trade Union",
+    ),
+    (
+        "UIIT_CTL_PARTYMATCH_PSEARCH_FIND_OBJECTTHIEF",
+        "Thief Union",
+    ),
+];
+
+/// The name of `purpose`. A number that has none stays a number.
+pub fn purpose_name(purpose: u8, strings: &ClientUiStrings) -> String {
+    match PURPOSES.get(usize::from(purpose)) {
+        Some((key, english)) => strings.get_or(key, english).to_string(),
+        None => purpose.to_string(),
+    }
+}
+
+/// Whether somebody in this suit may put up a party for `purpose` or look for one: traders and
+/// hunters only for trade, thieves only for theirs, and who wears no suit for the other two
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnCreate, CIFPartyMatchAuto::OnCreate].
+pub fn is_open(purpose: u8, suit: Option<Job>) -> bool {
+    match suit {
+        Some(Job::Trader | Job::Hunter) => purpose == PARTY_PURPOSE_TRADER,
+        Some(Job::Thief) => purpose == PARTY_PURPOSE_THIEF,
+        None => [PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_QUEST].contains(&purpose),
+    }
+}
+
+/// The highest level that an entry may ask for
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnCreate].
+pub const HIGHEST_LEVEL: u8 = 110;
 
 /// The answers of a leader in 0xB06D.
 const JOIN_REFUSED: u16 = 0;
@@ -174,6 +218,8 @@ pub struct PartyMatchState {
 /// The register dialog's four sections, and the auto dialog's three.
 #[derive(Clone, Debug)]
 pub struct MatchForm {
+    /// The suit the player wore as the dialog opened, which says what purposes are open.
+    pub suit: Option<Job>,
     pub purpose: u8,
     pub level_min: u8,
     pub level_max: u8,
@@ -187,19 +233,43 @@ pub struct MatchForm {
 
 impl Default for MatchForm {
     fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl MatchForm {
+    /// The form as a dialog opens with it: for the first purpose open to the suit, for every
+    /// level, and in the auto dialog for any race and nothing shared [F OpenVSRO, e404152d5:
+    /// CIFPartyMatchRegister::OnCreate, CIFPartyMatchAuto::OnCreate]. The auto dialog of the
+    /// original starts a trader on hunting, which no trader may look for; that much is ours.
+    pub fn new(suit: Option<Job>) -> Self {
+        let open = (0..PURPOSES.len() as u8).find(|purpose| is_open(*purpose, suit));
         Self {
-            purpose: packets::agent::party::PARTY_PURPOSE_HUNTING,
+            suit,
+            purpose: open.unwrap_or(PARTY_PURPOSE_HUNTING),
             level_min: 1,
-            level_max: 140,
+            level_max: HIGHEST_LEVEL,
             title: String::new(),
             race: None,
             exp_shared: false,
             item_shared: false,
         }
     }
-}
 
-impl MatchForm {
+    /// The form for a change of `entry` [F OpenVSRO, e404152d5:
+    /// CIFPartyMatchRegister::SetRegistration]. A purpose that the suit does not allow any more
+    /// gives way to one that it does.
+    pub fn of(entry: &PartyMatchEntry, suit: Option<Job>) -> Self {
+        let mut form = Self::new(suit);
+        if is_open(entry.purpose, suit) {
+            form.purpose = entry.purpose;
+        }
+        form.level_min = entry.level_min;
+        form.level_max = entry.level_max;
+        form.title = entry.title.clone();
+        form
+    }
+
     /// The party mode an entry has to carry to fit the auto form: the two bits of sharing that
     /// the form sets, and the bit for who may invite as the player's own party mode has it
     /// [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnStartButton].
@@ -536,7 +606,7 @@ pub fn on_delete_ack(
 /// Tell `text` as a notice over the world, where the original does
 /// [F OpenVSRO, e404152d5: CGInterface::ShowNotificationIfNonEmpty]. The rest of the client
 /// takes a toast of the warning kind for that.
-fn notice(
+pub(super) fn notice(
     toasts: &mut Option<MessageWriter<ShowToast>>,
     strings: Option<&ClientUiStrings>,
     (key, english): Text,
@@ -608,6 +678,37 @@ mod tests {
             level_min,
             level_max: 140,
             title: format!("t{number}"),
+        }
+    }
+
+    /// Traders and hunters may only trade, thieves have a purpose of their own, and who wears no
+    /// suit has the other two. A form starts with the first that is open.
+    #[test]
+    fn the_suit_says_what_a_party_may_be_for() {
+        for (suit, open) in [
+            (None, vec![PARTY_PURPOSE_HUNTING, PARTY_PURPOSE_QUEST]),
+            (Some(Job::Trader), vec![PARTY_PURPOSE_TRADER]),
+            (Some(Job::Hunter), vec![PARTY_PURPOSE_TRADER]),
+            (Some(Job::Thief), vec![PARTY_PURPOSE_THIEF]),
+        ] {
+            let purposes: Vec<u8> = (0..4).filter(|purpose| is_open(*purpose, suit)).collect();
+            assert_eq!(purposes, open, "{suit:?}");
+            assert_eq!(MatchForm::new(suit).purpose, open[0], "{suit:?}");
+        }
+    }
+
+    /// A change starts with what the entry says, but for a purpose that the suit closes.
+    #[test]
+    fn a_change_starts_with_the_entry() {
+        let entry = entry(7, "Alice", 10, 1);
+        for (suit, purpose) in [
+            (None, PARTY_PURPOSE_HUNTING),
+            (Some(Job::Thief), PARTY_PURPOSE_THIEF),
+        ] {
+            let form = MatchForm::of(&entry, suit);
+            assert_eq!(form.purpose, purpose);
+            assert_eq!((form.level_min, form.level_max), (10, 140));
+            assert_eq!(form.title, "t7");
         }
     }
 

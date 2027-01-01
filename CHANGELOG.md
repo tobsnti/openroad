@@ -3,6 +3,82 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2027-01-01 · [#642](https://github.com/tobsnti/openroad/pull/642) Gates that hold, talks that stay open, and windows that fit
+
+- **Forgotten World:** after a visit, a sign among your buffs shows how long you have to wait for the next one. The client knows
+  the doors inside: shut, they stand in the way, open, they are gone. Our own server does not send any yet.
+- **Fortresses:** the gates and hearts of Hotan and Bijeokdan stop attackers until they fall. Whoever builds a barricade or a
+  command post first sees, pale on every free place, what would stand there, and picks one with a click. Not right yet: Hotan
+  cannot be taken, because on its bridges the edge of the wall below stops everybody some steps before each gate.
+- **Fights:** "Resist" stands over a target that shakes off a curse. A skill that needs a target and has none is answered at
+  once.
+- **Talks:** a talk with an NPC stays open also from behind a lantern or a wall, and a click on the ground ends it. While you
+  change into a suit or a cape, no mount and no pet answers its scroll, and the scroll is kept.
+- **Trade and stall:** the button reads "Approve" once you have confirmed your side, and "waiting" only comes after you have
+  approved. In a stall the count beside the price is plain text.
+- **Chat and party:** your own line stands in the chat when you call to everybody. In the suit of a trader, hunter or thief you
+  are yourself again on the party list, on the map and in the chat. A party that cannot be put up says why.
+- **Windows:** text that is too wide gets smaller instead of running over the edge, and all of it fits into a small window. The
+  system menu opens in the middle, a stall beside the bag. The large world map shows no lines between its tiles, and the times
+  of your buffs no longer run into each other. An invitation says how the party shares and who may invite.
+- **Bots:** they buy, sell, repair and store, and reckon what they should be left with. Others cast every skill of the thirteen
+  masteries and list what works and what does not.
+
+## 2027-01-01 · [#628](https://github.com/tobsnti/openroad/pull/628) The Forgotten World, masks to hide behind, and a client that helps you play
+
+- **Forgotten World:** a dimension hole opens a gate beside you. Click it to read for which levels it is and how hard, and step
+  into a part of the Forgotten World that is yours or your party's. The leader calls the others in, and the teleporter leads
+  back out.
+- **Quests:** 98 for the Forgotten World, from level 35 to 110, and 24 in Egypt, with parts of the Pharaoh's tomb that
+  open one after the other. Every quest now comes up at the level that your own files name for it.
+- **Masks and shapes:** drink the essence of a monster and walk as that monster, take the looks of another player, or look like
+  somebody else to everyone. The warlock's Scream Mask stuns, the rogue's Scorn ties an enemy to him, his Tag Point shows an
+  enemy on the maps, and a cleric wakes the fallen in the shape of a beast.
+- **Fortresses:** those of Hotan and Bijeokdan stand where the map has them. The guild that holds a
+  fortress writes a greeting for it, sees the times of its wars, and mends gates and towers during one with a tool. Vibration
+  Bombs stun whoever stands close.
+- **Picture:** a third kind of light, `hybrid`, keeps the light of the original and adds real shadows of the characters around
+  you. Grass on the meadows, clouds that drift, fog in the colour of the original, ice and stone that burst, coins that fall,
+  and a storm when Cerberus is near. Edge smoothing, brightness, contrast and colour are options, and the world comes up with
+  less stutter.
+- **Sound:** rare finds ring, a whisper is heard, the Roc brings the music of his fight, steps and blows vary, and the sound of
+  one region goes over into the next. While another window is in front, the game is loud, quiet or mute, as you like.
+- **Making a character:** each people has its homeland behind it, and you see the clothes that you choose.
+- **Controls:** a click on the ground leads around walls, `D` selects the next enemy, `G` gathers all that lies around, and a
+  left click uses a quick slot. Speed, direction, reach and shaking of the camera are options. The gates of the towns set the
+  place where you come back to. Whoever trades or keeps a stall stands still.
+- **Windows:** they come to the front with a click, snap to edges, cannot get lost, and go back to their places with a button.
+  Shift compares an item with what you wear, the wheel zooms the maps, a click on the party board selects a member, the target
+  shows its life in percent, and the system messages have their filter.
+- **New or as it was:** one option, Style, chooses between our look and controls and those of the original.
+- **When something goes wrong:** a game that cannot start says why in a window, and a player who may not chat or trade reads
+  until when.
+- **Bots:** they found parties, guilds and academies, fight a guild war, and trade, rob and hunt between the towns. Sixteen
+  of them have fought a whole battle for the flag.
+- **Mended:** in the Battle Arena everybody gets down from the platform where the fight begins. With the settings `minimal` and
+  `low` the picture of the world no longer stands still. Where you type a number or a text there is one field, not two.
+
+## 2026-12-31 · [#616](https://github.com/tobsnti/openroad/pull/616) Guards, flags and a cave for the fortresses, and sleep, fear and poison for everybody
+
+- **Fortresses:** the guild that holds a fortress posts guards in it, archers and spearmen in Jangan, daggers and chakrams in
+  Hotan. In a war the master calls a monster of his level with a tablet, and a flag strengthens whoever of the guild stands
+  near it. Each side wears its colour over its armour. Whoever breaks a tower, a gate or the heart, or fells a guard or an
+  enemy, is paid at once, and the guild that holds the fortress at the end gets its reward. Twice a day it opens the Cave of
+  Discipline, for itself and its union.
+- **States:** root, sleep, fear, short sight, darkness, disease, panic, combustion and time bombs work on monsters, pets and
+  players. A confused monster turns on whoever is nearest, a frightened one runs.
+- **Skills of Europe:** the rogue's poison traps lie on the ground, the wizard's lies unseen and goes off under who comes near.
+  Mirage, Phantasma and Discord Wave make monsters forget whom they were after, and a bard gets MP from the hits of a friend.
+- **Fights:** a spell whose target is gone breaks off, and the character lowers its hands. A monster ends its blow before it
+  turns to the next.
+- **Sound:** every blow, voice and step sounds like who makes it and what he holds, a step also like the ground, and sand and
+  snow keep the tracks. The New Year rockets are heard.
+- **Arenas:** scrolls, job suits and the search for a party rest while you play in one, and the game says so.
+- **Playing:** the size of the interface changes at once, everywhere. A refused job suit, trade or item says why. In the lobby
+  the windows stand at the edges of the screen as they did in the original, and a sitting character keeps its head.
+- **Bots:** they sign up for the Battle Arena and the flag war and play them to the reward, and they measure how long the
+  server takes for a step.
+
 ## 2026-12-31 · [#613](https://github.com/tobsnti/openroad/pull/613) Europeans, arenas, and monsters that turn you to stone
 
 - **Europe:** you can create and play the 26 European characters, each people with its own starting towns, masteries and

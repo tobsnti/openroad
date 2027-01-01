@@ -71,9 +71,9 @@ use crate::plugins::nav::NavLocation;
 use crate::plugins::net::berserk::{BerserkLevel, United};
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
-    NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
-    UniqueMonster,
+    BodyState, CharacterRef, DisplayName, Door, DropRarity, EntityVitals, Gate, Loot,
+    MonsterRarity, NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement,
+    SealDrop, UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
 use crate::plugins::net::guild::{war_mark, GuildNumber};
@@ -782,7 +782,7 @@ fn send_movement_request(
     for order in orders.read() {
         // Mounted on a server-side COS: the order addresses the MOUNT via the
         // pet-action envelope; the server answers with a MovementResponse for
-        // the COS uid and the rider is transform-slaved (mount.md §3). A
+        // the COS uid and the rider is transform-slaved. A
         // local-only dev mount is driven by cos::riding instead — send nothing.
         let local = |mount| cos_list.get(mount).is_none_or(|status| status.local_only);
         if rider.0.is_some_and(local) {
@@ -1425,8 +1425,8 @@ fn on_game_reset(
     }
 }
 
-/// All that spawn packets brought: entities and what skills left on the ground.
-type Spawned = Or<(With<RemoteEntity>, With<SkillObject>)>;
+/// All that spawn packets brought: entities, doors, and what skills left on the ground.
+type Spawned = Or<(With<RemoteEntity>, With<Door>, With<SkillObject>)>;
 
 /// Decode the group spawn/despawn batches (0x3017 begin / 0x3019 data / 0x3018
 /// end). Reads the ordered `Packet` stream rather than the fanned-out per-type
@@ -1819,34 +1819,46 @@ fn spawn_remote_entity(
                 equipment.iter().chain(avatar).copied(),
             );
         }
-        SpawnKind::Structure { .. } => {
-            // Teleport gate buildings have no characterdata rows (their
-            // visuals are static map objects) but spawn as interactable
-            // entities: create an invisible click anchor so the stone opens
-            // the teleport dialog like an NPC. The dialog resolves speech via
-            // the building codename (`ClientTeleport::owner_codename`).
-            //
-            // No `MirroredResource` here on purpose: this anchor loads no
-            // resource of its own, so there is no mesh whose winding could
-            // need reversing — the gate's visible stone is a map object, and
-            // `map::objects` already mirrors that.
+        SpawnKind::Structure {
+            pass, opened_with, ..
+        } => {
+            // Teleport gate buildings have no characterdata rows but spawn as
+            // interactable entities, and open the teleport dialog like an NPC.
+            // The dialog resolves speech via the building codename
+            // (`ClientTeleport::owner_codename`). What the player sees and
+            // clicks of one comes from `features::gates`.
             let display = teleport
                 .owner_name_key(entity.ref_id as i32)
                 .and_then(|key| names.name(key))
                 .unwrap_or("Teleport Gate")
                 .to_string();
-            commands.spawn((
+            let server_y = Some(transform.translation.y);
+            let mut gate = commands.spawn((
                 Name::from(format!("gate {}", entity.unique_id)),
                 DisplayName(display),
                 RemoteEntity::Npc,
                 NetworkId(entity.unique_id),
                 CharacterRef(entity.ref_id),
-                crate::plugins::net::entities::GateVolumeNeeded,
+                Gate {
+                    pass: pass.clone(),
+                    opened_with: *opened_with,
+                },
                 movement,
                 speed,
-                NeedsGroundSnap {
-                    server_y: Some(transform.translation.y),
-                },
+                transform,
+                Visibility::default(),
+            ));
+            // A building stands at the height of the table, above the floor that one walks on.
+            if *opened_with != 0 {
+                gate.insert(NeedsGroundSnap { server_y });
+            }
+        }
+        SpawnKind::Door { zone, is_open } => {
+            let (zone, is_open) = (*zone, *is_open);
+            commands.spawn((
+                Name::from(format!("door {}", entity.unique_id)),
+                NetworkId(entity.unique_id),
+                Door { zone, is_open },
                 transform,
                 Visibility::default(),
             ));

@@ -58,14 +58,14 @@ const NOBODY: (&str, UiText) = (
     "interface\\guild\\gil_application_off.ddj",
     (
         "UIIT_STT_FORT_MANAGER_WAR_APPLYGUILD_EXIST",
-        "None of guild applied for Fortress War",
+        "No guild is signed up for the fortress war",
     ),
 );
 const SOMEBODY: (&str, UiText) = (
     "interface\\guild\\gil_application_on.ddj",
     (
         "UIIT_STT_FORT_MANAGER_WAR_APPLYGUILD_NONEXIST",
-        "There is a guild applied for Fortress War",
+        "A guild is signed up for the fortress war",
     ),
 );
 
@@ -188,6 +188,7 @@ mod tests {
     use crate::plugins::hud::npc_dialog::model::DialogPage;
     use crate::plugins::hud::siege::test::hear;
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
+    use crate::plugins::net::entities::NetworkId;
 
     /// The manager of a fortress says that its first war is to come.
     fn talk(attack_applied: u8) -> App {
@@ -199,7 +200,7 @@ mod tests {
             ("NEXT", NEXT),
         ];
         plant_tree(&mut app, WINDOW_FILE, &controls);
-        let npc = app.world_mut().spawn_empty().id();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
         app.insert_resource(SelectedEntity(Some(npc)));
         app.insert_resource(NpcDialogState::Open {
             npc,
@@ -243,8 +244,8 @@ mod tests {
     #[test]
     fn the_manager_tells_when_the_next_war_is_and_whether_anybody_attacks() {
         for (attack_applied, sign, says) in [
-            (0, "_off.ddj", "None of guild applied for Fortress War"),
-            (1, "_on.ddj", "There is a guild applied for Fortress War"),
+            (0, "_off.ddj", "No guild is signed up for the fortress war"),
+            (1, "_on.ddj", "A guild is signed up for the fortress war"),
         ] {
             let mut app = talk(attack_applied);
             let [words, pictures] = shown(&mut app);

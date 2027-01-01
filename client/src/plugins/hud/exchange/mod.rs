@@ -3,9 +3,9 @@ pub mod offer;
 pub mod ui;
 pub mod words;
 
-// The model's old path, a bridge until M3.4 lands. Then its readers here and
-// in out_of_reach.rs, storage/gold.rs, target_menu.rs and window_smoke.rs use
-// `crate::features::exchange`, and this line goes.
+// The model's old path, a bridge for its readers here and
+// in out_of_reach.rs, storage/gold.rs, target_menu.rs and window_smoke.rs. Once
+// they use `crate::features::exchange`, this line goes.
 pub use crate::features::exchange::model;
 
 use bevy::prelude::*;
@@ -27,7 +27,7 @@ impl Plugin for ExchangePlugin {
                 (ui::despawn_closing_exchange, carry::finish_take_back),
             )
             // server-driven throughout: it opens on 0x3085 and closes only on
-            // an ack/cancel, never on a click (docs/re/systems/exchange.md §3)
+            // an ack/cancel, never on a click
             .add_systems(
                 Update,
                 (

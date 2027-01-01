@@ -57,6 +57,7 @@ use crate::plugins::hud::npc_dialog::return_point::{ChooseReturnPoint, ReturnPoi
 use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
+use crate::plugins::hud::npc_dialog::ways::{self, GateWays};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -70,7 +71,7 @@ use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
+use crate::plugins::net::entities::{CharacterRef, DisplayName, Gate, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::siege::FortressHolders;
@@ -120,7 +121,7 @@ const SHUT_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
 const NOTE_COLOR: Color = Color::srgb_u8(214, 255, 126);
 const SAFE_TRADES: (&str, &str) = (
     "UIIT_MSG_SAFETRADE_PROGRESS_NUMBER",
-    "Safe Trade Attempts [%d]/[%d]",
+    "Safe trades [%d]/[%d]",
 );
 /// The line of the aide of a fortress that asks for its structures.
 pub const STRUCTURES: (&str, &str) = ("SN_FORTRESS_BATTLEAIDE_STRUCTURE", "Structure management");
@@ -131,7 +132,7 @@ pub const TRAINING: (&str, &str) = ("UIIT_STT_FORT_ETC_TRAINING", "Training");
 /// The line of the official of a fortress that asks for its applications.
 const FORTRESS_APPLICATION: (&str, &str) = (
     "SN_FORTRESS_OFFICIAL_WARAPPLY",
-    "Application / cancellation of fortress war",
+    "Sign up for the fortress war or sign off",
 );
 /// The lines of the two NPCs in a part of the Forgotten World.
 const CALL_PARTY: (&str, &str) = ("UIIT_PAG_PARTY_SUMMON", "Summon Party member");
@@ -150,6 +151,8 @@ enum DialogAction {
     Option(TalkOption),
     /// Takes the character to the teleporter with this id.
     Teleport(u32),
+    /// Takes the way of a gate with this number, from 0 on.
+    Way(u8),
     Guild(GuildLine),
     Job(JobLine),
     Academy,
@@ -193,6 +196,7 @@ pub fn sync_dialog_window(
         Option<&DisplayName>,
         Option<&CharacterRef>,
         Option<&NpcTalkOptions>,
+        Option<&Gate>,
     )>,
     roster: Res<GuildRoster>,
     academy_roster: Res<AcademyRoster>,
@@ -204,7 +208,7 @@ pub fn sync_dialog_window(
         Res<ArenaManager>,
         Res<FlagWarHost>,
     ),
-    (gate, tax, place): (Res<WinchGate>, TownTax, PlayerPlace),
+    (gate, gate_ways, tax, place): (Res<WinchGate>, Res<GateWays>, TownTax, PlayerPlace),
     holders: Res<FortressHolders>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -232,6 +236,7 @@ pub fn sync_dialog_window(
         || academy_changed
         || tax.is_changed()
         || gates.is_changed()
+        || gate_ways.is_changed()
         || host.is_changed())
     {
         return;
@@ -259,7 +264,8 @@ pub fn sync_dialog_window(
     };
     let s = hud_scale();
 
-    let (display_name, char_ref, talk_options) = npcs.get(npc).unwrap_or((None, None, None));
+    let (display_name, char_ref, talk_options, passage) =
+        npcs.get(npc).unwrap_or((None, None, None, None));
     let name = display_name.map(|n| n.0.clone()).unwrap_or_default();
     let row = char_ref.and_then(|r| char_data.get(&(r.0 as i32)));
     // gate buildings have no characterdata row — their codename (the
@@ -397,11 +403,17 @@ pub fn sync_dialog_window(
                 let offered = has_shop && *page == DialogPage::Options;
                 let tax_note = tax.note(&tables).filter(|_| offered);
                 let gate_notes = gates.notes(codename, page, ui_strings);
-                for note in tax_note.into_iter().chain(gate_notes) {
+                let notes = tax_note.into_iter().chain(gate_notes);
+                let notes = notes.map(|note| (note, NOTE_COLOR));
+                let opened = passage.and_then(|gate| ways::words(gate.opened_with, &tables));
+                let opened = opened
+                    .into_iter()
+                    .flat_map(|[into, advice]| [(into, SPEECH_COLOR), (advice, NOTE_COLOR)]);
+                for (note, color) in opened.chain(notes) {
                     content.spawn((
                         Text::new(note),
                         font.clone(),
-                        TextColor(NOTE_COLOR),
+                        TextColor(color),
                         Node {
                             margin: UiRect::bottom(px(ROW * s)),
                             ..default()
@@ -477,7 +489,7 @@ pub fn sync_dialog_window(
                         if offers.contains(&MAGIC_OPTION) {
                             let (key, fallback) = (
                                 "UIIT_STT_AVATAR_MAGICOPTION_ENCHANT_MAGIC_PARAM",
-                                "Grant magic option on avatar item",
+                                "Put a magic option on an avatar item",
                             );
                             let action = DialogAction::Option(TalkOption::MagicOption);
                             lines.push((ui(key, fallback), action, true));
@@ -591,6 +603,10 @@ pub fn sync_dialog_window(
                             let (key, fallback) = LEAVE_WORLD;
                             lines.push((ui(key, fallback), DialogAction::LeaveWorld, true));
                         }
+                        for (number, way) in (0..).zip(gate_ways.of(npc)) {
+                            let label = ways::label(way, &tables);
+                            lines.push((label, DialogAction::Way(number), true));
+                        }
                     }
                     DialogPage::Teleport => {
                         let links = teleporter.map(|(_, links)| links).unwrap_or_default();
@@ -691,9 +707,9 @@ fn destinations(
             },
         );
         let (key, fallback) = if link.fee > 0 {
-            ("UIIT_CTL_TELEPORT_RESULT", "Teleport to [%s]area. [%d]Gold")
+            ("UIIT_CTL_TELEPORT_RESULT", "Go to [%s]. [%d] gold")
         } else {
-            ("UIIT_CTL_TELEPORT_FREE_RESULT", "Teleport to [%s]area.")
+            ("UIIT_CTL_TELEPORT_FREE_RESULT", "Go to [%s].")
         };
         let sentence = tables.ui_strings.get_or(key, fallback);
         let fee = with_tax(link.fee, tax).to_string();
@@ -820,6 +836,18 @@ fn on_dialog_line(
                     extra: None,
                 });
                 gates.way_chosen();
+            }
+        }
+        // The original always says 0, as if there were one way at most.
+        DialogAction::Way(number) => {
+            if let Ok(id) = ids.get(npc) {
+                end_talk(&out, &ids, &mut state);
+                out.send(TeleportRequest {
+                    npc_unique_id: id.0,
+                    kind: 3,
+                    destination_id: None,
+                    extra: Some(number),
+                });
             }
         }
         DialogAction::Option(TalkOption::Storage) => {
@@ -1141,7 +1169,7 @@ mod test {
             let notes = notes.iter(world).map(|text| text.0.clone());
             notes.collect::<Vec<String>>()
         };
-        assert_eq!(notes(vec![TRADE]), ["Safe Trade Attempts [3]/[8]"]);
+        assert_eq!(notes(vec![TRADE]), ["Safe trades [3]/[8]"]);
         assert!(notes(vec![TALK]).is_empty());
     }
 
@@ -1190,11 +1218,7 @@ mod test {
     #[test]
     fn a_gate_has_the_lines_of_its_options_about_the_return_point() {
         for (option, line, label) in [
-            (
-                0x07,
-                ReturnPointLine::Keep,
-                "1. Designate as return/recall point",
-            ),
+            (0x07, ReturnPointLine::Keep, "1. Set your return point here"),
             (
                 0x09,
                 ReturnPointLine::GoThere,
@@ -1237,14 +1261,8 @@ mod test {
         let npc = app.world_mut().spawn(NetworkId(7)).id();
         app.insert_resource(SelectedEntity(Some(npc)));
         for (offer, line) in [
-            (
-                FlagWarOffer::Register,
-                "1. Capture the Flag Match Registration",
-            ),
-            (
-                FlagWarOffer::Withdraw,
-                "1. Cancel \"Capture the Flag\" Match Registration",
-            ),
+            (FlagWarOffer::Register, "1. Sign up for Capture the Flag"),
+            (FlagWarOffer::Withdraw, "1. Sign off from Capture the Flag"),
         ] {
             app.insert_resource(FlagWarHost(Some(offer)))
                 .insert_resource(NpcDialogState::Open {
@@ -1319,8 +1337,8 @@ mod test {
         app.update();
         let (_, texts) = lines(&mut app);
         let expected = [
-            "1. Teleport to [GATE_WC]area. [5000]Gold",
-            "2. Teleport to [GATE_TD]area.",
+            "1. Go to [GATE_WC]. [5000] gold",
+            "2. Go to [GATE_TD].",
             "3. End conversation.",
         ];
         assert_eq!(texts, expected);
@@ -1328,7 +1346,7 @@ mod test {
         app.insert_resource(NpcTax(Some((1, 10))));
         app.update();
         let (places, texts) = lines(&mut app);
-        assert_eq!(texts[0], "1. Teleport to [GATE_WC]area. [5500]Gold");
+        assert_eq!(texts[0], "1. Go to [GATE_WC]. [5500] gold");
         assert_eq!(texts[1..], expected[1..]);
 
         app.world_mut().trigger(Activate { entity: places[1] });
@@ -1413,7 +1431,7 @@ mod test {
                 "3. Jobs for Fortress War",
                 "4. About Guild",
                 "5. GP Usage History",
-                "6. Cave of Discipline (Fortress Instance Dungeon)",
+                "6. Cave of Discipline (fortress dungeon)",
                 "7. End conversation.",
             ];
             assert_eq!(to_own, own);
@@ -1452,8 +1470,8 @@ mod test {
         hear(&mut app, is_shut);
         let (options, texts) = lines(&mut app);
         let page = [
-            "1. Generate Cave of Discipline (Fortress Instance Dungeon)",
-            "2. Enter Cave of Discipline (Fortress Instance Dungeon) (0/30)",
+            "1. Make a Cave of Discipline (fortress dungeon)",
+            "2. Go into the Cave of Discipline (fortress dungeon) (0/30)",
             "3. End conversation.",
         ];
         assert_eq!(texts, page);
@@ -1473,7 +1491,7 @@ mod test {
         };
         let ask = SiegeAsk::EnterCave { fortress_id: 1 };
         assert_eq!(request, SiegeRequest { target: 7, ask });
-        let price = "[600,000] Gold and [3000] GP are required to enter.";
+        let price = "It costs [600,000] gold and [3000] GP.";
         assert_eq!(lines[1], price);
     }
 
@@ -1523,7 +1541,7 @@ mod test {
         let (fortress_id, hired) = (1, 1);
         let ask = SiegeAsk::HireHelpers { fortress_id, hired };
         assert_eq!(request, SiegeRequest { target: 7, ask });
-        assert_eq!(lines[0], "Do you want to employ [Combat Assistant]?");
+        assert_eq!(lines[0], "Hire [Combat Assistant]?");
         assert!(press(SiegeDone::HelpersHired { hired: 1 }).is_none());
     }
 

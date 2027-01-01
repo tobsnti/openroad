@@ -22,10 +22,6 @@ impl Plugin for PartyWindowPlugin {
         app.add_plugins(mode_modal::PartyModeModalPlugin)
             .init_resource::<model::PartyWindowState>()
             .init_resource::<ui::PartyRowViews>()
-            // Shared with the target menu and the quick board; `init_resource`
-            // is idempotent, so each surface registers it rather than one
-            // depending on another's registration order.
-            .init_resource::<crate::plugins::hud::context_menu::ContextMenuOwner>()
             .add_message::<ui::PartyWindowRequest>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_party_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_party_window)
@@ -37,7 +33,6 @@ impl Plugin for PartyWindowPlugin {
                     model::on_party_distribution,
                     ui::apply_party_visibility,
                     ui::spawn_party_layout.run_if(any_with_component::<ui::PartyLayoutPending>),
-                    ui::pick_party_row_menu,
                     // Chained on purpose: the painters read what the compute
                     // pass writes, and an unordered tuple would paint last
                     // frame's roster on the frame a member joined.

@@ -78,7 +78,7 @@ use crate::plugins::ui_v2::style::ImageButtonStyle;
 /// Multiplicative icon tint for a COS scroll whose pet is dead.
 ///
 /// ⚠️ **Ours, not vanilla.** Media ships no state-specific icon art for a dead
-/// scroll and no RE doc records one, so the blue wash is a choice — reported as
+/// scroll, so the blue wash is a choice — reported as
 /// matching the original's look, but not measured from it. Independent of the
 /// tooltip's `DEAD_PET_COLOR`, which is red: that one is a warning line, this
 /// is a state wash over the icon.

@@ -182,8 +182,7 @@ mod tests {
     /// every region's `.t` lightmap in Map.pk2. The mobile port decodes its
     /// terrain lightmap as RGBM (`rgb * a * hdrScale`); whether SRO's `.t`
     /// alpha carries such an exponent — or anything at all — was never
-    /// recorded (see docs/rendering-mobile-shader-comparison.md §"The
-    /// lightmap is RGBM-encoded" and `sample_lightmap` in
+    /// recorded (see `sample_lightmap` in
     /// terrain_splat.wesl, which discards `.a`). Run:
     /// cargo test -p client probe_t_lightmap_format_census -- --ignored --nocapture
     #[test]

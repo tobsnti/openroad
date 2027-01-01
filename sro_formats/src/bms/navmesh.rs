@@ -81,6 +81,20 @@ pub struct NavCell {
     pub event_zone: Option<u8>,
 }
 
+impl NavCell {
+    /// The zone that one comes into on the cell, by its place in [`BmsNavMesh::events`].
+    pub fn zone(&self) -> Option<u8> {
+        zone_into(self.event_zone)
+    }
+}
+
+/// The zone that an event byte leads into: its lowest six bits are the zone, 0x40 is the way in
+/// and 0x80 the way out [F OpenVSRO, e404152d5].
+pub fn zone_into(event_zone: Option<u8>) -> Option<u8> {
+    let byte = event_zone.filter(|byte| byte & 0x40 != 0)?;
+    Some(byte & 0x3F)
+}
+
 pub struct NavEdge {
     /// Indices into [`BmsNavMesh::vertices`].
     pub src_vertex: u16,
@@ -246,6 +260,22 @@ impl BmsNavMesh {
             .flatten()
             .chain(all.into_iter().flatten())
             .map(|id| self.edge(id))
+    }
+
+    /// The zones that one comes into over `edge` from beside them, each with the cell of it that
+    /// is there. A mesh that names no zone is one itself, the first.
+    pub fn ways_in(&self, edge: &NavEdge) -> impl Iterator<Item = (u8, &NavCell)> {
+        let whole = self.events.is_empty().then_some(0);
+        let cells = [edge.src_cell, edge.dst_cell].map(|cell| self.cells.get(usize::from(cell)));
+        let [one, other] = cells.map(|cell| cell.and_then(|cell| cell.zone().or(whole)));
+        let sides = [one, other].into_iter().zip(cells);
+        let sides = sides.filter(move |_| one != other);
+        sides.filter_map(|(zone, cell)| Some((zone?, cell?)))
+    }
+
+    /// The zone that the cell is in. A mesh that names no zone is one itself, the first.
+    pub fn zone_of(&self, cell: &NavCell) -> Option<u8> {
+        cell.zone().or(self.events.is_empty().then_some(0))
     }
 
     /// Object-local corner positions of a cell's triangle.

@@ -228,7 +228,7 @@ fn a_thief_lies_in_wait_takes_what_falls_and_sells_it_in_the_den() {
     let jobs = jobs();
     let mut victim = trader(&jobs, now);
     let mut bot = worker(&jobs, "dieb001", THIEF, now);
-    let mut other = worker(&jobs, "dieb002", 10, now);
+    let other = worker(&jobs, "dieb002", 10, now);
     let [lair, by] = [(25000, 600, 0, 300), (25000, 600, 0, 100)];
     let players = [(TRADER, by), (THIEF, lair), (10, lair)];
     looks(&jobs, &players, &[]);

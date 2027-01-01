@@ -1,4 +1,5 @@
-//! The marks by the name of a player, which everyone sees: for now the sprout of a beginner.
+//! The marks of a player that everyone sees: the sprout of a beginner by its name, and the mark of
+//! a helper over its head, which hangs there like that of a guild at war (`net/guild/war_mark.rs`).
 //!
 //! Idea: who comes into view has its marks in its record, the own character has them in
 //! CHARACTER_DATA, and `scenes/game_scene.rs` puts both on. After that 0xB402 tells of each
@@ -6,7 +7,7 @@
 
 use bevy::prelude::*;
 
-use packets::agent::prelude::{NameFlagsUpdate, NAME_FLAG_BEGINNER};
+use packets::agent::prelude::{NameFlagsUpdate, NAME_FLAG_BEGINNER, NAME_FLAG_HELPER};
 
 use crate::plugins::net::entities::NetworkEntities;
 
@@ -18,13 +19,17 @@ impl Plugin for NameFlagsPlugin {
     }
 }
 
-/// What a player has by its name.
+/// Which marks a player has.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct NameFlags(pub u8);
 
 impl NameFlags {
     pub fn beginner(self) -> bool {
         self.0 & NAME_FLAG_BEGINNER != 0
+    }
+
+    pub fn helper(self) -> bool {
+        self.0 & NAME_FLAG_HELPER != 0
     }
 }
 

@@ -21,7 +21,7 @@
 #
 # This is the ONLY workflow in this repo that writes to the repository. It is still not
 # a merge gate, and it does not run `make ci`: the three builds are the only check, so
-# a release can ship code whose tests were never run in CI (BACKLOG EP-02.1).
+# a release can ship code whose tests were never run in CI.
 name: release
 
 on:

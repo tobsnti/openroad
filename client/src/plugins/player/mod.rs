@@ -82,7 +82,7 @@ const DATA_RUN_SPEED: f32 = 50.0;
 /// What the live server multiplies a player's authored speed by before sending
 /// it. Measured from `packet_dump/0x30d0.log`: characterdata 50 arrives as a
 /// base 100 (110/120 when buffed), while a COS arrives at its authored value
-/// unscaled — see `docs/re/systems/mount.md`.
+/// unscaled.
 const SERVER_PLAYER_SPEED_FACTOR: f32 = 2.0;
 
 /// Move speed for the offline sandbox (`SceneState::WorldSandbox` and the other
@@ -1239,16 +1239,15 @@ fn drive_character_animation(
             .map(|(typ, anim)| (typ, anim.file_index as usize, animation_events(anim)))
             .collect();
         // The flinch clips, in DAMAGE1, DAMAGE2 order; sparse (only ~480/267
-        // of the corpus's groups carry them, docs/re/formats/
-        // anim-state-coverage.md §2), so an empty list is normal.
+        // of the corpus's groups carry them), so an empty list is normal.
         let damage_entries: Vec<(u32, usize)> = ANIM_TYPE_DAMAGE
             .iter()
             .filter_map(|&typ| Some((typ, resource.find_animation(group, typ)?)))
             .collect();
         let die_idx = resource.find_animation(group, ANIM_TYPE_DIE);
         let pickup_idx = resource.find_animation(group, ANIM_TYPE_PICKUP);
-        // Optional like WALK — 181 of the corpus's groups carry a stun loop
-        // (`docs/re/formats/anim-state-coverage.md` §2); the rest keep standing.
+        // Optional like WALK — 181 of the corpus's groups carry a stun loop;
+        // the rest keep standing.
         let stun_idx = resource.find_animation(group, ANIM_TYPE_STUN);
         let sit_entries: Vec<(u32, usize)> = sit::CLIPS
             .iter()
@@ -1646,6 +1645,18 @@ fn rebuild_stance_on_weapon_change(
     }
 }
 
+/// The clips of this body start anew, as those of one that just came: who died meanwhile lies
+/// there ([`lay_out_fallen_bodies`]).
+pub(crate) fn start_clips_anew(body: &mut EntityWorldMut) {
+    body.remove::<(
+        MovementAnims,
+        OneShotAttack,
+        ChargingCast,
+        KnockedDown,
+        DeadWrapper,
+    )>();
+}
+
 /// The group of the weapon and the set of the costume.
 type Stance<'a> = (Option<&'a str>, Option<&'a CostumeClips>);
 
@@ -2031,6 +2042,7 @@ fn play_skill_swings(
                     amount: damage.per_hit,
                     critical: false,
                     blocked: false,
+                    resisted: false,
                     killing_blow: false,
                     set: damage.set,
                     // The offline simulation has no wire to read displacement
@@ -2469,10 +2481,11 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// - an **avoided hit** (`blocked`), which landed nothing: there is no blow to
 ///   recoil from. The original answers a block with its own DEFENCE clip (anim
 ///   type 22, shipped by 78 of the corpus's groups), which we deliberately do
-///   not play — see `docs/re/formats/anim-state-coverage.md`. Reusing the
-///   DAMAGE flinch instead would be wrong twice over: wrong clip, and a body
+///   not play. Reusing the DAMAGE flinch instead would
+///   be wrong twice over: wrong clip, and a body
 ///   twitching through its own combo on every blocked hit, which is exactly
 ///   the interruption this pass is here to remove.
+/// - a hit that **took nothing**, but may have brought a state [F OpenVSRO, e404152d5].
 /// - what an **ailment** takes, which is no blow: the original only shows the
 ///   number [F OpenVSRO, e404152d5].
 /// - a **part** of a hit on another, which no blow at this body went with [U].
@@ -2482,7 +2495,7 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
     let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
-    landing_delay(popup).filter(|_| !falls)
+    landing_delay(popup).filter(|_| popup.amount > 0 && !falls)
 }
 
 /// How long until the blow of a popup lands on a body that survives it, `None` where none does.
@@ -3114,6 +3127,7 @@ mod test {
             amount: 7,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow,
             set: crate::plugins::combat::HitcountSet::Received,
             knockdown: knockdown.then_some(crate::plugins::combat::KnockdownHit {
@@ -3570,6 +3584,13 @@ mod test {
             ..hit.clone()
         };
         assert_eq!(reaction_delay(&blocked), None);
+        // ...nor one that brings a state alone, though the body gets ready for the fight.
+        let state = DamagePopup {
+            amount: 0,
+            ..hit.clone()
+        };
+        assert_eq!(reaction_delay(&state), None);
+        assert_eq!(landing_delay(&state), Some(0.4));
         // ...nor does what an ailment takes, or a part of a hit on another.
         let by_fire = HitcountSet::Ailment { on_monster: true };
         for set in [by_fire, HitcountSet::Part { own: true }] {

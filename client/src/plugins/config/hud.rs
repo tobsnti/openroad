@@ -6,8 +6,8 @@ use serde::Deserialize;
 ///
 /// The original leaves this genuinely unresolved: all three
 /// `CIFStaticWithPictureClip` portrait controls carry `DDJ=""`, so the art is
-/// picked in code (`docs/re/ui/hud-party-window.md` §9-U1). Decoding the
-/// candidate art settles what it is *not* — `pt_face.ddj` is a flat opaque
+/// picked in code. Decoding the candidate art settles
+/// what it is *not* — `pt_face.ddj` is a flat opaque
 /// black 28x28 plate, `qpt_face.ddj` an opaque black disc, `pt_no_face.ddj` a
 /// translucent placeholder and the `qpt_face_faraway_*` family an opacity
 /// ladder of one blue disc. None of them is a face, so they are the backdrop
@@ -81,9 +81,9 @@ pub struct HudSettings {
     pub skill_window_native_grid: bool,
     /// Vitals percentage at or below which the mini-info's animated low-HP/MP
     /// warning overlays (`ifplayerminiinfo.txt` ids 77/78) light up. The
-    /// original ships the whole animation in data but no threshold
-    /// (`docs/re/ui/hud-player-mini-info.md` §9), so this is a knob, not a
-    /// constant; `0` (the default) keeps the overlays off entirely.
+    /// original ships the whole animation in data but no threshold,
+    /// so this is a knob, not a constant; `0` (the
+    /// default) keeps the overlays off entirely.
     pub low_vitals_caution_percent: u8,
     /// Beep (`UI / SND_WARNING`) when HP or MP falls to
     /// [`Self::low_vitals_caution_percent`], once per drop. That threshold is
@@ -96,8 +96,8 @@ pub struct HudSettings {
     pub region_banner_seconds: f32,
     /// Seconds a `CIFNotify` toast stays up, the last two of them fading out:
     /// 7 in the original [F OpenVSRO, e404152d5: CIFNotify::ShowNotification,
-    /// CIFNotify::UpdateChildrenAndOrder]. The resinfo has no timer field
-    /// (`docs/re/ui/notify-toast-widgets.md` §3.2); `0` disables toasts.
+    /// CIFNotify::UpdateChildrenAndOrder]. The resinfo has no timer field;
+    /// `0` disables toasts.
     pub toast_seconds: f32,
     /// The uniform multiplier applied to every HUD surface's transcribed
     /// geometry. **Not** a value from the original: vanilla authors its rects
@@ -106,7 +106,8 @@ pub struct HudSettings {
     /// (`plugins::hud::scale`). 1.5 is what the whole HUD was built against;
     /// raise it on a HiDPI screen, set it to 1.0 for the original's own pixel
     /// sizes. Must be finite and > 0 or it is refused with a warning. A change
-    /// while the game runs applies at once, through `UiScale`.
+    /// while the game runs applies at once, through `UiScale`. A window too
+    /// small for 800x600 pixels of the original at this scale has a smaller one.
     pub hud_scale: f32,
     /// Restore the original's warning tint. The original gives
     /// `GDR_WARNING_WND` the byte-identical `Color` of `GDR_UPDATE_QUEST_INFO`
@@ -118,9 +119,9 @@ pub struct HudSettings {
     ///
     /// **A stated deviation, and the default.** The original draws it always:
     /// `GDR_PMI_BTN_STATUP` carries `Style=0` while all fifteen
-    /// conditionally-drawn decorations of that tree carry `Style=64`
-    /// (`docs/re/ui/hud-player-mini-info.md` §3), and it ships a `_disable`
-    /// art variant for exactly this state. We hide it because a permanently
+    /// conditionally-drawn decorations of that tree carry `Style=64`,
+    /// and it ships a `_disable` art variant for exactly
+    /// this state. We hide it because a permanently
     /// greyed button is a control that is almost never actionable — the wallet
     /// is empty for every minute between level-ups — and a `+` that appears
     /// only when there is something to spend is itself the notification.

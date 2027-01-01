@@ -16,27 +16,27 @@ use crate::plugins::textdata::ClientMagicOptions;
 
 const EQUIPMENT_FIRST: Row = (
     "UIIT_MSG_REINFORCERR_LOAD_EQUIP_FIRST",
-    "Put in the equipment item first before putting other materials.",
+    "Put the equipment in first, then the materials.",
 );
 const ELIXIR_FIRST: Row = (
     "UIIT_MSG_REINFORCE_NOT_LOAD_INGREDIENT",
-    "You have to put Stones or elixir, which you want to apply.",
+    "Put in the stone or elixir you want to use.",
 );
 const NO_STONE: Row = (
     "UIIT_MSG_ENCHANT_SLOT_MISMATCH_MAGICSTONE",
-    "Item is not for attribute grant.",
+    "This item gives no attribute.",
 );
 const OTHER_KIND: Row = (
     "UIIT_STRGERR_CANNOT_BE_USED_TO_TARGET",
-    "The type does not suit the corresponding item.",
+    "This type does not go with the item.",
 );
 const NOT_TAKEN_APART: Row = (
     "UIIT_MSG_ENCHANTERR_RONDO2_DISSOLVE_EQUIPITEM",
-    "Destroyer rondo is used to disjoint equipment items.",
+    "A Destroyer Rondo takes equipment apart.",
 );
 const TABLET_FIRST: Row = (
     "UIIT_MSG_ENCHANT_LOAD_TABLET_FIRST",
-    "You have to put tablet first.",
+    "Put the tablet in first.",
 );
 
 /// Why `item` cannot lie in slot `index` of `page`, or `None` if it can. `equip` lies

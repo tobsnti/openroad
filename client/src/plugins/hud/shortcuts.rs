@@ -168,15 +168,15 @@ pub fn see_target(
 const SIGHTS_TOLD: [(&str, &str); 3] = [
     (
         "UIIT_STT_CHANGED_SIGHT_FREE_DESC",
-        "Camera angle has been set to Free visual point",
+        "The camera now moves freely",
     ),
     (
         "UIIT_STT_CHANGED_SIGHT_THIRD_PERSON_DESC",
-        "Camera angle has been set to Fixed behind of character",
+        "The camera now stays behind your character",
     ),
     (
         "UIIT_STT_CHANGED_SIGHT_QUARTER_VIEW_DESC",
-        "Camera angle has been set to Fixed height point",
+        "The camera now keeps its height",
     ),
 ];
 

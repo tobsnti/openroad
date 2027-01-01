@@ -25,21 +25,18 @@ use packets::agent::quest::TalkMenu;
 
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::cursor::interactions::npcs::TalkStarted;
+use crate::plugins::cursor::interactions::npcs::{TalkStarted, TALK_REACH};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::arena::{ArenaManager, ArenaRound};
 use crate::plugins::hud::npc_dialog::cave::CaveState;
 use crate::plugins::hud::npc_dialog::flag_war::FlagWarHost;
 use crate::plugins::hud::npc_dialog::taxes::NpcTax;
 use crate::plugins::hud::npc_dialog::winch::WinchGate;
-use crate::plugins::net::entities::{CharacterRef, NetworkId};
+use crate::plugins::hud::shrine_war::told_ahead;
+use crate::plugins::net::entities::{CharacterRef, Gate, NetworkId};
 use crate::plugins::net::job::OwnTrade;
-use crate::plugins::player::Player;
+use crate::plugins::player::{Player, PlayerMoveOrder};
 use crate::plugins::textdata::Tables;
-
-/// Walking this far (render units) from the NPC ends the session, matching
-/// vanilla's auto-close.
-const WALK_AWAY_DISTANCE: f32 = 80.0;
 
 /// The option of an NPC that has something to talk about
 /// [F OpenVSRO, e404152d5].
@@ -193,7 +190,7 @@ pub fn on_talk_started(
 /// 0xB045: the NPC of the dialog says what it offers this character.
 pub fn on_select_answer(
     mut answers: MessageReader<SelectEntityResponse>,
-    npcs: Query<(&NetworkId, Option<&CharacterRef>)>,
+    npcs: Query<(&NetworkId, Option<&CharacterRef>, Has<Gate>)>,
     tables: Res<Tables>,
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
@@ -204,8 +201,15 @@ pub fn on_select_answer(
         let mut open = state.clone();
         if let NpcDialogState::Open { npc, offers, .. } = &mut open {
             let known = npcs.get(*npc).ok();
-            if let Some((_, model)) = known.filter(|(id, _)| id.0 == answer.unique_id) {
-                *offers = answer.talk_options().to_vec();
+            let known = known.filter(|(id, ..)| id.0 == answer.unique_id);
+            if let Some((_, model, is_gate)) = known {
+                *offers = match model.filter(|_| is_gate) {
+                    Some(building) => {
+                        let building = tables.teleport.owner_codename(building.0 as i32);
+                        answer.gate_services(told_ahead(building)).to_vec()
+                    }
+                    None => answer.talk_options().to_vec(),
+                };
                 trade.safe_trades = answer.safe_trades();
                 gate.0 = answer.gate_state();
                 arena.0 = answer.arena();
@@ -331,20 +335,25 @@ pub fn close_on_deselect(
     }
 }
 
-/// End the session when the player walks out of range.
+/// A walk of the player's own ends the session [F OpenVSRO, e404152d5:
+/// CGInterface], and so does being out of the server's reach.
 pub fn close_on_walk_away(
+    mut walks: MessageReader<PlayerMoveOrder>,
     players: Query<&Transform, With<Player>>,
     npcs: Query<(&Transform, &NetworkId), Without<Player>>,
     out: NetOut,
     mut state: ResMut<NpcDialogState>,
 ) {
+    let walks = walks.read().count() > 0;
     let NpcDialogState::Open { npc, .. } = *state else {
         return;
     };
     let (Ok(player), Ok((npc_tf, id))) = (players.single(), npcs.get(npc)) else {
         return;
     };
-    if player.translation.xz().distance(npc_tf.translation.xz()) > WALK_AWAY_DISTANCE {
+    let distance = player.translation.xz().distance(npc_tf.translation.xz());
+    // The order that a talk has just begun with was the way to it.
+    if distance > TALK_REACH || (walks && !state.is_changed()) {
         debug!("npc talk: walked away, closing dialog");
         out.send(CloseTalkRequest { unique_id: id.0 });
         *state = NpcDialogState::Closed;
@@ -357,6 +366,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::siege::test::{jangan, NPC};
     use bytes::Bytes;
+    use packets::agent::entity_spawn::Pass;
     use packets::agent::flagwar::FlagWarOffer;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
@@ -386,6 +396,31 @@ mod test {
         app
     }
 
+    /// It went on from up to 300 away and ended from 80, so behind a lantern it closed as it opened.
+    #[test]
+    fn a_talk_ends_with_a_walk_or_out_of_reach() {
+        for (distance, walks, goes_on) in [
+            (TALK_REACH - 1.0, false, true),
+            (TALK_REACH + 1.0, false, false),
+            (10.0, true, false),
+        ] {
+            let mut app = app();
+            app.add_message::<PlayerMoveOrder>()
+                .add_systems(Update, close_on_walk_away);
+            let npc = app.world().resource::<NpcDialogState>().npc();
+            let mut npc = app.world_mut().entity_mut(npc.expect("the dialog is open"));
+            npc.insert(Transform::from_xyz(distance, 0.0, 0.0));
+            app.world_mut().spawn((Player, Transform::default()));
+            app.update();
+            if walks {
+                app.world_mut().write_message(PlayerMoveOrder(Vec3::X));
+                app.update();
+            }
+            let state = app.world().resource::<NpcDialogState>();
+            assert_eq!(state.npc().is_some(), goes_on, "{distance} {walks}");
+        }
+    }
+
     #[test]
     fn an_npc_talks_only_if_it_offers_to() {
         let mut app = app();
@@ -406,6 +441,27 @@ mod test {
             };
             assert_eq!(read.contains(&TALK), offers, "{unique_id}: {options:?}");
         }
+    }
+
+    /// Witness: the answer of a vSRO server to a click on the gate of Jangan.
+    #[test]
+    fn a_gate_offers_its_services() {
+        let mut app = app();
+        let npc = app.world().resource::<NpcDialogState>().npc();
+        let gate = Gate {
+            pass: Pass::EVERYBODY,
+            opened_with: 0,
+        };
+        let parts = (CharacterRef(1), gate);
+        app.world_mut().entity_mut(npc.unwrap()).insert(parts);
+        app.world_mut().write_message(SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(&[2, 7, 8, 0, 0]),
+        });
+        app.update();
+        let state = app.world().resource::<NpcDialogState>();
+        assert_eq!(state.listed_offers(), [7, 8]);
     }
 
     /// The byte behind the options. The next NPC has nothing of it before it says so itself.

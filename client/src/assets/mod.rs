@@ -164,10 +164,10 @@ impl Plugin for SroAssetStructsPlugin {
 /// The original's UI faces, which ship in the user's own `Media.pk2` under
 /// `Media/fonts/` — three TrueType files beside the three `0/i/y.dat` bitmap
 /// stubs (100 / 88 / 124 bytes, three glyphs in total, so there is no `.dat`
-/// font to load; `docs/re/ui/localization-and-fonts.md` §3).
+/// font to load).
 ///
 /// Roles are read off the file names themselves, which is all the data
-/// supports: **which `FontIndex` selects which face is `[U]`** (§9-U1), so
+/// supports: **which `FontIndex` selects which face is `[U]`**, so
 /// every slot below resolves through [`FontRole::path`] — a later resolution
 /// is a one-file change, and no size ladder is invented here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,15 +193,13 @@ impl FontRole {
     }
 }
 
-/// The bundled UI face: **Arimo**, OFL 1.1, vendored at
-/// `assets/fonts/Arimo-Variable.ttf` with its license beside it.
+/// The bundled UI face: **Arimo**, vendored at `assets/fonts/Arimo-Variable.ttf`.
 ///
 /// Three properties earned it the slot:
 ///
 /// * **It is an Arial.** Arimo is metric-compatible with Arial (it is the
 ///   Chrome OS substitute, and Liberation Sans 2.x derives from it), so the UI
-///   reads as the Arial the HUD was asked for without shipping a proprietary
-///   Monotype file. This repository ships OFL faces only.
+///   reads as the Arial the HUD was asked for.
 /// * **It is variable** (`wght` axis). Bevy's [`FontWeight`] only synthesizes
 ///   on variable fonts, so one file now covers both the body text and the bold
 ///   emphasis that used to need a second face.
@@ -211,22 +209,16 @@ impl FontRole {
 ///
 /// ⚠️ **The axis is 400…700** — Arimo has no cut below Regular, so
 /// `FontWeight::LIGHT`/`THIN` clamp to 400. Regular is as thin as this face
-/// goes; a genuinely light Arial-metric face does not exist under OFL.
+/// goes.
 ///
 /// ⚠️ **Latin only.** Arimo carries no Hangul, so a server whose item and NPC
 /// names are Korean wants `fonts.pk2_faces: true` (see [`FontRole`]).
-///
-/// History: the face before Fira was `assets/fonts/9.ttf`, removed in #637 —
-/// its `name` table carried an all-rights-reserved MorrisDesign notice
-/// (UTF-16BE, so a raw-ASCII grep does not find it) with no license entry, and
-/// git-tracking it in a GPL-3.0 repository was the exposure, independent of
-/// whether it was used.
 pub const BUNDLED_FALLBACK_FACE: &str = "fonts/Arimo-Variable.ttf";
 
 #[derive(AssetCollection, Resource)]
 #[allow(dead_code)]
 pub struct FontAssets {
-    // These four start on the bundled OFL face so text always renders, and are
+    // These four start on the bundled face so text always renders, and are
     // swapped to the user's PK2 face by `apply_pk2_face` when that is asked
     // for. The slot names mirror the original's `FontIndex` values; the index
     // -> face mapping itself is [U], so all four currently resolve to the same
@@ -304,13 +296,11 @@ mod tests {
 
     use super::*;
 
-    /// #637: the repository must ship only fonts it may redistribute. The
-    /// bundled face is the vendored OFL Arimo, an Arial-metric substitute; the
-    /// original's own faces come from the user's PK2, never from this tree.
+    /// The bundled face is the vendored Arimo, an Arial-metric substitute; the
+    /// original's own faces come from the user's PK2 (#637).
     #[test]
-    fn the_bundled_face_is_the_ofl_one() {
+    fn the_bundled_face_is_arimo() {
         assert_eq!(BUNDLED_FALLBACK_FACE, "fonts/Arimo-Variable.ttf");
-        assert!(!BUNDLED_FALLBACK_FACE.contains("9.ttf"));
     }
 
     /// The bundled face must actually be on disk, be a TrueType file, and be
@@ -342,7 +332,7 @@ mod tests {
             "no `fvar` table: the face is not variable, so FontWeight cannot \
              synthesize the bold the tooltip and nameplates ask for"
         );
-        // and its licence ships beside it, as OFL 1.1 requires
+        // and its notice lies beside it
         assert!(
             std::path::Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -354,9 +344,8 @@ mod tests {
     }
 
     /// The three faces are addressed by role, read off the archive's own file
-    /// names. `FontIndex` -> face stays [U]
-    /// (`docs/re/ui/localization-and-fonts.md` §9-U1), so this mapping is the
-    /// single place a later resolution has to touch.
+    /// names. `FontIndex` -> face stays [U],
+    /// so this mapping is the single place a later resolution has to touch.
     #[test]
     fn font_roles_point_into_the_users_pk2() {
         assert_eq!(FontRole::DefaultUi.path(), "media://fonts/기본서체.ttf");

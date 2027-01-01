@@ -163,9 +163,11 @@ profile.
   `OBJECT_BLOCK_Y_BAND` for storeys of one object, `STAND_TOLERANCE` for
   "am I on this".
 - General blocking uses the plain, non-directional `is_blocked()` (the two
-  block bits). An earlier revision also honoured the flag byte's *directional*
-  bits, which measuring showed to be a no-op by construction (every blocked
-  terrain edge borders void, so the mover is always on the `src` side).
+  block bits). Their direction is a no-op for terrain edges by construction
+  (every blocked one borders void, so the mover is always on the `src` side) and
+  for outlines (all blocked both ways). It counts only for the 26 inner edges of
+  objects that have just one of the bits: the rims of the start places in the
+  arenas let out and not back in (`docs/formats/nvm-jmxvnvm.md`).
 - `Underpass` outline edges *are* honoured, as the fall-off boundary of an
   elevated walkable surface — a bridge railing, a stair side, a wall top. This
   reverses an earlier decision that called `Underpass` non-blocking. Re-measuring

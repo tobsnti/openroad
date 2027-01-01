@@ -4,7 +4,7 @@
 - Keep changes minimal and focused on the user request.
 - Preserve existing architecture and coding style.
 - Avoid adding dependencies unless necessary.
-- Do not modify or delete user-owned assets or proprietary files.
+- Do not modify or delete the user's own game files.
 - For a file or function implementing a non-trivial concept (a shader, an algorithm, a
   non-obvious system interaction), lead with a short comment stating the *idea* of the
   implementation — what it's built on top of and why, not what each line does. A reader should
@@ -61,8 +61,8 @@ extra cargo invocation with different flags or features can mean another full Be
   (client tests in `plugins/`, `net/` and `scenes/` live in the binary's harness:
   `cargo test -p client --bin client <filter>`). `cargo check` is fine for a quick type check,
   but its output is not reused by `cargo build`/`cargo test`, so do not alternate the two.
-- `make gate small` is the gate for every commit (`cargo check --workspace`, ratchets,
-  provenance, layers, features). Run `make gate full` **once**, before opening the PR: it is
+- `make gate small` is the gate for every commit (`cargo check --workspace`, doc-references,
+  ratchets, provenance, layers, features). Run `make gate full` **once**, before opening the PR: it is
   `make ci` plus the two live smokes, it quotes every part's output, and it adds a line to
   `stand.tsv`. It is a heavy run: start it inside the machine lock. `make gate db` runs the
   Postgres tests. `make ci` stays as it was. If a gate fails, re-run only the failing step
@@ -83,56 +83,41 @@ extra cargo invocation with different flags or features can mean another full Be
 - New grouped Make commands must use space-separated subcommands, not hyphenated target names (for example `make pk2 list`, not `make pk2-list`).
 - Avoid destructive git commands unless explicitly requested.
 - Reverting a merged PR: state the reason in one sentence on the revert (defect /
-  visual veto / collateral / precaution) and reopen the issue it closed
+  visual veto / collateral / precaution) and reopen the issue if it closed one
   (`docs/adrs/adr-0010-revert-rationale.md`).
 
-## External sources and licence classes (merge gate)
-- OpenRoad is **GPL-3.0**. If a change was informed by anything outside this repository,
-  **cite the source and its class in the PR** — the class decides what may be used.
-
-| Class | Sources | Allowed use |
-|---|---|---|
-| **MIT** | Veykril/pk2 crate, JMX-File-Editor (C# — structures portable), NVMTerrainExtractor, SRO-2DT-Editor, SR_Db2Media (skilldata cipher), JellyBitz/SilkroadLauncher (C# — launcher opcode names and download flow) | Depend on / port code and structures |
-| **GPL-3.0 / GPL-3.0-or-later** | lobot (GitLab, vSRO 1.188 bot), Mgunbatti/xSilkroad-blender-plugin | Depend on / port code and structures; name the source and its licence in the PR |
-| **GPL-2.0-only** | *(none catalogued yet)* | Treat as **No license** below: GPL-2.0-only cannot be combined into a GPL-3.0 work, so facts and field layouts only |
-| **DBAD** | florian0/SRO_DevKit, go-sro, kahme247/AegisCore-SRO | Port code and structures, with the origin header line below |
-| **No license** (all-rights-reserved by default) | SilkroadDoc wiki, sr_formats, Silkroad-Effect-Viewer, both Blender importers, NVMEditor, threejs-pyside6, srodevs-docs, devtekve Security.cs | Use its facts (opcodes, field orders, enums, constants, formulas, behaviour), marked as below; **never copy code or text** |
-| **AGPL-3.0** | skrillax (server), RSBot, OasisBot | Port code and structures, with the origin header line below. GPL-3.0 §13 permits the combination; the AGPL's network clause then applies to it |
-| **Same-owner workspace** | sibling `sro-rs-client` docs, scripts, stub server | Adopt freely (verify headers when porting code) |
-| **Proprietary** | "Silkroad Origin" mobile remake data | Static inspection of a user-supplied install only; never redistribute, never commit; **not** v1.188 ground truth |
-
-- `CONTRIBUTING.md` is the source of truth for this table; keep the two in step.
-- Ported code opens with a header line `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>`
-  (checked by `scripts/check_provenance.py`), and
-  still keeps out what "What must not enter the repository" lists (the original's
-  addresses, hooks and decompiled text, SRO_DevKit's included). A header line naming a
-  class of the original takes a deliberate line in `FOREIGN_SOURCES`
-  (`scripts/check_re_addresses.py`).
-- AGPL code: the file starts with `// SPDX-License-Identifier: AGPL-3.0-only` (or the
-  source's version), its crate declares `license = "GPL-3.0-or-later AND AGPL-3.0-only"`,
-  and `deny.toml` allows that licence; every other crate stays GPL-3.0-or-later.
+## External sources
+- If a change was informed by anything outside this repository, name the source in the PR.
 - A fact from outside is a basis, not proof: mark it `[F <source>, <version>]` until a
   capture or the original client confirms it.
-- One limit stays: code that no licence allows in a GPL-3.0 work (no licence,
-  GPL-2.0-only, decompiled from the original) is never copied; only its facts are used.
+- Ported code opens with a header line `// Herkunft: <repository>, <commit>, <file>; Lizenz: <licence>`
+  (checked by `scripts/check_provenance.py`) and has an entry in `THIRD-PARTY.md`, which
+  says what may be taken. It still keeps out what the next section lists. A header line
+  naming a class of the original takes a deliberate line in `FOREIGN_SOURCES`
+  (`scripts/check_re_addresses.py`).
+
+## Texts
+- Pages, comments, commits, pull requests and the changelog are about the program: what it
+  does, how and why. Licences are named in `LICENSE`, `THIRD-PARTY.md`, `licenses/`, the
+  header lines and one line of the README, and nowhere else.
 
 ## What must not enter the repository
 - Decompiler output and everything shaped by it: pseudocode, function addresses, the
   original binary's internal source-file names and assert strings. Facts (wire layouts,
-  opcode numbers, field orders) may be written down; the evidence behind them may not.
-- Verbatim copies of the original's data files (`resinfo` trees, `textdata` strings, 2DT
-  tables) — cite the values a change needs, do not transcribe the file.
-- Circumvention detail: key material, key-derivation walkthroughs, anti-cheat internals,
-  passcode mechanics.
-- Third-party proprietary data, including "Silkroad Origin" mobile extracts.
+  opcode numbers, field orders) may be written down.
+- Copies of the game's data files (`resinfo` trees, `textdata` strings, 2DT tables) — cite
+  the values a change needs, do not transcribe the file.
+- Keys and the inside of protections: key material, anti-cheat internals, the mechanics of
+  the second password.
+- Data of other versions, such as the "Silkroad Origin" mobile remake.
+- Pictures and films of the game. They are kept locally.
 - Process documents: roadmaps, dashboards, backlogs, session reports, RE worklogs. Keep
-  them local; the issue tracker carries what is planned.
-- Rationale and the full policy: `CONTRIBUTING.md` § "What this repository does not publish".
+  them local.
+- More on each: `CONTRIBUTING.md` § "What this repository does not publish".
 
 ## Safety
-- Do not add or distribute SRO assets. Users must supply their own.
-- No links or downloads for SRO client data.
+- No game files in the repository and no links to them. Players supply their own.
 - SRO-scene downloads (clients, server files, tools) are frequently trojaned: never execute
   them and never download binaries/archives during research — catalog links only.
 - PK2/data files are read as pure data via our own parsers only.
-- Network testing only against the user's own local stubs — never against live official servers.
+- Network testing only against the user's own local stubs and servers.

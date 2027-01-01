@@ -32,7 +32,7 @@ use super::scrim::cover_with_scrim;
 
 /// Upper bound on the inflated bitmap we are willing to expand, so a hostile or
 /// broken server cannot make us allocate arbitrarily. 64x the stock IBUV image,
-/// which is 200x64 at 1bpp = 1600 bytes (`docs/net-login-gateway.md`).
+/// which is 200x64 at 1bpp = 1600 bytes.
 const MAX_DECOMPRESSED_IMAGE_SIZE: usize = (200 * 64 / 8) * 64;
 
 /// Expand 0x2322's payload into RGBA pixels.
@@ -45,7 +45,7 @@ const MAX_DECOMPRESSED_IMAGE_SIZE: usize = (200 * 64 / 8) * 64;
 /// It is deliberately *not* taken from the packet's `unk_0x32c8` field: that
 /// field is a constant `0x32C8` (13000) in all five `packet_dump/0x2322.log`
 /// samples while the payloads inflate to exactly 1600 bytes at 200x64, so it does
-/// not carry the size despite its old name (`docs/net-login-gateway.md`).
+/// not carry the size despite its old name.
 ///
 /// Returns `None` for any payload whose dimensions or inflated length do not
 /// agree — the window then does not open.
@@ -106,19 +106,18 @@ const CODE_EDIT: &str = "GDR_EDT_CODEIN";
 const ACCEPT: &str = "GDR_BTN_ACCEPT";
 const IMAGE: &str = "GDR_BIC_IMAGECODE";
 const EXPLAIN: &str = "GDR_STA_EXPLAIN";
-/// The text key of `GDR_STA_EXPLAIN`; the fallback is the shipped English row.
+/// The text key of `GDR_STA_EXPLAIN`; the fallback is ours.
 const NOTICE_KEY: &str = "UIIT_STT_GLOBAL_AUTHENTICATION_NOTICE";
 /// The wrong-attempt line of this dialog:
-/// `Media/server_dep/silkroad/textdata/textuisystem.txt:3970` carries
-/// `UIIT_STT_GLOBAL_AUTHENTICATION_INPUT_ERROR` = "Image code entry has failed
-/// %d out of %d times." — the row directly above the password twin
-/// `UIIT_STT_GLOBAL_PASSWORD_INPUT_ERROR` (`:3971`) that `net.rs` uses.
+/// `Media/server_dep/silkroad/textdata/textuisystem.txt:3970`, directly above
+/// its password twin `UIIT_STT_GLOBAL_PASSWORD_INPUT_ERROR` (`:3971`).
 ///
 /// **Fill order is the wire order, `(max_attempts, cur_attempts)`.** That is
-/// the struct's field order (`packets/src/login.rs:248-251`), and the first
-/// wire field goes in the first `%d`, so the sentence reads "failed 6 out of 1
-/// times" for a `6`/`1` rejection. Odd, but it is the original's sentence, and
-/// the original is the tie-breaker wherever we have no stated reason to depart.
+/// the field order of [`WrongAttempt`], and the first wire field goes in the
+/// first `%d`. The original's row therefore names the limit where its sentence
+/// wants the attempt. Odd, but the original is the tie-breaker wherever we have
+/// no stated reason to depart. Our own line names both numbers, so it reads
+/// right in this order.
 const ATTEMPTS_KEY: &str = "UIIT_STT_GLOBAL_AUTHENTICATION_INPUT_ERROR";
 
 /// The decoded captcha image; while it is there, the window is open.
@@ -279,7 +278,7 @@ pub fn follow_the_challenge(
     }
     let notice = tables.ui_strings.get_plain_or(
         NOTICE_KEY,
-        "To prevent auto creation,\nplease enter the number/text as it appears.",
+        "To show that you are not a program,\ntype the numbers or letters you see.",
     );
     screen.set_if_neq(CaptchaScreen { notice });
     windows.open(CaptchaWindow::ID);
@@ -326,7 +325,7 @@ pub fn on_captcha_confirm_response(
             Some(wrong_attempt) => {
                 let template = ui_strings.get_plain_or(
                     ATTEMPTS_KEY,
-                    "Image code entry has failed %d out of %d times.",
+                    "Wrong image code. Tries allowed: %d, used: %d.",
                 );
                 info_text_writer.write(InfoTextV2Update(wrong_attempt_line(
                     &template,
@@ -566,8 +565,7 @@ mod test {
 
     /// A 0x2322 payload in the stock shape the gateway sends: a zlib stream of
     /// `width * height / 8` bytes at 1bpp. `unk_0x32c8` carries the constant the
-    /// real captures carry, so a decoder that still trusted it would fail here
-    /// (`docs/net-login-gateway.md`).
+    /// real captures carry, so a decoder that still trusted it would fail here.
     fn challenge(width: u16, height: u16, bitmap: &[u8]) -> LoginCaptchaChallenge {
         let mut encoder = Encoder::new(Vec::new()).expect("zlib encoder");
         encoder.write_all(bitmap).expect("deflate");
@@ -628,12 +626,11 @@ mod test {
         assert!(decode_captcha_pixels(&challenge(200, 64, &bitmap[..800])).is_none());
     }
 
-    /// Row :3969 verbatim from the user's
-    /// `media://server_dep/silkroad/textdata/textuisystem.txt` — 10 tab-separated
-    /// columns with the English text last.
+    /// A row in the shape of `media://server_dep/silkroad/textdata/textuisystem.txt`
+    /// (:3969): 10 tab-separated columns with the English text last, markup and all.
     const TEXTUISYSTEM_ROWS: &str = concat!(
         "1\tUIIT_STT_GLOBAL_AUTHENTICATION_NOTICE\t\t\t\t\t\t\t\t",
-        "<sml2>To prevent auto creation,<br>please enter the number/text as it appears.</sml2>\r\n",
+        "<sml2>To show that you are not a program,<br>type the numbers or letters you see.</sml2>\r\n",
     );
 
     #[test]
@@ -642,7 +639,7 @@ mod test {
 
         assert_eq!(
             plain_text(strings.get(NOTICE_KEY).expect("notice row")),
-            "To prevent auto creation,\nplease enter the number/text as it appears."
+            "To show that you are not a program,\ntype the numbers or letters you see."
         );
     }
 
@@ -659,7 +656,7 @@ mod test {
     // ---- The wrong-attempt status line ------------------------------------
 
     /// The first wire field goes in the first `%d`: a `max_attempts: 6`,
-    /// `cur_attempts: 1` rejection prints "failed **6 out of 1** times".
+    /// `cur_attempts: 1` rejection prints the 6 before the 1.
     #[test]
     fn the_wrong_attempt_line_prints_the_first_wire_field_first() {
         let rejection = WrongAttempt {
@@ -668,11 +665,8 @@ mod test {
         };
 
         assert_eq!(
-            wrong_attempt_line(
-                "Image code entry has failed %d out of %d times.",
-                &rejection
-            ),
-            "Image code entry has failed 6 out of 1 times."
+            wrong_attempt_line("Wrong image code. Tries allowed: %d, used: %d.", &rejection),
+            "Wrong image code. Tries allowed: 6, used: 1."
         );
     }
 

@@ -45,7 +45,7 @@ const HEARD: [u16; 9] = [
 ];
 
 /// A place on the ground in the game's units, across regions.
-type Spot = [f64; 2];
+pub type Spot = [f64; 2];
 
 /// How much farther a foe counts for every bot that strikes it already: a side spreads
 /// over the other instead of falling on one.

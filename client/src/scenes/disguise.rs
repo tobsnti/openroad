@@ -29,7 +29,7 @@ use crate::plugins::net::entities::{NetworkEntities, NetworkId};
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::shapes::Turning;
-use crate::plugins::player::Player;
+use crate::plugins::player::{start_clips_anew, Player};
 use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
 use crate::plugins::textdata::Tables;
 
@@ -68,7 +68,7 @@ enum Change {
 const CHANGED: Row = Row(
     Shown::Line,
     "UIIT_MSG_CHAR_SKIN_CHANGE_SUCCESS",
-    "Your external shape has been successfully changed.",
+    "Your character has a new look.",
 );
 
 pub(super) fn plugin(app: &mut App) {
@@ -162,7 +162,7 @@ fn somebody(tables: &Tables, seed: u64, most: u8) -> Option<Mask> {
         ref_id: *id as u32,
         figure: Some(Figure {
             scale: BodyShape::default().0,
-            items: soldier::gear(tables, body, (weapon, armour), level, hat),
+            worn: soldier::gear(tables, body, (weapon, armour), level, hat),
         }),
     })
 }
@@ -233,13 +233,18 @@ fn looks(world: &World, of: Entity) -> Vec<Entity> {
 
 /// The character's own body goes into the closet, and that of `mask` is to come.
 fn put_on(mut character: EntityWorldMut, mask: Mask, model: String) {
+    // Who comes into view as somebody else is not seen as itself before.
+    let seen = match character.contains::<Turning>() {
+        true => Visibility::Hidden,
+        false => Visibility::Inherited,
+    };
     let (stance, held, shape) = (character.take(), character.take(), character.take());
     let id = character.id();
     let world = character.into_world_mut();
     let closet = (
         Name::new("own looks"),
         Transform::default(),
-        Visibility::default(),
+        seen,
         ChildOf(id),
     );
     let closet = world.spawn(closet).id();
@@ -273,14 +278,14 @@ fn dress(
     mask: &Mask,
 ) {
     let mut body = commands.entity(character);
-    let Some(Figure { scale, items }) = &mask.figure else {
+    let Some(Figure { scale, worn }) = &mask.figure else {
         let bare = PreferredAnimationGroup("default".to_string());
         body.insert((Turning, bare, BodyShape::default()));
         return;
     };
     let stance = PreferredAnimationGroup("sword".to_string());
     body.insert((Turning, stance, BodyShape(*scale)));
-    for item in items {
+    for item in worn {
         let Some(item) = tables.item_data.get(&(*item as i32)) else {
             continue;
         };
@@ -322,9 +327,9 @@ fn unmask(mut character: EntityWorldMut) {
         world.despawn(part);
     }
     for part in looks(world, masked.closet) {
-        world
-            .entity_mut(part)
-            .insert((ChildOf(id), Visibility::Inherited));
+        let mut part = world.entity_mut(part);
+        part.insert((ChildOf(id), Visibility::Inherited));
+        start_clips_anew(&mut part);
     }
     world.despawn(masked.closet);
     for change in masked.later {
@@ -336,5 +341,186 @@ fn unmask(mut character: EntityWorldMut) {
                 world.write_message(took_off);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::asset::AssetPlugin;
+
+    use super::*;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::{test_row, test_skill};
+    use crate::plugins::textdata::{ClientCharacterData, ClientSkillData};
+
+    const ROGUE: u32 = 7;
+    const BUFF: u32 = 40;
+    /// The skill of an essence, and that of a warlock.
+    const ESSENCE: u32 = 1;
+    const ILLUSION: u32 = 2;
+    const WOLF: u32 = 100;
+    /// Two of the bodies that a player can have, of each people.
+    const PEOPLES: [[u32; 2]; 2] = [[11, 12], [21, 22]];
+
+    fn tables() -> Tables {
+        let character = |id: u32, kind: [u32; 3], country: usize, model: &str| {
+            let mut fields = vec!["0".to_string(); 105];
+            let [family, sort, race] = kind;
+            for (field, number) in [(1, id), (9, 1), (10, family), (11, sort), (12, race)] {
+                fields[field] = number.to_string();
+            }
+            fields[14] = country.to_string();
+            fields[52] = model.to_string();
+            (id as i32, test_row(fields))
+        };
+        let wolf = [character(WOLF, [2, 1, 1], 0, "wolf.bsr")];
+        let people = [0, 1].map(|country| {
+            PEOPLES[country].map(|id| character(id, [1, 0, 0], country, "somebody.bsr"))
+        });
+        let rows = wolf.into_iter().chain(people.into_iter().flatten());
+        let skills = [(ESSENCE, "msch 1 0"), (ILLUSION, "msch 3 80")];
+        let skills = skills.map(|(id, params)| (id as i32, test_skill(id as i32, params)));
+        Tables {
+            character_data: ClientCharacterData::from_table(CharacterData(rows.collect())),
+            skill_data: ClientSkillData::from_rows(skills),
+            ..default()
+        }
+    }
+
+    /// A character with a sword in its hand, and its own body.
+    fn rogue() -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<SroResource>()
+            .init_resource::<NetworkEntities>()
+            .insert_resource(tables())
+            .add_message::<DisguiseStarted>()
+            .add_message::<EntityEquip>()
+            .add_message::<EntityUnequip>()
+            .add_systems(
+                Update,
+                (hear, follow_buffs, hold_changes, change_looks, close).chain(),
+            );
+        let rogue = (
+            NetworkId(ROGUE),
+            ActiveBuffs::default(),
+            PreferredAnimationGroup("sword".to_string()),
+        );
+        let rogue = app.world_mut().spawn(rogue).id();
+        let body = AnimationLibrary { entries: vec![] };
+        let body = app.world_mut().spawn((body, ChildOf(rogue))).id();
+        (app, rogue, body)
+    }
+
+    /// The character has these buffs from here, each of its own skill.
+    fn has(app: &mut App, rogue: Entity, buffs: &[(u32, u32)]) {
+        let buffs = buffs.iter().map(|(instance, skill)| BuffInstance {
+            codename: String::new(),
+            timer: Timer::from_seconds(900.0, TimerMode::Once),
+            loop_effects: Vec::new(),
+            icon: None,
+            instance_id: Some(*instance),
+            skill_id: Some(*skill),
+            partner: None,
+        });
+        let buffs = ActiveBuffs(buffs.collect());
+        app.world_mut().entity_mut(rogue).insert(buffs);
+        app.update();
+        app.update();
+    }
+
+    fn becomes_a_wolf(app: &mut App) {
+        app.world_mut().write_message(DisguiseStarted {
+            unique_id: ROGUE,
+            mask: Mask {
+                ref_id: WOLF,
+                figure: None,
+            },
+        });
+        app.update();
+    }
+
+    /// The model that is to come for the character, and how it moves.
+    fn comes(app: &App, rogue: Entity) -> (Option<String>, &str) {
+        let rogue = app.world().entity(rogue);
+        let model = rogue.get::<UnloadedResource>();
+        let model = model.and_then(|model| Some(model.0.path()?.path().display().to_string()));
+        let stance = rogue.get::<PreferredAnimationGroup>();
+        (model, stance.map_or("", |stance| &stance.0))
+    }
+
+    fn parent(app: &App, body: Entity) -> Entity {
+        app.world().get::<ChildOf>(body).unwrap().parent()
+    }
+
+    #[test]
+    fn who_drank_an_essence_looks_like_the_monster_until_that_is_over() {
+        let (mut app, rogue, body) = rogue();
+        has(&mut app, rogue, &[(BUFF, ESSENCE)]);
+        assert_eq!(comes(&app, rogue), (None, "sword"));
+        becomes_a_wolf(&mut app);
+        let wolf = Some("res/wolf.bsr".to_string());
+        assert_eq!(comes(&app, rogue), (wolf, "default"));
+        assert_ne!(parent(&app, body), rogue);
+
+        // The buff that is over ends the looks, and no other does.
+        has(&mut app, rogue, &[(BUFF, ESSENCE)]);
+        assert_ne!(parent(&app, body), rogue);
+        has(&mut app, rogue, &[]);
+        assert_eq!(comes(&app, rogue), (None, "sword"));
+        assert_eq!(parent(&app, body), rogue);
+    }
+
+    #[test]
+    fn what_a_wolf_puts_on_is_seen_once_it_is_none() {
+        let (mut app, rogue, _) = rogue();
+        has(&mut app, rogue, &[(BUFF, ESSENCE)]);
+        becomes_a_wolf(&mut app);
+        let bow = EntityEquip {
+            unique_id: ROGUE,
+            slot: 6,
+            ref_id: 1,
+            opt_level: None,
+        };
+        app.world_mut().write_message(bow);
+        app.update();
+        let told = |app: &mut App| {
+            let mut told = app.world_mut().resource_mut::<Messages<EntityEquip>>();
+            Vec::from_iter(told.drain().map(|put_on| put_on.slot))
+        };
+        assert_eq!(told(&mut app), [6]);
+        has(&mut app, rogue, &[]);
+        assert_eq!(told(&mut app), [6]);
+    }
+
+    /// The server does not tell as whom a warlock goes about.
+    #[test]
+    fn a_warlock_looks_like_the_same_somebody_as_long_as_that_goes_on() {
+        let (mut app, rogue, body) = rogue();
+        has(&mut app, rogue, &[(BUFF, ILLUSION)]);
+        let somebody = |app: &App| app.world().get::<GoesAs>(rogue).map(|it| it.mask.clone());
+        let seen = somebody(&app).expect("whom this client makes up");
+        assert!(PEOPLES.concat().contains(&seen.ref_id));
+        assert_ne!(parent(&app, body), rogue);
+        has(
+            &mut app,
+            rogue,
+            &[(BUFF, ILLUSION), (BUFF + 1, ESSENCE + 90)],
+        );
+        assert_eq!(somebody(&app), Some(seen));
+        has(&mut app, rogue, &[]);
+        assert_eq!(somebody(&app), None);
+        assert_eq!(parent(&app, body), rogue);
+    }
+
+    #[test]
+    fn a_warlock_may_look_like_anybody_of_either_people() {
+        let tables = tables();
+        let ids = (0..99).map(|seed| somebody(&tables, seed, 80).unwrap().ref_id);
+        let mut ids = Vec::from_iter(ids);
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids, PEOPLES.concat());
     }
 }

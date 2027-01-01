@@ -8,34 +8,33 @@
 //! `GDR_STALL_INTERNAL_FRAME` is `11,39,447,440`, so its right edge is
 //! `11+447 = 458 = 467-9` and its bottom `39+440 = 479 = 490-11`, i.e. the
 //! numbers are measured from the *window's* top-left, not from a content
-//! origin (`docs/re/ui/hud-stall-window.md` §3d). Applying this lane's usual
-//! `CONTENT_TOP` convention would shift the whole window down by 36 px, which
-//! the unit doc names as the single most likely silent error here. So the
+//! origin. Applying this lane's usual `CONTENT_TOP` convention
+//! would shift the whole window down by 36 px, which
+//! is the single most likely silent error here. So the
 //! shell is spawned with `content_at: (0, 0)` and every constant below is the
 //! resinfo rect verbatim.
 //!
 //! What the data does *not* say out loud:
 //!
 //! * **The grid is 2 columns x 5 rows at pitch 204x40.** Nothing declares it;
-//!   it is arithmetic on three independent facts (§3f): the divider
+//!   it is arithmetic on three independent facts: the divider
 //!   `GDR_STALL_BGTILE_4` at `226,115,15,201` splits the `423`-wide scroll
 //!   manager as `204 + 15 + 204`; the unreferenced row plates
 //!   `stl_slot_02/05.ddj` are `205x41` opaque, i.e. `204+1` by `40+1` in the
 //!   shared-border idiom; and the row template `ifstallslot.txt` fits inside
-//!   204x40 (max extents 200 and 38). Ten slots is also the wire capacity
-//!   (`docs/re/systems/stall.md:78-80`).
+//!   204x40 (max extents 200 and 38). Ten slots is also the wire capacity.
 //! * **The row plate is drawn code-side.** `ifstallslot.txt` declares no row
 //!   background, which is exactly why `stl_slot_02/05.ddj` are referenced by
 //!   no resinfo file at all. Drawing them is a sourced-from-art decision, not
-//!   an invention (§3f).
-//! * **Two authored overflows are reproduced, not clamped** (§3e): the
+//!   an invention.
+//! * **Two authored overflows are reproduced, not clamped**: the
 //!   greeting plate `stl_slot_03` runs to x=448, 6 px past its background
 //!   tile's right edge (`27+415 = 442`), and the state badge `stl_slot_04`
 //!   reaches y=109, 1 px past `GDR_STALL_BGTILE_1`'s bottom (`55+53 = 108`).
 //!   Both stay inside the internal frame. A tidy implementation would "fix"
 //!   them and stop matching the original.
 //!
-//! Deliberately **not** here, per the ticket and §8 step 7: no colour picker
+//! Deliberately **not** here, per the ticket: no colour picker
 //! (the strings and art ship but no control declares them), and none of the
 //! `stl_purchase_tab_*` / `stl_sale_tab_*` family (dead `FleaMarketMode`
 //! content). The chat under the grid (`GDR_STALL_CHAT`) is `chat.rs`, the
@@ -43,7 +42,7 @@
 //! from [`StallState`], and a click on a listed row asks whether to buy it
 //! (`stock.rs`).
 //!
-//! Accessibility (§8 step 8): the state badge is an icon *and* a text plate
+//! Accessibility: the state badge is an icon *and* a text plate
 //! whose string is runtime-swapped between `UIIT_STT_TRADING_NOW` and
 //! `UIIT_STT_STALL_MODIFYING`. Both strings ship, so the state reaches a
 //! screen reader as text rather than only as an icon swap.
@@ -70,6 +69,7 @@ use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
 use crate::plugins::hud::stall_network::ui::NOT_REPAIRABLE;
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::inventory::is_repairable;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -86,7 +86,7 @@ const INNER_FRAME_CORNER: f32 = 16.0;
 /// verbatim (ids 100..103).
 const BGTILE_1: (f32, f32, f32, f32) = (27.0, 55.0, 415.0, 53.0);
 const BGTILE_2: (f32, f32, f32, f32) = (27.0, 324.0, 415.0, 34.0);
-/// The 5 px seam between the chat module's two panes (§3g) — the block that
+/// The 5 px seam between the chat module's two panes — the block that
 /// looks like decoration and is not.
 const BGTILE_3: (f32, f32, f32, f32) = (326.0, 358.0, 7.0, 105.0);
 const BGTILE_4: (f32, f32, f32, f32) = (226.0, 115.0, 15.0, 201.0);
@@ -100,7 +100,7 @@ const TITLE_PLATE: (f32, f32, f32, f32) = (48.0, 50.0, 308.0, 28.0);
 /// `GDR_BTN_TRADINGSTATE`, `com_button.ddj` 76x24 at `369,51`.
 const TRADING_BUTTON: (f32, f32, f32, f32) = (369.0, 51.0, 76.0, 24.0);
 /// `GDR_STALL_OWNERSTATE_MSG`, `stl_slot_04.ddj` 96x24 at `350,85` — reaches
-/// y=109, 1 px below BGTILE_1 (§3e overflow #2).
+/// y=109, 1 px below BGTILE_1.
 const STATE_BADGE: (f32, f32, f32, f32) = (350.0, 85.0, 96.0, 24.0);
 /// `GDR_STALL_OWNERSTATE_ICON` `354,88,20,20`.
 const STATE_ICON: (f32, f32, f32, f32) = (354.0, 88.0, 20.0, 20.0);
@@ -108,14 +108,13 @@ const STATE_ICON: (f32, f32, f32, f32) = (354.0, 88.0, 20.0, 20.0);
 /// 96x24 plate: x 377->444, y 89->107, immediately right of the icon.
 const STATE_TEXT: (f32, f32, f32, f32) = (377.0, 89.0, 67.0, 18.0);
 
-/// Greeting band: the edit button and the plate that overhangs its tile by
-/// 6 px (§3e overflow #1).
+/// Greeting band: the edit button and the plate that overhangs its tile by 6 px.
 const GREETING_BUTTON: (f32, f32, f32, f32) = (22.0, 328.0, 28.0, 28.0);
 const GREETING_PLATE: (f32, f32, f32, f32) = (48.0, 327.0, 400.0, 28.0);
 
 /// `GDR_STALL_DISPLAY:CIFScrollManager` `22,108,423,216` — the grid host.
 const DISPLAY: (f32, f32, f32, f32) = (22.0, 108.0, 423.0, 216.0);
-/// Column origins and cell pitch, derived in §3f (see the module note).
+/// Column origins and cell pitch, derived in the module note.
 const GRID_COL_X: [f32; 2] = [22.0, 241.0];
 const GRID_Y0: f32 = 115.0;
 const CELL_W: f32 = 204.0;
@@ -128,7 +127,7 @@ pub const STALL_SLOTS: usize = GRID_ROWS * GRID_COLS;
 const ROW_PLATE_W: f32 = 205.0;
 const ROW_PLATE_H: f32 = 41.0;
 
-/// `GDR_STALL_CHAT` `22,357,423,110`, the place of the chat (§3g).
+/// `GDR_STALL_CHAT` `22,357,423,110`, the place of the chat.
 const CHAT_HOST: (f32, f32, f32, f32) = (22.0, 357.0, 423.0, 110.0);
 
 const TITLE_BUTTON_ART: &str = "media://interface/stall/stl_titlebutton";
@@ -138,8 +137,8 @@ const GREETING_PLATE_DDJ: &str = "media://interface/stall/stl_slot_03.ddj";
 const BADGE_DDJ: &str = "media://interface/stall/stl_slot_04.ddj";
 const COM_BUTTON_ART: &str = "media://interface/ifcommon/com_button";
 /// `ifstall.txt:10` names `stl_condition_icon_1.ddj`, which **is not on disk**
-/// (only `_01` and `_02` ship) — a dangling reference in the shipped data
-/// (§9-U2). We draw `_01` for open and `_02` for modifying, which is the only
+/// (only `_01` and `_02` ship) — a dangling reference in the shipped data.
+/// We draw `_01` for open and `_02` for modifying, which is the only
 /// reading under which both files have a purpose.
 const STATE_ICON_OPEN_DDJ: &str = "media://interface/stall/stl_condition_icon_01.ddj";
 const STATE_ICON_MODIFY_DDJ: &str = "media://interface/stall/stl_condition_icon_02.ddj";
@@ -159,7 +158,7 @@ const HALF_SEEN: f32 = 128.0 / 255.0;
 /// The block carries `Rect="183,0,0,0"` — the zero size is this corpus's "the
 /// art decides", as in the mall's own buttons — and the art measures 24x24
 /// (DDS header of all four `stl_edit_button*` states). 183 + 24 = 207 lands
-/// one pixel inside the 208-wide plate texture; the doc's "max extents 200"
+/// one pixel inside the 208-wide plate texture; the "max extents 200" above
 /// counts only the blocks that state a size.
 const MODIFY_BUTTON: (f32, f32, f32, f32) = (183.0, 0.0, 24.0, 24.0);
 
@@ -290,7 +289,7 @@ pub fn spawn_stall_window(
         ui_strings.get_or("UIIT_STT_STALL", "Stall"),
         game_window::WindowGeometry {
             outer: OUTER,
-            // window space, not content space — see the module note (§3d)
+            // window space, not content space — see the module note
             content_at: (0.0, 0.0),
         },
         Some(game_window::InnerFrame {
@@ -298,15 +297,19 @@ pub fn spawn_stall_window(
             rect: INNER_FRAME,
             corner: INNER_FRAME_CORNER,
         }),
-        (180.0, 100.0),
+        default(),
         hud_scale(),
         game_window::GameWindowStyle::default(),
     );
     // No `PersistedWindow`: `wndpos.dat` has exactly ten slots and none of
-    // them is the stall (`docs/re/ui/wndpos-persistence.md` §2 — the registry
-    // row it *does* carry is `GDR_STALL`'s ginterface id, not a file slot), so
+    // them is the stall (the registry row it *does* carry
+    // is `GDR_STALL`'s ginterface id, not a file slot), so
     // opting in would invent an eleventh slot.
-    commands.entity(window.root).insert(StallWindowRoot);
+    // Ours (ADR-0009): the original has it in the middle, over the bag the goods
+    // are dragged out of.
+    commands
+        .entity(window.root)
+        .insert((StallWindowRoot, Stand::LeftMiddle));
     commands
         .entity(window.expect_close_button())
         .observe(super::net::on_stall_close_button);
@@ -455,7 +458,7 @@ pub fn refresh_stall_window(
             ));
 
             // The badge is an icon PLUS text, so the state reaches a screen
-            // reader as words and not only as a swapped icon (§8 step 8).
+            // reader as words and not only as a swapped icon.
             window.spawn(art(STATE_BADGE, BADGE_DDJ));
             window.spawn(art(STATE_ICON, state_icon));
             window.spawn(label(
@@ -1062,7 +1065,7 @@ mod test {
         }
     }
 
-    /// The grid arithmetic of §3f, re-derived from the transcribed numbers so
+    /// The grid arithmetic, re-derived from the transcribed numbers so
     /// a future edit cannot quietly break the three closures that identify it.
     #[test]
     fn the_grid_is_two_columns_of_five_at_pitch_204_by_40() {
@@ -1095,7 +1098,7 @@ mod test {
         assert_eq!(ys, vec![115.0, 155.0, 195.0, 235.0, 275.0]);
     }
 
-    /// Window space, not content space (§3d): the internal frame's closure is
+    /// Window space, not content space: the internal frame's closure is
     /// what proves the convention, so it is asserted rather than trusted.
     #[test]
     fn the_internal_frame_closes_against_the_window_not_a_content_box() {
@@ -1122,7 +1125,7 @@ mod test {
         }
     }
 
-    /// Both authored overflows are reproduced, not clamped (§3e). This test
+    /// Both authored overflows are reproduced, not clamped. This test
     /// exists to fail if someone "fixes" them.
     #[test]
     fn the_two_authored_overflows_are_reproduced() {

@@ -34,7 +34,7 @@ impl Plugin for UiV2Plugin {
                     // the very first frame — before the loading screen has put
                     // `FontAssets`/`ClientUiStrings` in the world. Without this
                     // gate, parameter validation fails on frame 1 and takes the
-                    // whole app down in every scene (§4b class of defect).
+                    // whole app down in every scene.
                     choice_confirm::sync_choice_confirm
                         .run_if(resource_exists::<FontAssets>.and_then(resource_exists::<Tables>)),
                 ),

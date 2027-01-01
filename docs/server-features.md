@@ -823,9 +823,9 @@ more. `server/data/quest_drops.tsv` says how often, where the number of the orig
 the others it is our own choice (`CHANCE`). A monster drops one thing for a quest at most, unless
 that list says otherwise. The NPC takes every piece of it before it pays.
 
-The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
-that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
-guilds instead of monsters, the quest is for kills of characters: a dead one counts by the suit it
+The quests of the job guilds hunt in the shrines of Egypt. Where a line asks for any monster of a
+shrine, it means those that the user's data puts there (`gameworld::SHRINES`). Where it names members
+of the guilds instead, the quest is for kills of characters: a dead one counts by the suit it
 wears and by its level, in the shrines and in the hall in front of them, whatever job who killed it
 has (`slain` in `hunt.rs`). The regions are our choice, since the original has them in its scripts.
 All of them but the visits also bring points for a shrine (`shrine_points` of the `Quest`). What
@@ -910,8 +910,8 @@ bring it to the NPC. When the time is up, or one of the two dies, it is gone, an
 catch another. It does not come along to another place. Who has no traps left gets new ones, with
 some quests only once a day of the world.
 
-Some quests want a collection of talismans to be complete in the collection book. Their line names
-it: "Complete the Burning Abyss collection". The book alone keeps what is in it. The quest asks the
+Some quests want a collection of talismans to be complete in the collection book, and their line
+names it, such as that of the Burning Abyss. The book alone keeps what is in it. The quest asks the
 module of the book (`r.collections`) and hears of a collection that is complete (`r.on_collected`).
 A character that has it already is done with the quest as soon as it takes it.
 

@@ -923,27 +923,27 @@ fn apply_render_scale(
         {
             return;
         }
-        // Resize in place: the cameras already hold this handle, so they stay
-        // valid. The image has no pixels (see `render_scale_image`), so
-        // `resize` only changes its description and the renderer builds a new
-        // texture.
-        if let Some(mut image) = images.get_mut(&state.image) {
-            image.resize(Extent3d {
-                width: size.x,
-                height: size.y,
-                depth_or_array_layers: 1,
-            });
-        }
-        for (_, mut target, mut projection) in &mut world_cameras {
-            if let RenderTarget::Image(image_target) = &mut *target {
-                image_target.scale_factor = target_scale_factor;
+        // Another size is another image, not this one resized. Bevy draws a sprite
+        // with a material, which keeps the texture it was prepared with: the
+        // image changing under it does not prepare it again, and the blit would
+        // show the last frame of the old texture from then on.
+        let image = images.add(render_scale_image(size, config.graphics.bloom.enabled));
+        for (entity, mut target, mut projection) in &mut world_cameras {
+            // the portrait and the paper doll draw into images too, their own
+            if late.contains(&entity) || scaled.contains(entity) {
+                *target = RenderTarget::Image(ImageRenderTarget {
+                    handle: image.clone(),
+                    scale_factor: target_scale_factor,
+                });
                 retarget_notify(&mut projection);
             }
         }
         if let Ok((mut sprite, mut transform)) = blit.single_mut() {
+            sprite.image = image.clone();
             sprite.custom_size = Some(logical);
             transform.translation = Vec3::new(0.0, 0.0, BLIT_Z);
         }
+        state.image = image;
         state.scale = scale;
         state.window_physical = window_physical;
         state.window_scale_factor = window_scale_factor;
@@ -1041,14 +1041,8 @@ const BLIT_Z: f32 = -999.0;
 /// into an 8-bit image would clip exactly the highlights bloom exists to catch,
 /// so the format follows the bloom setting rather than being a fixed default.
 ///
-/// The image holds no pixels. A `RENDER_WORLD`-only image gives its pixels to
-/// the renderer on the first extraction, and the renderer then refuses every
-/// later extraction of an image that has none (`AlreadyExtracted`), so a resize
-/// of an image that began with pixels never reaches the GPU texture.
-/// [`apply_render_scale`] resizes this one in place at every dynamic-resolution
-/// step and window size. Without pixels each extraction is accepted and a
-/// changed size gets a new texture. The cameras draw into it every frame, so it
-/// needs no fill.
+/// The image holds no pixels: the cameras draw into it every frame, so it needs
+/// no fill.
 fn render_scale_image(size: UVec2, hdr: bool) -> Image {
     let format = if hdr {
         TextureFormat::Rgba16Float
@@ -1438,8 +1432,8 @@ fn follow_player_camera(
         return;
     };
 
-    // Third person: the camera angle "is fixed behind the character", so yaw
-    // is re-derived every frame from the character rather than dragged.
+    // Third person: the camera stays behind the character, so yaw is re-derived
+    // every frame from the character rather than dragged.
     if !axes.yaw_is_free {
         rig.yaw = yaw_behind(player);
     }
@@ -1572,15 +1566,15 @@ mod test {
     }
 
     /// The three sight modes are defined by which orbit axis they remove — see
-    /// the `_DESC` strings quoted on [`SightMode`]. If this table ever drifts,
-    /// the pane's descriptions become false advertising.
+    /// the `_DESC` rows named on [`SightMode`]. If this table ever drifts, the
+    /// pane's descriptions become false advertising.
     #[test]
     fn each_sight_mode_removes_the_axis_its_own_description_names() {
-        // "Operates on multidirectional angle control and mouse movement"
+        // `UIIT_STT_SIGHT_FREE_DESC2`: the mouse turns it in every direction.
         let free = sight_axes(SightMode::Free);
         assert!(free.yaw_is_free && free.pitch_is_free);
 
-        // "Camera angle is fixed behind the character"
+        // `UIIT_STT_SIGHT_THIRD_PERSON_DESC2`: it stays behind the character.
         let third = sight_axes(SightMode::ThirdPerson);
         assert!(
             !third.yaw_is_free,
@@ -1588,7 +1582,7 @@ mod test {
         );
         assert!(third.pitch_is_free, "only the yaw is named as fixed");
 
-        // "The height is fixed to this perspective."
+        // `UIIT_STT_SIGHT_QUATER_VIEW_DESC1`: it stays at one height.
         let quarter = sight_axes(SightMode::Quarter);
         assert!(quarter.yaw_is_free, "only the height is named as fixed");
         assert!(!quarter.pitch_is_free);
@@ -2171,17 +2165,49 @@ mod render_scale_tests {
         }
     }
 
-    /// `apply_render_scale` resizes the offscreen image in place. That reaches
-    /// the GPU only for an image without pixels: the renderer takes the pixels
-    /// of a `RENDER_WORLD` image on the first extraction and then refuses every
-    /// later extraction of an image that has none (`AlreadyExtracted`).
+    /// Another scale is another image, for the blit and for every camera on it, also
+    /// for one that came in the same frame. The blit would show the old texture for
+    /// good if the image were resized in place. An offscreen rig keeps its own.
     #[test]
-    fn the_offscreen_image_carries_no_pixels_so_it_can_be_resized() {
-        for hdr in [false, true] {
-            let image = render_scale_image(UVec2::new(64, 64), hdr);
-            assert!(image.data.is_none(), "hdr {hdr}");
-            assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
+    fn another_scale_is_another_image_for_the_cameras_and_the_blit() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        fn shown(world: &World, camera: Entity) -> ImageRenderTarget {
+            match world.get::<RenderTarget>(camera) {
+                Some(RenderTarget::Image(target)) => target.clone(),
+                other => panic!("{other:?}"),
+            }
         }
+        let at = |scale| {
+            let mut config = test_config();
+            config.graphics.render_scale = RenderScale(scale);
+            config
+        };
+        let camera = |target: RenderTarget| (Camera3d::default(), target, Projection::default());
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.spawn((Window::default(), PrimaryWindow));
+        let rig = RenderTarget::Image(Handle::<Image>::default().into());
+        let rig = world.spawn(camera(rig)).id();
+        let view = world.spawn(camera(RenderTarget::default())).id();
+        world.insert_resource(at(0.5));
+        world.run_system_once(apply_render_scale).unwrap();
+        let before = shown(&world, view);
+
+        let late = world.spawn(camera(RenderTarget::default())).id();
+        world.insert_resource(at(0.75));
+        world.run_system_once(apply_render_scale).unwrap();
+
+        let now = shown(&world, view);
+        assert_ne!(now.handle, before.handle);
+        assert_eq!(shown(&world, late), now);
+        let blit = world.resource::<RenderScaleState>().blit;
+        assert_eq!(world.get::<Sprite>(blit).unwrap().image, now.handle);
+        let image = world.resource::<Assets<Image>>().get(&now.handle).unwrap();
+        let window = Window::default();
+        let window = UVec2::new(window.physical_width(), window.physical_height());
+        assert_eq!(image.size(), render_scale_target(window, 1.0, 0.75).0);
+        assert_eq!(shown(&world, rig).scale_factor, 1.0);
     }
 
     /// The pass belongs to the camera that renders the world, and to no other:

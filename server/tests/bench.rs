@@ -240,11 +240,10 @@ fn the_bench_sees_a_character_enter_and_its_rejected_frames() {
         json!({"ref": 1933, "region": 25000, "x": 969.0, "y": 0.0, "z": 369.0, "hp": 54});
     assert_eq!(Value::from_iter(fields), expected);
 
-    // Selecting an entity comes with the NPCs: until then the frame is
-    // reported, not answered.
-    client.send(0x7045, &[0x01, 0x10, 0x00, 0x00], false);
+    // There is no action 12: the frame is reported, not answered.
+    client.send(0x704F, &[12], false);
     let rejected = event(&server.events, "c2s.rejected");
-    let expected = json!({"uid": joined["uid"], "op": "0x7045", "len": 4, "reason": "not_handled"});
+    let expected = json!({"uid": joined["uid"], "op": "0x704F", "len": 1, "reason": "not_handled"});
     let fields = ["uid", "op", "len", "reason"].map(|k| (k, rejected[k].clone()));
     assert_eq!(Value::from_iter(fields), expected);
 
@@ -363,7 +362,7 @@ fn the_log_names_the_world_seed() {
 
 /// Without a manifest next to its textdata the server starts and says the data
 /// are unchecked; with one that a listed file no longer matches it refuses to
-/// start, naming the file (C-BESCHLUSS E-06), while an unlisted file only warns.
+/// start, naming the file, while an unlisted file only warns.
 #[test]
 fn a_textdata_file_the_manifest_does_not_match_ends_the_server() {
     let fixture = fixture_file("no-manifest", &bench_fixture());

@@ -84,7 +84,7 @@ The `BumpEnv → sheen` hunk routes +25 resources into `alpha_is_sheen`
 resource-wide (13 world props, 4 interface idols, 3 potions, 5 mobs — which lose
 their rim, sheen being checked first). That is the same class this project had
 already vetoed two days earlier, in writing:
-`docs/rendering-mobile-shader-comparison.md` row 3 (commit `9ec02d5`,
+row 3 of the mobile shader comparison (commit `9ec02d5`,
 2026-08-10) — *"applied per-resource to every EnvMap resource … which read as
 wrongly shiny in the playtest"*, dropped because 1.188 has no metallicity
 channel. A revert consistent with a written prior decision is a rationale even

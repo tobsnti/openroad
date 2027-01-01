@@ -502,8 +502,9 @@ fn the_monsters_around_come_in_one_group_as_the_client_reads_it() {
 }
 
 /// Selecting a monster the client was shown answers its HP, also for one the
-/// bench placed; a monster the client was not shown is not answered, and a
-/// model that is no monster's is not placed.
+/// bench placed; a monster the client was not shown is refused, and a model
+/// that is no monster's is not placed.
+/// Witness: [F OpenVSRO, e404152d5] alone for the refusal.
 #[test]
 fn a_monster_is_selected_with_its_hp() {
     let mut shard = monster_world();
@@ -539,7 +540,8 @@ fn a_monster_is_selected_with_its_hp() {
     };
     assert_eq!(select(mangnyang), selected(mangnyang));
     assert_eq!(select(placed), selected(placed));
-    assert_eq!(select(far), []);
+    let refused = vec![(0xB045, Bytes::from_static(&[2, 3, 0]))];
+    assert_eq!(select(far), refused);
 }
 
 /// The monster's walk speed: a Mangnyang (8 units per second) sent 32 units

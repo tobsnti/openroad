@@ -1,4 +1,4 @@
-//! The one window service (KONZEPT/06 §6.2.5): `add_window::<W>()` names a
+//! The one window service: `add_window::<W>()` names a
 //! window and its layout, `Windows` opens and closes it.
 //!
 //! Idea: a window is built from data alone. Opening asks for its layout file
@@ -37,9 +37,8 @@ use crate::strings::UiStrings;
 /// The register of the original's windows.
 const REGISTER_FILE: &str = "ginterface.txt";
 
-/// The original's design space: 2,211 of the 2,312 `.2dt` records lie in it
-/// (KONZEPT/06 §6.2.4, A5b §2.2). A window with no place of its own stands in
-/// its middle.
+/// The original's design space: 2,211 of the 2,312 `.2dt` records lie in it.
+/// A window with no place of its own stands in its middle.
 const DESIGN_SPACE: (i32, i32) = (1024, 768);
 
 /// The root of a window the service built.
@@ -187,6 +186,11 @@ pub trait UiStringsSource: Resource {
     fn ui_strings(&self) -> &dyn UiStrings;
 }
 
+/// Here, in `Update`, the windows no longer wanted go. What writes to a part of a window by a
+/// command runs after it, or it writes to one that has just gone.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CloseWindows;
+
 /// The window service; `S` holds the client's text table.
 pub struct WindowServicePlugin<S>(PhantomData<S>);
 
@@ -204,7 +208,10 @@ impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
             .init_resource::<WindowLook>()
             .init_resource::<WindowFades>()
             .add_observer(close_by_its_button)
-            .add_systems(Update, (close_windows, build_windows::<S>).chain())
+            .add_systems(
+                Update,
+                (close_windows.in_set(CloseWindows), build_windows::<S>).chain(),
+            )
             .add_systems(
                 PostUpdate,
                 fade::fade_windows

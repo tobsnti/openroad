@@ -7,8 +7,8 @@ opcodes, the union of its character and player tables).
 
 Cross-checked both ways:
 
-- The client's 320 match `docs/re/net/original-client-message-map.md` entry for entry — two
-  independent routes to the same table, so neither is a transcription accident.
+- The client's 320 match a second list entry for entry — two independent routes to the same
+  table, so neither is a transcription accident.
 - Two opcodes an earlier string-scan reported as server-only, `0x30B1` and `0xB063`, are
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
@@ -33,7 +33,6 @@ None of the 62 has captured frames in `packet_dump/`. Grouped by high byte:
 - **0x31xx** (9): `0x3120`, `0x3122`, `0x3159`, `0x315A`, `0x315B`, `0x315C`, `0x315D`, `0x315E`, `0x3161`
 - **0x32xx** (6): `0x3209`, `0x320A`, `0x320B`, `0x325C`, `0x325D`, `0x325E`
 - **0x34xx** (2): `0x34A7`, `0x34BF`
-- **0x35xx** (1): `0x351E`
 - **0x70xx** (12): `0x700D`, `0x700F`, `0x7022`, `0x702A`, `0x702F`, `0x703F`, `0x706F`, `0x7070`, `0x70B6`, `0x70C4`, `0x70D8`, `0x70ED`
 - **0x71xx** (6): `0x7118`, `0x7119`, `0x7121`, `0x715F`, `0x7160`, `0x716A`
 - **0x73xx** (1): `0x7303`

@@ -5,6 +5,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use packets::agent::prelude::BadStatus;
+use sro_ui::windows::CloseWindows;
 
 use crate::plugins::hud::magic_state_board::{ailment_icon, Bearer, BuffIcon, GaugeSource};
 use crate::plugins::net::entities::EntityAilments;
@@ -156,7 +157,10 @@ pub struct BuffViewerPlugin;
 
 impl Plugin for BuffViewerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, fill_viewers.run_if(super::hud_scenes));
+        app.add_systems(
+            Update,
+            fill_viewers.after(CloseWindows).run_if(super::hud_scenes),
+        );
     }
 }
 

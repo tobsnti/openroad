@@ -114,18 +114,16 @@ impl JobLine {
 
 const JOIN: (&str, &str) = (
     "UIIT_STT_JOBGUILD_JOIN_WINDOW",
-    "Join job league?<br>Other previous job information will reset when you join a league.<br>\
-     You need certain gold depending on your level to join a league.",
+    "Join job league?<br>You lose what you had in an earlier job.<br>How much gold it costs depends on your level.",
 );
 const LEAVE: (&str, &str) = (
     "UIIT_STT_JOBGUILD_WITHD_WINDOW",
-    "Leave job league?<br>The corresponding job information will reset when you leave the \
-     league.<br>Job league you have left cannot be rejoined for 7 days.",
+    "Leave job league?<br>You lose what you have in this job.<br>You can't join this league again for 7 days.",
 );
 
 const REWARD: (&str, &str) = (
     "UIIT_STT_OUTCOME_WINDOW",
-    "You have worked hard for a week.\n[%s]will receive following reward.\nReward : [%s]gold",
+    "That was a good week of work.\nThis is for [%s].\nReward : [%s] gold",
 );
 
 /// How the master tells the player called `name` how much `gold` the guild owes it.

@@ -1,10 +1,9 @@
 # PK2 archive key. REQUIRED — there is no built-in default, and the client
 # refuses to start without one.
 #
-# The archives you point SRO_PATH at are encrypted, so reading them means
-# holding the key that opens them. OpenRoad does not ship that key: it belongs
-# with the game data it decrypts, which is yours, not ours. Supply it here (this
-# file is gitignored) or through the environment, which takes precedence:
+# The archives you point SRO_PATH at are encrypted, and their key is not
+# included. Supply it here (config.yaml is gitignored) or through the
+# environment, which takes precedence:
 #
 #   SRO_PK2_KEY / SRO_PK2_SALT     archive key  (used by client, launcher, tools)
 #   SRO_SVT_KEY / SRO_SVT_SALT     launcher's SV.T version-file key
@@ -13,9 +12,7 @@
 # YAML spelling. Both entries of a pair are required — a key without its salt
 # derives a different cipher and will fail to open the archive.
 #
-# The values for a stock v1.188 client are widely documented; this project does
-# not distribute them. See docs/formats/pk2-jmxpack.md for where the key enters
-# the format.
+# docs/formats/pk2-jmxpack.md says where the key enters the format.
 #pk2:
 #  key: ""
 #  salt: ""
@@ -435,7 +432,7 @@ graphics:
   # lens_flare: true
   # Fireworks over the town you stand in: new_year | always | off. new_year
   # launches them from five minutes before to half an hour after midnight on
-  # New Year's Eve by the server's clock, always whenever you are in a town, off
+  # New Year's Eve by your own clock, always whenever you are in a town, off
   # never: v1.188 only has the firework items a player fires. Applies live. A
   # style key.
   # fireworks: new_year
@@ -492,7 +489,7 @@ graphics:
   # softens, and a smoothing pass already runs over it.
   #
   # At 3440x1440 the frame is fill-bound - cost tracks pixels, not draw calls or
-  # geometry (docs/perf-baselines.md) - so this is the largest lever left. 0.85
+  # geometry - so this is the largest lever left. 0.85
   # is ~28% fewer 3D pixels; 0.75 is ~44% fewer.
   #
   # 1.0 (the default) retargets nothing at all and is byte-identical to having
@@ -593,9 +590,9 @@ combat:
   # both with a fixed dwell.
   #
   # It is derived rather than a constant because no packet in the capture corpus
-  # says how long a body stays down and the original's value lives in its code
-  # (docs/re/formats/anim-state-coverage.md §9). Both fallbacks are real game
-  # data. The column's unit is still unverified, so the derived value is clamped
+  # says how long a body stays down and the original's value lives in its code.
+  # Both fallbacks are real game data. The column's unit
+  # is still unverified, so the derived value is clamped
   # to 5s — see CharacterDataRow::knockdown_recover_secs.
   knockdown_hold_seconds: -1.0
 
@@ -704,7 +701,8 @@ hud:
   low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
-  # a modern display. 1.0 gives the original's own pixel sizes.
+  # a modern display. 1.0 gives the original's own pixel sizes. In a
+  # small window it is less: 800x600 of the original's pixels always fit.
   hud_scale: 1.5
   party:
     # Interpolate member HP/MP from nearby spawned entities instead of the
@@ -746,6 +744,12 @@ scenes:
   # and out over 0.15 s. The original's loading screen goes in one frame and
   # its names pop; false gives that back. A style key.
   # soft_transitions: true
+  # The character creation shows the whole figure between its two bars. In the
+  # original the upper bar covers the crown; false gives that back. A style key.
+  # whole_figure: true
+  # A round shadow under the character of the creation, where the round shadows
+  # are on. The original has none there. A style key.
+  # creation_shadow: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /
@@ -768,8 +772,8 @@ dev_tools: false
 # Separate from dev_tools because that switch also brings the world inspector
 # and the navmesh debug draws, which between them cost double-digit FPS — so
 # every number taken through it described a build nobody plays. Leave this on
-# and dev_tools off to profile the shipping configuration
-# (docs/perf-baselines.md). Restart-only, same reason as above.
+# and dev_tools off to profile the shipping configuration.
+# Restart-only, same reason as above.
 diagnostics: false
 # Europe on a PK2 without European player rows: the data's usableresobjiddata.txt
 # names the ids 14875..=14900 as creatable, but characterdata has no rows for
@@ -903,7 +907,7 @@ input:
 
 # fonts:
   # Which face the HUD draws with. A style key.
-  # false (default): the bundled OFL face, Arimo — metric-compatible with
+  # false (default): the bundled face, Arimo — metric-compatible with
   #   Arial, variable weight, and Regular by default (the HUD used to draw in
   #   Fira Sans *Medium*, which read heavier). Latin only: it has no Hangul.
   # true: load the original's UI face from your own Media.pk2
@@ -911,6 +915,4 @@ input:
   #   when your server's item and NPC names are Korean. If the archive has no
   #   such file, or no PK2 is configured, the bundled face keeps rendering —
   #   text never disappears.
-  # This repository ships only OFL-licensed fonts; the original's faces are
-  # yours to supply, exactly like every other SRO asset.
   # pk2_faces: false

@@ -13,7 +13,7 @@ use crate::features::buff::cast::running;
 use crate::features::combat::api::{barred, stands};
 use crate::features::movement::api::{motion, mount, Motion};
 use crate::features::testing::fight::{learn_for, refused, until_dead};
-use crate::features::testing::{empty_shard, enter, horse_row, wire, HORSE};
+use crate::features::testing::{empty_shard, enter, found_party, horse_row, wire, HORSE};
 use crate::placed::Dropped;
 use crate::refdata::RefData;
 use crate::registrar::Disguise;
@@ -57,7 +57,7 @@ fn data(npcpos: &str) -> RefData {
         learn_for(&mut refdata, line, target);
     }
     let named = [(0, "1"), (1, "10371"), (2, "ITEM_ETC_TRANS_MONSTER")];
-    let kind = [(9, "3"), (10, "2"), (11, "2"), (12, "0")];
+    let kind = [(9, "3"), (10, "2"), (11, "2"), (12, "0"), (13, "180000")];
     let essence = [&named[..], &kind, &[(119, "SKILL_7127")]].concat();
     refdata.add_items(&row(161, &essence)).unwrap();
     refdata
@@ -229,7 +229,7 @@ fn a_rogue_goes_about_as_another_until_he_strikes() {
     let other = &world.player(foe).unwrap().character;
     let figure = Figure {
         scale: other.scale,
-        items: other.equipment.iter().map(|item| item.ref_id).collect(),
+        worn: other.equipment.iter().map(|item| item.ref_id).collect(),
     };
     let mask = Mask {
         ref_id: other.ref_id,
@@ -247,10 +247,12 @@ fn a_rogue_goes_about_as_another_until_he_strikes() {
     assert_eq!(world.disguise(hero), None);
 }
 
-/// Nor does who is above the level of the skill [F OpenVSRO, e404152d5].
+/// Nor does who is above the level of the skill. Both are in one party, for outside of it nobody
+/// without a cape can do anything for who wears one [F OpenVSRO, e404152d5].
 #[test]
 fn who_wears_a_cape_lends_nobody_his_looks() {
-    let (mut world, [(a, _), (b, foe)]) = two("");
+    let (mut world, [(a, hero), (b, foe)]) = two("");
+    found_party(&mut world, &[(a, hero), (b, foe)], 0);
     let level = |world: &mut World, level| {
         world.player_mut(foe).unwrap().character.level = level;
     };

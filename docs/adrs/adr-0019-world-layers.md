@@ -1,7 +1,7 @@
 # ADR 0019: Layers: worlds that lie over each other
 
 Date: 2026-12-28
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -69,3 +69,14 @@ In the shared world nothing changes, neither a frame nor the course of anything.
 - A test puts a character into a copy with `place.in_layer(Layer::copy(63, 1))`.
 - Reverting: the field and the two checks go, and with them whatever uses a copy. The store
   has nothing of it.
+
+## Amendment (2027-01-01): what was built
+
+The layers are there as decided. Copies are opened and closed now
+([`copies.rs`](../../server/src/features/travel/copies.rs)): who opens one says how long it is
+there, and when its time is up, everybody in it goes back to their lasting place. One part came out
+differently:
+
+- **Some modules do look at the layer** (decision 2), for two questions that are not about distance:
+  who is in this copy, and is this the shared world at all. A reverse return scroll, for one, does
+  not work in a copy.

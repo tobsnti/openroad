@@ -23,7 +23,7 @@ pub(in crate::plugins::hud) const SHOWN: [i32; 3] = [WORDS, YES, NO];
 
 const QUESTION: &[UiText] = &[(
     "UIIT_MSG_CANNOT_BUYBACK_ITEM_SELL",
-    "This item is not available for repurchase. Are you sure you want to sell the item?",
+    "You can't buy this item back. Sell it anyway?",
 )];
 
 /// The sale that waits for a yes.
@@ -142,7 +142,7 @@ mod tests {
             if item == GARLIC {
                 file_comes(&mut app);
                 let words = text_on(app.world_mut(), WORDS).expect("the question");
-                assert!(words.starts_with("This item is not available for repurchase."));
+                assert!(words.starts_with("You can't buy this item back."));
             }
             if let Some(answer) = answer {
                 let entity = control(app.world_mut(), answer).expect("the box is drawn");

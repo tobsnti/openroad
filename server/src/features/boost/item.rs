@@ -16,7 +16,7 @@ pub(super) fn register(r: &mut Registrar) {
 /// and for an item whose parameter it does not know [U].
 const UNKNOWN: u16 = 0x183E;
 
-/// "The selected item cannot be used together or the skill is already in use."
+/// One of its kind works already (`UIIT_SKILL_USE_FAIL_OVERLAP`).
 const OVERLAPS: u16 = 0x1894;
 
 /// What the item `item` (TypeIDs 3/3/3/10) gives [V PK2].

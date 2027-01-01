@@ -22,6 +22,7 @@ use crate::plugins::hud::minimap::MinimapDungeonContext;
 use crate::plugins::hud::quest::model::{QuestJournal, QuestWindowState};
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::net::academy::AcademyRoster;
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::Player;
@@ -145,12 +146,11 @@ pub fn party_markers(roster: &PartyRoster, own_name: Option<&str>) -> Vec<MapMar
 /// Rebuild the party marker entries whenever the roster changes.
 ///
 /// The roster resource lives in the networking plugin, which a HUD-only test
-/// app need not have — hence the optional lookup. The player query is fallible
-/// for the same reason, and a missing local player simply means no name to
-/// filter on (see [`party_markers`]).
+/// app need not have — hence the optional lookup. A missing local player simply
+/// means no name to filter on (see [`party_markers`]).
 pub fn sync_party_markers(
     roster: Option<Res<PartyRoster>>,
-    player: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
     mut markers: ResMut<MapMarkers>,
 ) {
     let Some(roster) = roster else {
@@ -159,9 +159,8 @@ pub fn sync_party_markers(
     if !roster.is_changed() {
         return;
     }
-    let own_name = player.single().ok().map(|name| name.0.as_str());
     markers.0.retain(|marker| marker.kind != MarkerKind::Party);
-    markers.0.extend(party_markers(&roster, own_name));
+    markers.0.extend(party_markers(&roster, own_name.get()));
 }
 
 /// The members of the academy as [`party_markers`] has those of the party. Who is

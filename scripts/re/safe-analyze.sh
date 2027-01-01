@@ -10,9 +10,9 @@
 # report.json. Everything the target could try (exfiltrate, escalate, fork-bomb,
 # zip-bomb, write to the host) is denied by a docker flag, not by trust.
 #
-# Ported from the same-owner sibling workspace sro-rs-client/scripts/safe-analyze.sh
-# (spec: docs/re/machinery/safe-analyze-port.md). The container envelope is verbatim;
-# the deltas are: quarantine root is parameterized (OPENROAD_QUARANTINE_DIR) and there
+# Ported from the same-owner sibling workspace sro-rs-client/scripts/safe-analyze.sh.
+# The container envelope is verbatim; the deltas are: quarantine
+# root is parameterized (OPENROAD_QUARANTINE_DIR) and there
 # is deliberately NO download path — the script accepts local paths only.
 #
 # Build (first time / refresh sigs):  scripts/re/safe-analyze.sh --build
@@ -64,7 +64,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # HARD BOUND: no remote fetch. The sibling's vsro-fetch.sh had a `curl -L` branch;
-# it is deliberately not ported (spec §8 Delta A) — agents and tooling never
+# it is deliberately not ported — agents and tooling never
 # download binaries. A URL is rejected rather than fetched.
 if [[ "${INPUT}" == *://* ]]; then
   echo "refusing a URL: this tool never downloads. Pass a local path." >&2

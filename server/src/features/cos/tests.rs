@@ -31,6 +31,7 @@ use crate::features::testing::{
     REGION,
 };
 use crate::features::travel::api::{start_scroll, Destination};
+use crate::outfit;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -206,8 +207,8 @@ fn a_rider_and_its_horse_come_and_go_together() {
 }
 
 /// The scroll is not used up. In turn: a fight, a murder, a job missing, a dungeon, a
-/// character that sits, a working return scroll and a level too low; each is
-/// asked before those that hold already. Then the saddle.
+/// change of the cape and of the suit, a character that sits, a working return scroll
+/// and a level too low; each is asked before those that hold already. Then the saddle.
 #[test]
 fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     let refused = |scene: &mut Scene, slot: u8, code: &str| {
@@ -228,6 +229,11 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     refused(&mut scene, TRANSPORT_SCROLL, "4918");
     scene.character_mut(0).position.region = 0x8001;
     refused(&mut scene, TRANSPORT_SCROLL, "7918");
+    for (change, code) in [(outfit::CAPE, "AD18"), (outfit::SUIT, "9D18")] {
+        outfit::break_off(&mut scene.world, uid);
+        outfit::begin(&mut scene.world, uid, change, |_, _| {});
+        refused(&mut scene, TRANSPORT_SCROLL, code);
+    }
     sit(&mut scene.world, uid);
     refused(&mut scene, TRANSPORT_SCROLL, "0500");
     for (to, code) in [

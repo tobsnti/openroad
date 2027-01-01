@@ -7,7 +7,7 @@
 //! `UIIT_MSG_STATE_*` templates in `textuisystem.txt` (lines 1588-4156, all
 //! `enable=1`), **16 of them carrying printf specifiers**, and fills them from
 //! gameplay deltas. Zero of the 69 is referenced by any resinfo file — they are
-//! runtime-only by construction. See `docs/re/ui/hud-system-message.md` §3/§4.4.
+//! runtime-only by construction.
 //!
 //! So the load-bearing piece is the composition rule, and it is what this module
 //! owns: the class taxonomy, a formatter for the original's specifier set and
@@ -26,8 +26,8 @@ pub const SYSTEM_MESSAGE_HISTORY_CAP: usize = 100;
 /// `ifsystemmessage.txt:6`), with their `textuisystem.txt` labels.
 ///
 /// These are classes, not channels: chat's five tabs are a different axis, so
-/// relabelling chat tabs into these loses information (`docs/re/ui/hud-system-message.md`
-/// §3). Which class a template belongs to is not in the data: whoever pushes a
+/// relabelling chat tabs into these loses information.
+/// Which class a template belongs to is not in the data: whoever pushes a
 /// line names the class the original's code gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemMessageClass {
@@ -139,11 +139,10 @@ impl SystemMessageLog {
 /// Fill one `UIIT_MSG_STATE_*` template with its arguments.
 ///
 /// The original's templates are C `printf` strings and use `%s`, `%d`, `%u` and
-/// MSVC's 64-bit `%I64d` (`docs/re/ui/hud-system-message.md` §4.4b, e.g.
-/// `[%I64d]Experience Points gained.`, `[%d]gold gained.`, `Dropped [%s] amount
-/// of gold on the ground.`). Substitution is positional, and the caller supplies
-/// already formatted arguments — the numeric grouping/locale rules are not in
-/// the data.
+/// MSVC's 64-bit `%I64d` (`%I64d` in the row of the
+/// experience, `%d` in the one of the gold, `%s` in that of
+/// dropped gold). Substitution is positional, and the caller supplies already
+/// formatted arguments — the numeric grouping/locale rules are not in the data.
 ///
 /// Deliberately not a printf implementation: unknown specifiers and a short
 /// argument list are left **verbatim** rather than guessed at or panicked on, so
@@ -195,11 +194,10 @@ pub fn format_template(template: &str, args: &[&str]) -> String {
 mod tests {
     use super::*;
 
-    /// The three specifier-carrying templates quoted verbatim in
-    /// `docs/re/ui/hud-system-message.md` §4.4b, at their textuisystem lines.
+    /// A template for each specifier, and the textuisystem line it stands for.
     const GAIN_EXP: &str = "[%I64d]Experience Points gained."; // :1986
     const GAIN_GOLD: &str = "[%d]gold gained."; // :1989
-    const GAIN_GOLD_DROP: &str = "Dropped [%s] amount of gold on the ground."; // :1996
+    const GAIN_GOLD_DROP: &str = "You dropped [%s] gold."; // :1996
 
     #[test]
     fn format_template_fills_the_original_printf_specifiers() {
@@ -210,7 +208,7 @@ mod tests {
         assert_eq!(format_template(GAIN_GOLD, &["250"]), "[250]gold gained.");
         assert_eq!(
             format_template(GAIN_GOLD_DROP, &["1,024"]),
-            "Dropped [1,024] amount of gold on the ground."
+            "You dropped [1,024] gold."
         );
     }
 
@@ -218,7 +216,7 @@ mod tests {
     /// be byte-identical.
     #[test]
     fn format_template_leaves_specifier_free_templates_alone() {
-        let frozen = "You are under frozen status."; // :1612 shape
+        let frozen = "You are frozen."; // :1612 shape
         assert_eq!(format_template(frozen, &[]), frozen);
         assert_eq!(format_template(frozen, &["ignored"]), frozen);
     }

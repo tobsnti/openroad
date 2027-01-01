@@ -176,9 +176,8 @@ pub fn on_stat_spend_ack(
 ///
 /// `[S]`, not `[V]`: it rests on evolex + go-sro (`formulas.go:17-19` embeds it
 /// verbatim, twice) and the recovered Ghidra extract contains no `28`/`4`
-/// constant — see `docs/re/gamedata/stat-progression-formulas.md` §3B. It is
-/// the reference denominator the balance percentage divides by, and nothing
-/// else in the client uses it.
+/// constant. It is the reference denominator the
+/// balance percentage divides by, and nothing else in the client uses it.
 pub fn max_stat(level: u32) -> u32 {
     28 + 4 * level
 }
@@ -192,16 +191,15 @@ pub fn max_stat(level: u32) -> u32 {
 ///
 /// Idea: balance is **not on the wire** — all 492 captured 0x303D bodies are
 /// byte-exact 36 bytes and carry no balance field — so the client derives it.
-/// `docs/re/gamedata/stat-derivation-model.md:182-184` lists that derivation as
-/// legitimate client display-math, unlike the combat formulas, which are
+/// That derivation is legitimate client display-math,
+/// unlike the combat formulas, which are
 /// server-authoritative and never recomputed here.
 ///
 /// This is go-sro's `PhyBalance` (`formulas.go:17-19`) verbatim, including its
 /// `int()` truncation of the *final* value — truncating the quotient instead
 /// disagrees by one at e.g. `(level 1, stat 21)`. It replaces our earlier
 /// `round(200·own/(own+other))` sum-to-200 model, which was one of three
-/// mutually inconsistent candidates recorded as `drift` in
-/// `docs/re/gamedata/client-display-units.md` §3C.
+/// mutually inconsistent candidates.
 ///
 /// **Both sides use this same shape** with the stats swapped. go-sro's own
 /// `MagBalance` (`:21-23`) is *not* a mirror — `100·stat/28 + level·4` is a
@@ -211,8 +209,8 @@ pub fn max_stat(level: u32) -> u32 {
 /// lands in 33…100 by construction. 0x303D's STR/INT include equipment
 /// bonuses, so gear can push a stat past `MaxStat` and the reading past 100 —
 /// which is the likeliest origin of evolex's "caps at 120%" folklore. There is
-/// no `120.0` constant anywhere in the recovered findings
-/// (`client-display-units.md` §3C), so an inflated stat is reported as it
+/// no `120.0` constant anywhere in the recovered findings,
+/// so an inflated stat is reported as it
 /// computes rather than clamped to a number nobody can cite.
 pub fn balance_percent(level: u32, stat: u16) -> u32 {
     let max = max_stat(level) as f64;
@@ -233,8 +231,7 @@ pub fn balance_text(level: u32, stat: u16) -> String {
 mod tests {
     use super::*;
 
-    /// `MaxStat = 28 + 4·level` (`stat-progression-formulas.md` §3B), the
-    /// denominator the whole percentage hangs on.
+    /// `MaxStat = 28 + 4·level`, the denominator the whole percentage hangs on.
     #[test]
     fn the_stat_ceiling_grows_four_per_level_from_twenty_eight() {
         assert_eq!(max_stat(0), 28);
@@ -272,7 +269,7 @@ mod tests {
 
     /// 0x303D's STR/INT carry equipment bonuses, so a stat can exceed its
     /// level's ceiling and the reading can exceed 100. Reported as it computes:
-    /// evolex's 120% cap has no binary anchor (`client-display-units.md` §3C),
+    /// evolex's 120% cap has no binary anchor,
     /// and this test exists to make a future clamp a deliberate, cited change
     /// rather than a quiet one.
     #[test]

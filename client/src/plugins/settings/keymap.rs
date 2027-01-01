@@ -353,7 +353,7 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
 /// The option ids openroad actually consumes today. Kept next to the migrated
 /// call sites' ids so a rename cannot silently unbind a window.
 pub const KEY_CHARACTER: u16 = 3001;
-/// Opens the COS/companion window (`docs/re/ui/cos-pet-window.md`).
+/// Opens the COS/companion window.
 pub const KEY_COS_INFO: u16 = 3016;
 /// Uses the mouse's quickslot, the one left of the bar (`hud::underbar::keys`).
 pub const KEY_MOUSE_QUICK_SLOT: u16 = 3013;
@@ -373,19 +373,18 @@ pub const KEY_ACTION_PANEL: u16 = 3004;
 pub const KEY_QUEST: u16 = 3006;
 pub const KEY_INVENTORY: u16 = 3002;
 pub const KEY_SKILL: u16 = 3003;
-/// Opens the party roster page (`docs/re/ui/hud-party-window.md`). `P` by
-/// default; the dev hotkeys that used to claim `P` unconditionally are behind
+/// Opens the party roster page. `P` by default; the dev
+/// hotkeys that used to claim `P` unconditionally are behind
 /// `dev_tools` now, so the binding is actually reachable.
 pub const KEY_PARTY: u16 = 3005;
-/// Opens the party-matching board (`docs/re/ui/hud-party-matching.md`).
+/// Opens the party-matching board.
 pub const KEY_PARTY_MATCH: u16 = 3026;
 pub const KEY_WORLD_MAP: u16 = 3008;
 pub const KEY_ALCHEMY: u16 = 3027;
 /// Held (not tapped) while the player wants every dropped item in range
-/// labelled — `docs/re/ui/hud-nameplates.md` §1.
+/// labelled.
 pub const KEY_VIEW_DROP_ITEM: u16 = 3012;
-/// Opens the auto-potion configuration window
-/// (`docs/re/ui/autopotion-window.md`).
+/// Opens the auto-potion configuration window.
 pub const KEY_AUTO_POTION: u16 = 3024;
 /// Turns the COS command bar to the next summon.
 pub const KEY_COS_SELECTION: u16 = 3025;
@@ -927,7 +926,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The shipped set must not collide with itself: 26 bound actions, 26
+    /// The shipped set must not collide with itself: 27 bound actions, 27
     /// distinct keys. A silent duplicate would make two windows fight over one
     /// key straight out of the box.
     #[test]
@@ -942,7 +941,7 @@ pub(crate) mod tests {
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), before, "two actions ship on the same key");
-        assert_eq!(before, 26);
+        assert_eq!(before, 27);
     }
 
     /// The defaults the string table names in its own label text, pinned against

@@ -247,6 +247,11 @@ pub fn fill_window(
     }
     if let Some(control) = parts.by_id.get(&SEARCH_FIELD) {
         let hint = parts.text_by_id.get(&SEARCH_FIELD).copied();
+        if let Some(hint) = hint {
+            // The file makes an edit of it, and one writes in ours: it stands where the line will.
+            let at = plate_node(IN_THE_FIELD);
+            commands.entity(hint).insert((Pickable::IGNORE, at));
+        }
         commands.spawn((
             SearchField { hint },
             TextInput,

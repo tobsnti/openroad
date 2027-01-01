@@ -1,4 +1,4 @@
-//! The one reader of the game's tables (C-BESCHLUSS E-06). A row type names
+//! The one reader of the game's tables. A row type names
 //! the files that hold it (`Row::FILES`) and reads its columns in the order of
 //! its fields (`#[derive(Row)]`); a [`Table`] holds the rows of all its files.
 //! Blank lines, `//` comment lines and `#section` headers are no rows. A line that does not read

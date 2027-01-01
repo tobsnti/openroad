@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- What does this change do, and why? Link the ticket: Closes #NN / Part of EP-XX. -->
+<!-- What does this change do, and why? Does it belong to something larger? Part of #NN. -->
 
 ## Evidence
 
@@ -21,9 +21,8 @@
 
 ## Definition of Done
 
-- [ ] `make ci` green (fmt, workspace build + warning policy, opcode ledger, address
-      ratchet, script tests, supply chain, `cargo test --workspace`)
+- [ ] `make ci` green (its steps: `docs/architecture/07-quality.md`)
 - [ ] Visual/gameplay change verified in a scene (`make run <scene>`) — or n/a
 - [ ] Docs updated where behavior/formats/protocol changed (`docs/`, `docs/formats/`, `docs/net-*.md`)
-- [ ] No SRO assets added, linked, or committed; no credentials in dumps/docs
-- [ ] External source used? Cite it and its license class (`CONTRIBUTING.md` / `AGENTS.md`)
+- [ ] No game files, pictures or films added; no credentials in dumps/docs
+- [ ] External source used? Name it (`CONTRIBUTING.md`)

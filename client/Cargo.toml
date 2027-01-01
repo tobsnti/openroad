@@ -46,6 +46,9 @@ wgpu = { version = "30.0.2", default-features = false }
 # to the `low` tier. The version and the one feature Bevy's sysinfo_plugin
 # already pulls in, so again no new crate enters the tree.
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
+# The time at the player's place (util/date.rs), asked of the system. Bevy pulls
+# it in already, so no new crate enters the tree.
+libc = "0.2"
 palette = "0.7.2"
 packets = { path = "../packets", features = ["bevy"] }
 sro_formats = { path = "../sro_formats" }

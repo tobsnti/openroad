@@ -45,23 +45,23 @@ pub fn label(ability: u8) -> (&'static str, &'static str) {
     match ability {
         MERCENARY_DEFENCE => (
             "UIIT_CTL_GUILD_SOLDIER_ABILITY_DEFENSE",
-            "Defense power increase (500,000 gold/50,000 GP)",
+            "More defense (500,000 gold and 50,000 GP)",
         ),
         MERCENARY_ATTACK => (
             "UIIT_CTL_GUILD_SOLDIER_ABILITY_ATTACK",
-            "Attack power increase (500,000 gold/50,000 GP)",
+            "More attack (500,000 gold and 50,000 GP)",
         ),
         MERCENARY_HIT => (
             "UIIT_CTL_GUILD_SOLDIER_ABILITY_HIT",
-            "Accuracy/parry rate increase (500,000 gold/50,000 GP)",
+            "Better accuracy and parry (500,000 gold and 50,000 GP)",
         ),
         MERCENARY_HEALTH => (
             "UIIT_CTL_GUILD_SOLDIER_ABILITY_HEALTH",
-            "Life increase (500,000 gold/50,000 GP)",
+            "More life (500,000 gold and 50,000 GP)",
         ),
         _ => (
             "UIIT_CTL_GUILD_SOLDIER_ABILITY_INITIALIZE",
-            "Guild mercenary ability reset (500,000 gold/ 100,000 GP)",
+            "Clear the abilities (500,000 gold and 100,000 GP)",
         ),
     }
 }
@@ -98,18 +98,15 @@ pub fn speech(has: u8, ui: &ClientUiStrings) -> String {
     let (key, english) = match names.len() {
         0 => (
             "UIIT_MSG_GUILD_SOLDIER_ABILITY_ZERO",
-            "Currently there is no additional mercenary ability. Mercenary can possess maximum 2 \
-             additional abilities.",
+            "The mercenary has no extra ability yet. It can have up to 2.",
         ),
         1 => (
             "UIIT_MSG_GUILD_SOLDIER_ABILITY_ONE",
-            "Currently additional mercenary ability is [%s]. Mercenary can possess maximum 2 \
-             additional abilities.",
+            "The mercenary's extra ability is [%s]. It can have up to 2.",
         ),
         _ => (
             "UIIT_MSG_GUILD_SOLDIER_ABILITY_TWO",
-            "Currently additional mercenary abilities are [%s]/ [%s]. Mercenary can possess \
-             maximum 2 additional abilities.",
+            "The mercenary's extra abilities are [%s] and [%s]. It can have up to 2.",
         ),
     };
     format_template(ui.get_or(key, english), &names)
@@ -118,7 +115,7 @@ pub fn speech(has: u8, ui: &ClientUiStrings) -> String {
 const NOTHING_TO_TAKE: Row = Row(
     Shown::Both,
     "UIIT_MSG_GUILD_SOLDIER_ABILITY_INITIALIZE_ERROR",
-    "There is no added mercenary ability, so cannot be reset.",
+    "The mercenary has no extra ability to clear.",
 );
 
 /// Turns the page for a guild that is of the level for it, and asks the server for an ability,
@@ -186,10 +183,10 @@ mod tests {
     #[test]
     fn the_npc_names_the_abilities_they_have() {
         let says = |has| speech(has, &ClientUiStrings::default());
-        assert!(says(NONE).starts_with("Currently there is no additional mercenary ability."));
+        assert!(says(NONE).starts_with("The mercenary has no extra ability yet."));
         assert!(says(MERCENARY_HIT).contains(" is [Accuracy/parry rate increase]."));
         let two = says(MERCENARY_DEFENCE | MERCENARY_HEALTH);
-        assert!(two.contains(" are [Defense power increase]/ [Life increase]."));
+        assert!(two.contains(" are [Defense power increase] and [Life increase]."));
     }
 
     /// The HUD while the master of a guild of `level` talks to the NPC of the unique id 7.
@@ -269,6 +266,6 @@ mod tests {
         }
         let log = app.world().resource::<SystemMessageLog>();
         let told = |text: &str| log.iter().any(|line| line.text.starts_with(text));
-        assert!(told("There is no added mercenary ability"));
+        assert!(told("The mercenary has no extra ability to clear"));
     }
 }

@@ -17,7 +17,7 @@ pub fn item_gained(name: &str, pieces: Option<u16>, ui: &ClientUiStrings) -> Sys
     };
     let template = ui.get_or(
         "UIIT_MSG_STATE_GET_ITEM_EXPENDABLE",
-        "item [%s %d pieces]gained.",
+        "You got [%s %d pieces].",
     );
     acquired(template, &[name, &pieces.to_string()])
 }
@@ -31,7 +31,7 @@ pub fn item_distributed(
 ) -> SystemMessageLine {
     let template = ui.get_or(
         "UIIT_MSG_PARTYGET_ITEM_EXPENDABLE",
-        "Item [%s %d pieces]is distributed to [%s].",
+        "[%s %d pieces] goes to [%s].",
     );
     SystemMessageLine {
         class: Some(SystemMessageClass::Party),
@@ -55,7 +55,7 @@ pub fn exp_changed(change: i64, ui: &ClientUiStrings) -> SystemMessageLine {
 pub fn skill_exp_gained(amount: u64, ui: &ClientUiStrings) -> SystemMessageLine {
     let template = ui.get_or(
         "UIIT_MSG_STATE_GET_SKILL_EXP",
-        "[%u]skill experience point gained.",
+        "You gain [%u] skill experience.",
     );
     acquired(template, &[&amount.to_string()])
 }
@@ -66,12 +66,12 @@ pub fn skill_points_changed(change: i64, ui: &ClientUiStrings) -> String {
     let template = if change < 0 {
         ui.get_or(
             "UIIT_MSG_JSERR_SINCE_YOU_DIE_IN_MURDERER_SP_DEPRIVED_BY_SERVER",
-            "[%u]of Skill Exp. is lost.",
+            "You lose [%u] skill experience.",
         )
     } else {
         ui.get_or(
             "UIIT_STT_SKILL_POINT_RECOVER_RESULT",
-            "[%d]skill point(s) gained.",
+            "You gain [%d] skill point(s).",
         )
     };
     format_template(template, &[&change.unsigned_abs().to_string()])
@@ -81,7 +81,7 @@ pub fn skill_points_changed(change: i64, ui: &ClientUiStrings) -> String {
 pub fn war_points_gained(points: u32, ui: &ClientUiStrings) -> String {
     let template = ui.get_or(
         "UIIT_STT_EGYPT_AP_POINT_RECOVER_RESULT",
-        "[%d]of AP points gained.",
+        "You gain [%d] AP.",
     );
     format_template(template, &[&points.to_string()])
 }

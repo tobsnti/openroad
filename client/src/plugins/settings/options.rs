@@ -102,18 +102,15 @@ pub enum ActiveProfile {
 /// The three camera view modes of the original's Camera options pane.
 ///
 /// Idea: this is **not** an openroad invention, which is worth stating because
-/// `docs/re/ui/options-camera.md` §9 records "what each mode does geometrically"
-/// as UNKNOWN on the grounds that `ifoption_camera.txt` does not define it. The
+/// `ifoption_camera.txt` does not define what each mode does. The
 /// tree does not — but `textuisystem.txt` does, in the two description lines the
 /// pane itself renders next to each radio:
 ///
-/// * `UIIT_STT_SIGHT_FREE_DESC1/2` — "Mouse oriented camera control" /
-///   "Operates on multidirectional angle control and mouse movement"
-/// * `UIIT_STT_SIGHT_THIRD_PERSON_DESC1/2` — "Keyboard oriented camera control" /
-///   **"Camera angle is fixed behind the character"**
-/// * `UIIT_STT_SIGHT_QUATER_VIEW_DESC1` — **"The height is fixed to this
-///   perspective."**, confirmed by `UIIT_STT_CHANGED_SIGHT_QUARTER_VIEW_DESC`
-///   ("Camera angle has been set to Fixed height point")
+/// * `UIIT_STT_SIGHT_FREE_DESC1/2` — the mouse turns it, in every direction
+/// * `UIIT_STT_SIGHT_THIRD_PERSON_DESC1/2` — made for the keyboard, **it stays
+///   behind the character**
+/// * `UIIT_STT_SIGHT_QUATER_VIEW_DESC1` — **it stays at one height**, confirmed
+///   by `UIIT_STT_CHANGED_SIGHT_QUARTER_VIEW_DESC`
 ///
 /// So each mode is defined by *which orbit axis it takes away*: free takes
 /// none, third-person fixes yaw behind the character, quarter fixes pitch.
@@ -146,7 +143,7 @@ impl SightMode {
 
 /// Camera view mode (`GDR_OPTION_WND_CAMERA`, #379).
 ///
-/// **Stated non-original storage.** `docs/re/ui/options-camera.md` §9 leaves it
+/// **Stated non-original storage.** It is
 /// UNKNOWN whether any `SROptionSet` id covers the sight mode — our parser
 /// lumps `2001..=2028` (`sroptionset.rs`) with none broken out — so no id is
 /// invented here. It rides the `user_settings.yaml` path with the rest of

@@ -83,8 +83,7 @@ pub enum IntroV2State {
     ///
     /// In the original, create *is* its own screen — its own resinfo tree
     /// `pscharactercreate{china,_europe}.txt` with its own red chrome
-    /// (`docs/re/ui/scene-intro-character-create.md` §3, honoured by
-    /// [`chrome::bar_tree`]). But a screen is not a scene: that tree draws
+    /// (honoured by [`chrome::bar_tree`]). But a screen is not a scene: that tree draws
     /// `GDR_CWND_CHARACTER 0,0,1600,1200` over the same world, seen from the
     /// homeland of the picked people, so creation shares this scene's terrain,
     /// cinematic camera and live agent connection (`character_select::disconnect_from_agent_server`
@@ -92,9 +91,9 @@ pub enum IntroV2State {
     /// tears all three down and rebuilds them, which changes behaviour rather
     /// than fixing it — the same call #372 made for the world scenes.
     ///
-    /// The RE data pushes the same way: `docs/re/ui/scene-intro-region-select.md`
-    /// §6 names "our code models region select as a separate scene state" the
-    /// *substantive defect* of that module. The direction of travel here is
+    /// The RE data pushes the same way: region select
+    /// modelled as a separate scene state is the
+    /// *substantive defect* of this module. The direction of travel here is
     /// fewer states over one stage, not more.
     CharacterCreate,
 }
@@ -371,6 +370,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_create::enter_character_create,
                     character_create::turn_world_camera,
                     char_preview::open_preview,
+                    char_preview::lay_shadow,
                 )
                     .chain(),
             )
@@ -862,8 +862,8 @@ mod test {
     use super::*;
 
     /// `%d` is filled in order. A template with more placeholders than values
-    /// keeps the surplus, so a row we cannot fully fill still reads as the
-    /// original's sentence instead of losing a field.
+    /// keeps the surplus, so a row we cannot fully fill shows what is missing
+    /// instead of losing a field.
     #[test]
     fn placeholders_are_filled_in_order_and_surplus_ones_survive() {
         assert_eq!(

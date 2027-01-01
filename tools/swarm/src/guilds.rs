@@ -7,7 +7,7 @@
 //! gives the guild it founds its own name, so a step that names a bot names its guild too. Who has
 //! left a guild comes into no other one for three days: a bot takes these steps once in a world.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -115,6 +115,20 @@ pub enum Of {
     Gold,
 }
 
+impl Of {
+    const ALL: [Of; 9] = [
+        Of::Members,
+        Of::Level,
+        Of::Points,
+        Of::Given,
+        Of::Rights,
+        Of::Post,
+        Of::Allies,
+        Of::Wars,
+        Of::Gold,
+    ];
+}
+
 impl GuildStep {
     pub fn within(&self) -> Duration {
         match self {
@@ -194,6 +208,8 @@ pub struct Guild {
     now: Picture,
     /// What there was to see when it took its step on.
     was: Picture,
+    /// What the server has shown it any of. Only then it can see that none is left.
+    had: BTreeSet<Of>,
     /// The guild record as far as it has come.
     record: BytesMut,
     /// The wars that are over, by the name of the enemy, and whether its guild won.
@@ -219,6 +235,7 @@ impl Guild {
             board: Arc::clone(board),
             now: Picture::default(),
             was: Picture::default(),
+            had: BTreeSet::new(),
             record: BytesMut::new(),
             over: Vec::new(),
             given_up: None,
@@ -321,7 +338,13 @@ impl Guild {
     pub fn gives_up(&mut self) -> Option<String> {
         let step = self.doing.take()?;
         let name = self.name(0);
-        let count = |of: &Of| format!("{of:?} {}", self.now.count(*of, &name));
+        let count = |of: &Of| {
+            if self.had.contains(of) {
+                format!("{of:?} {}", self.now.count(*of, &name))
+            } else {
+                format!("no {of:?} so far")
+            }
+        };
         Some(match step {
             GuildStep::Sees(wanted) => wanted.keys().map(count).collect::<Vec<_>>().join(", "),
             _ if self.agreed => "the server said yes, but it is not so".to_owned(),
@@ -345,6 +368,9 @@ impl Guild {
                 }
             }
         };
+        let (name, now) = (self.name(0), &self.now);
+        let shown = Of::ALL.into_iter().filter(|of| now.count(*of, &name) > 0);
+        self.had.extend(shown);
         self.ends(goes)
     }
 
@@ -421,7 +447,9 @@ impl Guild {
             GuildStep::Lost(k) => self.over.contains(&(self.name(*k), false)),
             GuildStep::Prize(_) => more(Of::Gold) == self.prize,
             GuildStep::Sees(wanted) => {
-                let is_there = |(of, many): (&Of, &u64)| self.now.count(*of, &name) == *many;
+                let is_there = |(of, many): (&Of, &u64)| {
+                    self.had.contains(of) && self.now.count(*of, &name) == *many
+                };
                 wanted.iter().all(is_there)
             }
         }
@@ -639,6 +667,10 @@ mod tests {
         bot.hear(opcode, &body)
     }
 
+    fn sees(of: Of, many: u64) -> GuildStep {
+        GuildStep::Sees(BTreeMap::from([(of, many)]))
+    }
+
     /// The bot takes on a step at an NPC that it has selected already.
     fn selects(bot: &mut Guild, step: GuildStep) {
         bot.was = bot.now.clone();
@@ -691,12 +723,20 @@ mod tests {
             assert_eq!(hears(&mut asked, GuildDataBody { data }), WAITS);
         }
         assert_eq!(hears(&mut asked, GuildDataEnd), Goes::Done);
-        let of = |members| GuildStep::Sees(BTreeMap::from([(Of::Members, members)]));
-        assert_eq!(asked.begin(&of(2)), Goes::Done);
-        assert_eq!(asked.begin(&of(0)), WAITS);
+        assert_eq!(asked.begin(&sees(Of::Members, 2)), Goes::Done);
+        assert_eq!(asked.begin(&sees(Of::Members, 0)), WAITS);
         let (member_id, reason) = (b'b'.into(), GUILD_LEFT);
         let left = GuildUpdate::Left { member_id, reason };
         assert_eq!(hears(&mut asked, left), Goes::Done);
+    }
+
+    #[test]
+    fn none_is_left_only_of_what_there_was() {
+        let [_, mut alone] = bots(&[]);
+        for of in Of::ALL {
+            assert_eq!(alone.begin(&sees(of, 0)), WAITS);
+            assert_eq!(alone.gives_up(), Some(format!("no {of:?} so far")));
+        }
     }
 
     #[test]
@@ -723,9 +763,10 @@ mod tests {
         let loss = UnionLoss::Left { guild_id: 8 };
         hears(&mut lead, GuildUpdate::UnionLost { loss });
         assert_eq!(lead.now.count(Of::Allies, "a"), 2);
+        assert_eq!(lead.begin(&sees(Of::Allies, 0)), WAITS);
         let loss = UnionLoss::Dissolved;
-        hears(&mut lead, GuildUpdate::UnionLost { loss });
-        assert_eq!(lead.now.count(Of::Allies, "a"), 0);
+        let lost = GuildUpdate::UnionLost { loss };
+        assert_eq!(hears(&mut lead, lost), Goes::Done);
     }
 
     #[test]
@@ -759,6 +800,7 @@ mod tests {
         let (war_id, winner) = (3, 8);
         let over = GuildUpdate::WarOver { war_id, winner };
         assert_eq!(hears(&mut lead, over), Goes::Done);
+        assert_eq!(lead.begin(&sees(Of::Wars, 0)), Goes::Done);
 
         selects(&mut lead, GuildStep::Prize(2021));
         let npc_unique_id = 70;

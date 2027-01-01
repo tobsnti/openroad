@@ -35,7 +35,7 @@ pub fn on_new_friend(
         let who = format_template(&who, &[name, &vitals.name]);
         let what = boxes.text(
             "UIIT_MSG_FRIEND_CONCLUSION",
-            "The proposal to make friends was accepted.",
+            "Your friend request was accepted.",
         );
         let root = Name::from("New Friend");
         boxes.open(&mut commands, root, &PLAN, close_box, |plate| {

@@ -1,4 +1,4 @@
-//! The game's windows on Bevy UI (KONZEPT/06 §6.2): layout trees from
+//! The game's windows on Bevy UI: layout trees from
 //! `sro_layout` become UI nodes. Level 2: Bevy yes, the client no.
 
 pub mod apply;
@@ -6,6 +6,7 @@ pub mod bind;
 pub mod build;
 pub mod command;
 pub mod fade;
+pub mod fit;
 pub mod flipbook;
 pub mod focus;
 pub mod gauge;

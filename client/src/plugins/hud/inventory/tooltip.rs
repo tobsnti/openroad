@@ -48,7 +48,8 @@ use crate::plugins::hud::store::ui::priced;
 use crate::plugins::net::inventory::{max_durability, Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
+    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientTextNames, ClientUiStrings,
+    Tables,
 };
 
 mod devil_spirit;
@@ -641,14 +642,14 @@ fn rent_lines(state: u8, left: Option<u32>, ui_strings: &ClientUiStrings) -> Vec
         COS_STATE_NEVER_SUMMONED => {
             let begins = ui_strings.get_or(
                 "UIIT_STT_COSNEWUI_ITEM_BEFORESUM",
-                "Rental period is applied when first summoned.",
+                "The rental time starts with the first summons.",
             );
             vec![(begins.to_string(), TEXT_COLOR)]
         }
         COS_STATE_DEAD => {
             let over = ui_strings.get_or(
                 "UIIT_STT_COSNEWUI_ITEM_EXPIRERENT",
-                "The pet's rental period has expired.",
+                "The pet's rental time is over.",
             );
             vec![(over.to_string(), TEXT_COLOR)]
         }
@@ -1319,7 +1320,7 @@ mod test {
             let item = (state, Some("Myowon"), Some(7493), left);
             pet_hint(&scroll(minutes), item, &pets, 50)
         };
-        let begins = line("Rental period is applied when first summoned.", TEXT_COLOR);
+        let begins = line("The rental time starts with the first summons.", TEXT_COLOR);
         assert_eq!(told("40320", COS_STATE_NEVER_SUMMONED, None), [begins]);
         let running = [
             line("Rental period", HEADING_COLOR),
@@ -1327,7 +1328,7 @@ mod test {
         ];
         assert_eq!(told("40320", COS_STATE_SUMMONED, Some(90_061)), running);
         assert_eq!(told("40320", COS_STATE_UNSUMMONED, Some(90_061)), running);
-        let over = line("The pet's rental period has expired.", TEXT_COLOR);
+        let over = line("The pet's rental time is over.", TEXT_COLOR);
         assert_eq!(told("40320", COS_STATE_DEAD, Some(0)), [over]);
         assert!(told("-1", COS_STATE_UNSUMMONED, Some(90_061)).is_empty());
     }
@@ -1338,7 +1339,7 @@ mod test {
         let nothing = (COS_STATE_NEVER_SUMMONED, None, None, None);
         let none = ClientCharacterData::default();
         let lines = pet_hint(&scroll("4320"), nothing, &none, 50);
-        let begins = line("Rental period is applied when first summoned.", TEXT_COLOR);
+        let begins = line("The rental time starts with the first summons.", TEXT_COLOR);
         let days = [
             begins,
             line("Rental period", HEADING_COLOR),

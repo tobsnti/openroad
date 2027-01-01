@@ -31,9 +31,9 @@
 //! What a member in sight wears stands under the slot, where vanilla's
 //! `GDR_QPS_PARTY_BUFF:CIFBuffViewer` has it (`ifquickpartyslot.txt`, `32,39`):
 //! the skill buffs in one row of six small icons, the ailments in a row of six
-//! under it. The option "Quick Party View Buff Status" turns them off. Where a
-//! slot stands is the work of the original's code and not of the file, see
-//! [`slot_places`].
+//! under it. An option (`UIIT_MSG_QUICK_PARTY_CHARACTER_BUFF`) turns them off.
+//! Where a slot stands is the work of the original's code and not of the file,
+//! see [`slot_places`].
 //!
 //! A click on a slot makes its member the target, and the lock over the slots lets
 //! the player put them in an order of his own.
@@ -48,6 +48,7 @@ use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 use bevy::ui_widgets::{Activate, Button};
 use packets::agent::party::PartyMemberCore;
+use packets::agent::prelude::Ailment;
 use sro_ui::screen::UiScreen;
 use sro_ui::sound::UiSound;
 use sro_ui::tooltip::{ShownTooltip, TipLine, TipText, Tooltip, TooltipSource};
@@ -68,9 +69,10 @@ use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::party::model::{
-    mastery_icons, member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
+    member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::entities::{DisplayName, EntityAilments, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::options_game::toggle_on;
@@ -208,7 +210,7 @@ pub struct QuickName(pub usize);
 pub struct QuickPicture {
     row: usize,
     index: usize,
-    shown: Option<String>,
+    shown: Option<Art>,
 }
 #[derive(Component)]
 pub struct QuickHpFill(pub usize);
@@ -222,11 +224,48 @@ pub struct QuickCaution(pub usize, pub bool);
 #[derive(Component)]
 pub struct QuickEffects {
     row: usize,
-    shown: (Vec<String>, Vec<String>),
+    shown: (Vec<String>, Vec<Ailment>),
 }
 /// The lock, and whether it was drawn open.
 #[derive(Component)]
 pub struct QuickLockButton(Option<bool>);
+
+/// What one of the [`PICTURES`] shows. The slots are looked at in every frame, but the path of an
+/// art is put together only when a slot gets it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Art {
+    Target,
+    /// The portrait of a character of this model, or the backdrop for one without.
+    Face(Option<u32>),
+    /// The tint of a member who is so many hundreds away.
+    Faraway(u32),
+    Mastery(u32),
+    /// The mark of the race of a character of this model.
+    Race(Option<u32>),
+    Leader,
+}
+
+impl Art {
+    /// The path of the art, none for a mastery that has none.
+    fn path(self, tables: &Tables) -> Option<String> {
+        let character = |model: Option<u32>| tables.character_data.get(&(model? as i32));
+        Some(match self {
+            Art::Target => format!("{ART_QUICK}qpt_grope_select.ddj"),
+            Art::Face(model) => character(model)
+                .and_then(|row| row.icon_path())
+                .unwrap_or_else(|| format!("{ART_QUICK}qpt_face.ddj")),
+            Art::Faraway(step) => format!("{ART_QUICK}qpt_face_faraway_{step}0.ddj"),
+            Art::Mastery(id) => tables.mastery_data.get(id)?.icon.clone()?,
+            Art::Race(model) => {
+                let european =
+                    character(model).is_some_and(|row| row.code_name().starts_with("CHAR_EU"));
+                let race = if european { "europe" } else { "china" };
+                format!("{ART_COMMON}com_kindred_{race}16.ddj")
+            }
+            Art::Leader => format!("{ART_COMMON}com_pt_leader.ddj"),
+        })
+    }
+}
 
 /// One drawn slot, resolved once per refresh.
 #[derive(Default, Clone)]
@@ -239,12 +278,8 @@ struct SlotView {
     mp: f32,
     low_hp: bool,
     low_mp: bool,
-    /// The art of each of the [`PICTURES`], none for one that is not there now.
-    pictures: [Option<String>; PICTURES.len()],
-    /// The icons of the skill buffs and of the ailments of a member in sight, none out of
-    /// sight or with the switch off.
-    buffs: Vec<String>,
-    ailments: Vec<String>,
+    /// What each of the [`PICTURES`] shows, none for one that is not there now.
+    pictures: [Option<Art>; PICTURES.len()],
 }
 
 #[derive(Resource, Default)]
@@ -467,12 +502,11 @@ pub fn cleanup_quick_party_board(
 pub fn compute_quick_party_views(
     roster: Option<Res<PartyRoster>>,
     config: Res<ClientConfig>,
-    options: Res<GameOptions>,
-    tables: Res<Tables>,
     origin: Res<WorldOrigin>,
     dungeon: Option<Res<ActiveDungeon>>,
     selected: Res<SelectedEntity>,
-    local: Query<(&DisplayName, &Transform), With<Player>>,
+    own_name: ShownName,
+    own_place: Query<&Transform, With<Player>>,
     nearby: Query<
         (
             Entity,
@@ -480,25 +514,19 @@ pub fn compute_quick_party_views(
             &DisplayName,
             &Transform,
             Option<&EntityVitals>,
-            Option<&ActiveBuffs>,
-            Option<&EntityAilments>,
         ),
         Without<Player>,
     >,
     mut views: ResMut<QuickPartyViews>,
 ) {
-    let char_data = &tables.character_data;
     let Some(roster) = roster else {
         views.0.clear();
         return;
     };
     let settings = &config.hud.party;
     let caution = config.hud.low_vitals_caution_percent as f32 / 100.0;
-    let own = local.single().ok();
-    let local_name = own.map(|(name, _)| name.0.as_str());
-    let own_place = own.map(|(_, at)| at.translation);
+    let own_place = own_place.single().ok().map(|at| at.translation);
     let dungeon = dungeon.map(|dungeon| dungeon.region_id);
-    let shows_effects = toggle_on(&options, BUFFS_OPTION);
 
     // Index the spawned entities by name once. The lookup below used to scan
     // every `RemoteEntity`'s `DisplayName` with string equality *per member*, so
@@ -509,19 +537,17 @@ pub fn compute_quick_party_views(
     let spawned_by_name: HashMap<&str, Seen<'_>> = nearby
         .iter()
         .filter(|(_, kind, ..)| matches!(kind, RemoteEntity::Player))
-        .map(|(character, _, display, at, vitals, buffs, ailments)| {
+        .map(|(character, _, display, at, vitals)| {
             let seen = Seen {
                 character,
                 place: at.translation,
                 vitals,
-                buffs,
-                ailments,
             };
             (display.0.as_str(), seen)
         })
         .collect();
 
-    views.0 = quick_party_rows(&roster, local_name)
+    views.0 = quick_party_rows(&roster, own_name.get())
         .iter()
         .map(|member| {
             member.map(|member| {
@@ -553,19 +579,12 @@ pub fn compute_quick_party_views(
                 // effect. The same knob already gates the mini-info's pair.
                 let warns = caution > 0.0 && away < OUT_OF_REACH;
 
-                let row_char = member.model_id.and_then(|id| char_data.get(&(id as i32)));
                 let portrait = match settings.portrait_source {
-                    PartyPortraitSource::Icon => row_char.and_then(|row| row.icon_path()),
+                    PartyPortraitSource::Icon => member.model_id,
                     PartyPortraitSource::Race | PartyPortraitSource::None => None,
                 };
-                let european = row_char.is_some_and(|row| row.code_name().starts_with("CHAR_EU"));
-                let race = if european { "europe" } else { "china" };
                 let leads = member.member_id.is_some_and(|id| roster.is_leader(id));
-                let [first, second] = mastery_icons(member, &tables.mastery_data);
-                let (buffs, ailments) = spawned
-                    .filter(|_| shows_effects)
-                    .map(|seen| effect_icons(seen.buffs, seen.ailments))
-                    .unwrap_or_default();
+                let mastery = |id: Option<u32>| id.filter(|id| *id != 0).map(Art::Mastery);
                 SlotView {
                     member_id: member.member_id,
                     name,
@@ -575,18 +594,14 @@ pub fn compute_quick_party_views(
                     low_hp: warns && hp <= caution,
                     low_mp: warns && mp <= caution,
                     pictures: [
-                        is_target.then(|| format!("{ART_QUICK}qpt_grope_select.ddj")),
-                        // The fallback is the round backdrop plate — `qpt_face.ddj` is
-                        // an opaque black disc, not a face.
-                        Some(portrait.unwrap_or_else(|| format!("{ART_QUICK}qpt_face.ddj"))),
+                        is_target.then_some(Art::Target),
+                        Some(Art::Face(portrait)),
                         tint(away),
-                        first,
-                        second,
-                        Some(format!("{ART_COMMON}com_kindred_{race}16.ddj")),
-                        leads.then(|| format!("{ART_COMMON}com_pt_leader.ddj")),
+                        mastery(member.mastery_primary),
+                        mastery(member.mastery_secondary),
+                        Some(Art::Race(member.model_id)),
+                        leads.then_some(Art::Leader),
                     ],
-                    buffs,
-                    ailments,
                 }
             })
         })
@@ -599,8 +614,6 @@ struct Seen<'a> {
     character: Entity,
     place: Vec3,
     vitals: Option<&'a EntityVitals>,
-    buffs: Option<&'a ActiveBuffs>,
-    ailments: Option<&'a EntityAilments>,
 }
 
 /// Where the party has a member, in SRO space, for a player in `dungeon` or in none. Another
@@ -621,33 +634,27 @@ fn listed_place(member: &PartyMemberCore, dungeon: Option<u16>) -> Option<Vec3> 
 /// The tint over the portrait of a member who is `away`: none below 600, and from there on a
 /// deeper one with every hundred up to 1000
 /// [F OpenVSRO, e404152d5: CIFQuickPartyWnd::UpdateChildrenAndOrder].
-fn tint(away: f32) -> Option<String> {
+fn tint(away: f32) -> Option<Art> {
     let step = (away / 100.0).min(10.0) as u32;
-    (step > 5).then(|| format!("{ART_QUICK}qpt_face_faraway_{step}0.ddj"))
+    (step > 5).then_some(Art::Faraway(step))
 }
 
-/// What a character wears, as the icons of the two rows of the original's buff viewer: the
+/// What a character wears, for the two rows of the original's buff viewer: the icons of the
 /// skill buffs in the order the entity holds them, and the ailments the server reports,
 /// lowest bit first [F OpenVSRO, e404152d5: CIFQuickPartySlot::ShowBuffs]. The icons are
 /// those of the player's own board of effects, so a buff without one is left out. A row
 /// holds [`EFFECT_COLUMNS`].
-fn effect_icons(
-    buffs: Option<&ActiveBuffs>,
+fn effects<'a>(
+    buffs: Option<&'a ActiveBuffs>,
     ailments: Option<&EntityAilments>,
-) -> (Vec<String>, Vec<String>) {
-    let buffs: Vec<String> = buffs
-        .into_iter()
-        .flat_map(|active| active.0.iter())
-        .filter_map(|buff| buff.icon.clone())
-        .take(EFFECT_COLUMNS)
-        .collect();
-    let ailments: Vec<String> = ailments
-        .into_iter()
-        .flat_map(|ailing| ailing.0.ailments())
-        .map(ailment_icon)
-        .take(EFFECT_COLUMNS)
-        .collect();
-    (buffs, ailments)
+) -> (Vec<&'a str>, Vec<Ailment>) {
+    let buffs = buffs.into_iter().flat_map(|active| active.0.iter());
+    let icons = buffs.filter_map(|buff| buff.icon.as_deref());
+    let ailments = ailments.into_iter().flat_map(|ailing| ailing.0.ailments());
+    (
+        icons.take(EFFECT_COLUMNS).collect(),
+        ailments.take(EFFECT_COLUMNS).collect(),
+    )
 }
 
 /// Where the slots stand on the board for a screen of `screen_height`, both in vanilla pixels:
@@ -709,7 +716,7 @@ pub fn refresh_quick_party(
     // every frame, and the difference is not cosmetic: a `Node` mutation marks
     // the UI tree dirty, and bevy_ui then re-runs the whole Taffy layout.
     // Unconditional writes here held `ui_layout_system` at a measured
-    // 1.88 ms/frame across three capture windows (docs/perf-baselines.md), on a
+    // 1.88 ms/frame across three capture windows, on a
     // board whose eight slots change a few times a minute.
     for (slot, mut visibility) in slots.iter_mut() {
         visibility.set_if_neq(visible(view(slot.0).is_some()));
@@ -748,20 +755,22 @@ pub fn refresh_quick_party(
 /// Show the pictures of the slots. One is touched only when its art is another than before.
 pub fn refresh_quick_party_pictures(
     views: Res<QuickPartyViews>,
+    tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut pictures: Query<(&mut QuickPicture, &mut ImageNode, &mut Visibility)>,
 ) {
     for (mut picture, mut image, mut visibility) in &mut pictures {
         let view = views.at(picture.row);
-        let art = view.and_then(|view| view.pictures[picture.index].as_ref());
-        if picture.shown.as_ref() == art {
+        let art = view.and_then(|view| view.pictures[picture.index]);
+        if picture.shown == art {
             continue;
         }
-        visibility.set_if_neq(visible(art.is_some()));
-        if let Some(art) = art {
-            image.image = asset_server.load(art);
+        picture.shown = art;
+        let path = art.and_then(|art| art.path(&tables));
+        visibility.set_if_neq(visible(path.is_some()));
+        if let Some(path) = path {
+            image.image = asset_server.load(path);
         }
-        picture.shown = art.cloned();
     }
 }
 
@@ -807,10 +816,7 @@ pub fn refresh_quick_party_lock(
             ..default()
         };
         let text = |key, fallback| tables.ui_strings.get_or(key, fallback);
-        let purpose = text(
-            "UIIT_STT_QUICKPARTY_MOVE",
-            "Change Quick Party Window Sequence",
-        );
+        let purpose = text("UIIT_STT_QUICKPARTY_MOVE", "Reorder the quick party window");
         let condition = text("UIIT_STT_QUICKPARTY_MOVE_STATE", "Current Condition : %s");
         let condition = condition.replacen("%s", text(key, fallback), 1);
         let lines = [purpose.to_string(), condition].map(|line| TipLine {
@@ -828,30 +834,38 @@ pub fn refresh_quick_party_lock(
 }
 
 /// Make the icons of a buff viewer again when what its member wears has changed, and not
-/// before: they stand as long as the buffs and ailments they were made from do.
+/// before: they stand as long as the buffs and ailments they were made from do. A member out of
+/// sight has none, and with the switch off nobody has.
 pub fn refresh_quick_party_effects(
     views: Res<QuickPartyViews>,
+    options: Res<GameOptions>,
     asset_server: Res<AssetServer>,
     boards: Query<&QuickPartyRoot>,
+    worn: Query<(Option<&ActiveBuffs>, Option<&EntityAilments>)>,
     mut viewers: Query<(Entity, &mut QuickEffects)>,
     mut commands: Commands,
 ) {
     let Ok(&QuickPartyRoot(s)) = boards.single() else {
         return;
     };
-    for (viewer, mut effects) in viewers.iter_mut() {
-        let view = views.at(effects.row);
-        let buffs = view.map_or(&[][..], |view| view.buffs.as_slice());
-        let ailments = view.map_or(&[][..], |view| view.ailments.as_slice());
-        if effects.shown.0 == buffs && effects.shown.1 == ailments {
+    let shows_effects = toggle_on(&options, BUFFS_OPTION);
+    for (viewer, mut drawn) in viewers.iter_mut() {
+        let view = views.at(drawn.row).filter(|_| shows_effects);
+        let character = view.and_then(|view| view.character);
+        let worn = character.and_then(|character| worn.get(character).ok());
+        let (buffs, ailments) = worn.unwrap_or_default();
+        let (buffs, ailments) = effects(buffs, ailments);
+        if drawn.shown.0 == buffs && drawn.shown.1 == ailments {
             continue;
         }
-        let ailments_top = EFFECT_ROW_GAP + if buffs.is_empty() { 0.0 } else { EFFECT_CELL };
+        let buffs: Vec<String> = buffs.into_iter().map(String::from).collect();
+        let ailing: Vec<String> = ailments.iter().copied().map(ailment_icon).collect();
+        let ailing_top = EFFECT_ROW_GAP + if buffs.is_empty() { 0.0 } else { EFFECT_CELL };
         commands
             .entity(viewer)
             .despawn_related::<Children>()
             .with_children(|icons| {
-                for (top, row) in [(0.0, buffs), (ailments_top, ailments)] {
+                for (top, row) in [(0.0, &buffs), (ailing_top, &ailing)] {
                     for (column, art) in row.iter().enumerate() {
                         icons.spawn((
                             Node {
@@ -872,7 +886,7 @@ pub fn refresh_quick_party_effects(
                     }
                 }
             });
-        effects.shown = (buffs.to_vec(), ailments.to_vec());
+        drawn.shown = (buffs, ailments);
     }
 }
 
@@ -987,7 +1001,7 @@ fn open_member_menu(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
     roots: Query<Entity, With<ContextMenuRoot>>,
     mut owner: ResMut<ContextMenuOwner>,
     mut state: ResMut<QuickPartyState>,
@@ -1013,15 +1027,14 @@ fn open_member_menu(
     // `pick_quick_party_menu_row` only runs while *this* board owns it — so
     // without this line the menu spawned but no pick ever fired, and the two
     // wire verbs behind it (`0x7063` banish, `0x7061` leave) were unreachable
-    // from the board. The roster window's own menu sets its owner the same way
-    // (`party/ui.rs`).
+    // from the board.
     *owner = ContextMenuOwner::QuickParty;
     state.context_member = row.member_id;
 
     // Kicking is the leader's privilege, and we can tell whether that is us:
     // the roster names the leader's JID, and our own record is the one whose
     // name matches the local player's.
-    let leads = we_lead(&roster, local.single().ok().map(|name| name.0.as_str()));
+    let leads = we_lead(&roster, own_name.get());
 
     let s = hud_scale();
     let items = [
@@ -1162,7 +1175,7 @@ mod tests {
     use bevy::ui::UiScale;
     use bevy::window::PrimaryWindow;
     use packets::agent::party::{PartyPositionDungeon, PartySetup};
-    use packets::agent::prelude::{Ailment, BadStatus};
+    use packets::agent::prelude::BadStatus;
 
     /// Same headless guard the roster page carries, for the same reason: this
     /// painter holds two `&mut Visibility` queries, and Bevy proves them
@@ -1281,21 +1294,18 @@ mod tests {
         let held = (0..8).map(|n| a_buff((n != 1).then(|| format!("buff{n}"))));
         let buffs = ActiveBuffs(held.collect());
         let ailing = EntityAilments(BadStatus(Ailment::Stun.bit() | Ailment::Burn.bit()));
-        let (shown, ailments) = effect_icons(Some(&buffs), Some(&ailing));
+        let (shown, ailments) = effects(Some(&buffs), Some(&ailing));
         assert_eq!(
             shown,
             ["buff0", "buff2", "buff3", "buff4", "buff5", "buff6"]
         );
-        assert_eq!(
-            ailments,
-            [ailment_icon(Ailment::Burn), ailment_icon(Ailment::Stun)]
-        );
+        assert_eq!(ailments, [Ailment::Burn, Ailment::Stun]);
 
         let ailing = EntityAilments(BadStatus(0xFF));
-        let (_, ailments) = effect_icons(None, Some(&ailing));
+        let (_, ailments) = effects(None, Some(&ailing));
         assert_eq!(ailments.len(), EFFECT_COLUMNS);
-        assert_eq!(ailments[0], ailment_icon(Ailment::Freezing));
-        assert_eq!(effect_icons(None, None), (vec![], vec![]));
+        assert_eq!(ailments[0], Ailment::Freezing);
+        assert_eq!(effects(None, None), (vec![], vec![]));
     }
 
     /// What the board reads, for a test without the rest of the HUD.
@@ -1334,40 +1344,34 @@ mod tests {
             .id()
     }
 
-    /// With the switch of the options on, a member in sight shows what he wears and the
-    /// slots stand far enough apart for it. With the switch off, nobody shows anything.
+    /// The slots stand far enough apart for the icons of the effects only while the switch of the
+    /// options shows them.
     #[test]
-    fn the_switch_decides_on_the_icons_and_the_room_for_them() {
+    fn the_switch_decides_on_the_room_for_the_icons() {
         let mut world = World::new();
-        furnish(&mut world);
-        seat_the_party(&mut world);
+        world.init_resource::<GameOptions>();
         world.init_resource::<UiScale>();
         world.spawn((Window::default(), PrimaryWindow));
         world.spawn(QuickPartyRoot(1.0));
-        let under_bert = world.spawn((QuickPartySlot(1), Node::default())).id();
-        let mut seen_with = |switch: bool| {
+        let second = world.spawn((QuickPartySlot(1), Node::default())).id();
+        let mut top_with = |switch: bool| {
             let mut options = world.resource_mut::<GameOptions>();
             options.gameplay.toggles.insert(BUFFS_OPTION, switch);
             world
-                .run_system_cached(compute_quick_party_views)
-                .expect("it runs");
-            world
                 .run_system_cached(place_quick_party_slots)
                 .expect("it runs");
-            let views = world.resource::<QuickPartyViews>().0.iter().flatten();
-            let icons = views.map(|view| view.buffs.len() + view.ailments.len());
-            let icons: Vec<usize> = icons.collect();
-            (icons, world.get::<Node>(under_bert).expect("a node").top)
+            world.get::<Node>(second).expect("a node").top
         };
-        // Anna is in sight and Bert is not.
-        assert_eq!(seen_with(true), (vec![2, 0], px(73.0)));
-        assert_eq!(seen_with(false), (vec![0, 0], px(56.0)));
+        assert_eq!(top_with(true), px(73.0));
+        assert_eq!(top_with(false), px(56.0));
     }
 
     /// The tint starts at 600 and is at its deepest from 1000 on.
     #[test]
     fn the_tint_gets_deeper_with_the_distance() {
         let step = |step: &str| Some(format!("{ART_QUICK}qpt_face_faraway_{step}.ddj"));
+        let tables = Tables::default();
+        let tint = |away: f32| tint(away).and_then(|art| art.path(&tables));
         assert_eq!(tint(599.0), None);
         assert_eq!(tint(600.0), step("60"));
         assert_eq!(tint(999.0), step("90"));
@@ -1390,7 +1394,7 @@ mod tests {
                 .run_system_cached(compute_quick_party_views)
                 .expect("it runs");
             let views = world.resource::<QuickPartyViews>().0.iter().flatten();
-            let tints = views.map(|view| view.pictures[2].clone());
+            let tints = views.map(|view| view.pictures[2]);
             tints.collect::<Vec<_>>()
         };
         assert_eq!(tints(PartySetup::EXP_SHARED), [None, tint(700.0)]);
@@ -1525,6 +1529,8 @@ mod tests {
             bevy::asset::AssetPlugin::default(),
         ))
         .init_asset::<Image>()
+        .init_resource::<GameOptions>()
+        .init_resource::<Tables>()
         .init_resource::<QuickPartyViews>();
         app.world_mut().spawn(QuickPartyRoot(1.0));
         let viewers = [0, 1].map(|row| {
@@ -1564,16 +1570,32 @@ mod tests {
             let picture = (picture, ImageNode::default(), Visibility::Hidden);
             app.world_mut().spawn(picture).id()
         });
-        let mut shown = |view: Option<SlotView>| {
+        let shown = |app: &mut App, view: Option<SlotView>| {
             app.world_mut().resource_mut::<QuickPartyViews>().0 = vec![view];
             app.update();
             pictures.map(|picture| *app.world().get::<Visibility>(picture).expect("a picture"))
         };
-        let mut member = SlotView::default();
-        member.pictures[1] = Some("media://icon/face.ddj".to_string());
+        let shows = |art: Art| {
+            let mut member = SlotView::default();
+            member.pictures[1] = Some(art);
+            Some(member)
+        };
         let one = [Visibility::Hidden, Visibility::Inherited];
-        assert_eq!(shown(Some(member)), one);
-        assert_eq!(shown(None), [Visibility::Hidden; 2]);
+        assert_eq!(shown(&mut app, shows(Art::Face(None))), one);
+        // The slot is not touched while it shows the same: what is put there now stays.
+        let mut image = app.world_mut().get_mut::<ImageNode>(pictures[1]);
+        image.as_mut().expect("an image").image = Handle::default();
+        let image_of = |app: &App| {
+            let image = app.world().get::<ImageNode>(pictures[1]);
+            image.expect("an image").image.clone()
+        };
+        shown(&mut app, shows(Art::Face(None)));
+        assert_eq!(image_of(&app), Handle::default());
+        shown(&mut app, shows(Art::Leader));
+        let leader = Art::Leader.path(&Tables::default()).expect("a path");
+        let leader: Handle<Image> = app.world().resource::<AssetServer>().load(leader);
+        assert_eq!(image_of(&app), leader);
+        assert_eq!(shown(&mut app, None), [Visibility::Hidden; 2]);
     }
 
     /// The ailments stand 2 px under the row of the buffs, or under the top without buffs.
@@ -1581,24 +1603,26 @@ mod tests {
     fn the_ailments_stand_under_the_buffs() {
         let (mut app, [viewer, _]) = painter_app();
         app.add_systems(Update, refresh_quick_party_effects);
-        let mut wear = |buffs: &[&str], ailments: &[&str]| {
-            let icons = |names: &[&str]| -> Vec<String> {
-                names.iter().map(|name| name.to_string()).collect()
-            };
-            let view = SlotView {
-                buffs: icons(buffs),
-                ailments: icons(ailments),
-                ..default()
-            };
-            app.world_mut().resource_mut::<QuickPartyViews>().0 = vec![Some(view)];
+        let member = app.world_mut().spawn_empty().id();
+        let view = SlotView {
+            character: Some(member),
+            ..default()
+        };
+        app.world_mut().resource_mut::<QuickPartyViews>().0 = vec![Some(view)];
+        let burn = EntityAilments(BadStatus(Ailment::Burn.bit()));
+        app.world_mut().entity_mut(member).insert(burn);
+        let mut wear = |buffs: &[&str]| {
+            let buffs = buffs.iter().map(|icon| a_buff(Some(icon.to_string())));
+            let buffs = ActiveBuffs(buffs.collect());
+            app.world_mut().entity_mut(member).insert(buffs);
             app.update();
             let places = icons_of(&app, viewer).into_iter();
             places.map(|(_, left, top)| (left, top)).collect::<Vec<_>>()
         };
         let at = |left: f32, top: f32| (px(left), px(top));
         let with_buffs = [at(0.0, 0.0), at(15.0, 0.0), at(0.0, 17.0)];
-        assert_eq!(wear(&["a", "b"], &["c"]), with_buffs);
-        assert_eq!(wear(&[], &["c"]), [at(0.0, 2.0)]);
+        assert_eq!(wear(&["a", "b"]), with_buffs);
+        assert_eq!(wear(&[]), [at(0.0, 2.0)]);
     }
 
     /// The icons under a slot follow what the member wears: Anna has two, one goes when its

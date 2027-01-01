@@ -5,6 +5,7 @@ use std::net::TcpStream;
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui_widgets::Activate;
 use bytes::BytesMut;
+use packets::agent::entity_spawn::Pass;
 use packets::agent::ingame::{DesertGateUsers, SelectEntityResponse, SethGateUsers};
 use sro_ui::gauge::Gauge;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
@@ -30,7 +31,7 @@ use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{DialogLine, NpcSpeechScroll};
 use crate::plugins::hud::system_message::model::SystemMessageLine;
 use crate::plugins::hud::window_smoke::{hud_app, reached};
-use crate::plugins::net::entities::{CharacterRef, NetworkId};
+use crate::plugins::net::entities::{CharacterRef, Gate, NetworkId};
 use crate::plugins::textdata::{
     ClientCharacterData, ClientTeleport, ClientTextNames, ClientUiStrings, Tables,
 };
@@ -197,12 +198,13 @@ const SETH_REF: u32 = 27759;
 const TOMBS_REF: u32 = 27744;
 const JANGAN_REF: u32 = 2094;
 
-/// The five gates are in the data, the one to the tombs with three ways and each other with one.
+/// The five gates are in the data: the one to the tombs leads to three places, Seth's to none that
+/// is written there, and each other to one.
 fn gates_in_data(app: &mut App) {
     let gates = [
         (HUNTERS_REF, DESERT_GATES[0], 1),
         (THIEVES_REF, DESERT_GATES[1], 1),
-        (SETH_REF, SETH_GATE, 1),
+        (SETH_REF, SETH_GATE, 0),
         (TOMBS_REF, TOMB_GATE, 3),
         (JANGAN_REF, "STORE_CH_GATE", 1),
     ];
@@ -233,6 +235,11 @@ fn gate_tells(app: &mut App, numbers: impl FnOnce(&mut BytesMut)) {
     let mut tail = BytesMut::new();
     numbers(&mut tail);
     tail.extend_from_slice(&[0]);
+    gate_answers(app, tail);
+}
+
+/// The server answers the selection of the gate NPC 7 with this.
+fn gate_answers(app: &mut App, tail: BytesMut) {
     let tail = tail.freeze();
     let answer = SelectEntityResponse {
         result: 1,
@@ -568,7 +575,8 @@ fn the_player_reads_what_a_quest_of_the_war_earned() {
 }
 
 /// From thirty players on, the gates of the desert tell how they are split: the share of the
-/// traders and the hunters in whole percent, rounded down, and the thieves have what is left.
+/// traders and the hunters in whole percent, rounded down, and the thieves have what is left. The
+/// numbers are gone when the player asks for the way.
 #[test]
 fn the_gates_of_the_desert_tell_how_the_players_are_split() {
     let (mut app, _server) = game();
@@ -582,37 +590,38 @@ fn the_gates_of_the_desert_tell_how_the_players_are_split() {
         desert_tells(&mut app, 20, 10);
         let split = "Traders / Hunters 66%\nThieves 34%";
         assert_eq!(talk_words(&mut app), [split, places, end]);
+        press(&mut app, 0);
+        press(&mut app, 0);
+        assert_eq!(app.world().resource::<GateUsers>(), &GateUsers::default());
     }
     talk_at_gate(&mut app, npc, JANGAN_REF);
     desert_tells(&mut app, 20, 10);
     assert_eq!(talk_words(&mut app), [places, end]);
 }
 
-/// The gate of Seth tells how many are in its temple and how many may be above the places it
-/// leads to, and not on the page before. The numbers are gone when the player asks for the way.
+/// The gate of Seth tells how many are in its temple and how many may be, above its one way.
 #[test]
-fn the_gate_of_seth_tells_how_many_are_inside_above_the_places() {
+fn the_gate_of_seth_tells_how_many_are_inside_above_its_way() {
     let (mut app, _server) = game();
     let npc = spawn_npc(&mut app);
     gates_in_data(&mut app);
+    let (pass, opened_with) = (Pass::EVERYBODY, 0);
+    let gate = Gate { pass, opened_with };
+    app.world_mut().entity_mut(npc).insert(gate);
     talk_at_gate(&mut app, npc, SETH_REF);
+
+    let mut tail = BytesMut::new();
     let users = SethGateUsers {
         inside: 3,
         room: 32,
     };
-    gate_tells(&mut app, |tail| users.write(tail));
-    assert_eq!(
-        talk_words(&mut app),
-        ["1. Select teleport area", "2. End conversation."]
-    );
-
-    press(&mut app, 0);
-    let (place, end) = ("1. Teleport to [GATE_TD]area.", "2. End conversation.");
-    let inside = "[number of people inside] 3 / 32";
-    assert_eq!(talk_words(&mut app), [inside, place, end]);
-
-    press(&mut app, 0);
-    assert_eq!(talk_words(&mut app), [place, end]);
+    users.write(&mut tail);
+    // one service, and one way of the kind 0
+    tail.extend_from_slice(&[1, 0x1C, 1, 0]);
+    gate_answers(&mut app, tail);
+    let inside = "[players inside] 3 / 32";
+    let (way, end) = ("1. Go to your last place.", "2. End conversation.");
+    assert_eq!(talk_words(&mut app), [inside, way, end]);
 }
 
 /// The gate to the tombs tells how many of its three ways are open, the first ones. The others are

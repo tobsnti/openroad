@@ -33,22 +33,18 @@ use crate::plugins::textdata::{item_name, Tables};
 /// How many goods a page of the window shows.
 pub const ROWS: usize = 10;
 
-const SOLD: (&str, &str) = (
-    "UIIT_STT_OPEN_MARKET_SELL",
-    "(%s) has been sold through consignment.",
-);
+const SOLD: (&str, &str) = ("UIIT_STT_OPEN_MARKET_SELL", "(%s) was sold on consignment.");
 const EXPIRED: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_SELL_TIME_OVER",
-    "The consignment period for (%s) has expired.",
+    "The consignment time of (%s) is over.",
 );
 const GONE: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_ITEM_DELETE",
-    "It has been 28 days since (%s) was registered for (sold through) consignment.  \
-     The item has now been deleted.",
+    "(%s) was deleted, 28 days after it went on consignment.",
 );
 const SOON_GONE: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_DELETE_WARNING",
-    "(%s) registered for (sold through) consignment will be deleted in %d day(s).",
+    "(%s) leaves consignment for good in %d day(s).",
 );
 const BOUGHT: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_SELL_COMMODITY",

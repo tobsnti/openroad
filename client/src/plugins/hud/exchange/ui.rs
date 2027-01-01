@@ -15,9 +15,8 @@
 //! `com_lattice_` grid of 32x32 slots on a 36px pitch over a gold row, and one
 //! button pair sits at the bottom. The side split is taken from the element
 //! symbols themselves (`..._OTHER_SLOT_1xx`, `ifexchange.txt:341` /
-//! `..._MY_SLOT_2xx`, `:89`). `docs/re/ui/exchange-window.md:37` used to have
-//! the two ranges swapped — following it would have rendered our own goods in
-//! the partner's pane — but that doc agrees with this code since 2281556.
+//! `..._MY_SLOT_2xx`, `:89`). Swapping the
+//! two ranges would render our own goods in the partner's pane.
 //!
 //! Rects are consumed in **window** space and hung off the shell root rather
 //! than the chrome's content container, so the outer window measures the
@@ -342,6 +341,10 @@ pub fn sync_exchange_window(
             };
 
             let action_enabled = session.can_confirm() || session.can_approve();
+            let (caption, english) = match session.awaiting_approve() {
+                true => ("UIIT_CTL_ACKNOWLEDGMENT", "Approve"),
+                false => ("UIIT_CTL_CONFIRM", "Confirm"),
+            };
             let mut action = body.spawn((
                 ExchangeActionButton,
                 Button,
@@ -360,7 +363,7 @@ pub fn sync_exchange_window(
             }
             action.with_children(|button| {
                 button.spawn((
-                    Text::new(ui_strings.get_or("UIIT_CTL_CONFIRM", "Confirm").to_string()),
+                    Text::new(ui_strings.get_or(caption, english).to_string()),
                     text_font(font_index_px(0)),
                     TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
@@ -403,14 +406,13 @@ pub fn sync_exchange_window(
                 ));
             });
 
-            // Waiting state: our side is locked and the trade has not
-            // completed, so the only thing left is the peer
-            // (UIIT_MSG_EXCHANGE_AGREEMENT_WAIT).
-            if session.awaiting_approve() {
+            // Only who has approved has nothing left but the peer
+            // [F OpenVSRO, e404152d5: CIFExchange::OnConfirmClicked].
+            if session.own_approved {
                 body.spawn((
                     Text::new(ui_strings.get_plain_or(
                         "UIIT_MSG_EXCHANGE_AGREEMENT_WAIT",
-                        "Waiting for other player's approval.",
+                        "The other player has yet to agree.",
                     )),
                     TextColor(GOLD_TEXT),
                     text_line(&fonts, 0, Justify::Center, (9.0, 312.0, 236.0, 12.0)),
@@ -827,9 +829,7 @@ mod test {
     /// Slot geometry is the load-bearing part of this window: the partner's
     /// twelve slots must land on ids 100-111 in the TOP pane and ours on
     /// 200-211 BELOW — getting it backwards would show our own goods as the
-    /// partner's offer. `docs/re/ui/exchange-window.md:37` stated the opposite
-    /// until 2281556; it agrees with this test now, so this is a regression
-    /// guard, no longer a documented disagreement.
+    /// partner's offer, so this is a regression guard.
     #[test]
     fn the_partner_pane_is_the_hundreds_range_and_sits_above_ours() {
         assert_eq!(ExchangeSide::Partner.slot_id(0), 100);

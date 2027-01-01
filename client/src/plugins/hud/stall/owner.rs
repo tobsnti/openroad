@@ -9,8 +9,8 @@
 //! parked in [`RequestedStallTitle`] until the create ack accepts it, because
 //! `0xB0B1` does not echo it back.
 //!
-//! **Entry point: the `/Stall` chat command.** `docs/re/systems/stall.md` §3
-//! "Open (seller)" gives create as `0x70B1{title}` and nothing else, and the
+//! **Entry point: the `/Stall` chat command.** Create is
+//! `0x70B1{title}` and nothing else, and the
 //! original's own vocabulary already has the command
 //! (`UIIT_STT_CHAT_COMMAND_STREETSTORE` = `/Stall`, textuisystem L669), which
 //! `chat/input.rs` listed as unsupported purely because no request path
@@ -85,7 +85,7 @@ pub struct RequestedStallTitle(pub Option<String>);
 /// `UIIT_STT_STALL_DEFAULT_OWNERMSG`, the note visitors read when the owner has
 /// not written one; `%s` is the owner's name.
 const DEFAULT_NOTE_KEY: &str = "UIIT_STT_STALL_DEFAULT_OWNERMSG";
-const DEFAULT_NOTE_FALLBACK: &str = "Welcome to [%s]'s stall.";
+const DEFAULT_NOTE_FALLBACK: &str = "[%s] welcomes you.";
 
 /// Fill the single `%s` of a vanilla default, title or note, with the owner's
 /// name.
@@ -193,8 +193,7 @@ pub fn on_stall_create_response(
         state.unique_id = own.iter().next().map(|id| id.0);
         state.owner = true;
         // A fresh stall starts in the owner's edit state: the original follows
-        // create with the note packet and the type-5 "go on sale" only later
-        // (`docs/re/systems/stall.md` §3 "Open (seller)").
+        // create with the note packet and the type-5 "go on sale" only later.
         state.trading = StallTradingState::Modifying;
         state.title = title;
         state.slots = vec![None; STALL_SLOTS];
@@ -253,8 +252,7 @@ pub fn apply_update_ack(
                 warn!("stall: 0xB0BA ItemUpdate for slot {stall_slot}, which holds no row");
             }
         }
-        // Both re-send the WHOLE list, so it replaces the grid
-        // (`docs/re/systems/stall.md` §3).
+        // Both re-send the WHOLE list, so it replaces the grid.
         StallUpdateAck::ItemAdded { .. } | StallUpdateAck::ItemRemoved { .. } => {
             if let Some(rows) = rows {
                 state.slots = rows;
@@ -495,7 +493,7 @@ mod test {
         assert!(state.open && state.owner);
         assert_eq!((state.unique_id, &*state.title), (Some(77), "Shop"));
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
-        let note = b"\x06\x19\x00Welcome to [Foo]'s stall.".to_vec();
+        let note = b"\x06\x13\x00[Foo] welcomes you.".to_vec();
         assert_eq!(connection.queued(), [(0x70BA, note)]);
     }
 

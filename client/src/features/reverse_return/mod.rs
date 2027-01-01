@@ -48,21 +48,21 @@ const WORDS: [(i32, (&str, &str)); 4] = [
         QUESTION,
         (
             "UIIT_MSG_QUESTION_SILKMALL_ITEM_USE_REVERSE_PORTAL",
-            "Select the location used by the reverse return scroll.",
+            "Where should the reverse return scroll take you?",
         ),
     ),
     (
         FIRST,
         (
             "UIIT_MSG_ITEM_USE_REVERSE_PORTAL_RETRUN_TO_LAST_RETURN",
-            "Move to the last recall point.",
+            "To your last recall point.",
         ),
     ),
     (
         SECOND,
         (
             "UIIT_MSG_ITEM_USE_REVERSE_PORTAL_RETRUN_TO_LAST_DEATH",
-            "Move to the place where you died.",
+            "To the place of your death.",
         ),
     ),
     (CANCEL, ("UIO_COMMON_CTL_CANCEL", "Cancel")),
@@ -237,9 +237,9 @@ mod tests {
         let ids = [QUESTION, FIRST, SECOND, CANCEL];
         let words = ids.map(|id| text_on(world, id));
         let said = [
-            "Select the location used by the reverse return scroll.",
-            "Move to the last recall point.",
-            "Move to the place where you died.",
+            "Where should the reverse return scroll take you?",
+            "To your last recall point.",
+            "To the place of your death.",
             "Cancel",
         ];
         assert_eq!(words, said.map(|words| Some(words.to_owned())));

@@ -1,10 +1,9 @@
 //! The time `World::step` takes with a busy world. The step is the real one, on
-//! the original's 1/30 s grid: movement, sight, AI, the timers (C-BESCHLUSS
-//! 1.3, P4).
+//! the original's 1/30 s grid: movement, sight, AI, the timers.
 //!
 //! The gate counts, it does not time: on a machine shared with other work the
-//! 99th percentile of the step varied 10 to 22 % between runs of one build
-//! (P4 sheet, outside the repository), too much for a limit of the measure plus 20 %.
+//! 99th percentile of the step varied 10 to 22 % between runs of one build,
+//! too much for a limit of the measure plus 20 %.
 //! What a step costs in work does not vary: the allocations it makes and the
 //! frames it queues. The wall clock is printed, with a warning above
 //! [`Budget::p99_us`], and never fails the test.
@@ -62,8 +61,8 @@ struct Load {
 }
 
 /// What a step may cost, the 99th percentile and the most of each count: the
-/// measured value plus 20 % (C-BESCHLUSS 1.3). Seed 1 gives the same counts to
-/// the unit in every run (the sheet is outside the repository).
+/// measured value plus 20 %. Seed 1 gives the same counts to
+/// the unit in every run.
 struct Budget {
     allocations: (u64, u64),
     frames: (u64, u64),

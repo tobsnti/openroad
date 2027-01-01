@@ -20,6 +20,7 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
 use packets::agent::character_data::ActiveBuff;
+use packets::agent::entity_spawn::Pass;
 use packets::agent::prelude::{BadStatus, EntityBarsUpdate, SelectEntityResponse};
 
 use crate::assets::nvm::NvmAsset;
@@ -64,6 +65,21 @@ pub struct CharacterRef(pub u32);
 /// reliable. A gate has no such list.
 #[derive(Component, Clone, Debug)]
 pub struct NpcTalkOptions(pub Vec<u8>);
+
+/// A gate, who may go through it, and the item that opened it, 0 with a building.
+#[derive(Component)]
+pub struct Gate {
+    pub pass: Pass,
+    pub opened_with: u32,
+}
+
+/// A door in a world, and the number of its place in `eventzonedata`. It has a body only while it
+/// is shut (`features::forgotten_world::doors`).
+#[derive(Component)]
+pub struct Door {
+    pub zone: u32,
+    pub is_open: bool,
+}
 
 /// A meshless interactable (teleport gate) still waiting for its invisible
 /// clickable volume (`cursor::interactions::npcs::equip_gate_volumes`).

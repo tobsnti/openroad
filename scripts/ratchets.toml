@@ -10,7 +10,7 @@ regex = 'split\(\x27\\t\x27\)'
 ohne = ["sro_textdata/src/table.rs"]
 grenze = 0
 ziel = 0
-herkunft = "A3 §4; KONZEPT/07 7.3.2 Nr. 1"
+herkunft = "37 at the first count"
 pflanze = { datei = "client/src/x.rs", zeile = "let f = line.split('\\t');" }
 
 # The backup it reads comes from the game's scene: the tool starts no program
@@ -23,11 +23,11 @@ glob = "tools/shard_export/**/*.rs"
 regex = '\bCommand\b|\bstd::net\b|\b(?:Tcp|Udp|Unix)\w*(?:Stream|Socket|Listener)\b'
 grenze = 0
 ziel = 0
-herkunft = "PLAN K14"
+herkunft = "0 at the first count"
 pflanze = { datei = "tools/shard_export/src/x.rs", zeile = "let c = std::process::Command::new(\"sh\");" }
 
 # Fensterbau: the window modules under plugins/hud and features, the options
-# and system panes and the intro_v2 scene (the 65 modules of A3 §3, plus
+# and system panes and the intro_v2 scene (65 modules at the first count, plus
 # whatever joins them). ohne = the window shell and gauges, which are the
 # renderer's side.
 # Text before the test module only.
@@ -39,9 +39,9 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 369
+grenze = 364
 ziel = 0
-herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
+herkunft = "628 at the first count"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
 
 [[ratsche]]
@@ -55,9 +55,9 @@ regex = 'Val::Px\('
 # (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 373
+grenze = 370
 ziel = 0
-herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
+herkunft = "768 at the first count"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
 
 [[ratsche]]
@@ -69,7 +69,7 @@ ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.r
 bis_testmodul = true
 grenze = 203
 ziel = 0
-herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
+herkunft = "380 at the first count"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
 
 [[ratsche]]
@@ -79,7 +79,7 @@ glob = "client/src/**/*.rs"
 regex = '\bbsn!'
 grenze = 24
 ziel = 0
-herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
+herkunft = "47 at the first count, in 17 files"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }
 
 # The yes/no questions on `MsgBoxSimple` that draw a box of their own instead of asking
@@ -94,7 +94,7 @@ ohne = ["client/src/plugins/hud/yes_no.rs"]
 bis_testmodul = true
 grenze = 6
 ziel = 2
-herkunft = "9 in 7 files on 01e2f5901, 6 in 6 once the transport asks; KONZEPT/06 6.6.1"
+herkunft = "9 in 7 files on 01e2f5901, 6 in 6 once the transport asks"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "const SECTION: &str = \"MsgBoxSimple\";" }
 
 [[ratsche]]
@@ -105,7 +105,7 @@ regex = 'get_sender\('
 ohne = ["client/src/net/**"]
 grenze = 0
 ziel = 0
-herkunft = "A3 §6; C Nachtrag 1 L-4"
+herkunft = "82 at the first count"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let s = conn.get_sender();" }
 
 # `NetOut::send_raw`, a frame without its packet type: the two probes that learn
@@ -118,7 +118,7 @@ regex = 'send_raw\('
 ohne = ["client/src/net/**"]
 grenze = 3
 ziel = 3
-herkunft = "C Nachtrag 1 L-4"
+herkunft = "3 at the first count"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "out.send_raw(0x7021, body);" }
 
 [[ratsche]]
@@ -129,7 +129,7 @@ regex = 'unreachable!'
 bis_testmodul = true
 grenze = 0
 ziel = 0
-herkunft = "B2-architektur B1 (18 Handler mit Laufzeit-Typpruefung); KONZEPT/07 7.3.2 Nr. 7"
+herkunft = "18 at the first count: handlers that checked a packet's type at run time"
 pflanze = { datei = "server/src/x.rs", zeile = 'unreachable!("0x7001 decodes to X");' }
 
 # Fields of the structs in world.rs: the world, its sessions and its players. What
@@ -141,7 +141,7 @@ glob = "server/src/world.rs"
 regex = '^    (?:pub(?:\([a-z]+\))? )?[a-z_]+: .+,$'
 grenze = 36
 ziel = 40
-herkunft = "PLAN M2.2 (darf nicht steigen); ADR 0015 Nr. 3"
+herkunft = "64 at the first count; ADR 0015 Nr. 3"
 pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }
 
 # Reads and writes past the storage thread. They would see the store as it was
@@ -155,7 +155,7 @@ regex = '\bstore(?:\(\))?\.(?:read|write|account|characters|storage)\('
 ohne = ["server/src/persist/*.rs", "server/src/features/*/tables.rs", "server/src/store.rs", "server/src/pg_store.rs"]
 grenze = 0
 ziel = 0
-herkunft = "C-BESCHLUSS E-07 Abnahme; PLAN M2.11"
+herkunft = "0 at the first count"
 pflanze = { datei = "server/src/x.rs", zeile = "let characters = store.characters(account)?;" }
 
 # Files that implement the handshake. Both roles belong in one, `sro_net`'s.
@@ -168,11 +168,11 @@ bis_testmodul = true
 je_datei = true
 grenze = 1
 ziel = 1
-herkunft = "A4 §7 D3; PLAN M0.9"
+herkunft = "2 at the first count"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 
 # Animation type ids beside `core::animation`, the one place that turns what a
-# body does into its clip (KONZEPT/06 6.6.1); the ids themselves stay in
+# body does into its clip; the ids themselves stay in
 # assets/bsr/resource.rs. Left: plugins/player, skills/falcon.rs and the
 # library build of commands/mod.rs.
 [[ratsche]]
@@ -184,11 +184,11 @@ ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
 bis_testmodul = true
 grenze = 67
 ziel = 0
-herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
+herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
 
 # Sprite sheets written into code beside `sro_ui::flipbook`, where a control
-# with an animation set pages by itself (KONZEPT/06 6.6.1), and a sheet the
+# with an animation set pages by itself, and a sheet the
 # original animates in code is a control of our or_*.txt (`Sheet`). Left: the
 # low-vitals warnings of the two mini-infos and quick_party, and the berserk
 # gauge's burn.
@@ -200,7 +200,7 @@ regex = '\bframe_count:\s*[0-9A-Z]'
 bis_testmodul = true
 grenze = 4
 ziel = 0
-herkunft = "7 in 5 files on 09b5dff78 (fork/stamm/zug17); KONZEPT/06 6.6.1"
+herkunft = "7 in 5 files on 09b5dff78 (fork/stamm/zug17)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "    frame_count: 8," }
 
 # Rows of the opcode table without identity columns (packets/src/identity.rs).
@@ -211,7 +211,7 @@ glob = "packets/src/lib.rs"
 regex = '^\s*0x[0-9A-Fa-f]{4}\s*=>\s*\w+\b(?!\s*\{)'
 grenze = 0
 ziel = 0
-herkunft = "C E-05; KONZEPT/07 7.3.2 Nr. 4"
+herkunft = "268 at the first count"
 pflanze = { datei = "packets/src/lib.rs", zeile = "    0x7021 => MovementRequest," }
 
 # One count per reader file: the table modules that neither derive `Row` nor
@@ -226,11 +226,11 @@ ohne = ["sro_textdata/src/lib.rs", "sro_textdata/src/decode.rs", "sro_textdata/s
 je_datei = true
 grenze = 0
 ziel = 0
-herkunft = "A3 §4; KONZEPT/05 5.1 (36 Einzelleser)"
+herkunft = "36 at the first count"
 pflanze = { datei = "sro_textdata/src/x.rs", zeile = "pub fn parse(line: &str) {}" }
 
 # Text decoders beside `sro_textdata::decode_textdata`, the one decoder of
-# the game's text files (C-BESCHLUSS E-06).
+# the game's text files.
 [[ratsche]]
 name = "dekoder_ausserhalb_sro_textdata"
 gruppe = "daten"
@@ -239,11 +239,11 @@ regex = 'String::from_utf16_lossy'
 bis_testmodul = true
 grenze = 0
 ziel = 0
-herkunft = "Leitung 2026-12-24 (M1.10, offener Punkt 2); KONZEPT/05 5.1"
+herkunft = "2 at the first count"
 pflanze = { datei = "server/src/x.rs", zeile = "let text = String::from_utf16_lossy(&units);" }
 
-# One resource per table beside `Tables` (C-BESCHLUSS L-3), counted where the
-# plugin registers it. M1.13 moved all 31 into `Tables`; none comes back.
+# One resource per table beside `Tables`, counted where the
+# plugin registers it. All 31 have moved into `Tables`; none comes back.
 [[ratsche]]
 name = "tabellen_huellen"
 gruppe = "daten"
@@ -252,11 +252,11 @@ regex = 'init_resource::<Client\w+>'
 bis_testmodul = true
 grenze = 0
 ziel = 0
-herkunft = "A3 §4 (31 Huellen); C-BESCHLUSS L-3; PLAN M1.13"
+herkunft = "23 at the first count"
 pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource::<ClientX>();" }
 
 # Media paths built by hand beside `sro_textdata::media_path`, the one way from a
-# path in the data to an asset (KONZEPT/06 6.6.1): the bare prefix, or a format
+# path in the data to an asset: the bare prefix, or a format
 # string that starts with it. Counted at the string, so no line break hides one.
 [[ratsche]]
 name = "media_pfad"
@@ -267,7 +267,7 @@ ohne = ["sro_textdata/**", "sro_ui/**"]
 bis_testmodul = true
 grenze = 50
 ziel = 0
-herkunft = "61 in 32 files on 07225a8b8 (arch/m3-7a-login) and 233e1d2d1, 64 in 35 on 9bbdafbe6 (zug15); KONZEPT/06 6.6.1 (45 there)"
+herkunft = "61 in 32 files on 07225a8b8 (arch/m3-7a-login) and 233e1d2d1, 64 in 35 on 9bbdafbe6 (zug15)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = 'let path = format!("media://icon/{name}.ddj");' }
 
 # Windows that build from the old `.2dt` record API instead of the layout
@@ -280,7 +280,7 @@ regex = '\bJMXV2DT\b'
 je_datei = true
 grenze = 2
 ziel = 0
-herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
+herkunft = "free_pvp, quest_mini, arena/scoreboard and alchemy/enchant at the first count"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }
 
 # What lies over what is said in one place, by name. A number at a window of its
@@ -315,7 +315,7 @@ ohne = ["client/src/core/keys.rs", "client/src/plugins/settings/keymap.rs", "cli
 bis_testmodul = true
 grenze = 1
 ziel = 0
-herkunft = "A3 §4 (>= 21 Direktleser); PLAN M3.3b; 54 in 40 files at 233e1d2d1, 51 after inventory, character, map, 42 after action, autopotion, shortcuts, mouse slot"
+herkunft = "54 in 40 files at 233e1d2d1, 51 after inventory, character, map, 42 after action, autopotion, shortcuts, mouse slot"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn toggle(keys: Res<ButtonInput<KeyCode>>) {}" }
 
 # Packet tests with fixed bytes that do not name where the bytes come from
@@ -332,11 +332,11 @@ regex = 'just_pressed\(KeyCode::Escape\)'
 bis_testmodul = true
 grenze = 0
 ziel = 0
-herkunft = "PLAN M3.2i; 8 readers on main 538a225dd, 28.12.2026"
+herkunft = "8 readers on main 538a225dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "if keys.just_pressed(KeyCode::Escape) {" }
 
 # The scale of the HUD as a process-wide number (`hud/scale.rs`), until `UiScale`
-# takes over (PLAN M3.2i, after probe V6). It may only fall from here.
+# takes over. It may only fall from here.
 
 [[ratsche]]
 name = "hud_scale"
@@ -344,9 +344,9 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 290
+grenze = 285
 ziel = 0
-herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
+herkunft = "329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }
 
 [[ratsche]]
@@ -358,11 +358,11 @@ je_test = true
 marke = "Witness:"
 grenze = 342
 ziel = 0
-herkunft = "ADR-0017 Nr. 5; PLAN M1.17 (Zeugenart-Ratsche); 366 von 509 Tests am Stand c4e27b48"
+herkunft = "ADR-0017 Nr. 5; 366 of 509 tests on c4e27b48"
 pflanze = { datei = "packets/src/x.rs", zeile = "#[test]\nfn reads() { decode(&[1, 2]); }" }
 
 # Sounds that start beside `audio_events::spawn_sound`, the one place that
-# applies channel and gain (KONZEPT/06 6.6.1); where a file comes from stays
+# applies channel and gain; where a file comes from stays
 # with each source. Left: the intro_v2 scene.
 [[ratsche]]
 name = "audio_player"
@@ -372,7 +372,7 @@ regex = '\bAudioPlayer(?:::new)?\('
 bis_testmodul = true
 grenze = 3
 ziel = 1
-herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
+herkunft = "12 places in 10 files on 233e1d2d1, 11 in 9 on 33da32fa"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }
 
 # The chat input carries a command to its owner through `core::chat`, not by
@@ -387,5 +387,5 @@ ohne = ["client/src/plugins/hud/chat/unheard.rs"]
 bis_testmodul = true
 grenze = 0
 ziel = 0
-herkunft = "PLAN M3.3b (Chat-Befehle); KONZEPT/06 6.4.6; 7 at 233e1d2d1, 6 after GM"
+herkunft = "7 at 233e1d2d1, 6 after GM"
 pflanze = { datei = "client/src/plugins/hud/chat/x.rs", zeile = "use crate::plugins::gm::GmState;" }

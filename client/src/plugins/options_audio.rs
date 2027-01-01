@@ -17,9 +17,8 @@
 //!
 //! Note what is *not* here: there is no voice channel, and no `*VOICE*` key
 //! exists anywhere in `textuisystem.txt`. Three is the whole original feature,
-//! so a fourth *channel* would be non-original behaviour
-//! (`docs/re/ui/options-audio.md` §8.5); the master below is not one, see
-//! deviation 4.
+//! so a fourth *channel* would be non-original behaviour;
+//! the master below is not one, see deviation 4.
 //!
 //! **All three channels are live.** `AudioOptions::bgm_playback_settings` and
 //! `fx_playback` are read at every playback site (#373/#478) and by
@@ -32,15 +31,15 @@
 //! Stated deviations (ADR-0009):
 //!
 //! 1. The value range is **ours**. No `Min`/`Max`/`Step` key exists in the
-//!    tree's 16-key grammar and `define.txt` carries no volume symbols
-//!    (`options-audio.md` §9), so 0..=100 is picked to match `AudioOptions`'
+//!    tree's 16-key grammar and `define.txt` carries no volume symbols,
+//!    so 0..=100 is picked to match `AudioOptions`'
 //!    existing `u32` percent scale — a choice, not a transcription.
 //! 2. `CIFFrame` draws a nine-slice border from the `opt_inner_box_*` kit
 //!    (eight DDJs). We draw the frame's `342x62` rect as a plain bordered
 //!    panel; the art is not transcribed.
 //! 3. The whole row drags the slider and the whole mute strip toggles it:
 //!    vanilla's 44x12 button and 16x16 checkbox are both under the WCAG 2.2 AA
-//!    24x24 target minimum (§8.7). No vanilla geometry moves.
+//!    24x24 target minimum. No vanilla geometry moves.
 //! 4. A fourth group under the three, **Master Volume (openroad)**, scales them
 //!    together (`AudioOptions::master_volume`). The original has no such control.
 //!    It is not a channel: it carries no mute, plays nothing itself, and at its
@@ -67,8 +66,7 @@ use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
 
 /// `interface\ifcommon\com_radiobutton_off.ddj` — vanilla uses the *radio*
-/// asset for a mute toggle. That is the original's own choice, not a slip
-/// (`docs/re/ui/options-audio.md` §3).
+/// asset for a mute toggle. That is the original's own choice, not a slip.
 const CHECK_OFF: &str = "media://interface/ifcommon/com_radiobutton_off.ddj";
 const CHECK_ON: &str = "media://interface/ifcommon/com_radiobutton_on.ddj";
 /// `interface\option\opt_volume.ddj`, the slider track art (248x28).
@@ -164,15 +162,15 @@ impl AudioChannel {
         let help = match self {
             AudioChannel::Bgm => (
                 "UIIT_STT_AUDIO_TTDESC_01",
-                "Can select the background music, remove the sound, and turn the volume.",
+                "Sets the volume of the music or turns it off.",
             ),
             AudioChannel::Effect => (
                 "UIIT_STT_AUDIO_TTDESC_02",
-                "Can select the FX sound, remove the sound, and turn the volume.",
+                "Sets the volume of the effects or turns them off.",
             ),
             AudioChannel::Environment => (
                 "UIIT_STT_AUDIO_TTDESC_03",
-                "Can select the environment sound, remove the sound, and turn the volume.",
+                "Sets the volume of the surroundings or turns them off.",
             ),
             AudioChannel::Master => return None,
         };
@@ -301,10 +299,9 @@ pub(crate) fn spawn_audio_pane(
             offset(LABEL_XYWH, index),
             Pickable::IGNORE,
         ));
-        // The channel heading is what the original's tooltip describes ("Can
-        // select the background music, remove the sound, and turn the volume" —
-        // slider *and* mute together), so it hangs on the heading rather than on
-        // one of the two controls.
+        // The original's tooltip (`UIIT_STT_AUDIO_TTDESC_01`) describes slider
+        // *and* mute together, so it hangs on the heading rather than on one of
+        // the two controls.
         if let Some((tip_key, tip_english)) = channel.tooltip() {
             attach_tooltip(&mut label, ui_strings.get_or(tip_key, tip_english));
         }
@@ -513,7 +510,7 @@ fn fill_percent(channel: AudioChannel, audio: &AudioOptions) -> f32 {
 }
 
 /// The `CIFButton` ("Off") and `CIFCheckBox` are two affordances whose
-/// relationship the grammar does not express (§9). We treat them as one
+/// relationship the grammar does not express. We treat them as one
 /// control — the strip from the button's left edge to the box's right edge
 /// toggles the channel — because two independent mute states for one channel
 /// is the reading that cannot be right.

@@ -102,19 +102,16 @@ impl GuildLine {
             GuildLine::Disband => ("UIIT_CTL_GUILD_BREAK", "Disband the guild"),
             GuildLine::HandOver => ("UIIT_CTL_MASTERLEAVE", "Transfer leadership"),
             GuildLine::Elect => ("UIIT_CTL_MASTERRELEASE", "Vote for a leader"),
-            GuildLine::Vote => (
-                "UIIT_CTL_MRELEASE_VOTE",
-                "Participating in selection of leader",
-            ),
+            GuildLine::Vote => ("UIIT_CTL_MRELEASE_VOTE", "Take part in the election"),
             GuildLine::Leave => ("UIIT_CTL_GUILD_SECESSION", "Leave guild."),
             GuildLine::Prize => ("UIIT_CTL_GUILD_COMPENSATION", "War reward gold received"),
             GuildLine::Storage => (
                 "UIIT_CTL_GUILD_WAREHOUSE",
-                "Use guild storage. (level 2 or above)",
+                "Open the guild storage (from level 2)",
             ),
             GuildLine::Mercenaries => (
                 "UIIT_CTL_GUILD_SOLDIER",
-                "Grant additional ability to mercenary. (level 4 or higher)",
+                "Give a mercenary an ability (from level 4)",
             ),
             GuildLine::Strengthen(ability) => mercenaries::label(ability),
             GuildLine::History => ("UIIT_STT_GUILD_GP_HISTORY", "GP Usage History"),
@@ -231,7 +228,7 @@ pub fn close_guild_questions(
 pub fn name_question(name: &str, ui: &ClientUiStrings) -> Vec<String> {
     let row = ui.get_or(
         "UIIT_MSG_GUILD_QUESTION_NAME_CONFIRM",
-        "Will you name your guild as [%s]?",
+        "Call your guild [%s]?",
     );
     vec![format_template(row, &[name])]
 }
@@ -254,21 +251,18 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         GuildAction::Found { name, .. } => {
             let price = ui.get_or(
                 "UIIT_MSG_GUILD_QUESTION_CREATE",
-                "If you pay 0.5 million gold, [%s]guild will be created",
+                "For 0.5 million gold you found the guild [%s]",
             );
             let ask = row(
                 "UIIT_MSG_GUILD_QUESTION_CREATE_CONFIRM",
-                "Will you pay the required gold and create a new guild?",
+                "Pay the gold and found the guild?",
             );
             vec![format_template(price, &[name]), ask]
         }
         GuildAction::Disband { .. } => {
             let guild = roster.data.as_ref();
             let stores = guild.is_some_and(|guild| guild.level >= FIRST_STORAGE_LEVEL);
-            let ask = row(
-                "UIIT_MSG_GUILD_BREAK_CONFIRM",
-                "Will you disband the guild?",
-            );
+            let ask = row("UIIT_MSG_GUILD_BREAK_CONFIRM", "Disband your guild now?");
             if stores {
                 vec![STORAGE_LOST.to_string(), ask]
             } else {
@@ -278,7 +272,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         GuildAction::Kick(name) => {
             let ask = ui.get_or(
                 "UIIT_MSG_GUILD_QUESTION_EXPULSION_ANYONE",
-                "Will you ban [%s]from the guild?",
+                "Ban [%s] from your guild?",
             );
             vec![format_template(ask, &[name])]
         }
@@ -288,12 +282,12 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         )],
         GuildAction::LeaveUnion => vec![row(
             "UIIT_MSG_GUILD_QUESTION_ALLY_EXIT",
-            "Will you leave the guild alliance?",
+            "Leave the alliance?",
         )],
         GuildAction::ExpelGuild(guild_id) => {
             let ask = ui.get_or(
                 "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_EXPEL",
-                "Will you ban [%s]guild from the guild alliance?",
+                "Ban the guild [%s] from the alliance?",
             );
             let guilds = roster.allies().into_iter();
             guilds
@@ -307,11 +301,11 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
             };
             let end = ui.get_or(
                 "UIIT_MSG_GUILDWAR_SANCTION_ENDWAR_01",
-                "Propose [%s]guild to end the war.",
+                "Offer the guild [%s] peace.",
             );
             let ask = row(
                 "UIIT_MSG_GUILDWAR_SANCTION_ENDWAR_02",
-                "Do you propose to end the war?",
+                "Make this peace offer?",
             );
             let end = format_template(end, &[war.enemy.as_str()]);
             vec![end, WAR_LOST.to_string(), ask]
@@ -320,12 +314,9 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
             let gold = gold.to_string();
             let prize = ui.get_or(
                 "UIIT_CTL_GUILDWAR_COMPENSATION_01",
-                "War refundable rewards is [%d].",
+                "The compensation for the war is [%d].",
             );
-            let ask = row(
-                "UIIT_CTL_GUILDWAR_COMPENSATION_02",
-                "Would you like to receive rewards?",
-            );
+            let ask = row("UIIT_CTL_GUILDWAR_COMPENSATION_02", "Take it now?");
             vec![format_template(prize, &[gold.as_str()]), ask]
         }
         GuildAction::Nickname {
@@ -334,7 +325,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         } => {
             let ask = ui.get_or(
                 "UIIT_MSG_GUILD_QUESTION_NAME_GRANT",
-                "Will you address [%s]as [%s]?",
+                "Give [%s] the title [%s]?",
             );
             let members = roster.members().into_iter();
             members
@@ -345,7 +336,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         GuildAction::HandOver { member_id, .. } => {
             let ask = row(
                 "UIIT_MSG_MLEAVE_CONFIRM",
-                "Transfer leadership to the guild member",
+                "Make this member the guild master",
             );
             let mut members = roster.members().into_iter();
             let member = members.find(|member| member.member_id == *member_id);
@@ -354,7 +345,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         }
         GuildAction::StartElection { .. } => vec![row(
             "UIIT_MSG_MRELEASE_CONFIRM",
-            "For 10 minutes, you will participate in the vote to elect the leader. Will you proceed?",
+            "The vote for a new master runs for 10 minutes. Go on?",
         )],
         GuildAction::Invite(_)
         | GuildAction::Ally(_)
@@ -407,7 +398,7 @@ mod tests {
     /// The master reads what goes with the guild, once it is of a level that has a storage.
     #[test]
     fn a_guild_with_a_storage_loses_it() {
-        let ask = "Will you disband the guild?";
+        let ask = "Disband your guild now?";
         for (level, lines) in [(1, vec![ask]), (2, vec![STORAGE_LOST, ask])] {
             let mut roster = GuildRoster::default();
             roster.data = Some(GuildData { level, ..record() });

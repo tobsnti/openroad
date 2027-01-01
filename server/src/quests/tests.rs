@@ -571,11 +571,13 @@ pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
     refdata(tables().map(|table| table.replace(said, instead))).unwrap()
 }
 
-/// The three where the hunts for weasels and for wolves have other code names.
+/// The three where the hunts for weasels and for wolves have other code names. The soldier is
+/// known by that of his quest, so the list names him.
 pub(crate) fn given_named(weasels: &str, wolves: &str) -> RefData {
     let named = |text: &str| text.replace(WEASELS, weasels).replace(WOLVES, wolves);
+    let quests = THREE.replacen("\t-", "\tNPC_CH_SOLDIER_EA1", 1);
     let lists = Lists {
-        quests: &named(THREE),
+        quests: &named(&quests),
         ..Lists::default()
     };
     listed(lists, tables().map(|table| named(&table))).unwrap()
@@ -862,7 +864,7 @@ fn the_users_quests_can_be_given() {
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
                 Task::Gather { monsters, .. } => (monsters, 0),
-                Task::Slay { .. } => continue,
+                Task::Slay { .. } | Task::Collection(_) => continue,
                 Task::Visit(visit) => {
                     assert!(placed(&visit.npc), "{code} sends to nobody");
                     continue;
@@ -1717,6 +1719,7 @@ fn a_text_says_how_often_a_quest_can_be_done() {
         ("Available Once", Some(1)),
         ("Available Once. Link (2 Quests)", Some(1)),
         ("Available 1 Time Only", Some(1)),
+        ("1 time only. Connective (Higher Zenith)", Some(1)),
         ("Available 3 Times", Some(3)),
         ("Available twice", Some(2)),
         ("Can be repeat", Some(0)),

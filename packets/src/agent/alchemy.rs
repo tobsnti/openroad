@@ -1,12 +1,12 @@
 //! Alchemy (elixir / stone / manufacture / dismantle / socket) wire family.
 //!
 //! Idea: of the twenty opcodes in this block exactly **one** has a published
-//! body — dismantle. `docs/re/systems/alchemy.md:44` states it plainly ("the
-//! one published layout", `AGENT_ALCHEMY_DISMANTLE.md:1-18`), and the rest of
-//! the family is named by two independent opcode catalogs but has **no**
+//! body — dismantle (`AGENT_ALCHEMY_DISMANTLE.md:1-18`),
+//! and the rest of the family is named by two
+//! independent opcode catalogs but has **no**
 //! recorded field layout anywhere: no `packet_dump/*.log`, no xBot parser
-//! ("xBot implements none of these — zero ALCHEMY hits in `Network/Agent.cs`",
-//! `alchemy.md:47`), and only call-site byte *counts* in the RE ledger. So this
+//! (zero ALCHEMY hits in `Network/Agent.cs`),
+//! and only call-site byte *counts* in the RE ledger. So this
 //! module models dismantle plus the three requests the original client is seen
 //! to send: the alchemy box's two **fuse requests** (`0x7150` elixir, `0x7151`
 //! stone) and the four-tab window's `0x7155`, whose three bodies all end on
@@ -19,7 +19,7 @@
 //! source alone.
 //!
 //! `character_data::EquipmentData` is byte-for-byte the original's item blob,
-//! and every `0xB15x` ack re-emits the mutated item (`alchemy.md:135-137`) —
+//! and every `0xB15x` ack re-emits the mutated item —
 //! reuse that type rather than adding a second one.
 
 use crate::Message;
@@ -209,7 +209,7 @@ impl From<Alchemy7155Stopped> for Bytes {
 ///
 /// The published dismantle ack is `{u8 result, if result == 2 u16 errorCode}`,
 /// the same `result == 2 → u16` idiom the storage and guild-storage acks use
-/// (`agent::storage::StorageDataResponse`). `alchemy.md:45` notes it is the
+/// (`agent::storage::StorageDataResponse`). It is the
 /// *presumed* shape of every `0xB15x` ack — presumed for the siblings, but
 /// published for this one, which is why only this one is modelled here.
 pub const ALCHEMY_RESULT_ERROR: u8 = 2;
@@ -219,7 +219,7 @@ pub const ALCHEMY_RESULT_ERROR: u8 = 2;
 ///
 /// The `AlchemyErrorCode` table the published doc links is a dead page, so the
 /// code is carried as a raw `u16` and named nowhere — an UNKNOWN kept as data
-/// rather than guessed at (`alchemy.md` §9.7).
+/// rather than guessed at.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct AlchemyDismantleResponse {
     pub result: u8,
@@ -706,11 +706,10 @@ mod tests {
     ];
 
     /// Two frames of a real 1.188 elixir fuse, recorded on a proxy between an
-    /// original client and a private 1.188 server (source and licence class in
-    /// the commit): a failed attempt without Lucky Powder and the retry with
-    /// it. They are the first wire evidence this family has had, and they are
-    /// pinned here byte for byte because every layout below used to be read
-    /// off the client's own builders instead.
+    /// original client and a private 1.188 server: a failed attempt without
+    /// Lucky Powder and the retry with it. They are the first wire evidence this
+    /// family has had, and they are pinned here byte for byte because every
+    /// layout below used to be read off the client's own builders instead.
     ///
     /// Request side, what they settle:
     /// * the third byte is a **count**, not a slot — two factors send five

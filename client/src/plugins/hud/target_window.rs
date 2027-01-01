@@ -35,6 +35,7 @@ use bevy::ui_widgets::Activate;
 use sro_layout::tree::{Art, IRect, LayoutNode};
 use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
+use sro_ui::fit::CutText;
 use sro_ui::gauge::GaugeParts;
 use sro_ui::skin::ImageButtonStyle;
 use sro_ui::windows::{UiAppExt, WindowLook, WindowRoot, Windows};
@@ -76,6 +77,8 @@ use crate::plugins::textdata::{ClientUiStrings, Tables};
 const PLATE_COMMON: &str = "GDR_TW_COMMONENEMY";
 const PLATE_SPECIAL: &str = "GDR_TW_SPECIALMOBWND";
 const PLATE_PLAYER: &str = "GDR_TW_PLAYERWND";
+/// The file of the window itself, and its close button.
+const WINDOW_FILE: &str = "iftargetwindowex.txt";
 const CLOSE: &str = "GDR_TW_CLOSE";
 const CLOSE_DDJ: &str = "media://interface/ifcommon/com_windowclose.ddj";
 /// The page of an enemy: its gem, its gauge and its name, found by their `ID`
@@ -92,6 +95,9 @@ const RARITY_ROW: (f32, f32, f32, f32) = (0.0, 54.0, 196.0, 16.0);
 /// `resinfo/iftw_*.txt`.
 const NAME_FONT_SIZE: f32 = font_index_px(0);
 const ICON_SIZE: f32 = 16.0;
+/// How far before the close button the field of the name ends. **Ours**: in the file, and wider
+/// still in the original, it goes on under the button [F OpenVSRO, e404152d5].
+const NAME_GAP: i32 = 2;
 /// The font of the number on a gauge and the height of its box, those of `GDR_PMI_TXT_HP` in
 /// `ifplayerminiinfo.txt`.
 const PERCENT_FONT_INDEX: i32 = 1;
@@ -294,9 +300,8 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
 /// the rarity-strip frame when they carry a class, otherwise the plain enemy
 /// frame. NPCs stay on the enemy frame: which variant the original uses for an
 /// NPC is unresolved, and it is entangled with the 196-vs-236 frame-width
-/// question (`docs/re/ui/hud-target-window.md` §9-U1/U3). A player in the suit of a
-/// job has the plate of a player here as well, under the page of its own that
-/// covers it ([`TwJobPage`]).
+/// question. A player in the suit of a job has the plate of
+/// a player here as well, under the page of its own that covers it ([`TwJobPage`]).
 /// A COS takes the player plate for the same reason it takes the player's
 /// interaction path: it is a character to whoever is pointing at it, and the
 /// NPC plate reads as "this thing has a dialog".
@@ -478,7 +483,14 @@ fn build_enemy_page(
     if let (_, Some(percent)) = windows.spawn(&percent_label(gauge), root) {
         windows.commands.entity(percent).insert(TwGaugePercent);
     }
-    if let (_, Some(name)) = windows.spawn(&LayoutNode::from_element(name), root) {
+    let mut name = LayoutNode::from_element(name);
+    let window = layouts.get(WINDOW_FILE, &files);
+    let window = window.and_then(|window| section_with(window, CLOSE));
+    if let Some(close) = window.and_then(|window| window.structs.iter().find(|e| e.name == CLOSE)) {
+        let end = LayoutNode::from_element(close).rect.x - NAME_GAP;
+        name.rect.w = name.rect.w.min(end - name.rect.x);
+    }
+    if let (_, Some(name)) = windows.spawn(&name, root) {
         let size = text_px(NAME_FONT_SIZE, look.scale);
         let font = TextFont {
             font_size: FontSize::Px(size),
@@ -555,12 +567,13 @@ pub fn update_target_window(
     )>,
     mut root: Query<&mut Node, (With<TargetWindowRoot>, Without<TwPlate>)>,
     mut plates: Query<(&TwPlate, &Node, &mut Visibility), Without<TargetWindowRoot>>,
-    mut texts: Query<&mut Text, (With<TwNameText>, Without<TwRarityText>)>,
+    names: Query<(Entity, Option<&CutText>), With<TwNameText>>,
     mut gems: Query<&mut ImageNode, (With<TwGemIcon>, Without<TwRarityIcon>)>,
     mut rarity_rows: Query<&mut Visibility, (With<TwRarityRow>, Without<TwPlate>)>,
     mut rarity_icons: Query<&mut ImageNode, (With<TwRarityIcon>, Without<TwGemIcon>)>,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
     jobs: Query<(), With<TwJobPage>>,
+    mut commands: Commands,
 ) {
     let char_data = Some(&tables.character_data);
     let ui_strings = &tables.ui_strings;
@@ -601,9 +614,9 @@ pub fn update_target_window(
     }
 
     // --- Name ---
-    if let Ok(mut text) = texts.single_mut() {
-        if text.0 != name.0 {
-            text.0.clone_from(&name.0);
+    if let Ok((text, shown)) = names.single() {
+        if shown.is_none_or(|shown| shown.0 != name.0) {
+            commands.entity(text).insert(CutText(name.0.clone()));
         }
     }
 
@@ -1053,7 +1066,7 @@ mod tests {
             plate_for(&RemoteEntity::Monster, false, false),
             PLATE_COMMON
         );
-        // NPCs stay on the enemy plate pending §9-U1/U3...
+        // NPCs stay on the enemy plate for now...
         assert_eq!(plate_for(&RemoteEntity::Npc, false, false), PLATE_COMMON);
         // ...but a COS spawns as an NPC and is a character to the player, so
         // it takes the player plate.

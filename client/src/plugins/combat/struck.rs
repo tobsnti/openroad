@@ -250,7 +250,8 @@ mod tests {
                 let click = move |mut strikes: Strikes| strikes.strike(who);
                 world.run_system_once(click).unwrap();
                 let mut orders = world.resource_mut::<Messages<AttackOrder>>();
-                orders.drain().any(|AttackOrder(struck)| struck == who)
+                let is_struck = orders.drain().any(|AttackOrder(struck)| struck == who);
+                is_struck
             })
         }
     }

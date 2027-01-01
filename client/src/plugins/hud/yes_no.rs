@@ -2,10 +2,16 @@
 //! `resinfo/ifmessagebox.txt`, drawn through [`MessageBoxes`].
 //!
 //! Idea: a caller asks with its [`Asker`] and the rows of its words, and reads [`Answered`] for
-//! that asker; what a yes does stays with the caller. The box is the file's: the ground of `Create`
-//! gives the plate, `MsgBoxSimple` the words and the two buttons. The words break at the width of
-//! the file's one line and the box grows down by the lines they take. How many that is only the
-//! text layout knows, so a box shows once its words are laid out, a frame after it is asked.
+//! that asker; what a yes does stays with the caller. The words and the two buttons are the file's,
+//! in a box of [`QUESTION_BOX`]. The words break at the width of the file's one line, and the box
+//! grows down by the lines that do not fit over the buttons. How many there are only the text
+//! layout knows, so a box shows once its words are laid out, a frame after it is asked.
+//!
+//! One box at a time: a question asked while another is up waits until that one is answered or
+//! taken back. Some questions come from outside, as the call of a party leader does, and must not
+//! take the place of one that its asker still waits for.
+
+use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use bevy::text::{LineHeight, TextLayoutInfo};
@@ -15,17 +21,15 @@ use sro_ui::windows::popup_closes;
 
 use crate::assets::resinfo::interface_text::{Element, Value};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
-use crate::plugins::hud::modal_dialog::{text_size, MODAL_BOTTOM, MODAL_SIDE};
+use crate::plugins::hud::modal_dialog::{text_size, QUESTION_BOX};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::scenes::SceneState;
 
-/// `(key, shipped English)` of a row of words.
+/// `(key, English)` of a row of words. The English is ours, for a player without the row.
 pub type UiText = (&'static str, &'static str);
 
-const GROUND_SECTION: &str = "Create";
 const SECTION: &str = "MsgBoxSimple";
-// The controls, by their `ID`: the ground in `Create`, the words and the buttons in `MsgBoxSimple`.
-const GROUND: i32 = 0;
+// The controls, by their `ID`.
 const WORDS: i32 = 251;
 const YES: i32 = 252;
 const NO: i32 = 253;
@@ -71,83 +75,99 @@ pub struct Answered {
     pub yes: bool,
 }
 
-/// The question that is up. One at a time: a question asked while another is up takes its place.
+/// The question that is up, and behind it those that wait, at most one of each asker.
 #[derive(Resource, Default)]
 pub struct YesNo {
-    asked: Option<Question>,
-    /// How many lines its words take in the box, once they are laid out.
-    lines: Option<usize>,
+    asked: VecDeque<Question>,
+    /// How many were ever asked.
+    count: u32,
 }
 
 struct Question {
+    /// Tells its box from the box of another question, which may still fade out.
+    number: u32,
     asker: Asker,
     rows: &'static [UiText],
     /// What the words name, in the order of their `%s`.
     names: Vec<String>,
+    /// How many lines its words take in the box, once they are laid out.
+    lines: Option<usize>,
 }
 
 impl YesNo {
-    /// Ask the question in `rows`, a line of the box for each; the answer goes to `asker`.
+    /// Ask the question in `rows`, a line of the box for each; the answer goes to `asker`. It
+    /// takes the place of the one that `asker` has asked before, if that has no answer yet.
     pub fn ask(&mut self, asker: Asker, rows: &'static [UiText]) {
         self.ask_about(asker, rows, Vec::new());
     }
 
     /// The same for words that name something: `names` go where they have a `%s`.
     pub fn ask_about(&mut self, asker: Asker, rows: &'static [UiText], names: Vec<String>) {
-        *self = Self {
-            asked: Some(Question { asker, rows, names }),
+        self.count += 1;
+        let question = Question {
+            number: self.count,
+            asker,
+            rows,
+            names,
             lines: None,
         };
+        let mut asked = self.asked.iter_mut();
+        match asked.find(|asked| asked.asker == asker) {
+            Some(before) => *before = question,
+            None => self.asked.push_back(question),
+        }
     }
 
-    /// Take back the question of `asker`, if it is up.
+    /// Take back the question of `asker`, whether it is up or waits.
     pub fn withdraw(&mut self, asker: Asker) {
-        if matches!(&self.asked, Some(asked) if asked.asker == asker) {
-            *self = Self::default();
-        }
+        self.asked.retain(|asked| asked.asker != asker);
     }
 }
 
-#[derive(Component)]
-struct YesNoBox;
+/// The box of the question with this `number`, drawn for this many `lines`.
+#[derive(Component, Clone, Copy, PartialEq)]
+struct YesNoBox {
+    number: u32,
+    lines: Option<usize>,
+}
 
 /// The words of the box, with the height of one of their lines.
 #[derive(Component)]
-struct Words(f32);
+struct Words {
+    number: u32,
+    line: f32,
+}
 
-/// The four controls the box is drawn from.
+/// The three controls of the box.
 struct Rects {
-    ground: [i32; 4],
     words: [i32; 4],
     yes: [i32; 4],
     no: [i32; 4],
 }
 
 impl Rects {
-    fn read(ground: &[Element], simple: &[Element]) -> Option<Self> {
+    fn read(simple: &[Element]) -> Option<Self> {
         Some(Self {
-            ground: rect(ground, GROUND)?,
             words: rect(simple, WORDS)?,
             yes: rect(simple, YES)?,
             no: rect(simple, NO)?,
         })
     }
 
-    /// The plate, and the words and the two buttons on it, for words of `lines` lines: all below
-    /// the first line comes down by the lines after it. The file puts the words at x 0 and the
+    /// The size of the box, and the words and the two buttons on it, for words of `lines` lines:
+    /// the buttons come down by the lines that do not fit over them. The file puts the words at x 0 and the
     /// buttons beside the middle, in a box whose width it does not give; both are centred.
     fn plan(&self, lines: usize) -> ((f32, f32), [[i32; 4]; 3]) {
         let lines = lines.max(1) as i32;
-        let [_, ground_y, ground_w, ground_h] = self.ground;
+        let (width, height) = QUESTION_BOX;
+        let middle = width as i32 / 2;
         let [_, words_y, words_w, line] = self.words;
-        let lower = line * (lines - 1);
-        let width = ground_w + 2 * MODAL_SIDE as i32;
-        let height = ground_y + ground_h + lower + MODAL_BOTTOM as i32;
-        let words = [(width - words_w) / 2, words_y, words_w, line * lines];
-        let pair = self.no[0] + self.no[2] - self.yes[0];
-        let shift = (width - pair) / 2 - self.yes[0];
+        let fit = (self.yes[1] - words_y) / line;
+        let lower = line * (lines - fit).max(0);
+        let words = [middle - words_w / 2, words_y, words_w, line * lines];
+        let shift = middle - (self.yes[0] + self.no[0] + self.no[2]) / 2;
         let button = |[x, y, w, h]: [i32; 4]| [x + shift, y + lower, w, h];
-        let size = (width as f32, height as f32);
+        let size = (width, height + lower as f32);
         (size, [words, button(self.yes), button(self.no)])
     }
 }
@@ -177,12 +197,15 @@ fn lines(laid_out: &TextLayoutInfo, line: f32) -> usize {
 
 /// Count the lines of the words of a box that is not measured yet; it comes again that high.
 fn measure(words: Query<(&TextLayoutInfo, &Words)>, mut question: ResMut<YesNo>) {
-    if question.asked.is_none() || question.lines.is_some() {
+    let Some(asked) = question.asked.front_mut() else {
+        return;
+    };
+    if asked.lines.is_some() {
         return;
     }
-    for (laid_out, &Words(line)) in &words {
-        if laid_out.size.y > 0.0 {
-            question.lines = Some(lines(laid_out, line));
+    for (laid_out, &Words { number, line }) in &words {
+        if number == asked.number && laid_out.size.y > 0.0 {
+            asked.lines = Some(lines(laid_out, line));
         }
     }
 }
@@ -191,38 +214,41 @@ fn measure(words: Query<(&TextLayoutInfo, &Words)>, mut question: ResMut<YesNo>)
 /// Enter or click in that time answers nothing.
 fn draw(
     question: Res<YesNo>,
-    drawn: Query<Entity, (With<YesNoBox>, Without<FadeOut>)>,
+    drawn: Query<(Entity, &YesNoBox), Without<FadeOut>>,
     mut boxes: MessageBoxes,
 ) {
-    if question.is_changed() {
-        for old in &drawn {
-            boxes.commands.entity(old).queue(popup_closes);
+    let asked = question.asked.front();
+    let wanted = asked.map(|&Question { number, lines, .. }| YesNoBox { number, lines });
+    let mut is_drawn = false;
+    for (entity, &drawn) in &drawn {
+        if Some(drawn) == wanted {
+            is_drawn = true;
+        } else {
+            boxes.commands.entity(entity).queue(popup_closes);
         }
-    } else if !drawn.is_empty() {
-        return;
     }
-    let Some(asked) = &question.asked else {
+    let (Some(asked), Some(wanted), false) = (asked, wanted, is_drawn) else {
         return;
     };
-    let ground = boxes.controls(GROUND_SECTION, &[GROUND]);
-    let (Some(ground), Some(mut controls)) = (ground, boxes.controls(SECTION, &SHOWN)) else {
+    let Some(mut controls) = boxes.controls(SECTION, &SHOWN) else {
         return;
     };
-    let Some(rects) = Rects::read(&ground, &controls) else {
-        error_once!("yes/no box: a control of {SECTION} or {GROUND_SECTION} has no Rect");
+    let Some(rects) = Rects::read(&controls) else {
+        error_once!("yes/no box: a control of {SECTION} has no Rect");
         return;
     };
-    let (size, placed) = rects.plan(question.lines.unwrap_or(1));
+    let number = asked.number;
+    let (size, placed) = rects.plan(asked.lines.unwrap_or(1));
     for (id, rect) in SHOWN.into_iter().zip(placed) {
         place(&mut controls, id, rect);
     }
 
-    let shown = match question.lines {
+    let shown = match asked.lines {
         Some(_) => Visibility::Inherited,
         None => Visibility::Hidden,
     };
     let gone_with = DespawnOnExit(SceneState::GameWorld);
-    let root = (YesNoBox, shown, gone_with, Name::from("Yes No Box"));
+    let root = (wanted, shown, gone_with, Name::from("Yes No Box"));
     let Some(on) = boxes.open(root, size, asked.asker.title()) else {
         return;
     };
@@ -233,13 +259,17 @@ fn draw(
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {
         let line = text_size();
         let look = (TextLayout::justify(Justify::Center), LineHeight::Px(line));
-        boxes.commands.entity(text).insert((look, Words(line)));
+        boxes
+            .commands
+            .entity(text)
+            .insert((look, Words { number, line }));
     }
     for (id, yes) in [(YES, true), (NO, false)] {
         let answer = move |_: On<Activate>,
                            mut question: ResMut<YesNo>,
                            mut answers: MessageWriter<Answered>| {
-            if let Some(Question { asker, .. }) = question.asked.take() {
+            let answered = question.asked.pop_front_if(|asked| asked.number == number);
+            if let Some(Question { asker, .. }) = answered {
                 answers.write(Answered { asker, yes });
             }
         };
@@ -249,7 +279,7 @@ fn draw(
 }
 
 fn forget(mut question: ResMut<YesNo>) {
-    *question = YesNo::default();
+    question.asked.clear();
 }
 
 pub struct YesNoPlugin;
@@ -273,9 +303,7 @@ pub(crate) mod testing {
     pub(crate) const YES: i32 = super::YES;
     pub(crate) const NO: i32 = super::NO;
 
-    /// What the player's `ifmessagebox.txt` states for the four controls (`:15`, `:76`, `:57`,
-    /// `:38`).
-    pub(crate) const GROUND_RECT: [i32; 4] = [16, 40, 284, 122];
+    /// What the player's `ifmessagebox.txt` states for the three controls (`:76`, `:57`, `:38`).
     pub(crate) const WORDS_RECT: [i32; 4] = [0, 52, 240, 14];
     pub(crate) const YES_RECT: [i32; 4] = [72, 99, 76, 24];
     pub(crate) const NO_RECT: [i32; 4] = [152, 99, 76, 24];
@@ -287,7 +315,7 @@ pub(crate) mod testing {
             .add_systems(Update, (measure, draw).chain());
     }
 
-    /// The file has come that the box asks for once it has a question: the four controls with
+    /// The file has come that the box asks for once it has a question: the three controls with
     /// their rects, named by their `ID` as `message_box::testing` finds them.
     pub(crate) fn file_comes(app: &mut App) {
         app.update();
@@ -301,10 +329,7 @@ pub(crate) mod testing {
             ]
         };
         let section = |name: &str| [format!("Section = {name},\"0,0,0,0\",\"0\""), "{".into()];
-        let mut file = Vec::from(section(GROUND_SECTION));
-        file.extend(control(GROUND, GROUND_RECT));
-        file.push("}".into());
-        file.extend(section(SECTION));
+        let mut file = Vec::from(section(SECTION));
         for (id, rect) in [(WORDS, WORDS_RECT), (YES, YES_RECT), (NO, NO_RECT)] {
             file.extend(control(id, rect));
         }
@@ -326,11 +351,12 @@ pub(crate) mod testing {
 mod tests {
     use std::time::Duration;
 
+    use bevy::state::app::StatesPlugin;
     use sro_ui::fade::FadePlugin;
     use sro_ui::focus::{confirm_focused_dialog_on_enter, EnterConsumed};
     use sro_ui::windows::WindowFades;
 
-    use super::testing::{file_comes, the_box, GROUND_RECT, NO_RECT, WORDS_RECT, YES_RECT};
+    use super::testing::{file_comes, the_box, NO_RECT, WORDS_RECT, YES_RECT};
     use super::*;
     use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
 
@@ -359,15 +385,16 @@ mod tests {
     #[test]
     fn the_box_is_the_files_and_grows_down_by_its_lines() {
         let rects = Rects {
-            ground: GROUND_RECT,
             words: WORDS_RECT,
             yes: YES_RECT,
             no: NO_RECT,
         };
-        let one = [[38, 52, 240, 14], [80, 99, 76, 24], [160, 99, 76, 24]];
-        assert_eq!(rects.plan(1), ((316.0, 178.0), one));
-        let three = [[38, 52, 240, 42], [80, 127, 76, 24], [160, 127, 76, 24]];
-        assert_eq!(rects.plan(3), ((316.0, 206.0), three));
+        let one = [[34, 52, 240, 14], [76, 99, 76, 24], [156, 99, 76, 24]];
+        assert_eq!(rects.plan(1), ((308.0, 148.0), one));
+        let three = [[34, 52, 240, 42], one[1], one[2]];
+        assert_eq!(rects.plan(3), ((308.0, 148.0), three), "they fit");
+        let five = [[34, 52, 240, 70], [76, 127, 76, 24], [156, 127, 76, 24]];
+        assert_eq!(rects.plan(5), ((308.0, 176.0), five));
     }
 
     #[test]
@@ -408,6 +435,94 @@ mod tests {
         assert!(answers.is_empty(), "nobody has answered");
     }
 
+    const ONE: &[UiText] = &[("UIIT_MSG_ONE", "One.")];
+    const TWO: &[UiText] = &[("UIIT_MSG_TWO", "Two.")];
+
+    fn ask(app: &mut App, asker: Asker, rows: &'static [UiText]) {
+        app.world_mut().resource_mut::<YesNo>().ask(asker, rows);
+        app.update();
+    }
+
+    fn withdraw(app: &mut App, asker: Asker) {
+        app.world_mut().resource_mut::<YesNo>().withdraw(asker);
+        app.update();
+    }
+
+    fn words(app: &mut App) -> Option<String> {
+        text_on(app.world_mut(), WORDS)
+    }
+
+    #[test]
+    fn a_question_waits_until_the_one_before_it_is_answered() {
+        for button in [YES, NO] {
+            let mut app = asked();
+            let first = words(&mut app);
+            let first_box = control(app.world_mut(), button).expect("the box is drawn");
+            ask(&mut app, Asker::PartyCall, ONE);
+            ask(&mut app, Asker::Arena, TWO);
+            assert_eq!(words(&mut app), first);
+            let same_box = control(app.world_mut(), button);
+            assert_eq!(same_box, Some(first_box), "it is not drawn anew");
+            let mut askers = Vec::new();
+            for next in [Some("One."), Some("Two."), None] {
+                let entity = control(app.world_mut(), button).expect("the box is drawn");
+                app.world_mut().trigger(Activate { entity });
+                app.update();
+                assert_eq!(words(&mut app).as_deref(), next);
+                let mut answers = app.world_mut().resource_mut::<Messages<Answered>>();
+                askers.extend(answers.drain().map(|answer| answer.asker));
+            }
+            assert_eq!(askers, [Asker::SaleForGood, Asker::PartyCall, Asker::Arena]);
+        }
+    }
+
+    #[test]
+    fn a_question_that_waits_can_be_taken_back() {
+        let mut app = asked();
+        ask(&mut app, Asker::PartyCall, ONE);
+        ask(&mut app, Asker::Arena, TWO);
+        withdraw(&mut app, Asker::PartyCall);
+        withdraw(&mut app, Asker::SaleForGood);
+        assert_eq!(words(&mut app).as_deref(), Some("Two."));
+        withdraw(&mut app, Asker::Arena);
+        assert_eq!(words(&mut app), None);
+    }
+
+    /// Its new question comes where the old one was, up or waiting.
+    #[test]
+    fn who_asks_again_replaces_its_own_question() {
+        let mut app = asked();
+        ask(&mut app, Asker::PartyCall, ONE);
+        ask(&mut app, Asker::Arena, TWO);
+        ask(&mut app, Asker::SaleForGood, TWO);
+        assert_eq!(words(&mut app).as_deref(), Some("Two."));
+        ask(&mut app, Asker::PartyCall, ROWS);
+        withdraw(&mut app, Asker::SaleForGood);
+        let replaced = words(&mut app).expect("the call");
+        assert!(replaced.starts_with("The first row."), "{replaced}");
+        withdraw(&mut app, Asker::PartyCall);
+        withdraw(&mut app, Asker::Arena);
+        assert_eq!(words(&mut app), None, "each has asked once");
+    }
+
+    #[test]
+    fn no_question_outlives_the_world() {
+        let mut app = box_app();
+        app.add_plugins((StatesPlugin, YesNoPlugin))
+            .insert_state(SceneState::GameWorld);
+        ask(&mut app, Asker::SaleForGood, ROWS);
+        file_comes(&mut app);
+        ask(&mut app, Asker::PartyCall, ONE);
+        assert!(words(&mut app).is_some());
+        // A scene that draws the box as well.
+        app.world_mut()
+            .resource_mut::<NextState<SceneState>>()
+            .set(SceneState::UiTesting);
+        app.update();
+        app.update();
+        assert_eq!(words(&mut app), None);
+    }
+
     fn yes_at(app: &mut App) -> Option<Val> {
         let yes = control(app.world_mut(), YES)?;
         app.world().get::<Node>(yes).map(|node| node.top)
@@ -416,21 +531,22 @@ mod tests {
     /// The words of the box come out `lines` lines high, and it is drawn again.
     fn lay_out(app: &mut App, lines: f32) {
         let mut words = app.world_mut().query::<(Entity, &Words)>();
-        let (words, &Words(line)) = words.single(app.world()).expect("the words");
+        let (words, &Words { line, .. }) = words.single(app.world()).expect("the words");
         let size = Vec2::new(200.0, lines * line);
         let laid_out = TextLayoutInfo { size, ..default() };
         app.world_mut().entity_mut(words).insert(laid_out);
         app.update();
     }
 
-    /// Hidden while its words are not laid out, then drawn again as high as they are.
+    /// Hidden while its words are not laid out, then drawn again as high as they are. Three lines
+    /// fit over the buttons.
     #[test]
     fn the_box_shows_once_its_words_are_laid_out() {
         let mut app = asked();
         assert_eq!(shown(&mut app), Visibility::Hidden);
         let one_line = yes_at(&mut app);
-        lay_out(&mut app, 3.0);
-        assert_eq!(app.world().resource::<YesNo>().lines, Some(3));
+        lay_out(&mut app, 4.0);
+        assert_eq!(app.world().resource::<YesNo>().asked[0].lines, Some(4));
         assert_eq!(shown(&mut app), Visibility::Inherited);
         assert_ne!(yes_at(&mut app), one_line, "the buttons come down");
     }

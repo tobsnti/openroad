@@ -14,7 +14,7 @@
 //! exactly, on both axes — and puts the inner frame at content `(0,0)`.
 //! `the_shell_reproduces_the_vanilla_window` pins both numbers.
 //!
-//! Two transcription traps the RE doc flags, both honoured here:
+//! Two transcription traps, both honoured here:
 //!
 //! - **the header row is an abutment chain over OPAQUE widths, not file
 //!   widths.** `gil_subj_button03.ddj` is 44 wide with 3 transparent columns,
@@ -53,18 +53,20 @@ use bevy::log::warn_once;
 
 use crate::plugins::config::chat::parse_argb;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::chat::input::prefill_whisper_input;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_SECS};
 use crate::plugins::hud::party_matching::model::{
-    member_of_other_party, MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, IN_PARTY,
-    MATCH_ROWS, NO_REPLY,
+    member_of_other_party, purpose_name, MatchDialog, MatchForm, MatchSort, PartyMatchState,
+    ReloadMatchList, IN_PARTY, MATCH_ROWS, NO_REPLY,
 };
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::net::party::{report_of, PartyRoster};
+use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -195,13 +197,13 @@ const ROW_W: f32 = 715.0;
 const ROW_H: f32 = 24.0;
 
 /// `_SLOT_SELECT` is a `CIFBarWnd` at `0,0,715,24` over `com_bar01_`
-/// (`hud-party-matching.md` §3.5) — the row's background *and* its selection
+/// — the row's background *and* its selection
 /// highlight, which is why the row draws a bar at all rather than nothing.
 const ROW_BAR_STEM: &str = "com_bar01_";
 /// The selected variant. **[S]**: `com_bar01select_{left,mid,right}.ddj` sits
 /// on disk next to the plain trio and no resinfo file references it, so the
-/// pairing is a naming convention rather than an authored binding
-/// (`hud-party-matching.md` §7). Both trios are RGB565 with **no alpha mask**,
+/// pairing is a naming convention rather than an authored binding.
+/// Both trios are RGB565 with **no alpha mask**,
 /// so neither may be keyed — bit 15 is not alpha.
 const ROW_BAR_SELECTED_STEM: &str = "com_bar01select_";
 
@@ -346,7 +348,7 @@ pub fn spawn_match_window(
         // The scrollbar track: vanilla's own `_SCROLL` is 232 tall against a
         // 276-tall row band, and with twelve fixed rows plus server paging it
         // has nothing to scroll. It is drawn as the plate the data declares and
-        // deliberately not wired (§9-F leaves its role UNKNOWN).
+        // deliberately not wired (its role is UNKNOWN).
         content.spawn(img(
             SCROLL_RECT,
             format!("{ART_COMMON}bg_tile/com_bg_tile_e.ddj"),
@@ -780,7 +782,7 @@ pub fn refresh_match_board(
                 MatchColumn::Race => race_label(entry.race_type, &ui_strings),
                 MatchColumn::Name => entry.master_name.clone(),
                 MatchColumn::Title => entry.title.clone(),
-                MatchColumn::Purpose => purpose_label(entry.purpose, &ui_strings),
+                MatchColumn::Purpose => purpose_name(entry.purpose, &ui_strings),
                 MatchColumn::Members => format!(
                     "{}/{}",
                     entry.member_count,
@@ -819,34 +821,6 @@ fn own_party_tint(configured: &str) -> Color {
 
 /// Kept next to the parser so the fallback and the config default cannot drift.
 const DEFAULT_OWN_PARTY_COLOR: &str = "FF7FB2FF";
-
-/// The purpose column's label.
-///
-/// The corpus ships exactly five purpose strings — All / Hunting / Trade /
-/// Trade Union / Thief Union — and **no "Quest"**, while the wire constant set
-/// from two independent spec sources says `Quest = 1`. That conflict is
-/// unresolved (§9-A), so value 1 renders as its own number rather than being
-/// given a name we cannot source, and the constant is NOT renamed.
-fn purpose_label(purpose: u8, ui_strings: &ClientUiStrings) -> String {
-    match purpose {
-        packets::agent::party::PARTY_PURPOSE_HUNTING => ui_strings
-            .get_or("UIIT_CTL_PARTYMATCH_PSEARCH_OBJECTCOMBAT", "Hunting")
-            .to_string(),
-        packets::agent::party::PARTY_PURPOSE_TRADER => ui_strings
-            .get_or(
-                "UIIT_CTL_PARTYMATCH_PSEARCH_FIND_OBJECTTRADER",
-                "Trade Union",
-            )
-            .to_string(),
-        packets::agent::party::PARTY_PURPOSE_THIEF => ui_strings
-            .get_or(
-                "UIIT_CTL_PARTYMATCH_PSEARCH_FIND_OBJECTTHIEF",
-                "Thief Union",
-            )
-            .to_string(),
-        other => other.to_string(),
-    }
-}
 
 /// The race cell, in the player's own wording.
 ///
@@ -954,10 +928,12 @@ fn on_action_button(
     mut log: Option<ResMut<SystemMessageLog>>,
     tables: Option<Res<Tables>>,
     progress: Option<Res<PlayerProgress>>,
+    suit: Query<&WornSuit, With<Player>>,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
     };
+    let suit = suit.iter().next().map(|suit| suit.0);
     // The board's verbs log the same way the party sends do (`net/party.rs`).
     // It also settles the one question a dead-looking button cannot answer on
     // its own: if this line appears, the pointer reached the button and the
@@ -994,6 +970,7 @@ fn on_action_button(
             let in_party = roster.as_deref().is_some_and(PartyRoster::is_active);
             let level = progress.map_or(0, |progress| progress.level);
             if state.can_auto_match(in_party, level) {
+                state.form = MatchForm::new(suit);
                 state.dialog = MatchDialog::Auto;
             }
         }
@@ -1004,29 +981,17 @@ fn on_action_button(
                 let strings = tables.as_deref().map(|tables| &tables.ui_strings);
                 report_of(&mut log, strings, IN_PARTY, &[]);
             } else {
+                state.form = MatchForm::new(suit);
                 state.dialog = MatchDialog::Register { editing: None };
             }
         }
         MatchAction::Modify => {
-            // Snapshot before writing: the form and the entry live in the same
-            // resource, so the read has to finish before the write starts.
-            let snapshot = state.selected_entry().map(|entry| {
-                (
-                    entry.number,
-                    entry.purpose,
-                    entry.level_min,
-                    entry.level_max,
-                    entry.title.clone(),
-                )
-            });
-            let editing = snapshot.as_ref().map(|(number, ..)| *number);
-            if let Some((_, purpose, level_min, level_max, title)) = snapshot {
-                state.form.purpose = purpose;
-                state.form.level_min = level_min;
-                state.form.level_max = level_max;
-                state.form.title = title;
+            let entry = state.selected_entry();
+            if let Some((number, form)) = entry.map(|e| (e.number, MatchForm::of(e, suit))) {
+                state.form = form;
+                let editing = Some(number);
+                state.dialog = MatchDialog::Register { editing };
             }
-            state.dialog = MatchDialog::Register { editing };
         }
         MatchAction::Delete => {
             if let Some(number) = state.selected {
@@ -1177,7 +1142,11 @@ pub fn rest_buttons_during_search(
 mod tests {
     use std::time::Duration;
 
-    use packets::agent::party::{PartyMatchJoinNotify, PartyMemberCore};
+    use packets::agent::job::Job;
+    use packets::agent::party::{
+        PartyMatchEntry, PartyMatchJoinNotify, PartyMemberCore, PARTY_PURPOSE_HUNTING,
+        PARTY_PURPOSE_QUEST, PARTY_PURPOSE_THIEF, PARTY_PURPOSE_TRADER,
+    };
 
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
@@ -1214,6 +1183,7 @@ mod tests {
             ("UIIT_CTL_PARTYMATCH_AUTOMATCH_RACE_CH", "ROT"),
             ("UIIT_CTL_PARTYMATCH_AUTOMATCH_RACE_EU", "BLAU"),
             ("UIIT_CTL_PARTYMATCH_PSEARCH_OBJECTCOMBAT", "JAGD"),
+            ("UIIT_STT_QUEST", "AUFGABE"),
             ("UIIT_CTL_PARTYMATCH_PSEARCH_FIND_OBJECTTRADER", "HANDEL"),
             ("UIIT_CTL_PARTYMATCH_PSEARCH_FIND_OBJECTTHIEF", "DIEB"),
         ]);
@@ -1224,18 +1194,15 @@ mod tests {
         // one keeps its number instead of being folded into a race.
         assert_eq!(race_label(2, &strings), "2");
 
-        assert_eq!(
-            purpose_label(packets::agent::party::PARTY_PURPOSE_HUNTING, &strings),
-            "JAGD"
-        );
-        assert_eq!(
-            purpose_label(packets::agent::party::PARTY_PURPOSE_TRADER, &strings),
-            "HANDEL"
-        );
-        assert_eq!(
-            purpose_label(packets::agent::party::PARTY_PURPOSE_THIEF, &strings),
-            "DIEB"
-        );
+        let purposes = [
+            PARTY_PURPOSE_HUNTING,
+            PARTY_PURPOSE_QUEST,
+            PARTY_PURPOSE_TRADER,
+            PARTY_PURPOSE_THIEF,
+        ];
+        let names = purposes.map(|purpose| purpose_name(purpose, &strings));
+        assert_eq!(names, ["JAGD", "AUFGABE", "HANDEL", "DIEB"]);
+        assert_eq!(purpose_name(4, &strings), "4");
     }
 
     use crate::plugins::hud::party_matching::dialogs::sync_match_dialogs;
@@ -1494,38 +1461,45 @@ mod tests {
         }
     }
 
-    /// "Whisper" addresses the chat input to the selected party's master, the
-    /// way a click on a sender's name in the chat does — no line of our own.
-    #[test]
-    fn whisper_addresses_the_chat_input_to_the_master() {
+    /// A board that lists the party of Alice, which is selected.
+    fn board() -> App {
         let mut app = App::new();
         app.init_resource::<InputFocus>()
             .init_resource::<ChatState>()
             .init_resource::<PartyMatchState>();
-        let input = app
-            .world_mut()
-            .spawn((ChatInputBox, EditableText::new("")))
-            .id();
         let mut state = app.world_mut().resource_mut::<PartyMatchState>();
-        state.entries.push(packets::agent::party::PartyMatchEntry {
+        state.entries.push(PartyMatchEntry {
             number: 7,
             registered_at: 0,
             master_name: "Alice".into(),
             race_type: 0,
             member_count: 1,
             setup: 0,
-            purpose: 0,
-            level_min: 1,
-            level_max: 140,
-            title: String::new(),
+            purpose: PARTY_PURPOSE_QUEST,
+            level_min: 10,
+            level_max: 80,
+            title: "Hunt".into(),
         });
         state.selected = Some(7);
-        let button = app
+        app
+    }
+
+    fn press(app: &mut App, action: MatchAction) {
+        let world = app.world_mut();
+        let button = world.spawn(action).observe(on_action_button).id();
+        world.trigger(Activate { entity: button });
+    }
+
+    /// "Whisper" addresses the chat input to the selected party's master, the
+    /// way a click on a sender's name in the chat does — no line of our own.
+    #[test]
+    fn whisper_addresses_the_chat_input_to_the_master() {
+        let mut app = board();
+        let input = app
             .world_mut()
-            .spawn(MatchAction::Whisper)
-            .observe(on_action_button)
+            .spawn((ChatInputBox, EditableText::new("")))
             .id();
-        app.world_mut().trigger(Activate { entity: button });
+        press(&mut app, MatchAction::Whisper);
 
         let text = app.world().get::<EditableText>(input).unwrap();
         assert_eq!(
@@ -1540,39 +1514,37 @@ mod tests {
     #[test]
     fn the_auto_button_does_nothing_for_a_member_of_a_party() {
         for (members, dialog) in [(0, MatchDialog::Auto), (1, MatchDialog::None)] {
-            let mut app = App::new();
-            app.init_resource::<InputFocus>()
-                .init_resource::<ChatState>()
-                .init_resource::<PartyMatchState>()
-                .insert_resource(PlayerProgress {
-                    level: 50,
-                    ..default()
-                })
-                .insert_resource(PartyRoster {
-                    members: vec![PartyMemberCore::default(); members],
-                    ..default()
-                });
-            let mut state = app.world_mut().resource_mut::<PartyMatchState>();
-            state.entries.push(packets::agent::party::PartyMatchEntry {
-                number: 7,
-                registered_at: 0,
-                master_name: "Alice".into(),
-                race_type: 0,
-                member_count: 1,
-                setup: 0,
-                purpose: 0,
-                level_min: 1,
-                level_max: 140,
-                title: String::new(),
+            let mut app = board();
+            app.insert_resource(PlayerProgress {
+                level: 50,
+                ..default()
+            })
+            .insert_resource(PartyRoster {
+                members: vec![PartyMemberCore::default(); members],
+                ..default()
             });
-            let button = app
-                .world_mut()
-                .spawn(MatchAction::AutoMatch)
-                .observe(on_action_button)
-                .id();
-            app.world_mut().trigger(Activate { entity: button });
+            press(&mut app, MatchAction::AutoMatch);
 
             assert_eq!(app.world().resource::<PartyMatchState>().dialog, dialog);
+        }
+    }
+
+    /// A change starts with what the entry says, and nothing of that is left in the party that is
+    /// put up after it.
+    #[test]
+    fn a_new_party_starts_afresh_after_a_change() {
+        let mut app = board();
+        app.world_mut().spawn((Player, WornSuit(Job::Trader)));
+        for (action, editing, levels, title) in [
+            (MatchAction::Modify, Some(7), (10, 80), "Hunt"),
+            (MatchAction::Register, None, (1, 110), ""),
+        ] {
+            press(&mut app, action);
+            let state = app.world().resource::<PartyMatchState>();
+            assert_eq!(state.dialog, MatchDialog::Register { editing });
+            assert_eq!(state.form.purpose, PARTY_PURPOSE_TRADER);
+            assert_eq!((state.form.level_min, state.form.level_max), levels);
+            assert_eq!(state.form.title, title);
         }
     }
 

@@ -12,7 +12,7 @@ use crate::plugins::net::party::PartyRoster;
 
 const CALLS_YOU: UiText = (
     "UIIT_STT_GNGWC_PARTY_MEMBER_CALL",
-    "%s is summoning you. Do you wish to accept the summon?",
+    "%s calls you. Will you go?",
 );
 /// How long the question stands. Then it goes without an answer, and the call is over for the
 /// server too.
@@ -76,8 +76,8 @@ mod tests {
     use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
     use crate::plugins::hud::yes_no::testing::{file_comes, the_box, NO, WORDS, YES};
 
-    /// The leader Ada has called the player, whose account is 22, and the box is on the screen.
-    fn called() -> App {
+    /// The player's account is 22.
+    fn app() -> App {
         let mut app = box_app();
         the_box(&mut app);
         let party = PartyRoster {
@@ -91,6 +91,11 @@ mod tests {
             .add_systems(Update, (ask, answer).chain());
         let (connection, _peer) = SilkroadConnection::loopback();
         app.world_mut().spawn((connection, AgentConnection));
+        app
+    }
+
+    /// The leader Ada calls the player.
+    fn call(app: &mut App) {
         app.world_mut().write_message(PartyCallQuestion {
             call_id: 7,
             caller_id: 21,
@@ -98,6 +103,12 @@ mod tests {
             caller_name: "Ada".to_owned(),
         });
         app.update();
+    }
+
+    /// Ada has called, and the box is on the screen.
+    fn called() -> App {
+        let mut app = app();
+        call(&mut app);
         file_comes(&mut app);
         app
     }
@@ -114,7 +125,7 @@ mod tests {
         for (button, accept) in [(YES, 1), (NO, 0)] {
             let mut app = called();
             let words = text_on(app.world_mut(), WORDS).expect("the question");
-            assert!(words.starts_with("Ada is summoning you."), "{words}");
+            assert!(words.starts_with("Ada calls you."), "{words}");
             let entity = control(app.world_mut(), button).expect("the box is drawn");
             app.world_mut().trigger(Activate { entity });
             app.update();
@@ -135,5 +146,29 @@ mod tests {
             assert_eq!(control(app.world_mut(), YES).is_some(), stands);
         }
         assert_eq!(sent(&mut app), []);
+    }
+
+    /// Behind another question its time runs as well.
+    #[test]
+    fn a_call_that_is_over_is_not_asked_about_any_more() {
+        for (passed, comes) in [(ASKED_FOR / 2, true), (ASKED_FOR, false)] {
+            let mut app = app();
+            let mut yes_no = app.world_mut().resource_mut::<YesNo>();
+            yes_no.ask(Asker::SaleForGood, &[("UIIT_MSG_SALE", "Sell it?")]);
+            call(&mut app);
+            file_comes(&mut app);
+            let words = text_on(app.world_mut(), WORDS);
+            assert_eq!(words.as_deref(), Some("Sell it?"));
+            for passed in [passed, Duration::ZERO] {
+                app.world_mut().resource_mut::<Time>().advance_by(passed);
+                app.update();
+            }
+            let mut yes_no = app.world_mut().resource_mut::<YesNo>();
+            yes_no.withdraw(Asker::SaleForGood);
+            // The box can come a frame after the question.
+            app.update();
+            app.update();
+            assert_eq!(control(app.world_mut(), YES).is_some(), comes);
+        }
     }
 }

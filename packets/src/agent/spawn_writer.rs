@@ -98,8 +98,8 @@ impl Writer {
         if resolver.resolve(mask.ref_id) == RefType::Player {
             let figure = mask.figure.as_ref()?;
             self.u8(figure.scale);
-            self.u8(figure.items.len() as u8);
-            for item in &figure.items {
+            self.u8(figure.worn.len() as u8);
+            for item in &figure.worn {
                 self.u32(*item);
             }
         }
@@ -268,6 +268,17 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 }
             }
             w.u32(*opened_with);
+        }
+        // Alive, and everybody's.
+        (SpawnKind::Door { zone, is_open }, RefType::Door) => {
+            let motion = u8::from(*is_open);
+            w.u32(e.unique_id);
+            e.position.serialize_to(&mut w.0);
+            w.bytes(&[1, motion, 0, 1]);
+            w.u32(0);
+            w.u32(0);
+            w.u32(*zone);
+            w.u8(1 + motion);
         }
         (
             SpawnKind::SiegeStructure {

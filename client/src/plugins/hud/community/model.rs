@@ -12,7 +12,7 @@
 //! CHATTING_BLOCKING_SYSTEM` / `#else #ifdef WHISPER_BLOCKING_SYSTEM`; both
 //! symbols are defined in `config/define.txt`, so the **first** branch wins and
 //! `GDR_COMMUNITY_BLOCKING:CIFBlocking` (id 15) is the live page, while
-//! `CIFWhisperBlocking` is dead (`docs/re/ui/hud-guild-window.md:52`).
+//! `CIFWhisperBlocking` is dead.
 
 use bevy::prelude::*;
 

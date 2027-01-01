@@ -59,13 +59,10 @@ const LONGEST: usize = 12;
 /// What another alias costs for each level of the player.
 const PRICE_PER_LEVEL: u64 = 50_000;
 
-const TAKE: (&str, &str) = (
-    "UIIT_STT_ALIAS_CREATE_WINDOW",
-    "Create [%s]'s alias as [%s].",
-);
+const TAKE: (&str, &str) = ("UIIT_STT_ALIAS_CREATE_WINDOW", "[%s] gets the alias [%s].");
 const CHANGE: (&str, &str) = (
     "UIIT_STT_ALIAS_MODIFY_WINDOW",
-    "Change alias from [%s]to [%s].<br>[%s]gold will be spent.",
+    "The alias [%s] becomes [%s].<br>It costs [%s] gold.",
 );
 
 /// On the root of the box.
@@ -240,10 +237,10 @@ mod tests {
 
     #[test]
     fn only_a_name_called_free_can_be_taken() {
-        let own_none = vec!["Create [Hero]'s alias as [Wolf]."];
+        let own_none = vec!["[Hero] gets the alias [Wolf]."];
         let of_fox = vec![
-            "Change alias from [Fox]to [Wolf].",
-            "[1,100,000]gold will be spent.",
+            "The alias [Fox] becomes [Wolf].",
+            "It costs [1,100,000] gold.",
         ];
         for (own, question) in [("", own_none), ("Fox", of_fox)] {
             let mut app = alias_app(own);

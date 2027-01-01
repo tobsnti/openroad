@@ -29,6 +29,7 @@ use bevy::ui_widgets::Activate;
 use sro_layout::register::Register;
 use sro_layout::tree::{CtlKey, IRect, LayoutDoc};
 use sro_ui::build::spawn_window;
+use sro_ui::fit::CutText;
 use sro_ui::scroll_bar::notches;
 
 use crate::assets::dof::DofAsset;
@@ -127,8 +128,8 @@ const SIGN_MONSTER: &str = "media://interface/minimap/mm_sign_monster.ddj";
 const SIGN_NPC: &str = "media://interface/minimap/mm_sign_npc.ddj";
 const SIGN_OTHER_PLAYER: &str = "media://interface/minimap/mm_sign_otherplayer.ddj";
 const SIGN_UNIQUE: &str = "media://interface/minimap/mm_sign_unique.ddj";
-/// The party pair, both previously unused art (`docs/re/ui/hud-minimap.md`
-/// §4 lists 13 sign textures, 8 of them undrawn). Sizes are the DDS headers'
+/// The party pair, both previously unused art (8 of the
+/// 13 sign textures were undrawn). Sizes are the DDS headers'
 /// in the user's own PK2: the dot is 8x8 like every other dot, the arrow 16x16
 /// like `mm_sign_character`.
 const SIGN_PARTY: &str = "media://interface/minimap/mm_sign_party.ddj";
@@ -158,7 +159,7 @@ const ACADEMY_ARROW_SIZE: f32 = 32.0;
 /// (52.5) so the 3x3 grid still covers the viewport when the player stands
 /// right on a region border.
 ///
-/// UNKNOWN (hud-minimap.md §9-U4): only 256 is data-anchored — it is the
+/// UNKNOWN: only 256 is data-anchored — it is the
 /// tiles' native resolution, so index 2 is 1:1. No PK2 file specifies a zoom
 /// step table, so the other four steps and the default index are invented.
 const ZOOM_LEVELS: [f32; 5] = [64.0, 128.0, 256.0, 384.0, 512.0];
@@ -1030,7 +1031,7 @@ pub fn update_minimap_coords(
 /// because the original element is `GDR_MINIMAP_TEXT_POS_Y`
 /// (`resinfo/ifminimap.txt:44`), even though the value it shows is world Z.
 ///
-/// UNKNOWN (hud-minimap.md §9-U8): the vanilla separator and sign handling are
+/// UNKNOWN: the vanilla separator and sign handling are
 /// unconfirmed; this is our own rendering of the same two values.
 fn coord_text(axis: char, value: i32) -> String {
     format!("{axis}: {value}")
@@ -1039,12 +1040,15 @@ fn coord_text(axis: char, value: i32) -> String {
 /// Area name of the player's region, from textzonename.txt. Inside a
 /// dungeon the dungeon's own region id names the whole interior (textzonename
 /// stores dungeon ids in the same u16 space, e.g. 32769 = Donwhang Stone
-/// Cave); the sector-derived lookup only applies to the overworld.
+/// Cave); the sector-derived lookup only applies to the overworld. The frame
+/// ends beside the field, so a long name is cut; the original writes it over
+/// the edge [F OpenVSRO, e404152d5].
 pub fn update_minimap_area_name(
     state: Res<MinimapState>,
     dungeon: Option<Res<MinimapDungeonContext>>,
     tables: Res<Tables>,
-    mut texts: Query<&mut Text, With<MinimapAreaText>>,
+    texts: Query<(Entity, Option<&CutText>), With<MinimapAreaText>>,
+    mut commands: Commands,
 ) {
     let zone_names = &tables.zone_names;
     let region = match &dungeon {
@@ -1065,9 +1069,9 @@ pub fn update_minimap_area_name(
         }
     };
     let name = zone_names.name(region).unwrap_or("");
-    for mut text in texts.iter_mut() {
-        if text.0 != name {
-            text.0 = name.to_string();
+    for (text, shown) in &texts {
+        if shown.is_none_or(|shown| shown.0 != name) {
+            commands.entity(text).insert(CutText(name.to_string()));
         }
     }
 }
@@ -1177,9 +1181,9 @@ pub fn update_minimap_dots(
 /// Idea: a pooled sign is not an entity dot. An entity outside the hole is
 /// simply culled, but a party member or quest target out of view is the case
 /// the player most wants to see — which is what `mm_sign_partyarrow.ddj` and
-/// `mm_sign_questarrow.ddj` exist for. The RE doc reads the four `*arrow`
-/// sign textures as "rim-clamped direction indicators for off-map targets"
-/// (`docs/re/ui/hud-minimap.md` §4, `[S]`), and that is what this implements:
+/// `mm_sign_questarrow.ddj` exist for. The four `*arrow`
+/// sign textures read as rim-clamped direction indicators for off-map targets
+/// (`[S]`), and that is what this implements:
 /// inside the hole the dot at the true position, outside it the arrow pushed
 /// back onto the rim along the same bearing, rotated to point at the target.
 ///

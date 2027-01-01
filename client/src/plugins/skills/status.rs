@@ -10,10 +10,9 @@
 //! The skilldata path below is the OFFLINE simulation's, and it rests on
 //! weaker evidence: only `'st' <duration_ms> <prob%> <level>` (stun) is
 //! corpus-verified. `'fz'/'fb'/'es'/'bu'` — freeze / frostbite / electric
-//! shock / burn — have **inferred names**
-//! (`docs/re/gamedata/textdata-effect-option-tables.md`). Treat what it
-//! produces as a demo, not as fact. The local simulation applies them
-//! deterministically (no
+//! shock / burn — have **inferred names**.
+//! Treat what it produces as a demo, not as
+//! fact. The local simulation applies them deterministically (no
 //! probability roll — documented simplification, so a stun skill always
 //! demonstrably stuns). Incapacitated entities stop moving, stop facing,
 //! and get their in-flight one-shot cast cancelled by the player plugin;
@@ -254,6 +253,7 @@ fn sound_begin(skill: &str, tables: &Tables, body: Entity, commands: &mut Comman
             emitter: body,
             path: row.path.clone(),
             volume: row.gain(),
+            varied: false,
         };
         commands.spawn((DelayedSound::new(0.0, sound), ChildOf(body)));
     }
@@ -1225,7 +1225,7 @@ mod tests {
     #[test]
     fn a_buff_is_heard_as_it_begins() {
         let mut app = app_holding(None);
-        app.add_message::<WorldSound>();
+        app.init_resource::<Time>().add_message::<WorldSound>();
         let mut hides = vec!["0".to_string(); 119];
         (hides[1], hides[5]) = ("5".to_string(), "HIDE".to_string());
         let rows = [(5, test_row(hides))];
