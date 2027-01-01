@@ -20,7 +20,7 @@ use crate::plugins::textdata::ClientItemData;
 /// Why an item is not sold like that.
 const TOO_DEAR: (&str, &str) = (
     "UIIT_MSG_STRGERR_CANT_QUICKSELL_CASHITEM",
-    "For this item, the fast purchase function is not available.",
+    "This item can't be bought the quick way.",
 );
 
 /// What a click with Ctrl trades.

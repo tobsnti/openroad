@@ -73,6 +73,14 @@ pub struct Gate {
     pub opened_with: u32,
 }
 
+/// A door in a world, and the number of its place in `eventzonedata`. It has a body only while it
+/// is shut (`features::forgotten_world::doors`).
+#[derive(Component)]
+pub struct Door {
+    pub zone: u32,
+    pub is_open: bool,
+}
+
 /// A meshless interactable (teleport gate) still waiting for its invisible
 /// clickable volume (`cursor::interactions::npcs::equip_gate_volumes`).
 #[derive(Component)]

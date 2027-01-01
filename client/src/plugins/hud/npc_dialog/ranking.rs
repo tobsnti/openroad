@@ -7,8 +7,8 @@
 //! master (0xB0E4) opens them.
 //!
 //! **Two stated deviations (ADR 0009).** Each pick of the line asks the master again; the original
-//! asks once and keeps the list. And the line "Last week's job activity ranking" is not drawn, for
-//! our server lists who the best are now.
+//! asks once and keeps the list. And the line `UIIT_STT_JOBGUILD_TITLE`, which speaks of last week,
+//! is not drawn, for our server lists who the best are now.
 
 use std::ops::RangeInclusive;
 
@@ -103,7 +103,7 @@ const DONATION: [(&str, &str); 4] = [
     ("UIIT_STT_DONATION", "Donation amount"),
     (
         "UIIT_STT_JOBGUILD_MYCONTRIBUTE",
-        "[%s]'s donation details this week till now.",
+        "What [%s] gave so far this week.",
     ),
 ];
 const CONTRIBUTION: [(&str, &str); 4] = [
@@ -118,7 +118,7 @@ const CONTRIBUTION: [(&str, &str); 4] = [
     ("UIIT_STT_CONTRIBUTE", "Contribution"),
     (
         "UIIT_STT_JOBGUILD_MYCONTRIBUTE2",
-        "[%s]'s contribution details this week till now.",
+        "What [%s] contributed so far this week.",
     ),
 ];
 
@@ -479,7 +479,7 @@ mod tests {
             ("OWN_AMOUNT", OWN_AMOUNT),
             ("OWN_LINE", OWN_LINE),
         ];
-        let line = "[Fox]'s donation details this week till now.";
+        let line = "What [Fox] gave so far this week.";
         for (alias, own) in [("Fox", Some(line)), ("", None)] {
             let rows = vec![JobEarningsRow {
                 rank: 1,

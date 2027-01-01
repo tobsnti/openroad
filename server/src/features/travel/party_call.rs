@@ -208,7 +208,8 @@ fn ask(world: &mut World, uid: u32, member: u32) -> Result<(), u16> {
     Ok(())
 }
 
-/// 0x751C: only a yes is answered. The copy may be full or closed by now.
+/// 0x751C: only a yes is answered. The copy may be full or closed by now. Whether the two are
+/// still in one party is not looked at, like in the original.
 fn answer(world: &mut World, session: SessionId, answer: PartyCallAnswer) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let to = answered(world, uid, answer.call_id);

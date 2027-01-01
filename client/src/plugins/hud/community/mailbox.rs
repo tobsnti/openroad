@@ -111,7 +111,7 @@ pub fn on_letter_news(
             }
             FriendUpdate::UnreadLetters { .. } => {
                 let key = "UIIT_MSG_LETTERERR_UNKNOWNLETTER";
-                log.tell(ui_strings.get_or(key, "You have a new message."));
+                log.tell(ui_strings.get_or(key, "A new message is here."));
             }
             _ => {}
         }
@@ -232,7 +232,7 @@ fn not_delivered(failure: &LetterFailure, ui_strings: &ClientUiStrings) -> Optio
     let LetterFailure { receiver, code } = failure;
     if *code == LETTER_BOX_FULL {
         let key = "UIIT_MSG_LETTERERR_GUILD_FULLLETTERBOX";
-        let full = "Message box of [%s]is full, so sending message has failed.";
+        let full = "[%s] has a full message box, so your message was not sent.";
         let full = ui_strings.get_message_or(key, full);
         return Some(format_template(&full, &[receiver.as_str()]));
     }
@@ -242,7 +242,7 @@ fn not_delivered(failure: &LetterFailure, ui_strings: &ClientUiStrings) -> Optio
 }
 
 fn sent_notice(ui_strings: &ClientUiStrings) -> ShowToast {
-    let sent = "The note has been sent successfully.";
+    let sent = "Your note is on its way.";
     let text = ui_strings.get_message_or("UIIT_MSG_LETTER_SENDOK", sent);
     ShowToast::new(ToastKind::Warning, text)
 }
@@ -355,7 +355,7 @@ mod tests {
         assert!(frame(&mut app, false, true, Some(waiting)).is_empty());
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(lines, ["You have a new message."]);
+        assert_eq!(lines, ["A new message is here."]);
     }
 
     /// Through the whole HUD, so that the page and both windows are drawn.
@@ -415,7 +415,7 @@ mod tests {
     }
 
     /// The answer to a sent letter stands over the world, and a refusal has the
-    /// original's words for it.
+    /// original's row for it.
     #[test]
     fn the_answer_to_a_letter_is_a_notice() {
         let mut app = hud_app();
@@ -432,8 +432,8 @@ mod tests {
         assert_eq!(
             notices,
             [
-                "The note has been sent successfully.",
-                "You cannot receive a note anymore because your box is full.",
+                "Your note is on its way.",
+                "Your note box is full, so no more notes arrive.",
             ]
         );
     }
@@ -462,17 +462,14 @@ mod tests {
         let why = |code| Refusal::Letter(code).row().unwrap().fallback;
         let mut notices = app.world_mut().resource_mut::<Messages<ShowToast>>();
         let notices: Vec<String> = notices.drain().map(|notice| notice.text).collect();
-        assert_eq!(
-            notices,
-            ["The note has been sent successfully.", why(refused)]
-        );
+        assert_eq!(notices, ["Your note is on its way.", why(refused)]);
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<_> = log.iter().map(|line| line.text.clone()).collect();
         assert_eq!(
             lines,
             [
                 format!("Abel: {}", why(unknown)),
-                "Message box of [Rina]is full, so sending message has failed.".into(),
+                "[Rina] has a full message box, so your message was not sent.".into(),
             ]
         );
     }

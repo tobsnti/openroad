@@ -65,8 +65,10 @@ impl<P: People> WindowSpec for CharCreateButtonsWindow<P> {
 
 /// Both windows go onto the intro's camera. The screen lies behind the other
 /// windows of the creation: it covers all of it, and the window service
-/// builds the windows opened in one frame in no fixed order. The buttons get
-/// their actions and the click sound the screen's buttons have.
+/// builds the windows opened in one frame in no fixed order. Its class is
+/// `standing` in `class_layouts.tsv`, so the order of the windows
+/// (`hud/window_order.rs`) leaves it there. The buttons get their actions and
+/// the click sound the screen's buttons have.
 pub fn wire_char_create_screen(
     add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
@@ -115,6 +117,8 @@ mod tests {
 
     use super::super::char_info_window::tests::{our_section_in, placed_in};
     use super::*;
+    use crate::core::window_glue::layer_of;
+    use crate::plugins::hud::layer;
 
     const OURS: &str = "or_charcreate.txt";
     const FILES: [&str; 2] = ["pscharactercreatechina.txt", "pscharactercreate_europe.txt"];
@@ -135,6 +139,15 @@ mod tests {
         let buttons = our_section_in(OURS, "Buttons");
         assert!(buttons.structs.iter().all(is_placement));
         assert_eq!(names(&buttons), [OK, BACK]);
+    }
+
+    /// In the order of the windows the one that came last lies in front: the
+    /// calligraphy would cover the text of the description box.
+    #[test]
+    fn the_creation_stands_outside_the_order_of_the_windows() {
+        for class in [China::CLASS, Europe::CLASS] {
+            assert_eq!(layer_of(Some(class)), layer::STANDING, "{class}");
+        }
     }
 
     /// Each people's file has the controls at the places of its screen.

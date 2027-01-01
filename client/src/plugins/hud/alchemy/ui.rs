@@ -178,13 +178,13 @@ const BUTTON_DDJ: &str = "media://interface/alchemy/alcm_button_01.ddj";
 /// guard that keeps a one-slot request off the wire (see `on_fuse_button`).
 const FUSE_INCOMPLETE: (&str, &str) = (
     "UIIT_MSG_REINFORCERR_NO_ITEM_LOADED",
-    "Cannot reinforce without the specified item.",
+    "The item needed to reinforce is missing.",
 );
 /// `UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY` (`:2149`) — the archive's "not right
 /// now", used when there is no agent connection to send on.
 const FUSE_UNAVAILABLE: (&str, &str) = (
     "UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY",
-    "You are not under the state to use alchemy.",
+    "You can't use alchemy right now.",
 );
 
 /// The page's own backdrop, named by its host control's `DDJ` field. Each one's
@@ -226,23 +226,21 @@ fn page_caption(page: AlchemyPage) -> (&'static str, &'static str) {
 /// The description the shell's PML control carries for the page. Both keys are
 /// shipped and named after their page (`textuisystem.txt:779` / `:781`); which
 /// one the EXE feeds the single `GDR_ALCHEMYBOX_PML_TEXT` control is `[S]` from
-/// those names. The fallbacks are the shipped English text with its markup
-/// dropped, because our PML renderer draws plain text.
+/// those names. The fallbacks are ours and carry no markup, because our PML
+/// renderer draws plain text.
 fn page_description(page: AlchemyPage) -> (&'static str, &'static str) {
     match page {
         AlchemyPage::EquipEnhance => (
             "UIIT_STT_ALCHEMYBOX_REINFORCE_TEXT",
-            "Equipment Enhance: when equipment and elixir are combined, the equipment is \
-             usually strengthened with + options. Warning: all used items will disappear.",
+            "Equipment Enhance: an elixir usually makes a piece of equipment stronger, shown as + on it. Warning: everything you put in is used up.",
         ),
         AlchemyPage::AttGrant => (
             "UIIT_STT_ALCHEMYBOX_REINFORCE_ATTR_TEXT",
-            "Att.Grant: using specific alchemy items will grant attributes or change basic \
-             stats of your equipment.",
+            "Att.Grant: some alchemy items add attributes to your equipment or change its basic stats.",
         ),
         AlchemyPage::Elementation => (
             "UIIT_STT_ALCHEMYBOX_MATERIAL_PROCESSING_TEXT",
-            "Material Processing: this is alchemy that will disjoint or fuse an item.",
+            "Material Processing: takes items apart or fuses them.",
         ),
     }
 }
@@ -671,7 +669,7 @@ fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
 /// where the player put them and the bag is untouched until the answer comes
 /// (`outcome.rs`). A press before that cancels the fuse.
 ///
-/// Two refusals, both with the archive's own line:
+/// Two refusals, both with a row of the archive:
 /// - fewer than two slots filled — `UIIT_MSG_REINFORCERR_NO_ITEM_LOADED`. This is
 ///   not politeness, it is the wire guard: the page cannot express such a fuse,
 ///   and on the stone opcode the body would sit one byte from a cancel
@@ -1222,16 +1220,16 @@ pub(super) mod test {
         assert_eq!(chance(12, &[&elixir]), None);
     }
 
-    /// Both fuse refusals are the archive's own lines, not invented sentences.
+    /// Both fuse refusals have a row in the archive, and a sentence without it.
     #[test]
-    fn both_fuse_refusals_are_shipped_lines() {
+    fn both_fuse_refusals_have_a_shipped_row() {
         let strings = ClientUiStrings::default();
         for (key, fallback) in [FUSE_INCOMPLETE, FUSE_UNAVAILABLE] {
             assert!(
                 key.starts_with("UIIT_MSG_REINFORCERR_"),
                 "{key} is a shipped key"
             );
-            // with the table absent the fallback is the shipped English
+            // with the table absent the player reads the fallback
             assert_eq!(strings.get_or(key, fallback), fallback);
             assert!(fallback.ends_with('.'), "{key} reads as a sentence");
         }

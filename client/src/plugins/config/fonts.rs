@@ -3,16 +3,12 @@
 //! Idea: two faces can render the HUD, and which one is the *default* is a
 //! trade-off rather than a fidelity question.
 //!
-//! * The **bundled** face is Arimo (OFL, metric-compatible with Arial,
+//! * The **bundled** face is Arimo (metric-compatible with Arial,
 //!   variable `wght`). It is the default because it is what the HUD is designed
 //!   against — Regular, Latin, and the same file supplies its own bold.
 //! * The user's own `Media.pk2` carries the original's faces
 //!   (`Media/fonts/`). They are the original's look and they carry Hangul,
 //!   which the bundled face does not.
-//!
-//! The bundled faces are the *only* fonts this repository may ship, because a
-//! GPL-3.0 repo cannot redistribute the original's all-rights-reserved Korean
-//! faces (#637).
 
 use serde::Deserialize;
 

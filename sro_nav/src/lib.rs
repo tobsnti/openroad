@@ -65,10 +65,11 @@ pub trait NavMeshes {
     fn object(&self, object: Self::Object)
         -> Option<(Affine3A, impl Iterator<Item = &BmsNavMesh>)>;
 
-    /// Whether nobody comes onto the object from beside it, such as the shut gate of a
-    /// fortress. Who is on it may leave. The mesh says neither [V PK2].
-    fn is_shut(&self, _object: Self::Object) -> bool {
-        false
+    /// The zones of the object's mesh ([`BmsNavMesh::ways_in`]) that nobody comes into from
+    /// beside them, a bit for each: such as the shut gate of a fortress, which is an object of its
+    /// own or a piece of a floor. Who is in one may leave. The mesh says neither [V PK2].
+    fn shut(&self, _object: Self::Object) -> u64 {
+        0
     }
 
     /// The circles nobody walks into. Only dungeons have them, none more than
@@ -297,10 +298,9 @@ impl<M: NavMeshes> Walk<'_, M> {
             .any(|object| self.blocked_edge_crossed(object, from, to_xz, standing_on.is_none()))
     }
 
-    /// Does the step cross one of this object's *blocked* edges, or the outline of
-    /// one that [is shut](NavMeshes::is_shut) from outside? Object-local
-    /// throughout: the instance transform's X mirror would invert side tests
-    /// done in world space.
+    /// Does the step cross one of this object's *blocked* edges, or come into a zone
+    /// of it that is [shut](NavMeshes::shut)? Object-local throughout: the instance
+    /// transform's X mirror would invert side tests done in world space.
     fn blocked_edge_crossed(
         &self,
         object: M::Object,
@@ -315,7 +315,7 @@ impl<M: NavMeshes> Walk<'_, M> {
         let a = inverse.transform_point3(from);
         let b = inverse.transform_point3(Vec3::new(to_xz.x, from.y, to_xz.y));
         let (a, b) = (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z));
-        let is_shut = self.0.is_shut(object);
+        let shut = self.0.shut(object);
 
         for nav in meshes {
             let pad = 5.0;
@@ -329,7 +329,7 @@ impl<M: NavMeshes> Walk<'_, M> {
             }
 
             for (edge, is_outline) in nav.edges_near(a, b) {
-                if !edge.flag.is_blocked() && !(is_shut && is_outline) {
+                if !edge.flag.is_blocked() && shut == 0 {
                     continue;
                 }
                 let v0 = nav.vertices[edge.src_vertex as usize].position;
@@ -341,8 +341,8 @@ impl<M: NavMeshes> Walk<'_, M> {
                     flag: &edge.flag,
                 };
                 let is_stopped = match classify_crossing(a, b, &probe) {
-                    Some(EdgeCross::Blocked) => !lets_through(nav, edge, &probe, a),
-                    Some(EdgeCross::Passable) => is_outside(nav, edge, &probe, a),
+                    Some(EdgeCross::Blocked) if !lets_through(nav, edge, &probe, a) => true,
+                    Some(_) => enters_shut(nav, edge, &probe, a, shut),
                     None => false,
                 };
                 // A wall inside an object holds only on the mover's own storey,
@@ -449,6 +449,7 @@ impl<M: NavMeshes> Walk<'_, M> {
         let a = Vec2::new(a.x, a.z);
         let b = Vec2::new(b.x, b.z);
 
+        let shut = self.0.shut(object);
         let mut loaded = false;
         let mut exits: Option<(Vec3, Vec3)> = None;
 
@@ -473,6 +474,9 @@ impl<M: NavMeshes> Walk<'_, M> {
                 match crossing {
                     Some(EdgeCross::Blocked) if !lets_through(nav, edge, &probe, a) => {
                         return Some(ObjectCrossing::Blocked)
+                    }
+                    Some(_) if enters_shut(nav, edge, &probe, a, shut) => {
+                        return Some(ObjectCrossing::Blocked);
                     }
                     // Crossing the border of the walkable area outwards.
                     Some(EdgeCross::Passable) if is_outline => {
@@ -908,27 +912,32 @@ fn on_movers_storey(
 /// one of them, among them the rims of the start places in the arenas, which let out and
 /// not back in [V PK2].
 fn lets_through(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2) -> bool {
-    let side = side_of_cell(nav, edge.src_cell, probe, a);
+    let Some(cell) = nav.cells.get(usize::from(edge.src_cell)) else {
+        return false;
+    };
+    let side = side_of_cell(nav, cell, probe, a);
     side > 0.0 && !edge.flag.is_blocked_src_to_dst()
         || side < 0.0 && !edge.flag.is_blocked_dst_to_src()
 }
 
-/// Whether `a` lies on the outer side of the outline `edge`, `probe` in the plane. Only its
-/// inner side has a cell.
-fn is_outside(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2) -> bool {
-    side_of_cell(nav, edge.src_cell.min(edge.dst_cell), probe, a) < 0.0
+/// Whether a step from `a` over `edge`, `probe` in the plane, comes into one of the zones `shut`
+/// from beside it.
+fn enters_shut(nav: &BmsNavMesh, edge: &NavEdge, probe: &EdgeProbe, a: Vec2, shut: u64) -> bool {
+    if shut == 0 {
+        return false;
+    }
+    let mut ways = nav.ways_in(edge);
+    ways.any(|(zone, cell)| (shut >> zone) & 1 != 0 && side_of_cell(nav, cell, probe, a) < 0.0)
 }
 
 /// Positive if `a` lies on the same side of an edge, `probe` in the plane, as its `cell`,
-/// negative if on the other, and 0 without a cell. The line of the edge does not part the
-/// corners of the cell.
-fn side_of_cell(nav: &BmsNavMesh, cell: u16, probe: &EdgeProbe, a: Vec2) -> f32 {
+/// negative if on the other. The line of the edge does not part the corners of the cell.
+fn side_of_cell(nav: &BmsNavMesh, cell: &NavCell, probe: &EdgeProbe, a: Vec2) -> f32 {
     let side = |at: Vec2| side_of(probe.src, probe.dst, at);
     let corner = |vertex: u16| nav.vertices[usize::from(vertex)].position.xz();
     // The two corners on the edge itself count nothing.
-    let inner = |cell: &NavCell| cell.vertices.map(corner).map(side).iter().sum::<f32>();
-    let cell = nav.cells.get(usize::from(cell));
-    cell.map_or(0.0, |cell| inner(cell) * side(a))
+    let inner = cell.vertices.map(corner).map(side).iter().sum::<f32>();
+    inner * side(a)
 }
 
 /// The triangles a downward probe from `origin` along `dir` (object-local)

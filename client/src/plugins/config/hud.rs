@@ -106,7 +106,8 @@ pub struct HudSettings {
     /// (`plugins::hud::scale`). 1.5 is what the whole HUD was built against;
     /// raise it on a HiDPI screen, set it to 1.0 for the original's own pixel
     /// sizes. Must be finite and > 0 or it is refused with a warning. A change
-    /// while the game runs applies at once, through `UiScale`.
+    /// while the game runs applies at once, through `UiScale`. A window too
+    /// small for 800x600 pixels of the original at this scale has a smaller one.
     pub hud_scale: f32,
     /// Restore the original's warning tint. The original gives
     /// `GDR_WARNING_WND` the byte-identical `Color` of `GDR_UPDATE_QUEST_INFO`

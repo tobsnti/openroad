@@ -212,8 +212,8 @@ CIF_NPCTalk	if_npctalk.txt	Create	reimagined	2026-12-24
 CIF_NPCWindow	if_npcwindow.txt	Create	reimagined	2026-12-24		
 CItemMallConfirmBuy	ifitemmallconfirmbuy.txt	Create	reimagined	2026-12-24		
 CItemMallUsePoint	ifitemmallusepoint.txt	Create	reimagined	2026-12-24		
-CPSCharacterCreateChina	pscharactercreatechina.txt		reimagined	2026-12-24		
-CPSCharacterCreateEurope	pscharactercreate_europe.txt		reimagined	2026-12-24		
+CPSCharacterCreateChina	pscharactercreatechina.txt		reimagined	2027-01-01	standing	
+CPSCharacterCreateEurope	pscharactercreate_europe.txt		reimagined	2027-01-01	standing	
 CPSCharacterSelect	pscharacterselect.txt		reimagined	2026-12-24		
 CPSMission	psmission.txt		reimagined	2026-12-24		
 CPSTitle	pstitle.txt		reimagined	2026-12-24		

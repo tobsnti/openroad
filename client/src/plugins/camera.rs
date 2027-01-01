@@ -1432,8 +1432,8 @@ fn follow_player_camera(
         return;
     };
 
-    // Third person: the camera angle "is fixed behind the character", so yaw
-    // is re-derived every frame from the character rather than dragged.
+    // Third person: the camera stays behind the character, so yaw is re-derived
+    // every frame from the character rather than dragged.
     if !axes.yaw_is_free {
         rig.yaw = yaw_behind(player);
     }
@@ -1566,15 +1566,15 @@ mod test {
     }
 
     /// The three sight modes are defined by which orbit axis they remove — see
-    /// the `_DESC` strings quoted on [`SightMode`]. If this table ever drifts,
-    /// the pane's descriptions become false advertising.
+    /// the `_DESC` rows named on [`SightMode`]. If this table ever drifts, the
+    /// pane's descriptions become false advertising.
     #[test]
     fn each_sight_mode_removes_the_axis_its_own_description_names() {
-        // "Operates on multidirectional angle control and mouse movement"
+        // `UIIT_STT_SIGHT_FREE_DESC2`: the mouse turns it in every direction.
         let free = sight_axes(SightMode::Free);
         assert!(free.yaw_is_free && free.pitch_is_free);
 
-        // "Camera angle is fixed behind the character"
+        // `UIIT_STT_SIGHT_THIRD_PERSON_DESC2`: it stays behind the character.
         let third = sight_axes(SightMode::ThirdPerson);
         assert!(
             !third.yaw_is_free,
@@ -1582,7 +1582,7 @@ mod test {
         );
         assert!(third.pitch_is_free, "only the yaw is named as fixed");
 
-        // "The height is fixed to this perspective."
+        // `UIIT_STT_SIGHT_QUATER_VIEW_DESC1`: it stays at one height.
         let quarter = sight_axes(SightMode::Quarter);
         assert!(quarter.yaw_is_free, "only the height is named as fixed");
         assert!(!quarter.pitch_is_free);

@@ -11,7 +11,7 @@ mod arena;
 pub mod devil_spirit;
 pub mod exchange;
 mod flag_war;
-mod forgotten_world;
+pub mod forgotten_world;
 mod gates;
 mod honor_ranking;
 pub mod item_sets;

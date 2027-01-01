@@ -1,0 +1,18 @@
+# Shoppers: every bot goes to the potion merchant, the smith and the warehouse of Jangan. It buys, sells, buys back, has
+# things repaired and puts things and gold into the warehouse and takes them out, tries what the server has to refuse,
+# and reckons what it must be left with (`src/shops.rs`). All of them are at the same merchant at the same time.
+# The world is that of `swarm welt --vorlage szenen/laden.json`.
+# From everywhere within the radius the straight way to each of the three is free, reckoned from the user's navmesh. From
+# the middle of the square it is not: the gate to its east stands between it and the potion merchant.
+name = "laden"
+region = 25000
+x = 930
+y = 0
+z = 1640
+radius = 50
+radius_z = 20
+
+[shops]
+store = "NPC_CH_POTION"
+smith = "NPC_CH_SMITH"
+warehouse = "NPC_CH_WAREHOUSE_M"

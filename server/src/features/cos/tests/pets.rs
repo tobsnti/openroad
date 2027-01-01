@@ -20,7 +20,7 @@ use crate::features::testing::{
     wire, RABBIT, WOLF,
 };
 use crate::features::travel::api::{start_scroll, Destination};
-use crate::outfit::SUIT_SLOT;
+use crate::outfit::{self, SUIT_SLOT};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -224,9 +224,9 @@ fn a_character_has_one_pet_of_a_kind_with_it() {
     assert_eq!(with(&scene.world, uid), [WOLF, RABBIT]);
 }
 
-/// In turn: another wolf, its rent, its level, that of the character, a fight, a
-/// character that sits and a working return scroll; each is asked before those that
-/// hold already.
+/// In turn: another wolf, its rent, its level, that of the character, a change of the
+/// suit, a fight, a character that sits and a working return scroll; each is asked
+/// before those that hold already. The rabbit is refused with another code at a change.
 #[test]
 fn an_item_that_calls_nothing_says_why() {
     let mut scene = scene();
@@ -244,6 +244,10 @@ fn an_item_that_calls_nothing_says_why() {
     refused(world, 0x18A5);
     world.player_mut(uid).unwrap().character.level = 4;
     refused(world, 0x186C);
+    outfit::begin(world, uid, outfit::SUIT, |_, _| {});
+    refused(world, 0x18AD);
+    let rabbit = call(world, hero, SCROLL);
+    assert_eq!(rabbit, [(0xB04C, vec![2, 0x3E, 0x18])]);
     engage(world, uid);
     refused(world, 0x1878);
     sit(world, uid);

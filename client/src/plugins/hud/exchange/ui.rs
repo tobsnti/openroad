@@ -342,6 +342,10 @@ pub fn sync_exchange_window(
             };
 
             let action_enabled = session.can_confirm() || session.can_approve();
+            let (caption, english) = match session.awaiting_approve() {
+                true => ("UIIT_CTL_ACKNOWLEDGMENT", "Approve"),
+                false => ("UIIT_CTL_CONFIRM", "Confirm"),
+            };
             let mut action = body.spawn((
                 ExchangeActionButton,
                 Button,
@@ -360,7 +364,7 @@ pub fn sync_exchange_window(
             }
             action.with_children(|button| {
                 button.spawn((
-                    Text::new(ui_strings.get_or("UIIT_CTL_CONFIRM", "Confirm").to_string()),
+                    Text::new(ui_strings.get_or(caption, english).to_string()),
                     text_font(font_index_px(0)),
                     TextColor(BUTTON_TEXT),
                     TextLayout::justify(Justify::Center),
@@ -403,14 +407,13 @@ pub fn sync_exchange_window(
                 ));
             });
 
-            // Waiting state: our side is locked and the trade has not
-            // completed, so the only thing left is the peer
-            // (UIIT_MSG_EXCHANGE_AGREEMENT_WAIT).
-            if session.awaiting_approve() {
+            // Only who has approved has nothing left but the peer
+            // [F OpenVSRO, e404152d5: CIFExchange::OnConfirmClicked].
+            if session.own_approved {
                 body.spawn((
                     Text::new(ui_strings.get_plain_or(
                         "UIIT_MSG_EXCHANGE_AGREEMENT_WAIT",
-                        "Waiting for other player's approval.",
+                        "The other player has yet to agree.",
                     )),
                     TextColor(GOLD_TEXT),
                     text_line(&fonts, 0, Justify::Center, (9.0, 312.0, 236.0, 12.0)),

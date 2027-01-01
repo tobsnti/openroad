@@ -293,10 +293,7 @@ pub fn update_guild_letter(
     *host = Visibility::Inherited;
     let (key, fallback) = match group {
         LetterGroup::Guild => ("UIIT_MSG_LETTERERR_GUILD", "Guild member"),
-        LetterGroup::Union => (
-            "UIIT_STT_GUILD_RESPECT_ALLY_NAME",
-            "Name of the allied guild",
-        ),
+        LetterGroup::Union => ("UIIT_STT_GUILD_RESPECT_ALLY_NAME", "Allied guild's name"),
     };
     for mut head in &mut heads {
         head.0 = tables.ui_strings.get_or(key, fallback).to_string();

@@ -30,20 +30,20 @@ const RANK_ID: i32 = 60;
 const ENTER_NOTICE: Row = Row(
     Shown::Notice,
     "UIIT_MSG_FORT_ETC_ENTER_COUNTDOWN",
-    "It is allowed to enter the fortress after %d seconds.",
+    "You can enter the fortress in %d seconds.",
 );
 const HEART_NOTICE: Row = Row(
     Shown::Notice,
     "UIIT_MSG_FORT_ATTACK_FORT_STONE_COUNTDOWN",
-    "It is allowed to attack Fortress Heart after %d seconds.",
+    "You can attack the fortress heart in %d seconds.",
 );
 const ENTER_LABEL: (&str, &str) = (
     "UIIT_STT_FORT_ETC_ENTER_COUNTDOWN",
-    "Period available of entering the fortress",
+    "When you can enter the fortress",
 );
 const HEART_LABEL: (&str, &str) = (
     "UIIT_STT_FORT_ETC_ATTACK_FORT_STONE_COUNTDOWN",
-    "Period available of attacking the heart",
+    "When you can attack the heart",
 );
 
 /// The icon of the war in the window of the player.

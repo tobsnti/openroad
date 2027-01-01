@@ -36,9 +36,9 @@ fn identify(world: &mut World, session: SessionId, _: ModuleIdentification) -> R
     Ok(())
 }
 
-/// The client shows code 1 as "Failed to connect to server" [V original
-/// handler]. It has no text for a bad ticket, and a code it does not know
-/// leaves it waiting.
+/// The client shows code 1 as a connection that failed [V original handler].
+/// It has no text for a bad ticket, and a code it does not know leaves it
+/// waiting.
 const BAD_TICKET: u8 = 1;
 /// What the original's agent answers for an account that is logged in already
 /// [F OpenVSRO, e404152d5]; the client has a text for it.

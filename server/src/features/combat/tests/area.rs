@@ -273,17 +273,30 @@ fn a_circle_is_not_cast_in_a_town() {
     assert_eq!(world.player(hero).unwrap().character.mp, mp);
 }
 
-/// A skill that needs a target is not cast without one, nor is a trap yet.
+/// A skill that needs a target and has none is taken and ends, in a town too, and costs
+/// nothing [F OpenVSRO, e404152d5].
 #[test]
-fn a_skill_without_its_target_and_a_trap_are_not_cast() {
-    let trap = "att 1 1 0 0 0 trap efr 1 1 10 5 35 24";
-    for (params, targeted) in [("att 1 1 0 0 0", true), (trap, false)] {
-        let (mut world, s, _) = cast_alone(params, targeted);
-        let events = world.take_events();
-        let reason = Reason::NotHandled;
-        assert!(matches!(events[..], [Event::Rejected { reason: r, .. }] if r == reason));
-        assert!(frames(&mut world, s).is_empty(), "{params}");
+fn a_skill_without_its_target_only_begins_and_ends() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let hero = versed(&mut refdata, "att 1 1 0 0 0", true);
+    let (mut world, s, hero, _) = against(refdata, hero);
+    for region in [REGION, REGION + 1] {
+        let character = &mut world.player_mut(hero).unwrap().character;
+        character.position.region = region;
+        let mp = character.mp;
+        assert!(fight::fizzles(&mut world, s, fight::cast(1)), "{region}");
+        assert_eq!(world.player(hero).unwrap().character.mp, mp);
     }
+}
+
+/// A trap is not cast if its row does not say how near one has to come to spring it.
+#[test]
+fn a_trap_that_nobody_can_spring_is_not_cast() {
+    let (mut world, s, _) = cast_alone("att 1 1 0 0 0 trap efr 1 1 10 5 35 24", false);
+    let events = world.take_events();
+    let reason = Reason::NotHandled;
+    assert!(matches!(events[..], [Event::Rejected { reason: r, .. }] if r == reason));
+    assert!(frames(&mut world, s).is_empty());
 }
 
 /// The Mangnyang at (979, 1419), whose attacks have the area `efr` and hit `casting` ms after

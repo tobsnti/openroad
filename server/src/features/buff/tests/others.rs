@@ -166,6 +166,15 @@ pub(super) fn of(world: &mut World, uid: u32) -> &mut Character {
     &mut world.player_mut(uid).unwrap().character
 }
 
+/// A heal that is asked for without a target is taken and ends without a code, and costs
+/// nothing [F OpenVSRO, e404152d5].
+#[test]
+fn a_heal_for_nobody_only_begins_and_ends() {
+    let (mut world, [a, _], [hero, _]) = pair(20.0, None);
+    assert!(fight::fizzles(&mut world, a, fight::cast(149)));
+    assert_eq!(of(&mut world, hero).mp, 239);
+}
+
 /// Whoever is asked for gets the HP, the hero too: the cast (0xB070) and its end
 /// 1000 ms later (0xB071) name them, and the buff of the instance 0 is theirs. The
 /// hero alone is told of the 74 MP [F OpenVSRO, e404152d5].

@@ -44,10 +44,7 @@ pub fn open_nickname_box(member: &GuildMember, boxes: &BoxBuilder, commands: &mu
     let root = (NicknameBox(member.member_id), Name::from("Nickname"));
     boxes.open(commands, root, &PLAN, on_nickname_button, |plate| {
         boxes.frame_field(plate, FRAME);
-        let prompt = boxes.text(
-            "UIIT_MSG_GUILD_NAME_GRANT_INPUT",
-            "Enter the title to address [%s]",
-        );
+        let prompt = boxes.text("UIIT_MSG_GUILD_NAME_GRANT_INPUT", "Enter a title for [%s]");
         let prompt = format_template(&prompt, &[&member.name]);
         plate.spawn(boxes.label(PROMPT, prompt, Color::WHITE, Justify::Center));
         plate.spawn((NicknameField, boxes.field(FIELD, LONGEST, Justify::Left)));

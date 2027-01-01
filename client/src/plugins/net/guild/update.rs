@@ -387,6 +387,6 @@ mod tests {
         assert_eq!(app.world().resource::<GuildRoster>().data, None);
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(lines, ["[Wanderers]guild has been disbanded."]);
+        assert_eq!(lines, ["The guild [Wanderers] is no more."]);
     }
 }

@@ -33,7 +33,7 @@ impl Plugin for WorldMapPlugin {
                     ui::update_marker_labels,
                     ui::update_world_map_arrow,
                     ui::update_follow_label,
-                    ui::hide_failed_tiles,
+                    (ui::lay_tiles, ui::hide_failed_tiles),
                 )
                     .run_if(super::map_scenes),
             );

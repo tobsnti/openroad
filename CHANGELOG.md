@@ -8,8 +8,8 @@ in German.
 - **Forgotten World:** a dimension hole opens a gate beside you. Click it to read for which levels it is and how hard, and step
   into a part of the Forgotten World that is yours or your party's. The leader calls the others in, and the teleporter leads
   back out.
-- **Quests:** 98 for the Forgotten World, from level 35 to 110, and 24 for the ancient power of Egypt, with parts of the
-  Pharaoh's tomb that open one after the other. Every quest now comes up at the level that your own files name for it.
+- **Quests:** 98 for the Forgotten World, from level 35 to 110, and 24 in Egypt, with parts of the Pharaoh's tomb that
+  open one after the other. Every quest now comes up at the level that your own files name for it.
 - **Masks and shapes:** drink the essence of a monster and walk as that monster, take the looks of another player, or look like
   somebody else to everyone. The warlock's Scream Mask stuns, the rogue's Scorn ties an enemy to him, his Tag Point shows an
   enemy on the maps, and a cleric wakes the fallen in the shape of a beast.

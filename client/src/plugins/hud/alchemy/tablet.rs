@@ -17,7 +17,7 @@ use crate::plugins::textdata::ClientItemData;
 
 pub const NO_ELEMENTS: Row = (
     "UIIT_MSG_ENCHANT_LOAD_ELEMENT_FIRST",
-    "You have to put elements, whichs are listed in tablet.",
+    "Put in the elements that the tablet lists.",
 );
 
 pub fn is_tablet(item: &ItemDataRow) -> bool {

@@ -29,22 +29,22 @@ const NO_ENTRY: u16 = 2;
 const WRITTEN: Row = Row(
     Shown::Notice,
     "UIIT_STT_TC_MACHING_ENTRY",
-    "Academy has been registered to the matching system.",
+    "Your Academy is now on the matching list.",
 );
 const CHANGED: Row = Row(
     Shown::Notice,
     "UIIT_STT_TC_MACHING_CORRECT",
-    "Matching registration has been modified.",
+    "Your matching entry is changed.",
 );
 const DELETED: Row = Row(
     Shown::Notice,
     "UIIT_STT_TC_MACHING_DELETE",
-    "Academy that has been registered to the matching system has been deleted.",
+    "Your Academy is off the matching list.",
 );
 const WITHDRAWN: Row = Row(
     Shown::Notice,
     "UIIT_STT_TC_MACHING_PULL_DELETE",
-    "Registered Academy will be deleted from the matching system because no additional members can be recruited.",
+    "Your Academy is full, so it leaves the matching list.",
 );
 const ACCEPTED: Row = Row(
     Shown::Notice,
@@ -59,7 +59,7 @@ const DECLINED: Row = Row(
 const UNANSWERED: Row = Row(
     Shown::Line,
     "UIIT_MSG_TC_JOIN_NOREPLY",
-    "Reply time has passed, thus registration has been cancelled.",
+    "There was no answer in time, so the registration is off.",
 );
 
 /// What a row of the board shows.

@@ -29,15 +29,15 @@ const SHOWN: [i32; 3] = [WORDS, YES, NO];
 const LINES: [(&str, &str); 3] = [
     (
         "UIIT_MSG_WARENETWORK_REGIST_01",
-        "Register items with stall network?",
+        "Put your items on the stall network?",
     ),
     (
         "UIIT_MSG_WARENETWORK_REGIST_02",
-        "Items registered to the stall network can be sold easier,",
+        "Items sell more easily on the stall network,",
     ),
     (
         "UIIT_MSG_WARENETWORK_REGIST_03",
-        "but 1% of the sold item will be paid as commission.",
+        "but it takes 1% of the price as commission.",
     ),
 ];
 
@@ -167,7 +167,7 @@ mod tests {
                 app.update();
                 file_comes(&mut app, SECTION, SHOWN);
                 let words = text_on(app.world_mut(), WORDS).expect("the question");
-                assert!(words.starts_with("Register items with stall network?\n"));
+                assert!(words.starts_with("Put your items on the stall network?\n"));
                 let entity = control(app.world_mut(), answer).expect("the box is drawn");
                 app.world_mut().trigger(Activate { entity });
                 app.update();

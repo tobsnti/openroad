@@ -3,16 +3,16 @@
 //!
 //! Idea: pressing Esc in `GameWorld` toggles the menu, a window of the window
 //! service: the player's `ifsystemwnd.txt` (class `CIFSystemWnd`) places its
-//! buttons with their art and labels, and `ginterface.txt` gives the frame, the
-//! title and the place. What is left here is what a press does, read from
-//! `UiCommand`. Restart and Exit don't act immediately — they drive the SRO
-//! logout handshake: the button sends a `LogoutRequest` (mode Exit/Restart), the
-//! server replies with a countdown, and the authoritative `LogoutSuccess`
-//! (0x300A) triggers the actual quit (`AppExit`) or restart (disconnect + back
-//! to the login scene). Esc during the countdown cancels the logout. `F10` asks
-//! in a box of its own and with a yes takes the way of Exit. Both
-//! countdown texts are the vanilla `UIIT_MSG_LOGOUT_REMAIN_TIME*` strings, which
-//! are mode-agnostic — one message for Exit and Restart alike.
+//! buttons with their art and labels, and `ginterface.txt` gives the frame and
+//! the title. What is left here is what a press does, read from `UiCommand`.
+//! Restart and Exit don't act immediately — they drive the SRO logout handshake:
+//! the button sends a `LogoutRequest` (mode Exit/Restart), the server replies with
+//! a countdown, and the authoritative `LogoutSuccess` (0x300A) triggers the actual
+//! quit (`AppExit`) or restart (disconnect + back to the login scene). Esc during
+//! the countdown cancels the logout. `F10` asks in a box of its own and with a yes
+//! takes the way of Exit. Both countdown texts are the vanilla
+//! `UIIT_MSG_LOGOUT_REMAIN_TIME*` strings, which are mode-agnostic — one message
+//! for Exit and Restart alike.
 
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ use packets::agent::prelude::{
     LogoutCancelRequest, LogoutCancelResponse, LogoutRequest, LogoutResponse, LogoutSuccess,
     LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART,
 };
-use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
+use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
 use sro_ui::command::{for_window, Btn, UiArt, UiCommand, WindowId};
 use sro_ui::windows::{UiAppExt, Windows};
 
@@ -66,9 +66,9 @@ const BUTTON_FONT: &str = crate::assets::BUNDLED_FALLBACK_FACE;
 // Exit and Restart alike — and only the countdown carries a placeholder, a
 // single `%d`.
 const LOGOUT_REMAIN_KEY: &str = "UIIT_MSG_LOGOUT_REMAIN_TIME";
-const LOGOUT_REMAIN_FALLBACK: &str = "It will take %d seconds to close the game.";
+const LOGOUT_REMAIN_FALLBACK: &str = "The game closes in %d seconds.";
 const LOGOUT_CANCEL_KEY: &str = "UIIT_MSG_LOGOUT_REMAIN_TIME_CANCLE";
-const LOGOUT_CANCEL_FALLBACK: &str = "Logout countdown has been canceled.";
+const LOGOUT_CANCEL_FALLBACK: &str = "You stay in the game.";
 // A dropped game-server connection, as the original ends it: five seconds
 // later, if the connection is still gone, a message box titled
 // `textuisystem.txt` :1055 with the line :1592 and one button, :430, which
@@ -76,7 +76,7 @@ const LOGOUT_CANCEL_FALLBACK: &str = "Logout countdown has been canceled.";
 const NET_OFF_TITLE_KEY: &str = "UIIT_STT_CONFIRM_BOX";
 const NET_OFF_TITLE_FALLBACK: &str = "Confirmation window";
 const NET_OFF_KEY: &str = "UIIT_MSG_MSGBOX_NETOFF";
-const NET_OFF_FALLBACK: &str = "You have been disconnected from the server.";
+const NET_OFF_FALLBACK: &str = "The connection to the server is lost.";
 const NET_OFF_CONFIRM_KEY: &str = "UIIT_CTL_CONFIRM";
 const NET_OFF_CONFIRM_FALLBACK: &str = "Confirm";
 const NET_OFF_DELAY: Duration = Duration::from_secs(5);
@@ -155,6 +155,9 @@ pub struct SystemMenuState;
 impl WindowSpec for SystemMenu {
     const ID: WindowId = WindowId("system");
     const LAYOUT: LayoutRef = LayoutRef::Class("CIFSystemWnd");
+    /// The original puts it there on every screen; the register's `300,200` is
+    /// about the middle of one 800 wide [F OpenVSRO, e404152d5].
+    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
     type Zustand = SystemMenuState;
 
     fn bind(_: &SystemMenuState, b: &mut Bind) {
@@ -455,13 +458,13 @@ fn spawn_countdown_overlay(
                 TextFont {
                     font: font.into(),
                     // 22 px is **ours**. The original ships the sentence
-                    // (`UIIT_MSG_LOGOUT_REMAIN_TIME`, "It will take %d seconds
-                    // to close the game.") but no control for it: there is no
-                    // countdown block in `ifsystemwnd.txt` — its eight blocks
-                    // are the five buttons, the two frame layers and the
-                    // OptionWnd shell — so there is no `FontIndex` to read. This is a centred full-screen
-                    // overlay of our own, sized to be read across the screen
-                    // rather than inside a 24 px button.
+                    // (`UIIT_MSG_LOGOUT_REMAIN_TIME`) but no control for it:
+                    // there is no countdown block in `ifsystemwnd.txt` — its
+                    // eight blocks are the five buttons, the two frame layers
+                    // and the OptionWnd shell — so there is no `FontIndex` to
+                    // read. This is a centred full-screen overlay of our own,
+                    // sized to be read across the screen rather than inside a
+                    // 24 px button.
                     font_size: FontSize::Px(22.0),
                     ..default()
                 },
@@ -836,16 +839,16 @@ mod tests {
         // textuisystem.txt:1753 — UIIT_MSG_LOGOUT_REMAIN_TIME.
         assert_eq!(
             logout_countdown_text(LOGOUT_REMAIN_FALLBACK, 5),
-            "It will take 5 seconds to close the game."
+            "The game closes in 5 seconds."
         );
         assert_eq!(
             logout_countdown_text(LOGOUT_REMAIN_FALLBACK, 0),
-            "It will take 0 seconds to close the game."
+            "The game closes in 0 seconds."
         );
         // :1754 carries no placeholder, so it passes through untouched.
         assert_eq!(
             logout_countdown_text(LOGOUT_CANCEL_FALLBACK, 5),
-            "Logout countdown has been canceled."
+            "You stay in the game."
         );
     }
 

@@ -16,25 +16,19 @@ use crate::plugins::net::friend::FriendRoster;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::textdata::Tables;
 
-const BEGAN: (&str, &str) = (
-    "UIIT_MSG_EXCHANGE_START",
-    "You started to exchange with [%s].",
-);
+const BEGAN: (&str, &str) = ("UIIT_MSG_EXCHANGE_START", "Your trade with [%s] begins.");
 const STRANGER: (&str, &str) = (
     "UIIT_MSG_EXCHANGE_DECEPTION_COMPARE",
-    "Opponent user is not listed in your Guild/Union/Friend",
+    "This player is not in your guild, union or friends list",
 );
 const CHECK: (&str, &str) = (
     "UIIT_MSG_EXCHANGE_DECEPTION_REAFFIRM",
-    "Please check opponet user's ID, Gold, and detail information about equipment",
+    "Check the player's name, the gold and the details of the items",
 );
-const DONE: (&str, &str) = (
-    "UIIT_MSG_EXCHANGE_END",
-    "Exchanging with [%s] is completed.",
-);
+const DONE: (&str, &str) = ("UIIT_MSG_EXCHANGE_END", "Your trade with [%s] is done.");
 const DONE_TOAST: (&str, &str) = (
     "UIIT_MSG_STGRERR_ITEM_EXCHANGE_SUCCEED",
-    "Exchange of the selected item(s) succeeded.",
+    "The chosen items changed hands.",
 );
 
 /// Tells of the trade as [`ExchangeState`] has it. `partner` is whose trade was
@@ -78,7 +72,9 @@ pub fn tell_trade(
     }
 }
 
-/// Who confirms first reads that it should look at the other and what it gives.
+/// Who confirms reads that it should look at the other and what it gives, even if the
+/// other was first [F OpenVSRO, e404152d5: CIFExchange::OnConfirmClicked, where
+/// "partner" is the side with the slots from 200 on, our own].
 pub fn tell_to_check(
     state: Res<ExchangeState>,
     mut confirmed: Local<bool>,
@@ -88,8 +84,7 @@ pub fn tell_to_check(
     let session = state.session.as_ref();
     let before = *confirmed;
     *confirmed = session.is_some_and(|session| session.own_confirmed);
-    let is_first = session.is_some_and(|session| !session.partner_confirmed);
-    if *confirmed && !before && is_first {
+    if *confirmed && !before {
         let text = tables.ui_strings.get_or(CHECK.0, CHECK.1).to_string();
         toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
         log.tell(text);
@@ -183,14 +178,14 @@ mod test {
             };
             trade(&mut app, Some(ExchangeSession::new(PARTNER)));
             let warning = warns.then_some(STRANGER.1);
-            let mut told = vec!["You started to exchange with [Gilgamesh]."];
+            let mut told = vec!["Your trade with [Gilgamesh] begins."];
             told.extend(warning);
             assert_eq!(lines(&app), told);
             assert_eq!(toasts(&mut app), Vec::from_iter(warning));
 
             app.world_mut().write_message(ExchangeCompleted);
             trade(&mut app, None);
-            told.push("Exchanging with [Gilgamesh] is completed.");
+            told.push("Your trade with [Gilgamesh] is done.");
             assert_eq!(lines(&app), told);
             assert_eq!(toasts(&mut app), [DONE_TOAST.1]);
 
@@ -201,7 +196,7 @@ mod test {
     }
 
     #[test]
-    fn who_confirms_first_reads_to_check_the_other() {
+    fn who_confirms_reads_to_check_the_other() {
         for partner_confirmed in [false, true] {
             let mut app = App::new();
             app.init_resource::<ExchangeState>()
@@ -221,9 +216,8 @@ mod test {
             state.session.as_mut().unwrap().own_confirmed = true;
             app.update();
             app.update();
-            let told = Vec::from_iter((!partner_confirmed).then_some(CHECK.1));
-            assert_eq!(lines(&app), told);
-            assert_eq!(toasts(&mut app), told);
+            assert_eq!(lines(&app), [CHECK.1]);
+            assert_eq!(toasts(&mut app), [CHECK.1]);
         }
     }
 }

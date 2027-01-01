@@ -775,8 +775,8 @@ pub fn on_check_name_activate(
     });
 }
 
-/// Tells whether the name is free, in the original's words and in its place, the
-/// line of notices [F OpenVSRO, e404152d5].
+/// Tells whether the name is free, where the original does, in the line of
+/// notices [F OpenVSRO, e404152d5].
 pub fn on_check_name_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     tables: Res<Tables>,
@@ -945,13 +945,13 @@ fn validate_name(name: &str, ui_strings: &ClientUiStrings) -> Result<(), String>
     if name.is_empty() {
         return Err(ui_strings.get_plain_or(
             "UIO_MSG_ERROR_CHARACTER_NAME",
-            "Enter the name of character.",
+            "Give your character a name.",
         ));
     }
     if name.chars().count() > MAX_NAME_LEN || name.contains(char::is_whitespace) {
         return Err(ui_strings.get_plain_or(
             "UIO_MSG_ERROR_CHARACTER_NAME_STRING",
-            "Exceeded the letter limit. Only 12 English letters are available.",
+            "This name is too long. Use at most 12 English letters.",
         ));
     }
     Ok(())

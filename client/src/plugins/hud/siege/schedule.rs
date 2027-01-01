@@ -58,14 +58,14 @@ const NOBODY: (&str, UiText) = (
     "interface\\guild\\gil_application_off.ddj",
     (
         "UIIT_STT_FORT_MANAGER_WAR_APPLYGUILD_EXIST",
-        "None of guild applied for Fortress War",
+        "No guild is signed up for the fortress war",
     ),
 );
 const SOMEBODY: (&str, UiText) = (
     "interface\\guild\\gil_application_on.ddj",
     (
         "UIIT_STT_FORT_MANAGER_WAR_APPLYGUILD_NONEXIST",
-        "There is a guild applied for Fortress War",
+        "A guild is signed up for the fortress war",
     ),
 );
 
@@ -244,8 +244,8 @@ mod tests {
     #[test]
     fn the_manager_tells_when_the_next_war_is_and_whether_anybody_attacks() {
         for (attack_applied, sign, says) in [
-            (0, "_off.ddj", "None of guild applied for Fortress War"),
-            (1, "_on.ddj", "There is a guild applied for Fortress War"),
+            (0, "_off.ddj", "No guild is signed up for the fortress war"),
+            (1, "_on.ddj", "A guild is signed up for the fortress war"),
         ] {
             let mut app = talk(attack_applied);
             let [words, pictures] = shown(&mut app);
