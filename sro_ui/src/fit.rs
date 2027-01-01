@@ -19,6 +19,18 @@ pub struct FitText {
     given: f32,
     /// What the present size was found for.
     found: Option<Found>,
+    /// How far the line stays from both sides of its room, in logical pixels.
+    margin: f32,
+}
+
+impl FitText {
+    /// For a control with a frame in its picture, which the padding does not count.
+    pub fn in_frame(margin: f32) -> Self {
+        Self {
+            margin,
+            ..default()
+        }
+    }
 }
 
 /// Beside [`FitText`], for a line with no free place beside its label: the whole line, of which
@@ -78,8 +90,9 @@ pub(crate) fn fit_texts(
         let Ok(control) = controls.get(parent.parent()) else {
             continue;
         };
-        let (width, room) = (line.size.x, control.content_box().width());
         let scale = control.inverse_scale_factor().recip();
+        let room = control.content_box().width() - 2.0 * fit.margin * scale;
+        let width = line.size.x;
         if let Some(cut) = &cut {
             let found = fit.found.as_ref();
             let moved = found.is_some_and(|f| f.room != room || f.scale != scale);
@@ -215,6 +228,16 @@ mod tests {
         // twice the pixels: half sizes are whole pixels, too
         let (mut app, line) = app("abcdefghij", 59.0, 2.0);
         assert_eq!(sizes(&mut app, line, 0.0), [11.5; 5]);
+    }
+
+    #[test]
+    fn a_line_stays_off_the_frame_of_its_control() {
+        for (margin, size) in [(0.0, 12.0), (3.0, 11.0)] {
+            let (mut app, line) = app("abcdefghij", 61.0, 2.0);
+            let fit = FitText::in_frame(margin);
+            app.world_mut().entity_mut(line).insert(fit);
+            assert_eq!(sizes(&mut app, line, 0.0), [size; 5], "{margin}");
+        }
     }
 
     /// At 11 the line is still too wide, so it goes to 10 and stays there, though 10 alone would
