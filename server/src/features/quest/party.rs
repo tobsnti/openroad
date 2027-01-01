@@ -59,8 +59,8 @@ pub(super) fn opens(world: &World, uid: u32, item: u32) -> Option<Result<(), &st
     let leads = world.member_class(Group::Party, character.id) == LEADS;
     let cargo = world.cargo(uid).and(trial.cargo.as_deref());
     let obstacles = [
-        (!turns::in_company(world, uid)).then_some(party.alone.as_str()),
         (distance(character.position, place) > reach).then_some(party.elsewhere.as_str()),
+        (!turns::in_company(world, uid)).then_some(party.alone.as_str()),
         (!leads).then_some(party.follows.as_str()),
         cargo,
     ];

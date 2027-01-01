@@ -5,6 +5,7 @@ mod answers;
 mod cage;
 mod catch;
 mod collection;
+mod company;
 mod gather;
 mod gifts;
 mod hearts;

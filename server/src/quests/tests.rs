@@ -436,6 +436,30 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
     )
 }
 
+/// The three where his trial is for a party. It gets in with his letter where he stands. Then the
+/// wolf says something, and somebody answers.
+pub(crate) fn given_company() -> RefData {
+    let mut tables = errand("Pass the test");
+    tables[5] += &talk(WEASELS, 7..=20);
+    let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
+    let letter = "ITEM_QNO_CH_SOLDIER_EA1_1_01";
+    let trial = format!(
+        "{WEASELS}\t1\t2\t-\t-\t10\t2\t-\tMOB_EU_BARUSWOLF_CLON 5 6\t-\t0\t1\t14\t-\t-\t\
+         {letter}\t-\t-\n"
+    );
+    let party = format!(
+        "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14\t15\t16\t\
+         17>18>19\t20\t4\n"
+    );
+    let lists = Lists {
+        quests: &list,
+        trials: &trial,
+        parties: &party,
+        ..Lists::default()
+    };
+    listed(lists, tables).unwrap()
+}
+
 /// A tool for the quest of the soldier, as the list has it: weasels drop it, and a hero that
 /// works with it for ten seconds where the soldier stands has a skin or, now and then, a
 /// rag.
