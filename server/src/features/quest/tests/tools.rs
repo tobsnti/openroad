@@ -277,6 +277,21 @@ fn an_npc_hands_over_its_tool_once_more() {
     assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
 }
 
+/// The soldier has no horn himself, and says so until the hero has one.
+#[test]
+fn an_npc_can_say_where_there_is_a_tool() {
+    let horn = HORN.replace("_01\t", "_01=0\t").replace("\t13\t", "\t-\t");
+    let (mut world, s, uid) = skinner(&horn, &[]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("12")]);
+    assert_eq!(opcodes(&choose(&mut world, s, 0)), [0xB04B]);
+    assert_eq!(bag(&world, uid), []);
+
+    fill(&mut world, uid, &[(TOOL, 1)]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
+}
+
 /// The hero has to kill the wolves before it calls others.
 #[test]
 fn a_tool_that_there_is_once_is_not_used_up() {

@@ -525,6 +525,33 @@ pub(crate) fn given_answers(texts: &str, answers: &str, after: &str) -> RefData 
     with_nine_texts(texts, lists).unwrap()
 }
 
+/// The three where the merchant asks for molars only while the hunt for weasels runs. He pays three
+/// nets for them, and hands over as many again once a day of the world. The day on which he paid
+/// counts if `paid` is x.
+pub(crate) fn given_refill(paid: &str) -> RefData {
+    let nets = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3";
+    with_refill(&format!("{nets}\t{paid}\t9\t10\t11\t12")).unwrap()
+}
+
+fn with_refill(refill: &str) -> Result<RefData, String> {
+    let mut tables = tables();
+    let nets = gift("ITEM_QNO_CH_SOLDIER_EA1_1_01", 3);
+    let weasels = format!("5\t{WEASELS}\t");
+    tables[3] += &nets.replace(&weasels, &format!("48\t{TIGERS}\t"));
+    tables[5] += &talk(TIGERS, 8..=12);
+    let texts = format!("{TIGERS}\t-\t-\t2,2,3,4,5,8,6,7,0,0");
+    let quests = THREE.replace(&format!("{TIGERS}\t-\t-\t-"), &texts);
+    let takers = format!("{TIGERS}\t3\t-\t-\t~{WEASELS}\n");
+    let refills = format!("{TIGERS}\t{refill}\n");
+    let lists = Lists {
+        quests: &quests,
+        takers: &takers,
+        refills: &refills,
+        ..Lists::default()
+    };
+    listed(lists, tables)
+}
+
 /// The three where the hunt for weasels has these `times` in the list for them.
 pub(crate) fn given_times(times: &str) -> Result<RefData, String> {
     let lists = Lists {
@@ -1127,8 +1154,42 @@ fn the_list_says_what_comes_before_a_quest() {
     );
     let either = vec![BTreeMap::from([(48, 1), (5, 2)])];
     assert_eq!(read(&format!("{TIGERS}/{WEASELS}=2")), Ok((either, none)));
-    for wrong in ["QNO_NOBODY", "!QNO_NOBODY", "QNO_CH_SPECIAL_1=often"] {
+    for wrong in [
+        "QNO_NOBODY",
+        "!QNO_NOBODY",
+        "~QNO_NOBODY",
+        "QNO_CH_SPECIAL_1=often",
+    ] {
         assert!(read(wrong).is_err(), "{wrong}");
+    }
+}
+
+/// The quest that one is for, and what its NPC has more of.
+#[test]
+fn the_lists_say_what_there_is_more_of_for_another_quest() {
+    let says = |number| speech(TIGERS, &[number]);
+    for (column, paid) in [("x", true), ("-", false)] {
+        let data = given_refill(column);
+        let tigers = &data.quests()[1];
+        let refill = Refill {
+            supply: Supply {
+                things: vec![(3950, 3)],
+                again: says(10),
+                full: says(11),
+                tomorrow: says(12),
+            },
+            left: says(9),
+            paid,
+        };
+        assert_eq!((tigers.during, &tigers.refill), (Some(5), &Some(refill)));
+        assert!(tigers.after.is_empty());
+    }
+    for wrong in [
+        "ITEM_NONE\t-\t9\t10\t11\t12",
+        "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t13\t10\t11\t12",
+        "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t9\t10\t-\t12",
+    ] {
+        assert!(with_refill(wrong).is_err(), "{wrong}");
     }
 }
 
