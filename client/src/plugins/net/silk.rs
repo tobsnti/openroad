@@ -42,27 +42,12 @@ pub fn on_silk_update(mut reader: MessageReader<SilkUpdate>, mut balance: ResMut
 /// What the original says of silk that came or went, by the reason the notice
 /// gives [F OpenVSRO, e404152d5].
 const REASONS: [(&str, &str); 6] = [
-    ("UIIT_STT_SILK_BUY_RESULT", "You have bought [%d] silk."),
-    (
-        "UIIT_STT_SILK_BUY_CANCLE",
-        "You have gained %d Activity Points.",
-    ),
-    (
-        "UIIT_STT_SILK_BUY_RECEIVE",
-        "You have received [%d] silk as gift.",
-    ),
-    (
-        "UIIT_STT_SILK_SEND_RESULT",
-        "You have sent [%d] silk as gift.",
-    ),
-    (
-        "UIIT_STT_SILK_POINT_BUY_RECEIVE",
-        "You have received [%d] points.",
-    ),
-    (
-        "UIIT_STT_SILK_POINT_USE_RECEIVE",
-        "You have used [%d] points.",
-    ),
+    ("UIIT_STT_SILK_BUY_RESULT", "You bought [%d] silk."),
+    ("UIIT_STT_SILK_BUY_CANCLE", "You got %d activity points."),
+    ("UIIT_STT_SILK_BUY_RECEIVE", "Someone gave you [%d] silk."),
+    ("UIIT_STT_SILK_SEND_RESULT", "You gave away [%d] silk."),
+    ("UIIT_STT_SILK_POINT_BUY_RECEIVE", "You got [%d] points."),
+    ("UIIT_STT_SILK_POINT_USE_RECEIVE", "You spent [%d] points."),
 ];
 
 /// `0x3154`: a line for what came or went. The new balance follows it.

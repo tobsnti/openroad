@@ -572,7 +572,7 @@ fn refusal(to: &Receivers, text: &str) -> Option<(Shown, &'static str, &'static 
         let key = "UIIT_MSG_LETTERERR_MESSAGEWRITE";
         Some((Shown::Notice, key, "Write the note"))
     } else if name.is_some_and(|name| name.starts_with('*')) {
-        let alias = "You cannot send a message to an alias as a target.";
+        let alias = "Messages can't go to an alias.";
         Some((Shown::Line, "UIIT_MSG_MEMO_NOTUSE_JOB", alias))
     } else if text.len() > LONGEST_LETTER {
         let row = Refusal::Letter(LETTER_NOT_SENT).row()?;
@@ -803,12 +803,12 @@ mod test {
     #[test]
     fn a_letter_goes_out_or_stays_in_its_window() {
         let long: &str = &"é".repeat(LONGEST_LETTER / 2 + 1);
-        let alias = "You cannot send a message to an alias as a target.";
+        let alias = "Messages can't go to an alias.";
         for (receiver, text, shown, said) in [
             ("", "Hi", Shown::Notice, "Enter the ID"),
             ("Rina", "", Shown::Notice, "Write the note"),
             ("*Rina", "Hi", Shown::Line, alias),
-            ("Rina", long, Shown::Notice, "Failed to send the note"),
+            ("Rina", long, Shown::Notice, "The note was not sent."),
         ] {
             let mut app = letter_app(write_window(""));
             fill::<LetterReceiverInput>(&mut app, receiver);

@@ -12,7 +12,7 @@ use crate::plugins::net::party::PartyRoster;
 
 const CALLS_YOU: UiText = (
     "UIIT_STT_GNGWC_PARTY_MEMBER_CALL",
-    "%s is summoning you. Do you wish to accept the summon?",
+    "%s calls you. Will you go?",
 );
 /// How long the question stands. Then it goes without an answer, and the call is over for the
 /// server too.

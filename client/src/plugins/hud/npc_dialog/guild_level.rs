@@ -55,7 +55,7 @@ pub fn open_level_box(
     let gold = boxes.text("UIIT_STT_GOLD", "Gold");
     let question = boxes.text(
         "UIIT_MSG_QUESTION_GUILD_LEVEL_UP",
-        "Will you promote [%s]guild to [%d]LV?",
+        "Raise the guild [%s] to level [%d]?",
     );
     let rows = [
         (
@@ -183,7 +183,7 @@ mod tests {
                 "Guild [4]LV requirements",
                 "Required guild point (GP) :  135000 GP",
                 "Required Amount :  15000000 Gold",
-                "Will you promote [Roadmen]guild to [4]LV?",
+                "Raise the guild [Roadmen] to level [4]?",
             ] {
                 assert!(texts.iter(world).any(|text| text.0 == line), "{line}");
             }

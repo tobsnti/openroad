@@ -26,10 +26,7 @@ pub mod skills;
 pub const DEVIL_SPIRIT: (u32, u32, u32, u32) = (3, 1, 14, 1);
 pub const MORE_TIME: (u32, u32, u32, u32) = (3, 3, 13, 16);
 
-pub const AWAKEN_ASK: (&str, &str) = (
-    "UIIT_STT_NASRUN_START",
-    "Do you want to awaken the Devil's spirit?",
-);
+pub const AWAKEN_ASK: (&str, &str) = ("UIIT_STT_NASRUN_START", "Wake the Devil's Spirit?");
 const HAS_MORE_TIME: (&str, &str) = ("UIIT_MSG_NASRUN_AWAKE_RENEW", "Awaken period is extended.");
 
 /// The spirit that is to be awakened: the player has said yes to it.

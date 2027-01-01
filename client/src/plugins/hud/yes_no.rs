@@ -25,7 +25,7 @@ use crate::plugins::hud::modal_dialog::{text_size, MODAL_BOTTOM, MODAL_SIDE};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::scenes::SceneState;
 
-/// `(key, shipped English)` of a row of words.
+/// `(key, English)` of a row of words. The English is ours, for a player without the row.
 pub type UiText = (&'static str, &'static str);
 
 const GROUND_SECTION: &str = "Create";

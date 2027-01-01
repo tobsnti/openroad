@@ -862,8 +862,8 @@ mod test {
     use super::*;
 
     /// `%d` is filled in order. A template with more placeholders than values
-    /// keeps the surplus, so a row we cannot fully fill still reads as the
-    /// original's sentence instead of losing a field.
+    /// keeps the surplus, so a row we cannot fully fill shows what is missing
+    /// instead of losing a field.
     #[test]
     fn placeholders_are_filled_in_order_and_surplus_ones_survive() {
         assert_eq!(

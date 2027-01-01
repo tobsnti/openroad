@@ -15,33 +15,32 @@ use crate::plugins::net::news::{News, NewsTeller, Row};
 const OPENS: Row = Row(
     Shown::Line,
     "UIIT_MGS_ARENA_JOIN_GUIDANCE_DISPLAY",
-    "Battle Arena [%s-%s] registration has begun.",
+    "You can now register for the Battle Arena [%s-%s].",
 );
 const OPENS_NOTICE: Row = Row(
     Shown::Notice,
     "UIIT_MGS_ARENA_JOIN_GUIDANCE_DISPLAY_NOTIFY",
-    "Battle Arena registration is now open.",
+    "You can now register for the Battle Arena.",
 );
 const STAYS_OPEN: Row = Row(
     Shown::Line,
     "UIIT_MGS_ARENA_JOIN_ING2",
-    "[%s-%s] Battle Arena registration period.",
+    "[%s-%s] Registration for the Battle Arena is running.",
 );
 const HOW_TO: Row = Row(
     Shown::Line,
     "UIIT_MGS_ARENA_JOIN_GUIDANCE",
-    "To participate in the Battle Arena, please speak with the town's Battle Arena NPC.",
+    "The Battle Arena NPC in town signs you up.",
 );
 const SOON: Row = Row(
     Shown::Line,
     "UIIT_MGS_ARENA_START_ALARM",
-    "Battle Arena will begin in [%d] minutes.",
+    "The Battle Arena starts in [%d] minutes.",
 );
 const WHO_CANNOT: Row = Row(
     Shown::Line,
     "UIIT_MSG_ARENA_GAME_ENTERD_ERORR",
-    "Players cannot register or enter if they are not in town, wear a PVP suit, trade, are on a \
-     transport or in a guild war.",
+    "You must be in a town to register or enter. A PvP suit, a trade, a transport or a guild war keep you out.",
 );
 /// The seconds from the news that a fight is over to the way back, as the original says them.
 const BACK_IN: &str = "10";
@@ -80,8 +79,8 @@ fn news(update: &ArenaUpdate, teller: &NewsTeller) -> Vec<News> {
         ),
         ArenaUpdate::InFiveMinutes { .. } => soon("5"),
         ArenaUpdate::InOneMinute { .. } => soon("1"),
-        ArenaUpdate::Fights { .. } => line("UIIT_MGS_ARENA_START", "The Battle Arena has started."),
-        ArenaUpdate::Ends { .. } => line("UIIT_MGS_ARENA_END", "The Battle Arena has ended."),
+        ArenaUpdate::Fights { .. } => line("UIIT_MGS_ARENA_START", "The Battle Arena is on."),
+        ArenaUpdate::Ends { .. } => line("UIIT_MGS_ARENA_END", "The Battle Arena is over."),
         ArenaUpdate::Notice { notice } => noted(notice, word),
         ArenaUpdate::Gathers { .. } | ArenaUpdate::Rewards { .. } => vec![],
     }
@@ -94,12 +93,12 @@ fn noted(notice: &ArenaNotice, word: impl Fn(UiText) -> String) -> Vec<News> {
             let (key, english, kind) = match change {
                 ArenaRegistration::Registered { kind } => (
                     "UIIT_MGS_ARENA_JOIN_WINDOW_COMPLETION_DISPLAY",
-                    "[%s] Registration has been completed.",
+                    "[%s] You are registered.",
                     *kind,
                 ),
                 ArenaRegistration::Canceled { kind } => (
                     "UIIT_MGS_ARENA_CANCEL_DISPLAY",
-                    "[%s] Registration has been canceled.",
+                    "[%s] You are no longer registered.",
                     *kind,
                 ),
             };
@@ -122,7 +121,7 @@ fn noted(notice: &ArenaNotice, word: impl Fn(UiText) -> String) -> Vec<News> {
         ),
         ArenaNotice::LevelTooLow => (
             "UIIT_MSG_FLAGWAR_GAME_JOIN_LEVEL_ERORR",
-            "You may not participate in the match because you do not meet the required level.",
+            "Your level does not fit this match.",
             vec![],
         ),
         ArenaNotice::TooFew => (
@@ -138,12 +137,12 @@ fn noted(notice: &ArenaNotice, word: impl Fn(UiText) -> String) -> Vec<News> {
         ArenaNotice::Busy => (WHO_CANNOT.1, WHO_CANNOT.2, vec![]),
         ArenaNotice::NoLeader => (
             "UIIT_MGS_ARENA_CANT_PARTICIPATE_ENTRANCE_CONDITION_PARTY",
-            "Unable to register. You are not in a party.",
+            "You need a party to register.",
             vec![],
         ),
         ArenaNotice::NoMaster => (
             "UIIT_MGS_ARENA_CANT_PARTICIPATE_ENTRANCE_CONDITION_GUILD",
-            "Unable to register. You are not in a guild.",
+            "You need a guild to register.",
             vec![],
         ),
         ArenaNotice::WrongSuit => (
@@ -158,12 +157,12 @@ fn noted(notice: &ArenaNotice, word: impl Fn(UiText) -> String) -> Vec<News> {
         ),
         ArenaNotice::FlagTaken { by } => (
             "UIIT_MSG_FLAGWAR_PICKUP_FLAG_OURTEAM",
-            "[%s] has obtained the flag. It needs to be placed in your camp within 60 seconds.",
+            "[%s] has the flag. Bring it to your camp within 60 seconds.",
             vec![by.clone()],
         ),
         ArenaNotice::FoeTookFlag => (
             "UIIT_MSG_FLAGWAR_PICKUP_FLAG_OTHERTEAM",
-            "Opponent team has obtained the flag.",
+            "The other team has the flag.",
             vec![],
         ),
         ArenaNotice::FlagDropped => (
@@ -178,38 +177,38 @@ fn noted(notice: &ArenaNotice, word: impl Fn(UiText) -> String) -> Vec<News> {
             };
             (
                 "UIIT_MGS_ARENA_FLAGWAR_INSTALLED_DISPLAY",
-                "[%s] [%s] placed a flag in flagpole.",
+                "[%s] [%s] put a flag on the pole.",
                 vec![word(team), by.clone()],
             )
         }
         ArenaNotice::FlagIsTaken => (
             "UIIT_MSG_FLAGWAR_PLAYER_FLAG_PICKUP",
-            "Another player is obtaining the flag.",
+            "Someone else is taking the flag.",
             vec![],
         ),
         ArenaNotice::FlagIsPlaced => (
             "UIIT_MGS_ARENA_FLAGWAR_PLAYER_PUTDOWN_FLAG",
-            "Other player is placing a flag.",
+            "Someone else is putting up a flag.",
             vec![],
         ),
         ArenaNotice::FlagOutOfReach => (
             "UIIT_MGS_ARENA_FLAGWAR_ERR_CANT_PICKING_FLAG_IN_SAFEZONE",
-            "Unable to capture the flag while in the Safe Zone.",
+            "You can't take the flag in the Safe Zone.",
             vec![],
         ),
         ArenaNotice::HasFlag => (
             "UIIT_MGS_ARENA_ERR_FLAG_PICKUP",
-            "You already have a flag.",
+            "You carry a flag already.",
             vec![],
         ),
         ArenaNotice::BackToGate => (
             "UIIT_MGS_ARENA_END_GUIDANCE",
-            "You will now be moved to the starting point of the Battle Arena in %d sec(s).",
+            "You go back to the start of the Battle Arena in %d s.",
             vec![BACK_IN.to_owned()],
         ),
         ArenaNotice::BagFull => (
             "UIIT_MSG_ARENA_REWARD_MESSAGE_ERR",
-            "Inventory is full. Unable to acquire reward.",
+            "Your bag is full, so you get no reward.",
             vec![],
         ),
         ArenaNotice::Refused

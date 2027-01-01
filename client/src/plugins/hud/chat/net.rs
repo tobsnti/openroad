@@ -238,22 +238,16 @@ pub fn on_chat_response(
 fn refusal(code: u16) -> Option<(&'static str, &'static str)> {
     Some(match code {
         3 => ("UIIT_CHATERR_CANT_FIND_TARGET", "Cannot find [%s]."),
-        0x2006 => (
-            "UIIT_CHATERR_YOU_ARE_SQUELCHED",
-            "[%s]'s whisper function is turn off.",
-        ),
+        0x2006 => ("UIIT_CHATERR_YOU_ARE_SQUELCHED", "[%s] takes no whispers."),
         0x2008 => ("UIIT_CHATERR_INVALID_COMMAND", "Invalid chat command."),
-        0x200A => (
-            "UIIT_CHATERR_NOT_A_PARTY_MEMBER",
-            "Not in the party status.",
-        ),
+        0x200A => ("UIIT_CHATERR_NOT_A_PARTY_MEMBER", "You are in no party."),
         0x200B | 0x200C => (
             "UIIT_CHATERR_ALLIANCE_PERMISSION_DENIED",
-            "Cannot use the Ally Chat because the selected guild is not your ally.",
+            "That guild is not your ally, so there is no Ally Chat.",
         ),
         0x200E => (
             "UIIT_MSG_GUILD_UNION_CHAT_LIMIT",
-            "You do not have union chatting authority, so you cannot chat.",
+            "You don't have the right to use the union chat.",
         ),
         _ => return None,
     })
@@ -304,7 +298,7 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
         }
         (0, WhisperBlockAction::Unblock) => (
             "UIIT_MSG_CHAT_WHISPER_ADMISSION",
-            "Removed whisper block from [%s].",
+            "You get whispers from [%s] again.",
         ),
         (1, _) => (
             "UIIT_MSG_COSPETERR_PETNAME_SUMENESS",
@@ -313,7 +307,7 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
         (2, _) => ("UIIT_MSG_ALIAS_ACTION_ERR_NOTALLOW", "User does not exist."),
         (3, _) => (
             "UIIT_STT_BLOCKMAN_DELETE_LISTFULL",
-            "Cannot register any more users to block list.",
+            "Your block list is full.",
         ),
         _ => return None,
     })
@@ -643,10 +637,10 @@ mod tests {
 
         let read = [
             "Blocked whisper from [Devi].",
-            "Removed whisper block from [Ahri].",
+            "You get whispers from [Ahri] again.",
             "Name already exists.",
             "User does not exist.",
-            "Cannot register any more users to block list.",
+            "Your block list is full.",
         ];
         assert_eq!(told(&app), read);
         assert_eq!(app.world().resource::<WhisperBlocks>().0, ["Devi"]);

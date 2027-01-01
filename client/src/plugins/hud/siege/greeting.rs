@@ -38,13 +38,9 @@ const CONFIRM: i32 = 1228;
 
 const TIP_WORDS: UiText = (
     "UIIT_STT_GUILD_INTRODUCE_TIP",
-    "The content in About Guild will be displayed in the fortress tool tip in the world map upon \
-     occupying the fortress.",
+    "When your guild holds a fortress, the world map shows this text in the fortress's tooltip.",
 );
-const COUNT_WORDS: UiText = (
-    "UIIT_STT_GUILD_INTRODUCE_LIMIT",
-    "Max. number of characters (%d/%d)",
-);
+const COUNT_WORDS: UiText = ("UIIT_STT_GUILD_INTRODUCE_LIMIT", "Letters used (%d/%d)");
 const CONFIRM_WORDS: UiText = ("UIIT_CTL_CONFIRM", "Confirm");
 
 /// In letters.
@@ -307,7 +303,7 @@ mod tests {
             let mut app = talk("Master");
             let limit = |text: &str| {
                 let count = text.len();
-                format!("Max. number of characters ({count}/120)")
+                format!("Letters used ({count}/120)")
             };
             assert!(words(&mut app).contains(&limit(GREETING)));
             let world = app.world_mut();

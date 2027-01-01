@@ -81,7 +81,7 @@ pub(crate) fn poll_gateway_connection(
             Err(e) => {
                 error!("failed to init gateway service: {}", e);
                 *status =
-                    GatewayConnectionStatus::Failed(format!("Failed to connect to server: {e}"));
+                    GatewayConnectionStatus::Failed(format!("the server can't be reached: {e}"));
                 commands.entity(entity).despawn();
             }
         }

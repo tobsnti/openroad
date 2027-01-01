@@ -31,9 +31,9 @@
 //! What a member in sight wears stands under the slot, where vanilla's
 //! `GDR_QPS_PARTY_BUFF:CIFBuffViewer` has it (`ifquickpartyslot.txt`, `32,39`):
 //! the skill buffs in one row of six small icons, the ailments in a row of six
-//! under it. The option "Quick Party View Buff Status" turns them off. Where a
-//! slot stands is the work of the original's code and not of the file, see
-//! [`slot_places`].
+//! under it. An option (`UIIT_MSG_QUICK_PARTY_CHARACTER_BUFF`) turns them off.
+//! Where a slot stands is the work of the original's code and not of the file,
+//! see [`slot_places`].
 //!
 //! A click on a slot makes its member the target, and the lock over the slots lets
 //! the player put them in an order of his own.
@@ -816,10 +816,7 @@ pub fn refresh_quick_party_lock(
             ..default()
         };
         let text = |key, fallback| tables.ui_strings.get_or(key, fallback);
-        let purpose = text(
-            "UIIT_STT_QUICKPARTY_MOVE",
-            "Change Quick Party Window Sequence",
-        );
+        let purpose = text("UIIT_STT_QUICKPARTY_MOVE", "Reorder the quick party window");
         let condition = text("UIIT_STT_QUICKPARTY_MOVE_STATE", "Current Condition : %s");
         let condition = condition.replacen("%s", text(key, fallback), 1);
         let lines = [purpose.to_string(), condition].map(|line| TipLine {

@@ -64,12 +64,9 @@ const TITLE: UiText = (
 );
 const APPLICATION_LABEL: UiText = (
     "UIIT_STT_FORT_OFFICAL_TEXT2",
-    "Application period for Fortress War",
+    "Time to sign up for the fortress war",
 );
-const WAR_LABEL: UiText = (
-    "UIIT_STT_FORT_OFFICAL_TEXT1",
-    "Date and hour of Fortress War",
-);
+const WAR_LABEL: UiText = ("UIIT_STT_FORT_OFFICAL_TEXT1", "Time of the fortress war");
 /// The month, the day, the hour and the minute of a time, and of the time that ends the period.
 const PERIOD: UiText = (
     "UIIT_STT_SCHEDULE_PERIOD",
@@ -104,21 +101,21 @@ const QUESTIONS: [[UiText; 2]; 2] = [
     [
         (
             "UIIT_MSG_FORT_OFFICIAL_WARAPPLY_WINDOW_IMPROVE",
-            "[%s] Do you want to apply for occupation?\\n[%s]gold is demanded for application.",
+            "[%s] Sign up to attack?\\nIt costs [%s] gold.",
         ),
         (
             "UIIT_MSG_FORT_OFFICIAL_UNIONAPPLY_WINDOW",
-            "[%s] Do you want to apply for defending?",
+            "[%s] Sign up to defend?",
         ),
     ],
     [
         (
             "UIIT_MSG_FORT_OFFICIAL_WARAPPLY_CANCEL_WINDOW",
-            "[%s] Do you want to cancel the application for occupation?\\nThe application charge is not reimbursed.",
+            "[%s] Take back your sign-up to attack?\\nYou don't get the fee back.",
         ),
         (
             "UIIT_MSG_FORT_OFFICIAL_UNIONAPPLY_CANCEL_WINDOW",
-            "[%s] Do you want to cancel the application for defending?",
+            "[%s] Take back your sign-up to defend?",
         ),
     ],
 ];

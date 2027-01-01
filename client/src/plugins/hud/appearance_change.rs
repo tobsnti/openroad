@@ -33,7 +33,7 @@ const SLIDER_SECTION: &str = "SliderBtn";
 const SIZE: (f32, f32) = (372.0, 400.0);
 const TITLE: (&str, &str) = (
     "UIIT_PAG_CHAR_SKIN_CHANGE",
-    "Changing the character's external shape.",
+    "Your character gets a new look.",
 );
 
 // The controls of the file, by their `ID`.

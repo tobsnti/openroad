@@ -619,8 +619,8 @@ fn the_gate_of_seth_tells_how_many_are_inside_above_its_way() {
     // one service, and one way of the kind 0
     tail.extend_from_slice(&[1, 0x1C, 1, 0]);
     gate_answers(&mut app, tail);
-    let inside = "[number of people inside] 3 / 32";
-    let (way, end) = ("1. Move to the last location.", "2. End conversation.");
+    let inside = "[players inside] 3 / 32";
+    let (way, end) = ("1. Go to your last place.", "2. End conversation.");
     assert_eq!(talk_words(&mut app), [inside, way, end]);
 }
 

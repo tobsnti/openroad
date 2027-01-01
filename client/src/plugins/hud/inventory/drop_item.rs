@@ -21,9 +21,9 @@
 //! — but it no longer decides what a drop is.
 //!
 //! **The confirmation is not optional.** Dropping is irreversible and public —
-//! `UIIT_MSG_DROP_WARNING_1` is the original's own wording for why ("If you
-//! drop this item anyone will be able to grab it.") — so the release raises a
-//! modal and only its Confirm reaches the wire.
+//! the original says why in `UIIT_MSG_DROP_WARNING_1`: whoever comes by may
+//! take it — so the release raises a modal and only its Confirm reaches the
+//! wire.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -231,7 +231,7 @@ pub fn sync_drop_confirm(
     let warning = ui_strings
         .get_or(
             "UIIT_MSG_DROP_WARNING_1",
-            "If you drop this item anyone will be able to grab it.",
+            "Once dropped, anyone can take this item.",
         )
         .to_string();
 

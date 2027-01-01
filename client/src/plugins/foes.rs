@@ -37,12 +37,12 @@ const CAPTIVE: Row = Row(
 const COMRADE: Row = Row(
     Shown::Both,
     "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_PARTY_MEMBER",
-    "Cannot attack the member of the same party.",
+    "You can't attack your own party.",
 );
 const PET_OF_COMRADE: Row = Row(
     Shown::Both,
     "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_PARTYMEMBERS_COS",
-    "Cannot attack your party member's transport/pet.",
+    "You can't attack a transport or a pet of your own party.",
 );
 
 /// How the name of a game master begins [F OpenVSRO, e404152d5].

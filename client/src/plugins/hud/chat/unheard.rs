@@ -30,22 +30,19 @@ impl Listeners<'_> {
                 self.party.is_active(),
                 (
                     "UIIT_MSG_PARTYERR_CANT_FIND_PARTY",
-                    "Cannot find the corresponding party.",
+                    "There is no such party.",
                 ),
             ),
             chat_type::GUILD => (
                 self.guild.data.is_some(),
                 (
                     "UIIT_MSG_GUILD_NON_EXISTING",
-                    "Cannot carry this function out because you do not belong to the guild.",
+                    "You need to be in the guild for this.",
                 ),
             ),
             chat_type::ACADEMY => (
                 self.academy.0.is_some(),
-                (
-                    "UIIT_MSG_TC_ERROR_NOT_POSITION",
-                    "You do not belong to an Academy.",
-                ),
+                ("UIIT_MSG_TC_ERROR_NOT_POSITION", "You are in no Academy."),
             ),
             _ => return true,
         };
@@ -137,9 +134,9 @@ mod tests {
         let log = app.world().resource::<SystemMessageLog>();
         let told: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
         let why = [
-            "Cannot find the corresponding party.",
-            "Cannot carry this function out because you do not belong to the guild.",
-            "You do not belong to an Academy.",
+            "There is no such party.",
+            "You need to be in the guild for this.",
+            "You are in no Academy.",
         ];
         assert!(told.ends_with(&why), "{told:?}");
 

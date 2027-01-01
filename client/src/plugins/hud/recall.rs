@@ -106,7 +106,7 @@ fn draw_question(
     let drawn = boxes.draw(&asked, 0.0, &controls, |id| SHOWN.contains(&id));
     let words = boxes.tables.ui_strings.get_message_or(
         "UIIT_MSG_GUILD_RECALL_ANSWER",
-        "Guild master has recalled guild members. \\nAgree to recall?",
+        "Your guild master calls you. \\nWill you go?",
     );
     boxes.write(&drawn, WORDS, words.replace("\\n", "\n"));
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {

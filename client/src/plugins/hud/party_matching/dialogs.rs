@@ -851,7 +851,7 @@ fn build_reqjoin(
     let description = ui_strings
         .get_plain_or(
             "UIIT_STT_PARTYMATCH_JOIN_REQUEST",
-            "[%s] has requested to join this party. Confirm?",
+            "[%s] wants to join this party. Let them in?",
         )
         .replace("%s", &name);
     plate.spawn((

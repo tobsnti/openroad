@@ -14,11 +14,11 @@ const WIDTH: i32 = 400;
 const ROWS: [(&str, &str); 2] = [
     (
         "UIIT_MSG_QUESTION_SILKMALL_ITEM_USE_CANCLE_1",
-        "Will you cancel the use of the selected item?",
+        "Stop using this item?",
     ),
     (
         "UIIT_MSG_QUESTION_SILKMALL_ITEM_USE_CANCLE_2",
-        "If you cancel the use of the selected item, its effect will be lost.",
+        "Its effect ends when you stop using it.",
     ),
 ];
 

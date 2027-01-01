@@ -71,15 +71,15 @@ const EQUIPMENT: Apart = Apart {
     rondo: RONDO,
     buy: (
         "UIIT_STT_ALCHEMYBOX_TIP_DISMANTLING_MAIN_SLOT",
-        "Place Destroyer Rondo. Destroyer Rondo can be purchase at the Grocery shop.",
+        "Put a Destroyer Rondo here. The Grocery shop sells it.",
     ),
     has_and_takes: (
         "UIIT_STT_ALCHEMYBOX_HELP_DISMANTLING_1",
-        "Number of Destroyer Rondo in inventory : %d<br>Number of Destroyer Rondo require : %d",
+        "Destroyer Rondo in your bag: %d<br>Destroyer Rondo needed: %d",
     ),
     too_little: (
         "UIIT_MSG_ENCHANTERR_RONDO2_INSUFFICIENCY",
-        "Insufficient amount of destroyer rondo.",
+        "You need more Destroyer Rondo.",
     ),
     button: ("UIIT_CTL_ALCHEMYBOX_BUTTON_DISMANTLING", "Dismantle"),
 };
@@ -87,27 +87,27 @@ const MATERIAL: Apart = Apart {
     rondo: VOID_RONDO,
     buy: (
         "UIIT_STT_ALCHEMYBOX_TIP_DISJOINTING_MAIN_SLOT",
-        "Place Void Rondo. Void Rondo can be purchased at the Grocery shop.",
+        "Put a Void Rondo here. The Grocery shop sells it.",
     ),
     has_and_takes: (
         "UIIT_STT_ALCHEMYBOX_HELP_DISJOINTING_1",
-        "Number of Void Rondo in inventory : %d<br>Number of Void Rondo require : %d",
+        "Void Rondo in your bag: %d<br>Void Rondo needed: %d",
     ),
     too_little: (
         "UIIT_MSG_ENCHANTERR_RONDO1_INSUFFICIENCY",
-        "Insufficient amount of void rondo.",
+        "You need more Void Rondo.",
     ),
     button: ("UIIT_CTL_ALCHEMYBOX_TAP_DISJOINTING", "Disjoint"),
 };
 
 const NO_EQUIPMENT: Row = (
     "UIIT_MSG_ENCHANT_LOAD_EQUIP_FIRST",
-    "You have to put equipment first.",
+    "Put the equipment in first.",
 );
 
 const MAKES_A_STONE: Row = (
     "UIIT_STT_ALCHEMYBOX_TIP_MANUFACTURING_BUTTON",
-    "You can make an attribute stone by fusing tablet and elements.",
+    "A tablet and its elements become an attribute stone.",
 );
 const MANUFACTURE: Row = ("UIIT_CTL_ALCHEMYBOX_BUTTON_MANUFACTURING", "Manufacture");
 const CANCEL: Row = ("UIO_COMMON_CTL_CANCEL", "Cancel");
@@ -126,32 +126,32 @@ const QUESTION: BoxPlan = BoxPlan {
 const WHAT: Area = (30.0, 46.0, 300.0, 14.0);
 const WHETHER: Area = (30.0, 64.0, 300.0, 14.0);
 
-/// The original's line for a code that this is refused with [F OpenVSRO, e404152d5].
+/// The original's row for a code that this is refused with [F OpenVSRO, e404152d5].
 fn refusal(code: u16) -> Row {
     match code {
         0x5807 => (
             "UIIT_MSG_ENCHANT_NOT_ENOUGH_ITEM",
-            "Not enough items to fuse.",
+            "You need more items to fuse.",
         ),
         0x5808 => (
             "UIIT_MSG_ALCHEMY_NOT_ENOUGH_INVENTORY",
-            "Alchemy has been cancelled due to insufficient space in inventory.",
+            "Your bag is full, so the alchemy stopped.",
         ),
         0x5811 => (
             "UIIT_STRGERR_CANNOT_BE_USED_TO_TARGET",
-            "The type does not suit the corresponding item.",
+            "This type does not go with the item.",
         ),
         0x5813 => (
             "UIIT_MSG_ENCHANTERR_RONDO2_UNREPAIRABLE_ITEM",
-            "Repair invalid items cannot be disjointed.",
+            "An item that can't be repaired can't be taken apart.",
         ),
         0x5815 => (
             "UIIT_MSG_TC_ERROR_NOT_RONDO_HONOR_ITEM",
-            "It is impossible to disjoint an honor item.",
+            "An honor item can't be taken apart.",
         ),
         0x5816 => (
             "UIIT_MSG_ENCHANT_SLOT_MISMATCH_REINFORCE",
-            "Item is not for equipment enhancing.",
+            "This item does not enhance equipment.",
         ),
         0x5817 => (
             "UIIT_STT_NASRUN_NOT_BREAK",
@@ -418,7 +418,7 @@ fn on_dismantle(
     }
     let question = boxes.text(
         "UIIT_STT_ALCHEMYBOX_NOTICE_DISMANTLING",
-        "Do you want to dismantle selceted item?",
+        "Take the chosen item apart?",
     );
     boxes.open(&mut commands, Asked(slot), &QUESTION, on_answer, |plate| {
         for (area, line) in [(WHAT, name), (WHETHER, question)] {
@@ -564,13 +564,9 @@ mod test {
             let connection = app.world().get::<SilkroadConnection>(server);
             connection.expect("connected").queued()
         };
-        let numbers = |has| {
-            format!(
-                "Number of Destroyer Rondo in inventory : {has}\n\
-                 Number of Destroyer Rondo require : 2"
-            )
-        };
-        let question = "Do you want to dismantle selceted item?";
+        let numbers =
+            |has| format!("Destroyer Rondo in your bag: {has}\nDestroyer Rondo needed: 2");
+        let question = "Take the chosen item apart?";
         let press_button = |app: &mut App| {
             let button = shown(app, "Dismantle").expect("a button");
             click(app, button);
@@ -607,7 +603,10 @@ mod test {
         };
         assert_eq!(line_after(1, None), None);
         let refused = line_after(2, Some(0x5813)).expect("a line");
-        assert_eq!(refused, "Repair invalid items cannot be disjointed.");
+        assert_eq!(
+            refused,
+            "An item that can't be repaired can't be taken apart."
+        );
     }
 
     /// A tablet has its elements out of the bag, each from one stack, and makes the stone
@@ -697,8 +696,7 @@ mod test {
             app.update();
         };
 
-        let numbers = "Number of Void Rondo in inventory : 14\n\
-                       Number of Void Rondo require : 15";
+        let numbers = "Void Rondo in your bag: 14\nVoid Rondo needed: 15";
         assert!(shown(&mut app, numbers).is_some());
         assert!(press(&mut app, "Disjoint").is_empty());
         assert_eq!(last_line(&app).as_deref(), Some(MATERIAL.too_little.1));

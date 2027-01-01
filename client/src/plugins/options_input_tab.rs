@@ -165,12 +165,9 @@ const MOUSE_ROWS: [(bool, &str, &str); 2] = [
     ),
 ];
 
-/// The original's hover help for the two mouse positions:
-/// `UIIT_STT_INPUT_TTDESC_01` = "Use the wheel as hot key and change view point
-/// with right button" and `_02` = "Right button is used as hot key and can
-/// change the view point with wheel button" (textuisystem :996-997). Index
-/// matches [`MOUSE_ROWS`]: `_01` describes wheel-as-shortcut, which is the
-/// `swapped = true` row, so it comes second.
+/// The hover help for the two mouse positions, `UIIT_STT_INPUT_TTDESC_01` and
+/// `_02` (textuisystem :996-997). Index matches [`MOUSE_ROWS`]: `_01` describes
+/// wheel-as-shortcut, which is the `swapped = true` row, so it comes second.
 ///
 /// The block continues with `_03..31` — **29 further strings**, one per keyboard
 /// shortcut (character window, skill window, party, community, ...), which
@@ -180,11 +177,11 @@ const MOUSE_ROWS: [(bool, &str, &str); 2] = [
 const MOUSE_TOOLTIPS: [(&str, &str); 2] = [
     (
         "UIIT_STT_INPUT_TTDESC_02",
-        "Right button is used as hot key and can change the view point with wheel button.",
+        "The right button is a hot key, the wheel button turns the view.",
     ),
     (
         "UIIT_STT_INPUT_TTDESC_01",
-        "Use the wheel as hot key and change view point with right button.",
+        "The wheel is a hot key, the right button turns the view.",
     ),
 ];
 
@@ -530,7 +527,7 @@ mod tests {
         assert_eq!(MOUSE_TOOLTIPS[1].0, "UIIT_STT_INPUT_TTDESC_01");
         // `_01` describes wheel-as-shortcut, which is the swapped row.
         assert!(MOUSE_ROWS[1].0, "row 1 must be the swapped position");
-        assert!(MOUSE_TOOLTIPS[1].1.starts_with("Use the wheel as hot key"));
+        assert!(MOUSE_TOOLTIPS[1].1.starts_with("The wheel is a hot key"));
     }
 
     /// The pair must cover both values of id 3101 exactly once: a radio that

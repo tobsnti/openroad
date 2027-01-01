@@ -111,7 +111,7 @@ fn tooltip(crimes: &Crimes, ui: &ClientUiStrings) -> Tooltip {
             line("UIIT_TOOLTIP_PK_DAY", "Daily PK %d / %d", today),
             line(
                 "UIIT_TOOLTIP_PK_PENALTY_TIME",
-                "Murderer level %d (%d level)",
+                "Murderer points %d (level %d)",
                 points,
             ),
         ],
@@ -185,7 +185,7 @@ Rect=RECT,"11,103,20,20"
         assert_eq!(shown(&app), Visibility::Inherited);
         let TooltipSource(tooltip) = app.world().get::<TooltipSource>(icon).unwrap();
         let lines = tooltip.lines.iter().map(|line| line.text.clone());
-        let expected = ["Daily PK 3 / 15", "Murderer level 4800 (2 level)"];
+        let expected = ["Daily PK 3 / 15", "Murderer points 4800 (level 2)"];
         let expected = expected.map(|text| TipText::Plain(text.to_owned()));
         assert_eq!(lines.collect::<Vec<_>>(), expected);
     }

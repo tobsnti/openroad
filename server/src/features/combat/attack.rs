@@ -236,7 +236,7 @@ const IN_A_FIGHT: u16 = 0x3028;
 /// [F OpenVSRO, e404152d5].
 const AS_A_MONSTER: u16 = 0x3030;
 
-/// "Cannot attack due to an obstacle." [V capture, peer vSRO].
+/// Something stands between the two [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
 /// Why an attack and any skill of who is frozen or stunned is refused [F OpenVSRO,
