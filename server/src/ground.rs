@@ -901,7 +901,7 @@ impl Ground {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::FRAC_PI_4;
+    use std::f32::consts::{FRAC_PI_4, PI};
     use std::path::PathBuf;
 
     use sro_formats::bms::navmesh::NavEdge;
@@ -1044,6 +1044,53 @@ mod tests {
         assert!(!is_free(&ground, beside, inside) && is_free(&ground, inside, beside));
         let edge = ground.beside_named("gate", beside).unwrap();
         assert!(is_free(&ground, beside, edge));
+    }
+
+    /// The gate may be no more than a line on a floor, here the one from corner to corner. In its
+    /// byte 0x40 is the way to the cell with the higher number, 0x80 the way back.
+    #[test]
+    fn a_shut_line_on_a_floor_holds_in_the_directions_of_its_byte() {
+        let floor = at(500.0, 900.0);
+        let [low, high] = [(490.0, 890.0), (510.0, 910.0)].map(|(x, z)| Position {
+            y: 40.0,
+            ..at(x, z)
+        });
+        let holds = |ground: &Ground| {
+            let ways = [(low, high), (high, low)];
+            ways.map(|(from, to)| ground.way(from, in_world(to)).is_err())
+        };
+        for (byte, held) in [
+            (0x40, [true, false]),
+            (0x80, [false, true]),
+            (0xC0, [true; 2]),
+        ] {
+            let ground = Ground::flat(REGION, 40.0, Vec::new()).with_floor(floor, 40.0, 0);
+            let mut ground = ground.with_named_floor("gate", floor);
+            ground.meshes[0].inline_edges[0].event_zone = Some(byte);
+            ground.meshes[0].events.push("gate".to_owned());
+            assert_eq!(holds(&ground), [false; 2]);
+            ground.shut(Layer::SHARED, "gate", true);
+            assert_eq!(holds(&ground), held, "{byte:#x}");
+        }
+    }
+
+    /// What is shut in one copy of a world is open in the other, and in the one that opens when
+    /// the first is gone.
+    #[test]
+    fn a_gate_is_shut_in_one_layer_alone() {
+        let gate = at(500.0, 900.0);
+        let ground = Ground::flat(REGION, 40.0, Vec::new()).with_floor(gate, 40.0, 0);
+        let mut ground = ground.with_named_floor("gate", gate);
+        let is_free = |ground: &Ground, layer| {
+            let (west, east) = (at(400.0, 900.0), at(600.0, 900.0));
+            ground.way(west.in_layer(layer), in_world(east)).is_ok()
+        };
+        let [first, second] = [1, 2].map(|copy| Layer::copy(63, copy));
+        ground.shut(first, "gate", true);
+        let free = [Layer::SHARED, first, second].map(|layer| is_free(&ground, layer));
+        assert_eq!(free, [true, false, true]);
+        ground.close(first);
+        assert!(is_free(&ground, first));
     }
 
     #[test]
@@ -1341,6 +1388,38 @@ mod tests {
             }
         }
         assert!(open.is_empty(), "{open:?}");
+    }
+
+    /// The map has a place for 33 doors of the Forgotten World. One walks through each, and not
+    /// while it is shut.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn every_door_holds_while_it_is_shut() {
+        let [textdata, folder] = user_data();
+        let refdata = RefData::load(&textdata).unwrap();
+        let mut ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let doors = refdata.doors.iter();
+        let doors = doors.filter_map(|(_, name)| Some((name, ground.named(name)?)));
+        let doors: Vec<_> = doors.collect();
+        assert_eq!(doors.len(), 33);
+        for (name, door) in doors {
+            // From its middle to its edge it is up to 178 units in the village, 18 in the wreck.
+            let far = if name.contains("TOGUI") { 200.0 } else { 40.0 };
+            let ways_through = |ground: &Ground| {
+                let sides = (0..16).map(|side| side as f32 * FRAC_PI_4 / 2.0);
+                let free = sides.filter(|side| {
+                    let ends = [*side, side + PI].map(|angle| ground.beside(door, angle, far));
+                    let [Ok(from), Ok(to)] = ends else {
+                        return false;
+                    };
+                    ground.way(from, in_world(to)).is_ok()
+                });
+                free.count()
+            };
+            assert!(ways_through(&ground) > 0, "{name}");
+            ground.shut(Layer::SHARED, name, true);
+            assert_eq!(ways_through(&ground), 0, "{name}");
+        }
     }
 
     /// The dungeons of the user's data.

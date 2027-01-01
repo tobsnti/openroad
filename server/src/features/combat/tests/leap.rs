@@ -9,13 +9,13 @@ use packets::Packet;
 
 use super::super::ailment::bring;
 use super::states::ROOT;
-use crate::layer::Layer;
 use crate::features::testing::fight::{
     against, armed, attack, cast, fizzles, lair, learn, learn_for, learn_one, over, refused,
     MANGNYANG,
 };
 use crate::features::testing::{character, send, shard, steps, REGION};
 use crate::ground::Ground;
+use crate::layer::Layer;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
