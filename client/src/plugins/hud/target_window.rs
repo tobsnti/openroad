@@ -59,7 +59,7 @@ use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, EntityVitals, MonsterRarity, NetworkEntities, RemoteEntity,
+    CharacterRef, DisplayName, EntityVitals, Gate, MonsterRarity, NetworkEntities, RemoteEntity,
 };
 use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::structure::SiegeStructure;
@@ -324,10 +324,11 @@ pub fn spawn_target_window(mut commands: Commands, asset_server: Res<AssetServer
 }
 
 /// Open while something is selected; its close button and Escape close it and
-/// end the selection ([`wire_close_button`]).
+/// end the selection ([`wire_close_button`]). A gate that one goes through has none
+/// [F OpenVSRO, e404152d5]. The gate of a fortress is a structure with a life and has one.
 pub fn open_target_window(
     selected: Res<SelectedEntity>,
-    targets: Query<(), With<RemoteEntity>>,
+    targets: Query<(), (With<RemoteEntity>, Without<Gate>)>,
     mut windows: Windows,
 ) {
     // on a change only: a window whose file did not load is not asked for again in every frame
@@ -1032,6 +1033,8 @@ fn update_job_page(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::entity_spawn::Pass;
     use packets::agent::party::PartyMemberCore;
     use packets::agent::pet::CosKind;
 
@@ -1371,6 +1374,31 @@ mod tests {
         };
         let first = root_for(&mut app, a);
         assert_eq!(root_for(&mut app, b), first);
+    }
+
+    /// The gate of a town has no window, and the gate of a fortress, which is struck, has one
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn only_a_gate_with_a_life_has_a_window() {
+        let mut app = hud_app();
+        let town_gate = Gate {
+            pass: Pass::EVERYBODY,
+            opened_with: 0,
+        };
+        let town_gate = (NetworkId(1), RemoteEntity::Npc, town_gate);
+        let town_gate = app.world_mut().spawn(town_gate).id();
+        let fortress_gate = SiegeStructure::new(46, 0, StructureKind::Gate);
+        let fortress_gate = (NetworkId(2), RemoteEntity::Monster, fortress_gate);
+        let fortress_gate = app.world_mut().spawn(fortress_gate).id();
+        let has_window = |app: &mut App, target| {
+            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
+            app.update();
+            let asked = |windows: Windows| windows.is_open(TargetWindow::ID);
+            app.world_mut().run_system_once(asked).unwrap()
+        };
+        assert!(!has_window(&mut app, town_gate));
+        assert!(has_window(&mut app, fortress_gate));
+        assert!(!has_window(&mut app, town_gate));
     }
 
     /// `update_target_window` now writes `Visibility` through three queries that

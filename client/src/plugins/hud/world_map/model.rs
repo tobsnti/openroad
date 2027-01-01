@@ -399,7 +399,7 @@ pub fn open_for_player_region(
             let rz = (gz / REGION_SIZE).floor() as i32;
             worldmap
                 .table()
-                .and_then(|table| table.city_map_for_region(rx, rz))
+                .and_then(|table| table.local_map_for_region(rx, rz))
                 .map(|map| map.id)
         })
         .unwrap_or(0);
