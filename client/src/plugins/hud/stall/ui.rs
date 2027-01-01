@@ -70,6 +70,7 @@ use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
 use crate::plugins::hud::stall::wording::{on_text_button, StallText, StallWording, WordingBox};
 use crate::plugins::hud::stall_network::ui::NOT_REPAIRABLE;
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::inventory::is_repairable;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -298,7 +299,7 @@ pub fn spawn_stall_window(
             rect: INNER_FRAME,
             corner: INNER_FRAME_CORNER,
         }),
-        (180.0, 100.0),
+        default(),
         hud_scale(),
         game_window::GameWindowStyle::default(),
     );
@@ -306,7 +307,11 @@ pub fn spawn_stall_window(
     // them is the stall (`docs/re/ui/wndpos-persistence.md` §2 — the registry
     // row it *does* carry is `GDR_STALL`'s ginterface id, not a file slot), so
     // opting in would invent an eleventh slot.
-    commands.entity(window.root).insert(StallWindowRoot);
+    // Ours (ADR-0009): the original has it in the middle, over the bag the goods
+    // are dragged out of.
+    commands
+        .entity(window.root)
+        .insert((StallWindowRoot, Stand::LeftMiddle));
     commands
         .entity(window.expect_close_button())
         .observe(super::net::on_stall_close_button);
