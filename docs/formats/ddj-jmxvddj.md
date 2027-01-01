@@ -47,7 +47,7 @@ the full mip chain matches the file size exactly for **37,551/37,551** real DDJs
   rounding. Straight alpha would not produce that invariant, so the format tag is
   honest and these must be composited with `BlendFactor::One`, not `SrcAlpha`.
   bevy maps DXT2 onto `Bc2` (= DXT3, straight alpha), so they currently render
-  too bright; the blend-state change is **not** yet made — see the RE doc.
+  too bright; the blend-state change is **not** yet made.
 - **77.3% ship no mips** (`dwMipMapCount == 0` ×29,008). `dwCaps2 == 0` in 100%
   ⇒ no cubemaps or volume textures anywhere.
 - 589 distinct sizes; **6,462 non-square and 2,834 non-power-of-two** (20×20,
