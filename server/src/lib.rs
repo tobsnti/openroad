@@ -17,6 +17,7 @@ mod busy;
 mod casting;
 pub mod clock;
 mod companion;
+mod door;
 pub mod drops;
 mod durability;
 mod features;

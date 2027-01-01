@@ -805,6 +805,9 @@ pub struct RefData {
     guard_tactics: HashMap<String, Tactics>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// The doors that worlds open and shut: of each the number of its zone in
+    /// `eventzonedata.txt`, and its name, which the object of the map has that is where it is.
+    pub(crate) doors: Vec<(u32, String)>,
     /// The arenas, by the game and by how many characters a team may have in them.
     pub(crate) arenas: HashMap<(ArenaGame, u8), Arena>,
     /// What each structure there is built up to, by its model.
@@ -862,6 +865,7 @@ impl Default for RefData {
             fortress_caves: Table::default(),
             guard_tactics: HashMap::new(),
             siege_places: Vec::new(),
+            doors: Vec::new(),
             arenas: HashMap::new(),
             siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
@@ -1006,6 +1010,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
+        data.add_doors(&siege[0]).map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_worlds([
             exported(RefGameWorld::FILES[0]),
@@ -2359,6 +2364,19 @@ impl RefData {
     /// What the structure `ref_id` of a fortress costs its guild.
     pub(crate) fn structure_costs(&self, ref_id: u32) -> Option<StructureCosts> {
         self.row(ref_id)?.structure_costs()
+    }
+
+    /// The doors that worlds open and shut, from `eventzonedata.txt`.
+    pub(crate) fn add_doors(&mut self, zones: &str) -> Result<(), LoadError> {
+        let zones = Table::<EventZone>::parse(zones)?.into_rows();
+        let doors = zones.into_iter().filter(|zone| zone.kind == "OBJECT");
+        self.doors = doors.map(|zone| (zone.id, zone.name)).collect();
+        Ok(())
+    }
+
+    /// The land that `region` is of, as `refregion.txt` names it.
+    pub(crate) fn land(&self, region: u16) -> Option<&str> {
+        self.lands.get(&region).map(String::as_str)
     }
 
     /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
