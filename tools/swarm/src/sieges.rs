@@ -444,7 +444,9 @@ impl Known {
     /// The barricade that stands and can hold who is `here`.
     fn bars(&self, rules: &Rules, here: At) -> Option<u32> {
         let stand = rules.barricades.iter();
-        let stand = stand.filter(|its| self.stands.get(&its.place) == Some(&true));
+        let stand = stand.filter(|its| {
+            its.sides.is_some() && self.stands.get(&its.place) == Some(&true)
+        });
         let can = stand.filter(|its| {
             let middle = at(its.at);
             let is_near = apart(here, middle) <= its.wide + 2.0 * REACHED;
