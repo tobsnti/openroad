@@ -161,11 +161,10 @@ Siege        = 128  // fortress war: attack passthrough
 Note bit 4 is **Underpass**, not "Bridge" — it was misnamed in this client until
 2026-07-20.
 
-### The block bits are directional, but acting on that is a mistake
+### The block bits are directional
 
-The two block bits name a direction against the edge's own `src`→`dst` sense.
-Measured over the whole v1.188 corpus, honouring that direction gains nothing
-and is actively dangerous:
+`BlockSrc2Dst` holds who comes from the `src` cell, `BlockDst2Src` who comes from
+the `dst` cell. Measured over the whole v1.188 corpus:
 
 | | count |
 |---|---|
@@ -181,12 +180,18 @@ A blocked terrain edge separates a walkable cell (`AssocCell[0]`) from **void**
 (`AssocCell[1] == -1`). There is no far side an actor could stand on, so the
 mover is always on the `src` side and the directional answer is by construction
 identical to the non-directional one. Unblocked edges are the ones with both
-cells valid.
-
-So the directional reading is a no-op when correct — and when the polarity is
-inverted it turns every wall in the world into a one-way membrane you can enter
-but not leave. This client therefore blocks on the plain
+cells valid. So terrain and outlines block on the plain
 `Blocked = BlockDst2Src | BlockSrc2Dst` test.
+
+The 26 one-way inline edges stand in 12 objects. 24 of them are the rims of the
+start places in the arenas (`res/dun/war/`): one gets out onto the field and not
+back. The other two are a stair in Jangan and the `inca` map of the tower
+defence. Each start place has no other exit, and in all 26 the open direction
+leads from the smaller part of the floor to the larger one. That fixes the
+polarity: the other way round, one could enter a start place and never leave it.
+
+Which side is `src` only the corners of the `src` cell tell. It lies as often to
+the left of the edge's own sense as to the right.
 
 ### Global (bit 3) is a dungeon mechanism, not the terrain hand-off
 
