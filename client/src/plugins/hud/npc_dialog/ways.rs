@@ -12,7 +12,7 @@ use crate::plugins::net::entities::{CharacterRef, Gate, NetworkEntities};
 use crate::plugins::textdata::Tables;
 
 const LAST_PLACE: (&str, &str) = ("SN_TALK_COMMON_INS_WADDUNGOT", "Go to your last place.");
-const TO_REGION: (&str, &str) = ("UIIT_CTL_TELEPORT_FREE_RESULT", "Teleport to [%s]area.");
+const TO_REGION: (&str, &str) = ("UIIT_CTL_TELEPORT_FREE_RESULT", "Go to [%s].");
 const UNKNOWN: (&str, &str) = ("UIIT_CTL_GUILD_DONOTKNOW", "Unconfirmed");
 
 const WHERE_TO: (&str, &str) = (
@@ -162,7 +162,7 @@ mod tests {
         let (lines, said): (Vec<_>, Vec<_>) = lines.skip(1).unzip();
         let into =
             "This dimension is the Forgotten World.\n\nLevel : 35 - 50\nGrade : \u{2606}\u{2606}";
-        let way = "1. Teleport to [Togui Village]area.";
+        let way = "1. Go to [Togui Village].";
         assert_eq!(said, [into, ADVICE.1, way, "2. End conversation."]);
 
         world.trigger(Activate { entity: lines[2] });

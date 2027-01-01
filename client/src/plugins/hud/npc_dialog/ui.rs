@@ -709,7 +709,7 @@ fn destinations(
         let (key, fallback) = if link.fee > 0 {
             ("UIIT_CTL_TELEPORT_RESULT", "Go to [%s]. [%d] gold")
         } else {
-            ("UIIT_CTL_TELEPORT_FREE_RESULT", "Teleport to [%s]area.")
+            ("UIIT_CTL_TELEPORT_FREE_RESULT", "Go to [%s].")
         };
         let sentence = tables.ui_strings.get_or(key, fallback);
         let fee = with_tax(link.fee, tax).to_string();
@@ -1338,7 +1338,7 @@ mod test {
         let (_, texts) = lines(&mut app);
         let expected = [
             "1. Go to [GATE_WC]. [5000] gold",
-            "2. Teleport to [GATE_TD]area.",
+            "2. Go to [GATE_TD].",
             "3. End conversation.",
         ];
         assert_eq!(texts, expected);

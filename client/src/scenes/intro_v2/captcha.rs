@@ -325,7 +325,7 @@ pub fn on_captcha_confirm_response(
             }
             Some(wrong_attempt) => {
                 let template =
-                    ui_strings.get_plain_or(ATTEMPTS_KEY, "Wrong image code, try %d of %d.");
+                    ui_strings.get_plain_or(ATTEMPTS_KEY, "Wrong image code. Tries allowed: %d, used: %d.");
                 info_text_writer.write(InfoTextV2Update(wrong_attempt_line(
                     &template,
                     wrong_attempt,
@@ -666,8 +666,8 @@ mod test {
         };
 
         assert_eq!(
-            wrong_attempt_line("Wrong image code, try %d of %d.", &rejection),
-            "Wrong image code, try 6 of 1."
+            wrong_attempt_line("Wrong image code. Tries allowed: %d, used: %d.", &rejection),
+            "Wrong image code. Tries allowed: 6, used: 1."
         );
     }
 

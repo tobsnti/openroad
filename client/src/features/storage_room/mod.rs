@@ -221,9 +221,9 @@ mod tests {
     #[test]
     fn only_a_yes_uses_the_item() {
         for (param2, asks, answer, uses) in [
-            ("0", "Inventory will be", YES, 1),
-            ("1", "Personal Storage will be", YES, 1),
-            ("1", "Personal Storage will be", NO, 0),
+            ("0", "Your bag grows", YES, 1),
+            ("1", "Your storage grows", YES, 1),
+            ("1", "Your storage grows", NO, 0),
         ] {
             let mut app = asked(param2);
             assert_eq!(sent(&mut app), []);

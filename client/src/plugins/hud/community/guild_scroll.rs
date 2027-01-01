@@ -331,7 +331,7 @@ mod tests {
         press(&mut app, 200);
         assert_eq!(control(app.world_mut(), 200), None);
         assert_eq!(sent(&mut app), []);
-        assert!(lines(&app)[0].starts_with("Emblem is already registered."));
+        assert!(lines(&app)[0].starts_with("There is already an emblem."));
     }
 
     #[test]

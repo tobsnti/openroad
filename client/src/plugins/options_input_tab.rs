@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(MOUSE_TOOLTIPS[1].0, "UIIT_STT_INPUT_TTDESC_01");
         // `_01` describes wheel-as-shortcut, which is the swapped row.
         assert!(MOUSE_ROWS[1].0, "row 1 must be the swapped position");
-        assert!(MOUSE_TOOLTIPS[1].1.starts_with("Use the wheel as hot key"));
+        assert!(MOUSE_TOOLTIPS[1].1.starts_with("The wheel is a hot key"));
     }
 
     /// The pair must cover both values of id 3101 exactly once: a radio that

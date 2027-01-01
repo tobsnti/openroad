@@ -51,7 +51,7 @@ const ENTER: UiText = (
 );
 const QUESTION: UiText = (
     "UIIT_STT_GUILD_DUNGEON_CREATE_GP_GOLD_CONSUME",
-    "Go into the Cave of Discipline (fortress dungeon)? It costs [%d] gold and [%d] GP.",
+    "Go into the Cave of Discipline (fortress dungeon)?  It costs [%d] gold and [%d] GP.",
 );
 
 /// How often somebody goes into a cave before it is full [V Shard].

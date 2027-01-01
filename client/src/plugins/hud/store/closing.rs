@@ -153,7 +153,7 @@ mod tests {
             if bought {
                 file_comes(&mut app);
                 let words = text_on(app.world_mut(), WORDS).expect("the question");
-                assert!(words.starts_with("You cannot purchase bargain priced special goods"));
+                assert!(words.starts_with("If you close this shop"));
             }
             if let Some(answer) = answer {
                 let entity = control(app.world_mut(), answer).expect("the box is drawn");

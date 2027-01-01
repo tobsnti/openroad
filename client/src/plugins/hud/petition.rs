@@ -1422,7 +1422,7 @@ mod test {
         let mut texts = world.query::<(&Text, &Node)>();
         let last = texts
             .iter(world)
-            .find(|(text, _)| text.0 == "Resurrect and restart adventure?");
+            .find(|(text, _)| text.0 == "Come back to life and go on?");
         let (_, last) = last.expect("the last line of the row");
         let ends = px(last.top) + px(last.height);
         let mut buttons = world.query_filtered::<&Node, With<PetitionAnswer>>();

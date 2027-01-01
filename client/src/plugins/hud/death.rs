@@ -523,9 +523,9 @@ mod tests {
     #[test]
     fn in_the_war_the_box_says_where_the_side_comes_back_to() {
         for (guild_id, name, place) in [
-            (1, "Reds", "in front of Gate of Resurrection"),
-            (2, "Greens", "in front of Gate of Fortress inside"),
-            (3, "Blues", "at command post tent"),
+            (1, "Reds", "the Gate of Resurrection inside"),
+            (2, "Greens", "the Gate of Fortress inside"),
+            (3, "Blues", "at the command post tent"),
         ] {
             let mut app = dead(CharacterDied::FORTRESS_WAR, 90);
             app.insert_resource(FortressHolders::with(6, "Reds", "Hero"))
@@ -539,7 +539,7 @@ mod tests {
             app.update();
             let said = text_on(app.world_mut(), CHOOSE).expect("the box is drawn");
             assert!(said.contains(place), "{name}: {said}");
-            assert!(said.ends_with("after three minutes."), "{said}");
+            assert!(said.ends_with("it happens by itself."), "{said}");
         }
     }
 

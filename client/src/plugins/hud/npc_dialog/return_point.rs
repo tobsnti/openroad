@@ -176,7 +176,7 @@ mod tests {
             file_comes(&mut app);
             let words = text_on(app.world_mut(), WORDS).expect("the question");
             assert!(words.starts_with("The current position"), "{words}");
-            assert!(words.contains("Will you designate the place"), "{words}");
+            assert!(words.contains("Return and resurrect here"), "{words}");
             assert!(heard(&mut app).is_empty(), "asked before the answer");
             let entity = control(app.world_mut(), answer).expect("the box is drawn");
             app.world_mut().trigger(Activate { entity });

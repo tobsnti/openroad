@@ -121,7 +121,7 @@ mod test {
         for (answer, goes) in [(YES, "[Unsummon(7)]"), (NO, "[]")] {
             let mut app = asked();
             let words = text_on(app.world_mut(), WORDS).expect("the question");
-            assert!(words.starts_with("If transport is destroyed"), "{words}");
+            assert!(words.starts_with("If you destroy the transport"), "{words}");
             let entity = control(app.world_mut(), answer).expect("the box is drawn");
             app.world_mut().trigger(Activate { entity });
             app.update();

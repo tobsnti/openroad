@@ -215,7 +215,7 @@ mod tests {
             app.update();
             file_comes(&mut app, SECTION, SHOWN);
             let words = text_on(app.world_mut(), WORDS).expect("the question");
-            assert!(words.starts_with("Sell all special goods"));
+            assert!(words.starts_with("Sell all the special goods"));
             for &answer in &answers {
                 press(&mut app, answer);
             }

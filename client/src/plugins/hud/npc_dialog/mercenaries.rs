@@ -266,6 +266,6 @@ mod tests {
         }
         let log = app.world().resource::<SystemMessageLog>();
         let told = |text: &str| log.iter().any(|line| line.text.starts_with(text));
-        assert!(told("There is no added mercenary ability"));
+        assert!(told("The mercenary has no extra ability to clear"));
     }
 }
