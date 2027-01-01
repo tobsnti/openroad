@@ -128,8 +128,9 @@ A server on the same machine (a development build, 33.3 ms steps, 12 047 monster
 - The swarm process held 9 MB and used less than 1 % of a core. Memory of the server is not given: under memory pressure the system compresses it, and the resident size then says little.
 Larger numbers (100, 300 bots) are not measured yet.
 
-The Battle Arena (`szenen/arena.toml`) on 2027-01-01, server 6caaa4c1c, with the game's whole world: 16 bots of level 20 with only a sword, in two matches of four against four at a time.
+The Battle Arena (`szenen/arena.toml`) on 2027-01-01, server 6caaa4c1c, with the game's whole world: 16 bots of level 20 with sword, shield and armour (1 398 life), in two matches of four against four at a time.
 - All 16 came from registering to the way home. They were told their reward 285 s after they had come in, and 15 s later they were home.
-- The match for flags was played in full. Five times a flag came to a flagpole, five bots carried one, 31 fell, and it ended 1015 to 16. The winners had 5 Arena Coins and 9 400 skill experience each, the others 1 and 1 410.
-- The match for points ended 0 to 0: the monsters killed every bot before it struck once, 103 times in all.
-- The server's step took 0.2 to 1.2 ms in the mean and up to 9.8 ms at the 99th percentile, of 33.3 ms. The longest took 631 ms, once. The machine built and tested other things at the time; whether that was the cause is not known.
+- The match for flags ended 1002 to 2. Seven times a flag came to a flagpole, five bots carried one, and bots fell 4 times. The winners had 5 Arena Coins and 9 400 skill experience each, the others 1 and 1 410.
+- The match for points ended 6 to 18. Bots fell 24 times, 4 times to another bot, for 6 points each. The winners had 5 Arena Coins and 7 050 skill experience each, the others 1 and 1 410.
+- The server's step took 0.3 to 1.7 ms in the mean and up to 9.7 ms at the 99th percentile, of 33.3 ms. The longest took 745 ms. That is time by the clock, so waiting for a core is in it, and the machine built and tested other things during the run; whether that was the cause is not known.
+- Earlier that day the same bots had only a sword (291 life). The match for flags ended 1015 to 16, with five flags at a flagpole and 31 falls. The match for points ended 0 to 0: the monsters killed every bot before it struck once, 103 times in all.
