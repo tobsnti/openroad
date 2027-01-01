@@ -437,7 +437,8 @@ mod test {
         // that owns it: a parameter for its systems and functions.
         // `gather` is what the pickup key of `action` starts: `ActionPlugin` registers its state
         // and its systems, in the order with its own.
-        const HELPERS: [&str; 15] = [
+        // `next_target` is the system of one key, which `ShortcutsPlugin` registers.
+        const HELPERS: [&str; 16] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -453,6 +454,7 @@ mod test {
             "file_window",
             "layout_window",
             "gather",
+            "next_target",
         ];
 
         let registry = registry();
