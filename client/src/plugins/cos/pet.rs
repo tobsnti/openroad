@@ -6,8 +6,7 @@
 //! and the offensive/defensive AI switch. Both halves talk
 //! to the same 0x70C5 command envelope, so the split is by *subject*, not by
 //! opcode: this module holds the pet-shaped commands plus every COS ack the
-//! server answers them with. What it refuses is told in the original's words
-//! (`error_text`).
+//! server answers them with. What it refuses is told by `error_text`.
 
 use bevy::prelude::*;
 
@@ -175,8 +174,8 @@ pub fn on_pet_state(
 }
 
 /// 0x30E7 — the player goes no further, so as not to get too far from its transport or
-/// from the monster it caught. How far that is stands in the original's words and not in
-/// the packet [F OpenVSRO, e404152d5].
+/// from the monster it caught. How far that is stands in the text and not in the packet
+/// [F OpenVSRO, e404152d5].
 pub fn on_stuck_distance_warning(
     mut reader: MessageReader<StuckDistanceWarning>,
     tables: Res<Tables>,
@@ -187,12 +186,12 @@ pub fn on_stuck_distance_warning(
         let (key, fallback, metres) = match msg.reason {
             STUCK_REASON_TRADE_CART => (
                 "UIIT_MSG_COSERR_TOO_FAR_FROM_TRADECART",
-                "A character cannot move if he is %d m away from his transport.",
+                "You can't go more than %d m from your transport.",
                 "100",
             ),
             STUCK_REASON_QUEST_MONSTER => (
                 "UIIT_MSG_QUEST_ERR_TOO_FAR_FROM_MONSTER",
-                "You cannot move if you are %d m away from captured monster.",
+                "You can't go more than %d m from the captured monster.",
                 "30",
             ),
             _ => continue,

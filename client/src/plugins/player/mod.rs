@@ -2043,6 +2043,7 @@ fn play_skill_swings(
                     amount: damage.per_hit,
                     critical: false,
                     blocked: false,
+                    resisted: false,
                     killing_blow: false,
                     set: damage.set,
                     // The offline simulation has no wire to read displacement
@@ -2485,6 +2486,7 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 ///   DAMAGE flinch instead would be wrong twice over: wrong clip, and a body
 ///   twitching through its own combo on every blocked hit, which is exactly
 ///   the interruption this pass is here to remove.
+/// - a hit that **took nothing**, but may have brought a state [F OpenVSRO, e404152d5].
 /// - what an **ailment** takes, which is no blow: the original only shows the
 ///   number [F OpenVSRO, e404152d5].
 /// - a **part** of a hit on another, which no blow at this body went with [U].
@@ -2494,7 +2496,7 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
     let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
-    landing_delay(popup).filter(|_| !falls)
+    landing_delay(popup).filter(|_| popup.amount > 0 && !falls)
 }
 
 /// How long until the blow of a popup lands on a body that survives it, `None` where none does.
@@ -3126,6 +3128,7 @@ mod test {
             amount: 7,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow,
             set: crate::plugins::combat::HitcountSet::Received,
             knockdown: knockdown.then_some(crate::plugins::combat::KnockdownHit {
@@ -3582,6 +3585,13 @@ mod test {
             ..hit.clone()
         };
         assert_eq!(reaction_delay(&blocked), None);
+        // ...nor one that brings a state alone, though the body gets ready for the fight.
+        let state = DamagePopup {
+            amount: 0,
+            ..hit.clone()
+        };
+        assert_eq!(reaction_delay(&state), None);
+        assert_eq!(landing_delay(&state), Some(0.4));
         // ...nor does what an ailment takes, or a part of a hit on another.
         let by_fire = HitcountSet::Ailment { on_monster: true };
         for set in [by_fire, HitcountSet::Part { own: true }] {

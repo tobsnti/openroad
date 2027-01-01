@@ -78,7 +78,7 @@ mod tests {
             .collect();
         assert_eq!(
             notices,
-            ["Not enough gold", "Cannot use due to insufficient MP"]
+            ["Not enough gold", "You don't have enough MP for this."]
         );
     }
 }

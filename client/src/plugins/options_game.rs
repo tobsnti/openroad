@@ -235,27 +235,27 @@ const ROW_TOOLTIPS: [(&str, &str, &str); 5] = [
     (
         "UIIT_STT_QUICKSTATE_COS",
         "UIIT_STT_GAMESET_TTDESC_01",
-        "Displays the status of COS such as Pet, Vehicles, etc.",
+        "Shows how your pets and mounts are doing.",
     ),
     (
         "UIIT_STT_QUICKSTATE_PARTY",
         "UIIT_STT_GAMESET_TTDESC_02",
-        "Displays party member status while in a party.",
+        "Shows how your party members are doing.",
     ),
     (
         "UIIT_STT_CAUTION_HP",
         "UIIT_STT_GAMESET_TTDESC_03",
-        "Displays warning when the HP drops below a certain level.",
+        "Warns you on screen when your HP is low.",
     ),
     (
         "UIIT_STT_CAUTION_MP",
         "UIIT_STT_GAMESET_TTDESC_04",
-        "Displays warning when the MP drops below a certain level.",
+        "Warns you on screen when your MP is low.",
     ),
     (
         "UIIT_STT_CAUTION_SOUND",
         "UIIT_STT_GAMESET_TTDESC_05",
-        "Warning tone is sounded when the HP / MP drops below a certain level.",
+        "Warns you with a sound when your HP or MP is low.",
     ),
 ];
 
@@ -268,12 +268,12 @@ const COMMUNITY_TOOLTIPS: [(&str, &str, &str); 2] = [
     (
         "UIIT_STT_INVITE_PARTY_SIGN",
         "UIIT_STT_GAME_OPTION_TTDESC_06",
-        "Party invitation is allowed. If the check box is not clicked, party invitation will not activate so please be aware of it.",
+        "Lets others invite you to a party. Without the tick no invitation reaches you.",
     ),
     (
         "UIIT_STT_REQUEST_EXCHANGE_SIGN",
         "UIIT_STT_GAME_OPTION_TTDESC_07",
-        "Exchange request is allowed. If the check box is not clicked, exchange request will not activate so please be aware of it.",
+        "Lets others ask you for a trade. Without the tick no request reaches you.",
     ),
 ];
 

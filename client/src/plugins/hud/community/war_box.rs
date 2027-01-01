@@ -62,26 +62,26 @@ const LONGEST_NAME: usize = 12;
 pub(super) const UNLIMITED: (&str, &str) = ("UIIT_CTL_GUILDWAR_UNLIMITED", "Unlimited");
 const DECLARE_IT: (&str, &str) = (
     "UIIT_MSG_GUILDWAR_SANCTIONWAR_01",
-    "Proclaim war against [%s]guild.",
+    "Declare war on the guild [%s].",
 );
 const TAKE_IT_ON: (&str, &str) = (
     "UIIT_MSG_GUILDWAR_CONSENTWAR_01",
-    "[%s]guild has proclaimed war.",
+    "The guild [%s] declares war on you.",
 );
 const NO_NAME: Row = Row(
     Shown::Both,
     "UIIT_MSG_GUILDWAR_HGN_INPUT",
-    "Type the name of the guild on which you want to proclaim war.",
+    "Enter the guild you want to fight.",
 );
 const OWN_NAME: Row = Row(
     Shown::Both,
     "UIIT_MSG_GUILDWARERR_SELFWAR",
-    "You can't request a war against your own guild.",
+    "Your own guild can't be the enemy.",
 );
 const NAME_LENGTH: Row = Row(
     Shown::Both,
     "UIIT_MSG_GUILDERR_INVALID_GUILDNAME_LEN",
-    "Guild name must consist of 2~12 English letters.",
+    "A guild name has 2 to 12 English letters.",
 );
 const NOT_A_NAME: Row = Row(
     Shown::Both,
@@ -92,7 +92,7 @@ const NOT_A_NAME: Row = Row(
 const REFUSED: Row = Row(
     Shown::Both,
     "UIIT_MSG_GUILDWAR_WARREFUSAL",
-    "[%s]guild refused to participate in the war.",
+    "The guild [%s] turned the war down.",
 );
 
 /// What the box shows.

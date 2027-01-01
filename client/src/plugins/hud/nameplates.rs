@@ -428,8 +428,8 @@ impl NameplateLines<'_, '_> {
 
 /// The **held** `KeyViewDropItem` binding (id 3012) labels every dropped item
 /// in range at once — the original's bulk read, so a player can take in a whole
-/// drop pile in one look (`docs/re/ui/hud-nameplates.md` §1 — the tooltip is
-/// "Dropped items' names can be checked by clicking corresponding button").
+/// drop pile in one look (`docs/re/ui/hud-nameplates.md` §1, the tooltip is
+/// `UIIT_STT_INPUT_TTDESC_23`).
 ///
 /// This is the *additional* mode, not the only one: a drop under the cursor is
 /// always labelled (`update_nameplates` ORs the two).

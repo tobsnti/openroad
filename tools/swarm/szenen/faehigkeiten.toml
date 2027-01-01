@@ -1,0 +1,139 @@
+# For each mastery three characters stand in the meadow south of Jangan, where everybody may fight: one casts every skill
+# that it can have at its level, one is its friend and one its foe (README, »Skills«). The place has room for 14 masteries,
+# 200 units apart, and no monsters of its own.
+name = "faehigkeiten"
+region = 24744
+x = 880
+y = -2
+z = 1350
+
+[skills]
+level = 110
+# So much that nobody falls in half an hour: the weapons are of the first degree.
+strength = 6000
+# 27,700 MP, of which 220 come back every four seconds; the dearest skill takes 26,916. A potion gives a quarter of them.
+intellect = 320
+potion = 16
+# Much HP and weak blows.
+monster = 3954
+monsters = 3
+
+[[skills.school]] # Bicheon
+mastery = 257
+model = 1907
+at = [24744, 280, 19, 1270]
+weapon = [
+    { kind = 2, item = 71, shield = 251 },
+    { kind = 3, item = 107, shield = 251 },
+    { kind = 4, item = 143 },
+]
+
+[[skills.school]] # Heuksal
+mastery = 258
+model = 1907
+at = [24744, 480, 16, 1270]
+weapon = [
+    { kind = 4, item = 143 },
+    { kind = 5, item = 179 },
+    { kind = 2, item = 71, shield = 251 },
+]
+
+[[skills.school]] # Pacheon
+mastery = 259
+model = 1907
+at = [24744, 680, 5, 1270]
+weapon = [
+    { kind = 6, item = 215, arrows = 62 },
+    { kind = 2, item = 71, shield = 251 },
+]
+
+[[skills.school]] # cold
+mastery = 273
+model = 1907
+at = [24744, 880, -3, 1270]
+weapon = [
+    { kind = 2, item = 71, shield = 251 },
+    { kind = 4, item = 143 },
+]
+
+[[skills.school]] # lightning
+mastery = 274
+model = 1907
+at = [24744, 1080, -12, 1270]
+weapon = [
+    { kind = 4, item = 143 },
+    { kind = 2, item = 71, shield = 251 },
+]
+
+[[skills.school]] # fire
+mastery = 275
+model = 1907
+at = [24744, 1280, -3, 1270]
+weapon = [
+    { kind = 6, item = 215, arrows = 62 },
+    { kind = 2, item = 71, shield = 251 },
+]
+
+[[skills.school]] # force
+mastery = 276
+model = 1907
+at = [24744, 1480, -2, 1270]
+weapon = [
+    { kind = 4, item = 143 },
+    { kind = 2, item = 71, shield = 251 },
+]
+
+[[skills.school]] # warrior
+mastery = 513
+model = 14875
+at = [24744, 280, 13, 1430]
+weapon = [
+    { kind = 7, item = 10933, shield = 11545 },
+    { kind = 8, item = 10969 },
+    { kind = 9, item = 11005 },
+]
+
+[[skills.school]] # wizard
+mastery = 514
+model = 14875
+at = [24744, 480, 5, 1430]
+weapon = [
+    { kind = 11, item = 11113 },
+    { kind = 7, item = 10933, shield = 11545 },
+]
+
+[[skills.school]] # rogue
+mastery = 515
+model = 14875
+at = [24744, 680, 0, 1430]
+weapon = [
+    { kind = 12, item = 11041, arrows = 10383 },
+    { kind = 13, item = 10897, shield = 11545 },
+]
+
+[[skills.school]] # warlock
+mastery = 516
+model = 14875
+at = [24744, 880, -1, 1430]
+weapon = [
+    { kind = 10, item = 11077, shield = 11545 },
+    { kind = 7, item = 10933, shield = 11545 },
+]
+
+[[skills.school]] # bard
+mastery = 517
+model = 14875
+at = [24744, 1080, -8, 1430]
+weapon = [
+    { kind = 14, item = 11149 },
+    { kind = 7, item = 10933, shield = 11545 },
+]
+
+[[skills.school]] # cleric
+mastery = 518
+model = 14875
+at = [24744, 1280, 0, 1430]
+weapon = [
+    { kind = 15, item = 11185, shield = 11545 },
+    { kind = 7, item = 10933, shield = 11545 },
+]

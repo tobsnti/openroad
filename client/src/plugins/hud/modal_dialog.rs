@@ -58,6 +58,11 @@ pub const MODAL_TOP: f32 = 40.0;
 /// Bottom inset (`_left_down.ddj` is 16 tall).
 pub const MODAL_BOTTOM: f32 = 16.0;
 
+/// How large the original makes a box with a question before its type changes that
+/// [F OpenVSRO, e404152d5]. The ground in `Section = Create` is larger than this box
+/// has room for; the original cuts it to the insets ([`modal_interior`]).
+pub const QUESTION_BOX: (f32, f32) = (308.0, 148.0);
+
 /// Dimming scrim behind a modal.
 ///
 /// **openroad convention, not the original's.** No dialog in the corpus

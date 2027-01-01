@@ -166,6 +166,7 @@ impl Stage {
                 amount: 7,
                 critical: false,
                 blocked: false,
+                resisted: false,
                 killing_blow: false,
                 set: HitcountSet::Other,
                 knockdown: None,

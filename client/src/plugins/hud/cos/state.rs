@@ -325,7 +325,7 @@ pub fn on_pet_update(
                     // [F OpenVSRO, e404152d5: CCOSDataMgr::OnCosHungerChanged]
                     log.tell(tables.ui_strings.get_message_or(
                         "UIIT_MSG_COSPETERR_HGP_30LOW",
-                        "All stats are lowered by 50% when the pet's HGP is lower than 30%.",
+                        "Below 30% HGP the pet loses 50% of its stats.",
                     ));
                 }
             }

@@ -29,16 +29,24 @@
 //! then stays; a later value goes into Bevy's `UiScale` as its ratio to the
 //! seed, and every surface, open or not, follows on the next frame without
 //! being rebuilt. The next start seeds the new value and `UiScale` is 1 again.
+//!
+//! # A small screen
+//!
+//! The original runs at 800x600 at least, and its surfaces fit there. So the
+//! factor is never larger than what leaves [`SMALLEST`] of the original's
+//! pixels on the screen ([`fitting`]), at the start and when the window changes
+//! its size. The config keeps what the player asked for, and a larger window
+//! has it again.
 
 use bevy::prelude::*;
 use bevy::ui::UiScale;
+use bevy::window::PrimaryWindow;
 pub use sro_ui::node::text_px;
 use sro_ui::windows::WindowLook;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::settings::live::config_changed;
 use crate::scenes::SceneState;
 
 /// The factor the whole HUD was authored against, and the default of
@@ -74,20 +82,42 @@ pub fn ui_scale_for(wanted: f32, seeded: f32) -> Option<f32> {
     (wanted.is_finite() && wanted > 0.0).then_some(wanted / seeded)
 }
 
-/// Seeds the global at boot and follows later edits through `UiScale` — one
-/// system for both, because `resource_changed` is true on the frame the
-/// resource is inserted (`plugins::settings::live`).
+/// The smallest screen of the original, in its pixels.
+const SMALLEST: Vec2 = Vec2::new(800.0, 600.0);
+
+/// `wanted`, or the largest scale at which [`SMALLEST`] fits into the `window`.
+fn fitting(wanted: f32, window: Option<Vec2>) -> f32 {
+    let window = window.filter(|size| size.min_element() > 0.0);
+    match window.map(|size| (size / SMALLEST).min_element()) {
+        Some(largest) if wanted > largest => largest,
+        _ => wanted,
+    }
+}
+
+/// Seeds the global at boot and follows later edits, and the size of the
+/// window, through `UiScale`. While the game loads nothing is built with the
+/// scale, so the seed still follows: a window may get its size only then.
 ///
 /// Until the next start, a text size is the rounded size of the seed times the
 /// ratio, so it no longer lands on a whole pixel (`text_px`); that is accepted
 /// for the time between the change and the restart.
 pub fn apply_hud_scale(
     config: Res<ClientConfig>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scene: Option<Res<State<SceneState>>>,
+    mut asked: Local<Option<u32>>,
     mut seeded: Local<Option<f32>>,
     mut ui_scale: ResMut<UiScale>,
 ) {
-    let wanted = config.hud.hud_scale;
-    let Some(seed) = *seeded else {
+    let wanted = fitting(
+        config.hud.hud_scale,
+        windows.single().ok().map(Window::size),
+    );
+    if asked.replace(wanted.to_bits()) == Some(wanted.to_bits()) {
+        return;
+    }
+    let loads = scene.is_some_and(|scene| *scene.get() == SceneState::Loading);
+    let Some(seed) = seeded.filter(|_| !loads) else {
         set_hud_scale(wanted);
         *seeded = Some(hud_scale());
         return;
@@ -104,7 +134,7 @@ impl Plugin for HudScalePlugin {
     fn build(&self, app: &mut App) {
         // PreUpdate, so a fresh value is in place before any window spawned
         // this frame reads it.
-        app.add_systems(PreUpdate, apply_hud_scale.run_if(config_changed))
+        app.add_systems(PreUpdate, apply_hud_scale)
             .add_systems(OnEnter(SceneState::GameWorld), windows_take_the_hud_scale)
             .add_systems(OnEnter(SceneState::UiTesting), windows_take_the_hud_scale);
     }
@@ -187,6 +217,21 @@ mod test {
             assert_eq!(hud_scale(), 2.25, "{bad} was accepted");
         }
         set_hud_scale(restore);
+    }
+
+    /// 800x600 of the original's pixels are always on the screen, and a window without a size, as a
+    /// minimized one, changes nothing.
+    #[test]
+    fn the_scale_leaves_the_smallest_screen_of_the_original() {
+        let on = |w: f32, h: f32| fitting(1.5, Some(Vec2::new(w, h)));
+        assert_eq!(on(800.0, 600.0), 1.0);
+        assert_eq!(on(1000.0, 900.0), 1.25);
+        assert_eq!(on(1280.0, 720.0), 1.2);
+        assert_eq!(on(1200.0, 900.0), 1.5);
+        assert_eq!(on(1920.0, 1080.0), 1.5);
+        assert_eq!([on(0.0, 0.0), fitting(1.5, None)], [1.5; 2]);
+        assert_eq!(fitting(1.0, Some(Vec2::new(1920.0, 1080.0))), 1.0);
+        assert!(fitting(f32::NAN, Some(SMALLEST)).is_nan());
     }
 
     /// A later value reaches every surface through `UiScale`, as its ratio to

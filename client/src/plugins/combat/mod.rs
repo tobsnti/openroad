@@ -139,6 +139,9 @@ pub struct DamagePopup {
     /// discriminator); "BLOCK" is the label we present for the whole avoided
     /// class. Mutually exclusive with `critical`, which needs a number.
     pub blocked: bool,
+    /// The hit was to bring states alone, and the target kept them off: a word tells of it
+    /// where others have a number, and `amount` is 0 [F OpenVSRO, e404152d5].
+    pub resisted: bool,
     /// Not styled yet (vanilla shows no special art); kept for death-effect
     /// consumers.
     #[allow(dead_code)]
@@ -676,6 +679,7 @@ fn queue_damage_popups(
                             amount: 0,
                             critical: false,
                             blocked: true,
+                            resisted: false,
                             killing_blow: false,
                             set,
                             knockdown: None,
@@ -685,10 +689,9 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547), nor does a hit that took
-            // nothing: the original draws no digit for a 0 [F OpenVSRO, e404152d5].
-            let value = hit.value().filter(|value| value.amount > 0);
-            let Some(value) = value else { continue };
+            // every other payload-less arm carries no popup (#547). A hit that took nothing
+            // has one: it looks and sounds like any other [F OpenVSRO, e404152d5].
+            let Some(value) = hit.value() else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;
             let Some(anchor) = anchor else {
@@ -722,6 +725,7 @@ fn queue_damage_popups(
                     amount: value.amount,
                     critical: value.is_critical(),
                     blocked: false,
+                    resisted: hit.is_resisted(),
                     killing_blow,
                     set,
                     knockdown,
@@ -1431,6 +1435,7 @@ fn on_ailment_damage(
             amount: told.damage,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow: false,
             set: HitcountSet::Ailment { on_monster },
             knockdown: None,
@@ -1524,6 +1529,7 @@ fn on_part_taken(
                 amount: *amount,
                 critical: false,
                 blocked: false,
+                resisted: false,
                 killing_blow: *killing_blow,
                 set: HitcountSet::Part { own },
                 knockdown: None,

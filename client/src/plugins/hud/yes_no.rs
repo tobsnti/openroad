@@ -2,10 +2,10 @@
 //! `resinfo/ifmessagebox.txt`, drawn through [`MessageBoxes`].
 //!
 //! Idea: a caller asks with its [`Asker`] and the rows of its words, and reads [`Answered`] for
-//! that asker; what a yes does stays with the caller. The box is the file's: the ground of `Create`
-//! gives the plate, `MsgBoxSimple` the words and the two buttons. The words break at the width of
-//! the file's one line and the box grows down by the lines they take. How many that is only the
-//! text layout knows, so a box shows once its words are laid out, a frame after it is asked.
+//! that asker; what a yes does stays with the caller. The words and the two buttons are the file's,
+//! in a box of [`QUESTION_BOX`]. The words break at the width of the file's one line, and the box
+//! grows down by the lines that do not fit over the buttons. How many there are only the text
+//! layout knows, so a box shows once its words are laid out, a frame after it is asked.
 //!
 //! One box at a time: a question asked while another is up waits until that one is answered or
 //! taken back. Some questions come from outside, as the call of a party leader does, and must not
@@ -21,17 +21,15 @@ use sro_ui::windows::popup_closes;
 
 use crate::assets::resinfo::interface_text::{Element, Value};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
-use crate::plugins::hud::modal_dialog::{text_size, MODAL_BOTTOM, MODAL_SIDE};
+use crate::plugins::hud::modal_dialog::{text_size, QUESTION_BOX};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::scenes::SceneState;
 
-/// `(key, shipped English)` of a row of words.
+/// `(key, English)` of a row of words. The English is ours, for a player without the row.
 pub type UiText = (&'static str, &'static str);
 
-const GROUND_SECTION: &str = "Create";
 const SECTION: &str = "MsgBoxSimple";
-// The controls, by their `ID`: the ground in `Create`, the words and the buttons in `MsgBoxSimple`.
-const GROUND: i32 = 0;
+// The controls, by their `ID`.
 const WORDS: i32 = 251;
 const YES: i32 = 252;
 const NO: i32 = 253;
@@ -140,39 +138,36 @@ struct Words {
     line: f32,
 }
 
-/// The four controls the box is drawn from.
+/// The three controls of the box.
 struct Rects {
-    ground: [i32; 4],
     words: [i32; 4],
     yes: [i32; 4],
     no: [i32; 4],
 }
 
 impl Rects {
-    fn read(ground: &[Element], simple: &[Element]) -> Option<Self> {
+    fn read(simple: &[Element]) -> Option<Self> {
         Some(Self {
-            ground: rect(ground, GROUND)?,
             words: rect(simple, WORDS)?,
             yes: rect(simple, YES)?,
             no: rect(simple, NO)?,
         })
     }
 
-    /// The plate, and the words and the two buttons on it, for words of `lines` lines: all below
-    /// the first line comes down by the lines after it. The file puts the words at x 0 and the
+    /// The size of the box, and the words and the two buttons on it, for words of `lines` lines:
+    /// the buttons come down by the lines that do not fit over them. The file puts the words at x 0 and the
     /// buttons beside the middle, in a box whose width it does not give; both are centred.
     fn plan(&self, lines: usize) -> ((f32, f32), [[i32; 4]; 3]) {
         let lines = lines.max(1) as i32;
-        let [_, ground_y, ground_w, ground_h] = self.ground;
+        let (width, height) = QUESTION_BOX;
+        let middle = width as i32 / 2;
         let [_, words_y, words_w, line] = self.words;
-        let lower = line * (lines - 1);
-        let width = ground_w + 2 * MODAL_SIDE as i32;
-        let height = ground_y + ground_h + lower + MODAL_BOTTOM as i32;
-        let words = [(width - words_w) / 2, words_y, words_w, line * lines];
-        let pair = self.no[0] + self.no[2] - self.yes[0];
-        let shift = (width - pair) / 2 - self.yes[0];
+        let fit = (self.yes[1] - words_y) / line;
+        let lower = line * (lines - fit).max(0);
+        let words = [middle - words_w / 2, words_y, words_w, line * lines];
+        let shift = middle - (self.yes[0] + self.no[0] + self.no[2]) / 2;
         let button = |[x, y, w, h]: [i32; 4]| [x + shift, y + lower, w, h];
-        let size = (width as f32, height as f32);
+        let size = (width, height + lower as f32);
         (size, [words, button(self.yes), button(self.no)])
     }
 }
@@ -235,12 +230,11 @@ fn draw(
     let (Some(asked), Some(wanted), false) = (asked, wanted, is_drawn) else {
         return;
     };
-    let ground = boxes.controls(GROUND_SECTION, &[GROUND]);
-    let (Some(ground), Some(mut controls)) = (ground, boxes.controls(SECTION, &SHOWN)) else {
+    let Some(mut controls) = boxes.controls(SECTION, &SHOWN) else {
         return;
     };
-    let Some(rects) = Rects::read(&ground, &controls) else {
-        error_once!("yes/no box: a control of {SECTION} or {GROUND_SECTION} has no Rect");
+    let Some(rects) = Rects::read(&controls) else {
+        error_once!("yes/no box: a control of {SECTION} has no Rect");
         return;
     };
     let number = asked.number;
@@ -309,9 +303,7 @@ pub(crate) mod testing {
     pub(crate) const YES: i32 = super::YES;
     pub(crate) const NO: i32 = super::NO;
 
-    /// What the player's `ifmessagebox.txt` states for the four controls (`:15`, `:76`, `:57`,
-    /// `:38`).
-    pub(crate) const GROUND_RECT: [i32; 4] = [16, 40, 284, 122];
+    /// What the player's `ifmessagebox.txt` states for the three controls (`:76`, `:57`, `:38`).
     pub(crate) const WORDS_RECT: [i32; 4] = [0, 52, 240, 14];
     pub(crate) const YES_RECT: [i32; 4] = [72, 99, 76, 24];
     pub(crate) const NO_RECT: [i32; 4] = [152, 99, 76, 24];
@@ -323,7 +315,7 @@ pub(crate) mod testing {
             .add_systems(Update, (measure, draw).chain());
     }
 
-    /// The file has come that the box asks for once it has a question: the four controls with
+    /// The file has come that the box asks for once it has a question: the three controls with
     /// their rects, named by their `ID` as `message_box::testing` finds them.
     pub(crate) fn file_comes(app: &mut App) {
         app.update();
@@ -337,10 +329,7 @@ pub(crate) mod testing {
             ]
         };
         let section = |name: &str| [format!("Section = {name},\"0,0,0,0\",\"0\""), "{".into()];
-        let mut file = Vec::from(section(GROUND_SECTION));
-        file.extend(control(GROUND, GROUND_RECT));
-        file.push("}".into());
-        file.extend(section(SECTION));
+        let mut file = Vec::from(section(SECTION));
         for (id, rect) in [(WORDS, WORDS_RECT), (YES, YES_RECT), (NO, NO_RECT)] {
             file.extend(control(id, rect));
         }
@@ -367,7 +356,7 @@ mod tests {
     use sro_ui::focus::{confirm_focused_dialog_on_enter, EnterConsumed};
     use sro_ui::windows::WindowFades;
 
-    use super::testing::{file_comes, the_box, GROUND_RECT, NO_RECT, WORDS_RECT, YES_RECT};
+    use super::testing::{file_comes, the_box, NO_RECT, WORDS_RECT, YES_RECT};
     use super::*;
     use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
 
@@ -396,15 +385,16 @@ mod tests {
     #[test]
     fn the_box_is_the_files_and_grows_down_by_its_lines() {
         let rects = Rects {
-            ground: GROUND_RECT,
             words: WORDS_RECT,
             yes: YES_RECT,
             no: NO_RECT,
         };
-        let one = [[38, 52, 240, 14], [80, 99, 76, 24], [160, 99, 76, 24]];
-        assert_eq!(rects.plan(1), ((316.0, 178.0), one));
-        let three = [[38, 52, 240, 42], [80, 127, 76, 24], [160, 127, 76, 24]];
-        assert_eq!(rects.plan(3), ((316.0, 206.0), three));
+        let one = [[34, 52, 240, 14], [76, 99, 76, 24], [156, 99, 76, 24]];
+        assert_eq!(rects.plan(1), ((308.0, 148.0), one));
+        let three = [[34, 52, 240, 42], one[1], one[2]];
+        assert_eq!(rects.plan(3), ((308.0, 148.0), three), "they fit");
+        let five = [[34, 52, 240, 70], [76, 127, 76, 24], [156, 127, 76, 24]];
+        assert_eq!(rects.plan(5), ((308.0, 176.0), five));
     }
 
     #[test]
@@ -548,14 +538,15 @@ mod tests {
         app.update();
     }
 
-    /// Hidden while its words are not laid out, then drawn again as high as they are.
+    /// Hidden while its words are not laid out, then drawn again as high as they are. Three lines
+    /// fit over the buttons.
     #[test]
     fn the_box_shows_once_its_words_are_laid_out() {
         let mut app = asked();
         assert_eq!(shown(&mut app), Visibility::Hidden);
         let one_line = yes_at(&mut app);
-        lay_out(&mut app, 3.0);
-        assert_eq!(app.world().resource::<YesNo>().asked[0].lines, Some(3));
+        lay_out(&mut app, 4.0);
+        assert_eq!(app.world().resource::<YesNo>().asked[0].lines, Some(4));
         assert_eq!(shown(&mut app), Visibility::Inherited);
         assert_ne!(yes_at(&mut app), one_line, "the buttons come down");
     }

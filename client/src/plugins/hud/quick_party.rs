@@ -31,9 +31,9 @@
 //! What a member in sight wears stands under the slot, where vanilla's
 //! `GDR_QPS_PARTY_BUFF:CIFBuffViewer` has it (`ifquickpartyslot.txt`, `32,39`):
 //! the skill buffs in one row of six small icons, the ailments in a row of six
-//! under it. The option "Quick Party View Buff Status" turns them off. Where a
-//! slot stands is the work of the original's code and not of the file, see
-//! [`slot_places`].
+//! under it. An option (`UIIT_MSG_QUICK_PARTY_CHARACTER_BUFF`) turns them off.
+//! Where a slot stands is the work of the original's code and not of the file,
+//! see [`slot_places`].
 //!
 //! A click on a slot makes its member the target, and the lock over the slots lets
 //! the player put them in an order of his own.
@@ -72,6 +72,7 @@ use crate::plugins::hud::party::model::{
     member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::net::entities::{DisplayName, EntityAilments, EntityVitals, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::options_game::toggle_on;
@@ -504,7 +505,8 @@ pub fn compute_quick_party_views(
     origin: Res<WorldOrigin>,
     dungeon: Option<Res<ActiveDungeon>>,
     selected: Res<SelectedEntity>,
-    local: Query<(&DisplayName, &Transform), With<Player>>,
+    own_name: ShownName,
+    own_place: Query<&Transform, With<Player>>,
     nearby: Query<
         (
             Entity,
@@ -523,9 +525,7 @@ pub fn compute_quick_party_views(
     };
     let settings = &config.hud.party;
     let caution = config.hud.low_vitals_caution_percent as f32 / 100.0;
-    let own = local.single().ok();
-    let local_name = own.map(|(name, _)| name.0.as_str());
-    let own_place = own.map(|(_, at)| at.translation);
+    let own_place = own_place.single().ok().map(|at| at.translation);
     let dungeon = dungeon.map(|dungeon| dungeon.region_id);
 
     // Index the spawned entities by name once. The lookup below used to scan
@@ -547,7 +547,7 @@ pub fn compute_quick_party_views(
         })
         .collect();
 
-    views.0 = quick_party_rows(&roster, local_name)
+    views.0 = quick_party_rows(&roster, own_name.get())
         .iter()
         .map(|member| {
             member.map(|member| {
@@ -816,10 +816,7 @@ pub fn refresh_quick_party_lock(
             ..default()
         };
         let text = |key, fallback| tables.ui_strings.get_or(key, fallback);
-        let purpose = text(
-            "UIIT_STT_QUICKPARTY_MOVE",
-            "Change Quick Party Window Sequence",
-        );
+        let purpose = text("UIIT_STT_QUICKPARTY_MOVE", "Reorder the quick party window");
         let condition = text("UIIT_STT_QUICKPARTY_MOVE_STATE", "Current Condition : %s");
         let condition = condition.replacen("%s", text(key, fallback), 1);
         let lines = [purpose.to_string(), condition].map(|line| TipLine {
@@ -1004,7 +1001,7 @@ fn open_member_menu(
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
     cameras: Query<Entity, With<Camera2d>>,
-    local: Query<&DisplayName, With<Player>>,
+    own_name: ShownName,
     roots: Query<Entity, With<ContextMenuRoot>>,
     mut owner: ResMut<ContextMenuOwner>,
     mut state: ResMut<QuickPartyState>,
@@ -1038,7 +1035,7 @@ fn open_member_menu(
     // Kicking is the leader's privilege, and we can tell whether that is us:
     // the roster names the leader's JID, and our own record is the one whose
     // name matches the local player's.
-    let leads = we_lead(&roster, local.single().ok().map(|name| name.0.as_str()));
+    let leads = we_lead(&roster, own_name.get());
 
     let s = hud_scale();
     let items = [

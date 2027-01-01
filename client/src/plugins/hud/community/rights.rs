@@ -63,7 +63,7 @@ const UNION_SPEAKERS: usize = 12;
 /// How many do, and how many may.
 const SPEAKERS: (&str, &str) = (
     "UIIT_MSG_GUILD_UNION_CHAT_TOOLTIP",
-    "Number of union chatting people %d/%d",
+    "Members with union chat %d/%d",
 );
 
 /// Where the table is while it is open.

@@ -359,7 +359,7 @@ pub fn buy_drop_on_bag(
 pub(super) fn tell_goods_need_transport(log: &mut SystemMessageLog, ui_strings: &ClientUiStrings) {
     log.tell(ui_strings.get_or(
         "UIIT_MSG_COS_CANNOT_BUY_SPECIALTY_TO_INVENTORY",
-        "Special products can be put into the transport's inventory only.",
+        "Special goods only go into a transport.",
     ));
 }
 
@@ -433,7 +433,7 @@ impl Counter<'_, '_> {
         }
         log.tell(self.tables.ui_strings.get_or(
             "UIIT_MSG_COSPETERR_CANT_TRADE_SHOP",
-            "You cannot trade items in the pet inventory directly with stores.",
+            "A shop can't trade with your pet's bag.",
         ));
         None
     }
@@ -741,11 +741,11 @@ pub fn draw_progress(
     let words = boxes.word(match agreed.deal.way {
         Way::Buy { .. } => (
             "UIIT_MSG_SPECIALTY_ALLBUY_PROGRESS_WINDOW",
-            "You are currently purchasing special goods.",
+            "You are buying special goods.",
         ),
         Way::Sell { .. } => (
             "UIIT_MSG_SPECIALTY_ALLSELL_PROGRESS_WINDOW",
-            "You are currently selling special goods.",
+            "You are selling special goods.",
         ),
     });
     boxes.write(&drawn, PROGRESS, words);

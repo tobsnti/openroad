@@ -6,7 +6,7 @@
 //!
 //! The pictures are the `_player` ones, white with a black shadow: a tint colours the white and
 //! leaves the shadow, so they serve for every colour. The `_enemy` ones are the same in red, and
-//! those without a suffix lack the shadow.
+//! those without a suffix lack the shadow. "Resist" has no such picture, but its shadow alone.
 
 use bevy::prelude::*;
 use bevy::ui::{UiTargetCamera, UiTransform};
@@ -45,14 +45,16 @@ enum Kind {
     Normal,
     Critical,
     Blocked,
+    Resisted,
 }
 
 impl Kind {
     fn of(popup: &DamagePopup) -> Self {
-        match (popup.blocked, popup.critical) {
-            (true, _) => Kind::Blocked,
-            (false, true) => Kind::Critical,
-            (false, false) => Kind::Normal,
+        match popup {
+            DamagePopup { resisted: true, .. } => Kind::Resisted,
+            DamagePopup { blocked: true, .. } => Kind::Blocked,
+            DamagePopup { critical: true, .. } => Kind::Critical,
+            _ => Kind::Normal,
         }
     }
 
@@ -61,7 +63,7 @@ impl Kind {
         match self {
             Kind::Normal => 40.0,
             Kind::Critical => 80.0,
-            Kind::Blocked => 50.0,
+            Kind::Blocked | Kind::Resisted => 50.0,
         }
     }
 }
@@ -71,16 +73,20 @@ enum Picture {
     Digit(u32),
     Critical,
     Blocking,
+    ResistShadow,
+    Resist,
 }
 
 /// What a number shows around its middle, from the back to the front. A blow that took nothing
 /// shows no digit.
 fn pictures(kind: Kind, amount: u32) -> Vec<(Picture, Rect)> {
     let at = |x, y, size| Rect::from_center_size(Vec2::new(x, y), size);
+    let alone = at(0.0, 0.0, Vec2::new(120.0, 56.0));
     let (digit, step) = match kind {
         Kind::Normal => (Vec2::new(24.0, 40.0), 22.0),
         Kind::Critical => (Vec2::new(36.0, 60.0), 33.0),
-        Kind::Blocked => return vec![(Picture::Blocking, at(0.0, 0.0, Vec2::new(120.0, 56.0)))],
+        Kind::Blocked => return vec![(Picture::Blocking, alone)],
+        Kind::Resisted => return vec![(Picture::ResistShadow, alone), (Picture::Resist, alone)],
     };
     let word =
         (kind == Kind::Critical).then(|| (Picture::Critical, at(0.0, 45.0, Vec2::new(96.0, 24.0))));
@@ -166,6 +172,8 @@ struct NumberArt {
     digits: [Handle<Image>; 10],
     critical: Handle<Image>,
     blocking: Handle<Image>,
+    resist_shadow: Handle<Image>,
+    resist: Handle<Image>,
 }
 
 impl NumberArt {
@@ -174,6 +182,8 @@ impl NumberArt {
             Picture::Digit(value) => &self.digits[value as usize],
             Picture::Critical => &self.critical,
             Picture::Blocking => &self.blocking,
+            Picture::ResistShadow => &self.resist_shadow,
+            Picture::Resist => &self.resist,
         };
         image.clone()
     }
@@ -185,6 +195,8 @@ fn load_art(assets: Res<AssetServer>, mut commands: Commands) {
         digits: std::array::from_fn(|value| load(format!("hitcount_player_{value}"))),
         critical: load("critical_player".into()),
         blocking: load("blocking_player".into()),
+        resist_shadow: load("resist_shadow".into()),
+        resist: load("resist".into()),
     });
 }
 
@@ -411,8 +423,10 @@ mod tests {
         let critical = Vec::from_iter(critical[1..].iter().map(|&(what, at, _)| (what, at)));
         assert_eq!(critical, [digit(5, 16.5), digit(2, -16.5)]);
 
-        let block = (Picture::Blocking, Vec2::ZERO, Vec2::new(120.0, 56.0));
-        assert_eq!(places(Kind::Blocked, 0), [block]);
+        let word = |picture| (picture, Vec2::ZERO, Vec2::new(120.0, 56.0));
+        assert_eq!(places(Kind::Blocked, 0), [word(Picture::Blocking)]);
+        let resist = [Picture::ResistShadow, Picture::Resist].map(word);
+        assert_eq!(places(Kind::Resisted, 0), resist);
     }
 
     #[test]
@@ -478,6 +492,8 @@ mod tests {
                 digits: std::array::from_fn(|_| image()),
                 critical: image(),
                 blocking: image(),
+                resist_shadow: image(),
+                resist: image(),
             })
             .add_message::<DamagePopup>()
             .add_message::<PointsEarned>()
@@ -504,6 +520,7 @@ mod tests {
             amount: 7,
             critical: false,
             blocked: false,
+            resisted: false,
             killing_blow: false,
             set,
             knockdown: None,

@@ -168,7 +168,7 @@ fn fixed_words(tables: &Tables, plate: usize, control: i32) -> Option<String> {
         NAME => shrine_name(tables, HALLS[plate]),
         UNION_TITLE => title((
             "UIIT_STT_EGYPT_SHRINE_ENTRANCE_UNION",
-            "Available union matching for entering",
+            "Unions that may enter",
         )),
         TIME_TITLE => title((
             "UIIT_STT_EGYPT_SHRINE_ENTRANCE_TIME",

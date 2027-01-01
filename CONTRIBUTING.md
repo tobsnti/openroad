@@ -35,7 +35,7 @@ workflow owns it. See the README's *Releases* section.
 
 ## Ground rules
 
-- **Smallest correct diff.** One issue, one PR, `Closes #NN` in the body.
+- **Smallest correct diff.** One thing, one PR; for a large one, open a draft pull request first.
 - **Clone, not replica** (`docs/adrs/adr-0009-*`). The original client and your own PK2
   data are the default reference and the tie-breaker, but a *deliberate, stated*
   improvement is legitimate. The defect is the **unsourced, unexplained magic number** —
@@ -85,8 +85,7 @@ stay:
 - **Data of other versions**, such as the "Silkroad Origin" mobile remake.
 - **Pictures and films of the game.** They are kept locally.
 - **Working process** — roadmaps, dashboards, backlogs, session reports and
-  reverse-engineering worklogs. They age badly, they are noise for a reader, and the
-  issue tracker already carries what is actually planned.
+  reverse-engineering worklogs. They age badly, and they are noise for a reader.
 
 If you need such material to justify a change, keep it locally and summarise the
 *conclusion* in the PR — that is what a reviewer can act on anyway.

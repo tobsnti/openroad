@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Planning docs (roadmap, backlog, status)
-    url: https://github.com/ferdoran/openroad/tree/main/docs/planning
-    about: Read ROADMAP.md / BACKLOG.md before filing feature work — most tickets already exist there in paste-ready form.
+  - name: How OpenRoad is built
+    url: https://github.com/tobsnti/openroad/blob/main/docs/architecture/README.md
+    about: Look up the part you mean first. Each page says how it works and where to change it.

@@ -146,7 +146,7 @@ pub fn on_block_order(
         if action == WhisperBlockAction::Block && !may_be_blocked(list, &name) {
             let text = tables.ui_strings.get_or(
                 "UIO_MSG_ERROR_CHARACTER_WRONGSTRING",
-                "Invalid character name. \\nInvalid letter used.",
+                "This name is not allowed. \\nIt has a wrong letter.",
             );
             log.tell(text.replace("\\n", "\n"));
             continue;
@@ -169,7 +169,7 @@ pub fn on_block_order(
                 options.blocked_names.retain(|blocked| *blocked != name);
                 (
                     "UIIT_MSG_CHAT_ADMISSION",
-                    "Removed message block from [%s].",
+                    "You see messages from [%s] again.",
                 )
             }
         };
@@ -210,7 +210,7 @@ mod test {
     fn an_order_changes_its_list() {
         use WhisperBlockAction::{Block, Unblock};
 
-        const WRONG_LETTER: &str = "Invalid character name. \nInvalid letter used.";
+        const WRONG_LETTER: &str = "This name is not allowed. \nIt has a wrong letter.";
 
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
@@ -245,7 +245,7 @@ mod test {
             "Blocked message from [Devi].",
             "Name already exists.",
             "Blocked message from [Ahri].",
-            "Removed message block from [Devi].",
+            "You see messages from [Devi] again.",
             "Blocked message from [*Shadow].",
             WRONG_LETTER,
             WRONG_LETTER,

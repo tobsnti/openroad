@@ -25,7 +25,7 @@ use packets::agent::quest::TalkMenu;
 
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::cursor::interactions::npcs::TalkStarted;
+use crate::plugins::cursor::interactions::npcs::{TalkStarted, TALK_REACH};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::arena::{ArenaManager, ArenaRound};
 use crate::plugins::hud::npc_dialog::cave::CaveState;
@@ -35,12 +35,8 @@ use crate::plugins::hud::npc_dialog::winch::WinchGate;
 use crate::plugins::hud::shrine_war::told_ahead;
 use crate::plugins::net::entities::{CharacterRef, Gate, NetworkId};
 use crate::plugins::net::job::OwnTrade;
-use crate::plugins::player::Player;
+use crate::plugins::player::{Player, PlayerMoveOrder};
 use crate::plugins::textdata::Tables;
-
-/// Walking this far (render units) from the NPC ends the session, matching
-/// vanilla's auto-close.
-const WALK_AWAY_DISTANCE: f32 = 80.0;
 
 /// The option of an NPC that has something to talk about
 /// [F OpenVSRO, e404152d5].
@@ -339,20 +335,25 @@ pub fn close_on_deselect(
     }
 }
 
-/// End the session when the player walks out of range.
+/// A walk of the player's own ends the session [F OpenVSRO, e404152d5:
+/// CGInterface], and so does being out of the server's reach.
 pub fn close_on_walk_away(
+    mut walks: MessageReader<PlayerMoveOrder>,
     players: Query<&Transform, With<Player>>,
     npcs: Query<(&Transform, &NetworkId), Without<Player>>,
     out: NetOut,
     mut state: ResMut<NpcDialogState>,
 ) {
+    let walks = walks.read().count() > 0;
     let NpcDialogState::Open { npc, .. } = *state else {
         return;
     };
     let (Ok(player), Ok((npc_tf, id))) = (players.single(), npcs.get(npc)) else {
         return;
     };
-    if player.translation.xz().distance(npc_tf.translation.xz()) > WALK_AWAY_DISTANCE {
+    let distance = player.translation.xz().distance(npc_tf.translation.xz());
+    // The order that a talk has just begun with was the way to it.
+    if distance > TALK_REACH || (walks && !state.is_changed()) {
         debug!("npc talk: walked away, closing dialog");
         out.send(CloseTalkRequest { unique_id: id.0 });
         *state = NpcDialogState::Closed;
@@ -393,6 +394,31 @@ mod test {
         app.world_mut().write_message(TalkStarted { npc });
         app.update();
         app
+    }
+
+    /// It went on from up to 300 away and ended from 80, so behind a lantern it closed as it opened.
+    #[test]
+    fn a_talk_ends_with_a_walk_or_out_of_reach() {
+        for (distance, walks, goes_on) in [
+            (TALK_REACH - 1.0, false, true),
+            (TALK_REACH + 1.0, false, false),
+            (10.0, true, false),
+        ] {
+            let mut app = app();
+            app.add_message::<PlayerMoveOrder>()
+                .add_systems(Update, close_on_walk_away);
+            let npc = app.world().resource::<NpcDialogState>().npc();
+            let mut npc = app.world_mut().entity_mut(npc.expect("the dialog is open"));
+            npc.insert(Transform::from_xyz(distance, 0.0, 0.0));
+            app.world_mut().spawn((Player, Transform::default()));
+            app.update();
+            if walks {
+                app.world_mut().write_message(PlayerMoveOrder(Vec3::X));
+                app.update();
+            }
+            let state = app.world().resource::<NpcDialogState>();
+            assert_eq!(state.npc().is_some(), goes_on, "{distance} {walks}");
+        }
     }
 
     #[test]

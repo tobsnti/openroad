@@ -383,7 +383,7 @@ pub fn on_experience_gain(
             info!("underbar: level {} is now {level}", progress.level);
         }
         if level > progress.level {
-            let template = ui.get_or("UIIT_MSG_STRGERR_LEVEL", "You have advanced to level [%d].");
+            let template = ui.get_or("UIIT_MSG_STRGERR_LEVEL", "You reached level [%d].");
             let text = format_template(template, &[&level.to_string()]);
             toasts.write(ShowToast::new(ToastKind::Warning, text));
         }
@@ -668,7 +668,7 @@ mod test {
             told,
             [
                 "[120]Experience Points gained.",
-                "[23]skill experience point gained.",
+                "You gain [23] skill experience.",
                 "[3235]Experience Points lost.",
             ]
         );
@@ -687,7 +687,10 @@ mod test {
 
         let log = app.world().resource::<SystemMessageLog>();
         let told: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
-        let expected = ["[1600]skill point(s) gained.", "[60]of Skill Exp. is lost."];
+        let expected = [
+            "You gain [1600] skill point(s).",
+            "You lose [60] skill experience.",
+        ];
         assert_eq!(told, expected);
         assert_eq!(app.world().resource::<PlayerProgress>().skill_points, 1543);
     }
@@ -710,7 +713,7 @@ mod test {
             .drain()
             .map(|toast| (toast.kind, toast.text))
             .collect();
-        let text = String::from("You have advanced to level [18].");
+        let text = String::from("You reached level [18].");
         assert_eq!(shown, [(ToastKind::Warning, text)]);
     }
 

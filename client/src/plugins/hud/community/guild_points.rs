@@ -35,15 +35,15 @@ const BESIDE_THE_FIELD: Area = (136.0, 182.0, 200.0, 28.0);
 const SENTENCES: [(&str, &str); 4] = [
     (
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT1",
-        "Contribute guild points(GP) to the selected guild.",
+        "Give guild points (GP) to this guild.",
     ),
     (
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT2",
-        "GP is the point which can be obtained by a guild member by transfering his own SP into it.",
+        "Members turn their own SP into GP.",
     ),
     (
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT3",
-        "Can promote the guild if GP is collected to the specified amounts.",
+        "With enough GP the guild can rise a level.",
     ),
     (
         "UIIT_MSG_GUILD_GP_SUBSCRIPION_LIMIT4",
@@ -93,14 +93,14 @@ pub fn on_gp_button(
         });
         let text = boxes.text(
             "UIIT_MSG_GUILD_GP_SUBSCRIPION_CHANGE_GP",
-            "SP that are possible to convert now",
+            "SP you can turn in now",
         );
         plate.spawn(boxes.label(OWN_POINTS_LABEL, text, Color::WHITE, Justify::Left));
         let own = progress.skill_points.to_string();
         plate.spawn(boxes.label(OWN_POINTS, own, OWN_POINTS_TEXT, Justify::Center));
         let text = boxes.text(
             "UIIT_MSG_GUILD_GP_SUBSCRIPION_CHANGE_GP_RESULT",
-            "Turn SP into GP and donate it to the guild.",
+            "Give your SP to the guild as GP.",
         );
         plate.spawn(rows(BESIDE_THE_FIELD)).with_child(boxes.words(
             text,

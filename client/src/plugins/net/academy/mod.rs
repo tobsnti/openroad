@@ -285,7 +285,7 @@ pub(crate) mod tests {
             .write_message(AcademyLeaveAck::of(Err(0x6821)));
         app.update();
         assert!(app.world().resource::<AcademyRoster>().is_led_by("Me"));
-        assert_eq!(told(&app), ["An Academy has been established."]);
+        assert_eq!(told(&app), ["Your Academy is founded."]);
         let mut refusals = app.world_mut().resource_mut::<Messages<Refusal>>();
         assert!(refusals
             .drain()
@@ -299,7 +299,7 @@ pub(crate) mod tests {
         app.world_mut().spawn(who);
         app.world_mut().write_message(AcademyAction::Invite(9));
         app.update();
-        let line = "Request for Academy registration to [Grunt] is in process.";
+        let line = "You ask [Grunt] to join the Academy.";
         assert_eq!(told(&app), [line]);
     }
 }

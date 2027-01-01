@@ -9,7 +9,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 use packets::agent::prelude::ItemUseRequest;
 
-use crate::plugins::hud::message_box::MessageBoxes;
+use crate::plugins::hud::message_box::{place, MessageBoxes};
 use crate::plugins::hud::underbar::cast::{pack_type_id, ItemUses, UseItemRequest};
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
@@ -24,17 +24,20 @@ const SECTION: &str = "Create";
 /// As `ginterface.txt` has it.
 const SIZE: (f32, f32) = (433.0, 239.0);
 const TITLE: (&str, &str) = ("UIIT_STT_WHOLECHAT", "Chat");
-const NOTHING_WRITTEN: (&str, &str) = (
-    "UIIT_STT_WHOLECHAT_INPUTMSG",
-    "Send your message to all players",
-);
+const NOTHING_WRITTEN: (&str, &str) = ("UIIT_STT_WHOLECHAT_INPUTMSG", "Your message to everyone");
 
 // The controls of the file, by their `ID`. The ground is the one of every box.
 const GROUND: i32 = 1;
 const SEND: i32 = 31;
 const CANCEL: i32 = 32;
+const COUNT_WORDS: i32 = 34;
 const COUNT: i32 = 35;
 const FIELD: i32 = 36;
+
+/// Where the words before the count and the count stand. The file gives the words 55 pixels; our face
+/// runs wider, and the count stood on them. The box has the room to the right.
+const COUNT_WORDS_AT: [i32; 4] = [143, 70, 100, 15];
+const COUNT_AT: [i32; 4] = [247, 70, 43, 15];
 
 /// In characters.
 const LONGEST: usize = 100;
@@ -89,9 +92,11 @@ fn sync_box(
     if !drawn.is_empty() {
         return;
     }
-    let Some(controls) = boxes.controls_in(FILE, SECTION, &[SEND, CANCEL, COUNT, FIELD]) else {
+    let Some(mut controls) = boxes.controls_in(FILE, SECTION, &[SEND, CANCEL, COUNT, FIELD]) else {
         return;
     };
+    place(&mut controls, COUNT_WORDS, COUNT_WORDS_AT);
+    place(&mut controls, COUNT, COUNT_AT);
     let root = (
         GlobalChatBox,
         Name::from("Global Chat"),

@@ -16,12 +16,28 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 ## Architecture
 - [`architecture/README.md`](architecture/README.md) — the way in for somebody who sees the
   repository for the first time, and how these pages are kept
+- [`architecture/08-glossary.md`](architecture/08-glossary.md) — the words in the code, those of
+  the game and the German ones too
 - [`architecture/01-context.md`](architecture/01-context.md) — what the project is, what stands
   around it, what it needs from the player and what it does not do
 - [`architecture/02-building-blocks.md`](architecture/02-building-blocks.md) — the crates, their
   levels, and where something new goes
 - [`architecture/03-runtime.md`](architecture/03-runtime.md) — what happens between client and
   server at a login, a blow, a purchase and a teleport
+- [`architecture/04-server.md`](architecture/04-server.md) — the inside of the server: its
+  threads, a step of the world, how a feature hangs in, what is stored
+- [`architecture/05-client.md`](architecture/05-client.md) — how the client is built: its
+  crates, the start, the scenes, the way of a packet
+- [`architecture/05b-client-windows.md`](architecture/05b-client-windows.md) — how a window, a
+  key press and a setting travel through the client
+- [`architecture/05c-client-rendering.md`](architecture/05c-client-rendering.md) — how the
+  client draws the world: the way of a frame, light, shadows, effects, shaders
+- [`architecture/06-data.md`](architecture/06-data.md) — what is in which file of the game, and
+  who reads it
+- [`architecture/07-quality.md`](architecture/07-quality.md) — how we know that it works: the
+  gate, the tests, what they need and what they cannot see
+- [`architecture/09-process.md`](architecture/09-process.md) — the way of a change, from the idea
+  to `main`, and how it is taken back
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned

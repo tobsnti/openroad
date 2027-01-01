@@ -60,10 +60,7 @@ fn open(
     };
     let words = [
         ("PARAM_SECOND", "Second"),
-        (
-            "UIIT_MSG_FLAGWAR_GO_TO_ZONE",
-            "remaining to be warped to your camp.",
-        ),
+        ("UIIT_MSG_FLAGWAR_GO_TO_ZONE", "until you go to your camp."),
     ];
     let words = words.map(|word| boxes.word(word)).join(" ");
     let line = boxes.line(String::new());
@@ -143,7 +140,7 @@ mod tests {
             .add_message::<ArenaUpdate>()
             .add_message::<FlagWarUpdate>();
         app.world_mut().resource_mut::<PlayerDeath>().set_dead();
-        let line = |seconds| format!("{seconds} Second remaining to be warped to your camp.");
+        let line = |seconds| format!("{seconds} Second until you go to your camp.");
 
         let notice = ArenaNotice::BackToGate;
         app.world_mut()

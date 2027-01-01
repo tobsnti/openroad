@@ -349,9 +349,7 @@ pub fn spawn_autopotion_window(
         content.spawn((
             Text::new(strip_pml(&ui(
                 "UIIT_STT_MACROPOTION_CONTENTS",
-                "Set the % of the HP/MP gage to the preferred value, then auto potion recovery \
-                 will be in use. To not use auto recovery for a certain category, remove the \
-                 check from the check box.",
+                "Choose at what % of HP or MP a potion is used by itself. Take the tick away to switch a line off.",
             ))),
             text_font(&fonts, font_index_px(0), s),
             TextColor(TEXT_COLOR),

@@ -56,6 +56,7 @@ use crate::plugins::config::ClientConfig;
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
+use sro_textdata::gameworld::{EventZone, WorldGroupSetting};
 use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
@@ -1225,6 +1226,8 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    /// The places of a world where something stands that can change, as a door.
+    pub event_zones: Table<EventZone>,
     /// What the smiths and the trainers of the fortresses make.
     pub forge_wares: Table<ForgeWare>,
     pub fortress_caves: Table<FortressCave>,
@@ -1268,6 +1271,8 @@ pub struct Tables {
     pub tips: ClientTips,
     pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
+    /// What a wait for worlds that belong together looks like and is called.
+    pub world_groups: Table<WorldGroupSetting>,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
     pub zone_sounds: ClientZoneSounds,
@@ -1552,6 +1557,9 @@ impl Tables {
         let ui_strings = table("textuisystem", || {
             Ok(UiSystemText::parse(&textdata("textuisystem.txt")?)?)
         });
+        let world_groups = table("groupworld_config_forclient", || {
+            Ok(Table::parse(&textdata("groupworld_config_forclient.txt")?)?)
+        });
         let world_map = table("worldmap_mapinfo", || {
             Ok(WorldMapTable::parse(
                 &textdata("worldmap_mapinfo.txt")?,
@@ -1569,6 +1577,9 @@ impl Tables {
         });
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
+        });
+        let event_zones = table("eventzonedata", || {
+            Ok(Table::parse(&textdata("eventzonedata.txt")?)?)
         });
         let forge_wares = table("siegefortressitemforge", || {
             Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
@@ -1651,6 +1662,7 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            event_zones: event_zones.unwrap_or_default(),
             forge_wares: forge_wares.unwrap_or_default(),
             fortress_caves: fortress_caves.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
@@ -1692,6 +1704,7 @@ impl Tables {
             tips: ClientTips(tips.unwrap_or_default()),
             trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
+            world_groups: world_groups.unwrap_or_default(),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),
             zone_sounds: ClientZoneSounds(zone_sounds),
@@ -1869,15 +1882,15 @@ impl Plugin for TextdataPlugin {
 mod tests {
     use super::*;
 
-    /// Rows :3969 and :1753 verbatim from the user's
-    /// `media://server_dep/silkroad/textdata/textuisystem.txt` — 10 tab-separated
-    /// columns with the English text last. The first is authored for the
-    /// original's `CIFPML` control and carries markup; the second does not.
+    /// Two rows in the shape of `media://server_dep/silkroad/textdata/textuisystem.txt`
+    /// (:3969 and :1753): 10 tab-separated columns with the English text last. The
+    /// first is for the original's `CIFPML` control and carries markup; the
+    /// second does not.
     const TEXTUISYSTEM_ROWS: &str = concat!(
         "1\tUIIT_STT_GLOBAL_AUTHENTICATION_NOTICE\t\t\t\t\t\t\t\t",
-        "<sml2>To prevent auto creation,<br>please enter the number/text as it appears.</sml2>\r\n",
+        "<sml2>To show that you are not a program,<br>type the numbers or letters you see.</sml2>\r\n",
         "1\tUIIT_MSG_LOGOUT_REMAIN_TIME\t\t\t\t\t\t\t\t",
-        "It will take %d seconds to close the game.\r\n",
+        "The game closes in %d seconds.\r\n",
     );
 
     fn strings() -> ClientUiStrings {
@@ -1893,7 +1906,7 @@ mod tests {
     fn get_plain_or_resolves_markup_rows() {
         assert_eq!(
             strings().get_plain_or("UIIT_STT_GLOBAL_AUTHENTICATION_NOTICE", "fallback"),
-            "To prevent auto creation,\nplease enter the number/text as it appears."
+            "To show that you are not a program,\ntype the numbers or letters you see."
         );
     }
 
@@ -1905,7 +1918,7 @@ mod tests {
         let strings = strings();
         assert_eq!(
             strings.get_plain_or("UIIT_MSG_LOGOUT_REMAIN_TIME", "fallback"),
-            "It will take %d seconds to close the game."
+            "The game closes in %d seconds."
         );
         assert_eq!(
             strings.get_plain_or("NO_SUCH_KEY", "verbatim <fallback"),

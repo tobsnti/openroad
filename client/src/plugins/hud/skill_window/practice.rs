@@ -102,7 +102,7 @@ impl Practice {
                     1 => learn,
                     _ => strings.get_or(
                         "UIIT_STT_SKILL_REINFORCEMENT_MSG",
-                        "reinforce [%s]skill upto level [%d].",
+                        "Raise [%s] to level [%d].",
                     ),
                 };
                 Some(Self {
@@ -344,7 +344,7 @@ mod test {
     fn a_skill_is_learned_at_its_first_level_and_reinforced_after() {
         for (action, level, question) in [
             (LEARN, 1, "Learn [0]skill."),
-            (LEARN, 7, "reinforce [0]skill upto level [7]."),
+            (LEARN, 7, "Raise [0] to level [7]."),
             (RAISE, 7, "Learn [Bicheon]skill."),
         ] {
             let practice = Practice::of(action, &mastery_at(6), &tables(level));

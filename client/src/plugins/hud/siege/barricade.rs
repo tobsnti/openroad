@@ -31,10 +31,7 @@ use super::{on_press, Ask, UiText};
 const BUTTON: (f32, f32, f32, f32) = (216.0, 29.0, 16.0, 16.0);
 const ART: &str = "ifcommon/com_d_windowclose";
 
-const QUESTION: UiText = (
-    "UIIT_MSG_FORT_STRUCTURE_DELETE_WINDOW",
-    "Do you want to remove [%s]?",
-);
+const QUESTION: UiText = ("UIIT_MSG_FORT_STRUCTURE_DELETE_WINDOW", "Remove [%s] now?");
 
 /// On the button.
 #[derive(Component)]
@@ -49,11 +46,11 @@ type Removable = (
 /// What the player is in the war.
 #[derive(SystemParam)]
 pub(super) struct Battle<'w, 's> {
-    war: Res<'w, FortressWar>,
-    place: PlayerPlace<'w, 's>,
-    holders: Res<'w, FortressHolders>,
-    roster: Res<'w, GuildRoster>,
-    vitals: Res<'w, PlayerVitals>,
+    pub(super) war: Res<'w, FortressWar>,
+    pub(super) place: PlayerPlace<'w, 's>,
+    pub(super) holders: Res<'w, FortressHolders>,
+    pub(super) roster: Res<'w, GuildRoster>,
+    pub(super) vitals: Res<'w, PlayerVitals>,
 }
 
 impl Battle<'_, '_> {
@@ -145,6 +142,7 @@ mod tests {
             shows: "STRUCTURE_BARRICADE_05".to_owned(),
             region: 0x4548,
             at: [0.0; 3],
+            yaw: 0.0,
         };
         let world = app.world_mut();
         world.resource_mut::<GuildRoster>().data = Some(guild);
@@ -216,7 +214,7 @@ mod tests {
                 panic!("{name}: a press asks");
             };
             assert_eq!(request, SiegeRequest { target, ask });
-            assert_eq!(lines, [format!("Do you want to remove [{name}]?")]);
+            assert_eq!(lines, [format!("Remove [{name}] now?")]);
         }
     }
 

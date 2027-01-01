@@ -261,6 +261,7 @@ pub fn sync_stock_modal(
         change(&mut controls, id, "Text", Value::Str(text));
     }
     let drawn = boxes.draw(&asked, 0.0, &controls, |id| SHOWN.contains(&id));
+    boxes.write(&drawn, AMOUNT, prompt.amount.to_string());
     let [picture, price, ok, cancel] = [PICTURE, PRICE, OK, CANCEL].map(|id| drawn.by_id[&id]);
     let item = boxes.tables.item_data.get(&(prompt.ref_id as i32));
     if let Some(icon) = item.and_then(|row| row.icon_path()) {

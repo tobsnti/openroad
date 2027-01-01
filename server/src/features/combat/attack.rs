@@ -236,7 +236,7 @@ const IN_A_FIGHT: u16 = 0x3028;
 /// [F OpenVSRO, e404152d5].
 const AS_A_MONSTER: u16 = 0x3030;
 
-/// "Cannot attack due to an obstacle." [V capture, peer vSRO].
+/// Something stands between the two [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
 
 /// Why an attack and any skill of who is frozen or stunned is refused [F OpenVSRO,
@@ -270,9 +270,9 @@ fn request(
         ) if world.rides(uid) => {
             vec![casting::failed(actions(world, uid))]
         }
-        ObjectActionRequest::Execute(ActionCommand::Attack(
-            target @ ActionTarget::Entity { .. },
-        )) => start(world, session, uid, target, None)?,
+        ObjectActionRequest::Execute(ActionCommand::Attack(target)) => {
+            start(world, session, uid, target, None)?
+        }
         ObjectActionRequest::Execute(ActionCommand::CastSkill {
             ref_skill_id,
             target,
@@ -315,7 +315,8 @@ fn request(
 /// The answers to `uid`'s request to attack `target` with `skill`, `None` for
 /// the basic attack, or to cast the buff `skill` ([`start_buff`]). A skill that
 /// needs no target drops the one it is asked for with, and an attack then hits
-/// around `uid` [F OpenVSRO, e404152d5]. While `uid` is frozen or a stone all are refused.
+/// around `uid` [F OpenVSRO, e404152d5]. One that needs a target and has none is taken all
+/// the same ([`lacks_target`]). While `uid` is frozen or a stone all are refused.
 fn start(
     world: &mut World,
     session: SessionId,
@@ -359,10 +360,8 @@ fn start(
         let Some(skill) = skill.flatten() else {
             return Err(Reason::NotHandled);
         };
-        target = target.filter(|_| skill.targeted);
-        if skill.targeted && target.is_none() {
-            return Err(Reason::NotHandled);
-        }
+        // A leap goes to a place: whom it is asked for instead is refused when it starts.
+        target = target.filter(|_| skill.targeted || skill.leaps.is_some());
         if let Some(error) = casting::refusal(world, uid, &skill.cast) {
             return Ok(casting::refused(error, actions(world, uid)).into());
         }
@@ -384,9 +383,6 @@ fn start_buff(
     buff: &Buff,
 ) -> Result<Vec<Packet>, Reason> {
     let target = target.filter(|_| buff.targeted);
-    if buff.targeted && target.is_none() {
-        return Err(Reason::NotHandled);
-    }
     let queue_len = actions(world, uid);
     if let Some(error) = buff_refusal(world, uid, buff) {
         return Ok(casting::refused(error, queue_len).into());
@@ -530,6 +526,10 @@ fn attack(world: &mut World, uid: u32) {
     }
     let starts = !attack.started;
     if starts {
+        if lacks_target(world, uid, attack) {
+            end(world, uid);
+            return;
+        }
         if let Some(error) = refusal_at_start(world, uid, session, attack) {
             refuse(world, uid, error);
             return;
@@ -650,6 +650,23 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let able = character.hp > 0 || buff.revives.is_some();
     let able = able && buff::finds(world, uid, target);
     (able && theirs).then_some((character.position, 2.0 * CHARACTER_RADIUS))
+}
+
+/// Whether `uid`'s `attack` needs a target, as every swing does, or a place to leap to, and has
+/// none. The original takes such a request and ends it in the next step without a code
+/// [F OpenVSRO, e404152d5].
+fn lacks_target(world: &World, uid: u32, attack: Attack) -> bool {
+    if attack.target.is_some() {
+        return false;
+    }
+    let Some(id) = attack.skill else {
+        return true;
+    };
+    if let Some(buff) = buff::learned(world, uid, id) {
+        return buff.targeted;
+    }
+    let skill = resolve(world, uid, Some(id));
+    skill.is_some_and(|skill| skill.targeted || skill.leaps.is_some() && attack.place.is_none())
 }
 
 /// Whether the target of `uid`'s `attack`, if that has one, is not there for it ([`aim`]). Where
@@ -1188,12 +1205,14 @@ fn strike(
         ailment::rouse(world, target, dealt > 0 && magical);
     }
     let imbue = imbue.map(|imbue| imbue.skill);
+    let mut drawn = 0;
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         let walled = walled.as_ref();
         if !walled.is_some_and(|walled| walled.keeps_off(world.refdata(), skill)) {
-            ailment::bring(world, uid, target, skill, struck);
+            drawn |= ailment::bring(world, uid, target, skill, struck);
         }
     }
+    let hits = damage::with_states(hits, drawn);
     knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }

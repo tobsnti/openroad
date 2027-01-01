@@ -427,12 +427,13 @@ pub(super) fn answer(world: &mut World, uid: u32, by: u32, toll: &blow::Toll) {
 }
 
 /// `struck` hits of `by` landed on `uid`, or on the mount under it, with the states of
-/// `skill`. Whether one of them came upon it.
-pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) -> bool {
+/// `skill`. The mask of those that came up for it, also where it has a worse one already
+/// [F OpenVSRO, e404152d5].
+pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) -> u32 {
     let uid = world.mover(uid);
     let names = |row: &SkillDataRow| KINDS.iter().any(|kind| row.param(kind.key).is_some());
     if !lives(world, uid) || !world.refdata().skill(skill).is_some_and(names) {
-        return false;
+        return 0;
     }
     let resists = target::creature(world, uid).map_or_else(RefObjChar::default, |c| c.resists);
     let bomb = world.refdata().skill(skill).and_then(|row| row.param("tb"));
@@ -498,12 +499,13 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         Some((state, chance as i32))
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();
-    let mut brought = false;
+    let (mut drawn, mut brought) = (0, false);
     for (mut state, chance) in states {
         let kind = state.kind;
         if !draws(world, (by, kind.key), chance, struck) || state.strength == 0 {
             continue;
         }
+        drawn |= kind.ailment.bit();
         let ailments = world.state_mut::<Ailments>();
         let running = &mut ailments.of.entry(uid).or_default().running;
         let same = |r: &Running| r.kind.key == kind.key;
@@ -545,7 +547,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     if brought {
         tell_board(world, uid);
     }
-    brought
+    drawn
 }
 
 /// How much a state may take off this `defense` of `uid`: 70 percent of what it has now, with
@@ -893,7 +895,7 @@ fn step(world: &mut World) {
     let ailments = world.state_mut::<Ailments>();
     ailments.still.retain(|_, until| *until > now);
     for (by, uid, skill, struck) in std::mem::take(&mut ailments.answers) {
-        if bring(world, by, uid, skill, struck) {
+        if bring(world, by, uid, skill, struck) != 0 {
             tell_hp(world, uid, 0);
         }
     }

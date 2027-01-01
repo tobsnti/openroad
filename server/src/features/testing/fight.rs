@@ -3,7 +3,8 @@
 
 use bytes::Bytes;
 use packets::agent::ingame::{
-    ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest, ObjectActionUpdate,
+    ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest, ObjectActionResponse,
+    ObjectActionUpdate,
 };
 use packets::Packet;
 
@@ -315,6 +316,29 @@ pub(crate) fn over(world: &mut World, session: SessionId, steps: u64) -> Vec<(u6
         world.step();
     }
     seen
+}
+
+/// Whether what the client of `session` asks for is taken and only ends, without a code.
+pub(crate) fn fizzles(world: &mut World, session: SessionId, asked: ObjectActionRequest) -> bool {
+    frames(world, session);
+    send(world, session, asked);
+    let seen = over(world, session, 3)
+        .into_iter()
+        .map(|(_, packet)| packet);
+    let about = |packet: &Packet| {
+        matches!(
+            packet,
+            Packet::ObjectActionResponse(_) | Packet::ObjectActionUpdate(_)
+        )
+    };
+    let seen: Vec<Packet> = seen.filter(about).collect();
+    matches!(
+        seen[..],
+        [
+            Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len: 1 }),
+            Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 }),
+        ]
+    )
 }
 
 /// The code that what the client of `session` asks for is refused with when it starts.

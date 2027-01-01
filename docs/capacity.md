@@ -5,12 +5,13 @@ times a second on one thread ([`server/src/tick.rs`](../server/src/tick.rs)), so
 33.3 ms.
 
 In short, by the numbers below: each listener takes 1 000 connections. With more allowed, one
-step in a hundred is too long from about 1 700 players, macOS has no threads left at about
-2 000, and the mean step is too long from about 3 000.
+step in a hundred is too long from about 1 700 players, and the mean step is too long from
+about 3 000.
 
 ## The step without the network
 
-Measured with the example `step_times` (branch `server/step-times`) on the server code of
+Measured on 2026-12-30 with the example `step_times`
+([`server/examples/step_times/`](../server/examples/step_times/main.rs)) on the server code of
 0549d770e. One process, no sockets. The world is built from the user's own data (about 12 100
 monsters). The players are spread as on a live server — market 12 %, towns 18 %, hunting 60 % in
 parties of 8, travelling 10 % — and are in guilds of 40. Nobody has counted this mix on a real
@@ -29,9 +30,11 @@ ran much else at the same time (load about 30). A player costs 11 to 12 µs of a
 step grows in a straight line: the mean reaches 33.3 ms at about 3 000 players and the p99 at
 about 1 700 (read between 1 000 and 5 000).
 
-These numbers are too favourable: the players here know three attacks and wear no buff, while a
+These numbers are too favourable: the players then knew three attacks and wore no buff, while a
 real character on level 60 knows 62 skills and wears up to nine buffs, which makes
-`World::boosts` and the buffs (`server/src/features/buff/cast.rs`) cost more than measured.
+`World::boosts` and the buffs (`server/src/features/buff/cast.rs`) cost more than measured. The
+example gives its players the skills and buffs of their level since, so it prints other numbers
+today.
 
 What costs the most at 5 000 players:
 
@@ -56,10 +59,11 @@ A profile of 1 000 players who all hunt (macOS `sample`) names two causes:
 - **Per listener.** The gateway tells clients a capacity of 1 000, the number a vSRO gateway
   sends (`gateway()` in `server/src/main.rs`). The same number caps the connections each
   listener — gateway and agent — holds at once; the next one is closed at once (`listen()` in
-  `server/src/runtime.rs`).
+  `server/src/runtime.rs`). `BENCH_CAPACITY` sets another number.
 - **Per address.** One IP address may hold 64 connections (`PER_ADDRESS` in
   `server/src/runtime.rs`). `BENCH_PER_ADDRESS` sets another number, for example for bots that
   all come from one machine.
-- **Threads.** Each connection has a thread that reads it, and an agent session a second one
-  that writes it (`server/src/runtime.rs`). macOS gives a process at most 4 096 threads
-  (`sysctl kern.num_taskthreads`), so one server holds at most about 2 000 players there.
+- **File descriptors.** Each connection takes one, so raise `ulimit -n` for many. It takes no
+  thread: the connections are tasks on a fixed number of them
+  ([ADR 0020](adrs/adr-0020-connections-without-threads.md)). What an idle connection costs
+  prints `cargo run --release -p server --example idle_connections`.

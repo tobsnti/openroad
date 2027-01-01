@@ -85,7 +85,7 @@ pub struct RequestedStallTitle(pub Option<String>);
 /// `UIIT_STT_STALL_DEFAULT_OWNERMSG`, the note visitors read when the owner has
 /// not written one; `%s` is the owner's name.
 const DEFAULT_NOTE_KEY: &str = "UIIT_STT_STALL_DEFAULT_OWNERMSG";
-const DEFAULT_NOTE_FALLBACK: &str = "Welcome to [%s]'s stall.";
+const DEFAULT_NOTE_FALLBACK: &str = "[%s] welcomes you.";
 
 /// Fill the single `%s` of a vanilla default, title or note, with the owner's
 /// name.
@@ -495,7 +495,7 @@ mod test {
         assert!(state.open && state.owner);
         assert_eq!((state.unique_id, &*state.title), (Some(77), "Shop"));
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
-        let note = b"\x06\x19\x00Welcome to [Foo]'s stall.".to_vec();
+        let note = b"\x06\x13\x00[Foo] welcomes you.".to_vec();
         assert_eq!(connection.queued(), [(0x70BA, note)]);
     }
 

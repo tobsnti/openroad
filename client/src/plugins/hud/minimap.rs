@@ -29,6 +29,7 @@ use bevy::ui_widgets::Activate;
 use sro_layout::register::Register;
 use sro_layout::tree::{CtlKey, IRect, LayoutDoc};
 use sro_ui::build::spawn_window;
+use sro_ui::fit::CutText;
 use sro_ui::scroll_bar::notches;
 
 use crate::assets::dof::DofAsset;
@@ -1039,12 +1040,15 @@ fn coord_text(axis: char, value: i32) -> String {
 /// Area name of the player's region, from textzonename.txt. Inside a
 /// dungeon the dungeon's own region id names the whole interior (textzonename
 /// stores dungeon ids in the same u16 space, e.g. 32769 = Donwhang Stone
-/// Cave); the sector-derived lookup only applies to the overworld.
+/// Cave); the sector-derived lookup only applies to the overworld. The frame
+/// ends beside the field, so a long name is cut; the original writes it over
+/// the edge [F OpenVSRO, e404152d5].
 pub fn update_minimap_area_name(
     state: Res<MinimapState>,
     dungeon: Option<Res<MinimapDungeonContext>>,
     tables: Res<Tables>,
-    mut texts: Query<&mut Text, With<MinimapAreaText>>,
+    texts: Query<(Entity, Option<&CutText>), With<MinimapAreaText>>,
+    mut commands: Commands,
 ) {
     let zone_names = &tables.zone_names;
     let region = match &dungeon {
@@ -1065,9 +1069,9 @@ pub fn update_minimap_area_name(
         }
     };
     let name = zone_names.name(region).unwrap_or("");
-    for mut text in texts.iter_mut() {
-        if text.0 != name {
-            text.0 = name.to_string();
+    for (text, shown) in &texts {
+        if shown.is_none_or(|shown| shown.0 != name) {
+            commands.entity(text).insert(CutText(name.to_string()));
         }
     }
 }

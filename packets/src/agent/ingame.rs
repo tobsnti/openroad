@@ -2019,11 +2019,6 @@ impl DamageValue {
         self.kind & !Self::BERSERK == Self::KIND_CRITICAL
     }
 
-    /// Whether it says of no damage at all, not even of 0.
-    pub fn is_states_alone(&self) -> bool {
-        self.kind & Self::STATES_ALONE != 0
-    }
-
     /// True for a `kind` that is neither an ordinary nor a critical hit — an
     /// outcome the presentation layer must treat as log-only rather than as
     /// a plain hit.
@@ -2054,16 +2049,16 @@ pub struct HitPosition {
 /// (`docs/re/net/inbound/skill-combat.md`, 0xB070).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitEffect {
-    /// Arm 0 — plain damage: the packed damage word plus one unnamed `u32`
-    /// (zero in all 145 captured `0xb070` lines, kept so a non-zero value
-    /// survives a round trip).
-    Damage { value: DamageValue, unknown: u32 },
+    /// Arm 0 — plain damage: the packed damage word and `states`, the mask of what the hit
+    /// brought upon its target, as [`BadStatus`] has them [F OpenVSRO, e404152d5] (zero
+    /// in all 145 captured `0xb070` lines).
+    Damage { value: DamageValue, states: u32 },
     /// Arms 4 and 5 — arm 0 plus where the target slides to
     /// [V original handler]: [`HIT_ARM_DOWN`] and [`HIT_ARM_BACK`].
     Displaced {
         arm: u8,
         value: DamageValue,
-        unknown: u32,
+        states: u32,
         pos: HitPosition,
     },
     /// Arm 7 — the wall that the target holds took the hit: how much, how much it still
@@ -2097,7 +2092,7 @@ impl SkillPartDamage {
     pub fn hit(value: DamageValue) -> Self {
         SkillPartDamage {
             killing_blow: false,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         }
     }
 
@@ -2105,7 +2100,7 @@ impl SkillPartDamage {
     pub fn killing_blow(value: DamageValue) -> Self {
         SkillPartDamage {
             killing_blow: true,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: HitEffect::Damage { value, states: 0 },
         }
     }
 
@@ -2127,6 +2122,17 @@ impl SkillPartDamage {
                 arm: HIT_ARM_AVOIDED
             }
         )
+    }
+
+    /// Whether it was to bring states alone and brought none, for its target resists them
+    /// [F OpenVSRO, e404152d5].
+    pub fn is_resisted(&self) -> bool {
+        match self.effect {
+            HitEffect::Damage { value, states } | HitEffect::Displaced { value, states, .. } => {
+                value.kind & DamageValue::STATES_ALONE != 0 && states == 0
+            }
+            HitEffect::Walled { .. } | HitEffect::NoPayload { .. } => false,
+        }
     }
 }
 
@@ -2325,15 +2331,15 @@ impl ObjectActionUpdate {
         let effect = match arm {
             0 => HitEffect::Damage {
                 value: Self::parse_damage_word(r)?,
-                unknown: r.u32().ok()?,
+                states: r.u32().ok()?,
             },
             4 | 5 => {
                 let value = Self::parse_damage_word(r)?;
-                let unknown = r.u32().ok()?;
+                let states = r.u32().ok()?;
                 HitEffect::Displaced {
                     arm,
                     value,
-                    unknown,
+                    states,
                     pos: Self::parse_place(r)?,
                 }
             }
@@ -2379,18 +2385,15 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
     buf.put_u8(arm | if hit.killing_blow { 0x80 } else { 0 });
     let word = |v: &DamageValue| (v.amount & 0x00FF_FFFF) << 8 | v.kind as u32;
     match &hit.effect {
-        HitEffect::Damage { value, unknown } => {
+        HitEffect::Damage { value, states } => {
             buf.put_u32_le(word(value));
-            buf.put_u32_le(*unknown);
+            buf.put_u32_le(*states);
         }
         HitEffect::Displaced {
-            value,
-            unknown,
-            pos,
-            ..
+            value, states, pos, ..
         } => {
             buf.put_u32_le(word(value));
-            buf.put_u32_le(*unknown);
+            buf.put_u32_le(*states);
             pos.serialize_to(buf);
         }
         HitEffect::Walled { value, left, holds } => {
@@ -5672,7 +5675,7 @@ mod test {
                         kind: DamageValue::KIND_NORMAL,
                         amount: 95,
                     },
-                    unknown: 0xFF,
+                    states: 0xFF,
                 },
             }
         );
@@ -5805,7 +5808,7 @@ mod test {
                             kind: DamageValue::KIND_NORMAL,
                             amount: 95,
                         },
-                        unknown: 0,
+                        states: 0,
                         pos: HitPosition {
                             region: 0x2f,
                             x: -125,
