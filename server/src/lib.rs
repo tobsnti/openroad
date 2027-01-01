@@ -13,6 +13,7 @@ mod ammo;
 mod arena;
 pub mod blue;
 mod boosts;
+pub mod budget;
 mod busy;
 mod casting;
 pub mod clock;

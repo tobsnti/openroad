@@ -203,6 +203,16 @@ macro_rules! packets {
             $($(identity! { $in_opcode => $in_name { $($in_columns)* } })?)*
             $($(identity! { $out_opcode => $out_name { $($out_columns)* } })?)*
         )?
+
+        /// What a packet with this opcode counts as when a client sends it.
+        /// `None` if no row says that a client does.
+        pub fn rate(opcode: u16) -> Option<identity::Rate> {
+            match opcode {
+                $($($opcode => rate! { $($columns)* },)?)*
+                $($($($out_opcode => rate! { $($out_columns)* },)?)*)?
+                _ => None,
+            }
+        }
     }
 }
 

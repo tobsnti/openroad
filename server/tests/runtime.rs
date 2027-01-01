@@ -368,20 +368,38 @@ fn a_client_whose_socket_is_full_is_cut_off_after_the_idle_time() {
     });
 }
 
+/// Whom the server cut off, one after the other, and why.
+type Ends = Arc<Mutex<Vec<(Option<SocketAddr>, Why)>>>;
+
+/// An empty list of them, and the notice that fills it.
+fn ends() -> (Ends, impl Fn(Notice) + Send + Sync) {
+    let ends = Ends::default();
+    let heard = ends.clone();
+    let notice = move |notice: Notice| {
+        if let Notice::Ended { peer, why, .. } = notice {
+            heard.lock().unwrap().push((peer.address, why));
+        }
+    };
+    (ends, notice)
+}
+
 /// The gateway takes no request before the answer to the last one is out: a
 /// client that asks and asks and never reads leaves it waiting, for the idle
-/// time.
+/// time. Its requests are fewer than it may send at once, so the answers are
+/// long: 10 MB, more than the sockets hold.
 #[test]
 fn a_gateway_client_that_does_not_read_is_cut_off() {
-    let (server, _) = server(1, HANDSHAKE, Duration::from_millis(500));
-    let deaf = Wire::connect(server.gateway);
-    let mut socket = deaf.stream();
-    socket
-        .set_write_timeout(Some(Duration::from_millis(100)))
-        .unwrap();
-    let identify = || deaf.client.send(0x2001, b"\x09\x00SR_Client\x00", false);
-    while socket.write_all(&identify()).is_ok() {}
+    let mut config = config(1, HANDSHAKE, Duration::from_millis(500));
+    config.gateway.shard_name = "x".repeat(20_000);
+    let (ends, notice) = ends();
+    let (server, _) = started(config, notice);
+    let mut deaf = Wire::connect(server.gateway);
+    for _ in 0..500 {
+        deaf.send(0x6101, &[], false);
+    }
     until_a_place_is_free(server.gateway, || {});
+    let deaf = deaf.stream().local_addr().ok();
+    assert_eq!(ends.lock().unwrap()[0], (deaf, Why::Deadline));
 }
 
 /// Nobody waits for clients that do not read, although there is one more of them
@@ -537,13 +555,8 @@ fn the_world_steps_on_while_commands_keep_coming() {
 /// goes on when the world does.
 #[test]
 fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
-    let ended = Arc::new(Mutex::new(Vec::new()));
-    let heard = ended.clone();
-    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, move |notice| {
-        if let Notice::Ended { peer, why, .. } = notice {
-            heard.lock().unwrap().push((peer.address, why));
-        }
-    });
+    let (ends, notice) = ends();
+    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, notice);
     let (mut full, mut flooding) = (Wire::connect(server.agent), Wire::connect(server.agent));
     identify(&mut full);
     identify(&mut flooding);
@@ -570,7 +583,36 @@ fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
     // An answer from behind the waiting frames: the world has taken them.
     server.query(|_| ());
     identify(&mut full);
-    assert_eq!(*ended.lock().unwrap(), [(flooder, Why::Flooded)]);
+    assert_eq!(*ends.lock().unwrap(), [(flooder, Why::Flooded)]);
+}
+
+/// On either listener a client may send some hundred frames at once, and is cut
+/// off when it goes on like that, although each of them was taken at once.
+#[test]
+fn a_client_that_sends_without_end_is_cut_off_and_no_other() {
+    let (ends, notice) = ends();
+    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, notice);
+    for listener in [server.gateway, server.agent] {
+        let (mut flooding, mut other) = (Wire::connect(listener), Wire::connect(listener));
+        let flooder = flooding.stream().local_addr().ok();
+        for _ in 0..5 {
+            for _ in 0..100 {
+                flooding.send(0x2002, &[], false);
+            }
+            // Its answer comes when all before it are taken.
+            identify(&mut flooding);
+        }
+        assert!(ends.lock().unwrap().is_empty());
+        let mut socket = flooding.stream();
+        for _ in 0..100 {
+            // The server may be gone before the last one.
+            let _ = socket.write_all(&flooding.client.send(0x2002, &[], false));
+        }
+        let _ = socket.read_to_end(&mut Vec::new());
+        identify(&mut other);
+        let ended = std::mem::take(&mut *ends.lock().unwrap());
+        assert_eq!(ended, [(flooder, Why::Flooded)]);
+    }
 }
 
 /// The server says why it let a connection go, with the seeds the client was
