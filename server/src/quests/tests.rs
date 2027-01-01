@@ -494,6 +494,13 @@ pub(crate) const CAGE: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\t-\t-\t\
     ITEM_QNO_CH_SOLDIER_EA1_1_02\t50-3\t-\t0\t0,9,10,11,0,0,8,14\t\
     20 7,12,13,14 MOB_EU_BARUSWOLF_CLON\t12\t13\t-";
 
+/// Two, of which the soldier hands over the first: who works with it for ten seconds where he stands
+/// has a rag, one at most, and that calls a wolf that has a skin.
+pub(crate) const SHEARS: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\t25000 350 0 1419 100\t-\t\
+    ITEM_QNO_EU_SPECIAL_1_01=1\t100\t-\t10\t8,0,0,0,0\t-\t12\t13\t14\n\
+    QNO_CH_SOLDIER_EA1_1\t1\tITEM_QNO_EU_SPECIAL_1_01=0\t-\t-\tMOB_EU_BARUSWOLF_CLON\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t9,0,0,0,0\t-\t-\t-\t-";
+
 /// The three where the soldier wants two skins, which the hero gets with the `tool`.
 pub(crate) fn given_tool(tool: &str) -> RefData {
     with_tool(tool).unwrap()
@@ -755,6 +762,7 @@ fn known() -> RefData {
 fn hunt(line: &str, monsters: &[u32], count: u32) -> Goal {
     Goal {
         line: line.to_owned(),
+        first: Vec::new(),
         task: Task::Hunt {
             monsters: monsters.to_vec(),
             rarity: None,
@@ -767,6 +775,7 @@ fn pieces(line: &str, monsters: &[u32], count: u32, item: u32) -> Goal {
     let monsters = monsters.to_vec();
     Goal {
         line: line.to_owned(),
+        first: Vec::new(),
         task: Task::Gather { monsters, item },
         count,
     }
@@ -912,6 +921,13 @@ fn the_users_quests_can_be_given() {
     let listed = tsv::lines(LISTS.quests).filter(|line| champions || !tells_apart(line));
     let (hearts, others): (Vec<_>, Vec<_>) = quests.iter().partition(|quest| quest.code == HEARTS);
     assert_eq!((hearts.len(), others.len()), (1, listed.count()));
+    let handed = |item: u32| {
+        quests.iter().any(|quest| {
+            let more = quest.refill.iter().flat_map(|refill| &refill.supply.things);
+            let mut things = quest.parcel().into_iter().chain(more.copied());
+            things.any(|(ref_id, _)| ref_id == item)
+        })
+    };
     for quest in others {
         let code = quest.code.as_str();
         let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
@@ -929,6 +945,10 @@ fn the_users_quests_can_be_given() {
             "{code} has no NPC"
         );
         for goal in &quest.goals {
+            for tool in goal.tools().filter(|tool| tool.monsters.is_empty()) {
+                let made = goal.first.iter().any(|first| first.piece == tool.item);
+                assert!(made || handed(tool.item), "{code} has no tool");
+            }
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
                 Task::Gather { monsters, .. } => (monsters, 0),
@@ -943,10 +963,7 @@ fn the_users_quests_can_be_given() {
                     assert!(there || data.worlds.is_empty(), "{code} has no world");
                     continue;
                 }
-                Task::Tool(tool) if tool.monsters.is_empty() => {
-                    assert!(!tool.supply.things.is_empty(), "{code} has no tool");
-                    continue;
-                }
+                Task::Tool(tool) if tool.monsters.is_empty() => continue,
                 Task::Tool(tool) => (&tool.monsters, 0),
                 Task::Catch(trap) => {
                     assert!(placed(&trap.monster), "{code} has no monster");
@@ -1315,6 +1332,7 @@ fn the_list_says_what_the_texts_leave_open() {
 fn a_quest_can_be_for_kills_of_characters() {
     let goal = Goal {
         line: format!("SN_CON_{WEASELS}"),
+        first: Vec::new(),
         task: Task::Slay {
             jobs: vec![Job::Trader, Job::Hunter],
             level: 105,
@@ -1434,6 +1452,7 @@ fn a_list_has_ten_texts_or_thirteen() {
 fn way(takes: &[Stack]) -> Goal {
     Goal {
         line: format!("SN_CON_{WEASELS}"),
+        first: Vec::new(),
         task: Task::Visit(Visit {
             npc: 7500,
             takes: takes.to_vec(),
@@ -1487,6 +1506,7 @@ fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
     let line = |end: &str| format!("SN_CON_{WEASELS}{end}");
     let errand = Goal {
         line: line(""),
+        first: Vec::new(),
         task: Task::Visit(tina),
         count: 1,
     };
@@ -1627,6 +1647,7 @@ fn the_list_says_what_a_tool_does() {
         slain: vec![],
         calls: vec![],
         piece: 3951,
+        most: None,
         captive: None,
         chance: 70,
         harder: 0,
@@ -1730,7 +1751,7 @@ fn the_list_says_what_a_tool_does() {
         assert!(of_it.all(|item| quest.owns(item)));
         let goal = &quest.goals[0];
         assert_eq!((goal.count, goal.item()), (2, Some(3951)));
-        assert_eq!(goal.tool(), Some(&tool));
+        assert!(goal.tools().eq([&tool]));
     }
 
     for (tool, said, instead) in [
@@ -1753,6 +1774,21 @@ fn the_list_says_what_a_tool_does() {
         let read = with_tool(&tool.replace(said, instead));
         assert!(read.is_err(), "{instead}");
     }
+}
+
+#[test]
+fn a_tool_can_get_the_character_another() {
+    let data = given_tool(SHEARS);
+    let quest = &data.quests()[0];
+    let goal = &quest.goals[0];
+    let tools = goal.tools().map(|tool| (tool.item, tool.piece, tool.most));
+    assert!(tools.eq([(3950, 3952, Some(1)), (3952, 3951, None)]));
+    assert_eq!(goal.item(), Some(3951));
+    assert_eq!(quest.parcel(), [(3950, 3)]);
+    assert!([3950, 3951, 3952].iter().all(|item| quest.owns(*item)));
+
+    let nowhere = format!("{SHEARS}\n{WEASELS}\t2\t{}", SHEARS.replace("=3", ""));
+    assert!(with_tool(&nowhere).is_err());
 }
 
 #[test]

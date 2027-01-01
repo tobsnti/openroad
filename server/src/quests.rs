@@ -256,6 +256,8 @@ pub enum Text {
 pub struct Goal {
     /// The key of its text in the journal.
     pub line: String,
+    /// The tools that get the character what it needs for the task.
+    pub first: Vec<Tool>,
     pub task: Task,
     /// How many kills or pieces it takes, [`u32::MAX`] where one can always bring more. One
     /// visit is enough, and so is one trial or one monster to catch.
@@ -436,8 +438,10 @@ pub struct Tool {
     pub slain: Vec<u32>,
     /// The monsters it calls, and how many of each.
     pub calls: Vec<(u32, u8)>,
-    /// What the line asks for, and what becomes of it where that is a monster.
+    /// What the line asks for, and what becomes of it where that is a monster. A tool that is
+    /// used [first](Goal::first) gets the character what it needs for that, and so many at most.
     pub piece: u32,
+    pub most: Option<u32>,
     pub captive: Option<Captive>,
     /// How many of 100 times there is a piece, how many fewer for each level that the monster in
     /// a snare is above the character, and what there can be else.
@@ -551,11 +555,13 @@ impl Goal {
         }
     }
 
-    pub fn tool(&self) -> Option<&Tool> {
-        match &self.task {
+    /// The tools that the character uses for it, the one that gets it the pieces last.
+    pub fn tools(&self) -> impl Iterator<Item = &Tool> {
+        let last = match &self.task {
             Task::Tool(tool) => Some(tool),
             _ => None,
-        }
+        };
+        self.first.iter().chain(last)
     }
 
     pub fn trap(&self) -> Option<&Trap> {
@@ -567,24 +573,22 @@ impl Goal {
 
     /// What the NPC hands over for it.
     pub fn supply(&self) -> Option<&Supply> {
-        match &self.task {
+        let other = match &self.task {
             Task::Trial(trial) => Some(&trial.supply),
-            Task::Tool(tool) => Some(&tool.supply),
             Task::Catch(trap) => Some(&trap.supply),
             _ => None,
-        }
+        };
+        let mut supplies = self.tools().map(|tool| &tool.supply).chain(other);
+        supplies.find(|supply| **supply != Supply::default())
     }
 
     /// Whether the character gets `item` for this goal alone.
     pub fn owns(&self, item: u32) -> bool {
-        let tool = self.tool();
-        let bad = tool.and_then(|tool| tool.bad.as_ref());
-        let own = [
-            tool.map(|tool| tool.item),
-            bad.map(|bad| bad.item),
-            self.item(),
-        ];
-        own.contains(&Some(item))
+        let mut tools = self.tools().flat_map(|tool| {
+            let bad = tool.bad.as_ref().map(|bad| bad.item);
+            [Some(tool.item), Some(tool.piece), bad]
+        });
+        self.item() == Some(item) || tools.any(|own| own == Some(item))
     }
 }
 
@@ -622,7 +626,7 @@ impl Quest {
 
     /// The tools that the character gets pieces with.
     pub fn tools(&self) -> impl Iterator<Item = &Tool> {
-        self.goals.iter().filter_map(Goal::tool)
+        self.goals.iter().flat_map(Goal::tools)
     }
 
     /// The traps for what the character has to catch.

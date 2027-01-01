@@ -3,7 +3,8 @@
 //! Idea: a tool calls monsters that drop the pieces ([`super::gather`]), or gives one by
 //! chance: at once, when a monster has stepped into it ([`super::snare`]), or when the
 //! character has worked with it for some seconds. Whatever it does meanwhile, even a teleport,
-//! does not matter: only the player stops the work [F OpenVSRO, e404152d5].
+//! does not matter: only the player stops the work [F OpenVSRO, e404152d5]. Some get the
+//! character another tool.
 
 use std::collections::BTreeMap;
 
@@ -70,14 +71,18 @@ struct Called {
     leaves: u64,
 }
 
+/// The tools that the character `uid` uses for what its quests still ask for, with these.
+fn in_use(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Tool)> {
+    let open = journal::open(world, uid);
+    open.flat_map(|(quest, goal)| goal.tools().map(move |tool| (quest, tool)))
+}
+
 /// The tool that `item` is for the character `uid` as long as it needs more pieces, and
 /// the quest that asks for them.
 fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
-    let mut open = journal::open(world, uid);
-    open.find_map(|(quest, goal)| {
-        let tool = goal.tool().filter(|tool| tool.item == item)?;
-        Some((quest, tool))
-    })
+    let bag = &world.player(uid)?.character.bag;
+    let lacks = |tool: &Tool| tool.most.is_none_or(|most| held(bag, tool.piece) < most);
+    in_use(world, uid).find(|(_, tool)| tool.item == item && lacks(tool))
 }
 
 /// Whether the tool `item` is gone when the character `uid` uses it now, or the key of what its
@@ -181,11 +186,10 @@ pub(super) fn sprung(world: &mut World, uid: u32, skill: u32, monster: u32) -> b
     let prey = model.and_then(|model| refdata.monster(model));
     let prey = prey.map_or(0, |prey| prey.level);
     let level = world.player(uid).map_or(0, |player| player.character.level);
-    let tool = journal::open(world, uid).find_map(|(_, goal)| {
-        let item = goal.tool()?.item;
-        (refdata.skill_of_item(item) == Some(skill)).then_some(item)
-    });
-    tool.is_some_and(|item| done(world, uid, item, prey.saturating_sub(level)))
+    let item = in_use(world, uid)
+        .map(|(_, tool)| tool.item)
+        .find(|item| refdata.skill_of_item(*item) == Some(skill));
+    item.is_some_and(|item| done(world, uid, item, prey.saturating_sub(level)))
 }
 
 /// The character `killer` killed `monster`, and with that one of the tools that go with such kills
@@ -194,14 +198,14 @@ fn turns_into_a_piece(world: &mut World, killer: u32, monster: u32) {
     let Some(monster) = world.monster(monster).map(|monster| monster.ref_id) else {
         return;
     };
-    let asks = |goal: &Goal| {
-        let tool = goal.tool();
-        tool.is_some_and(|tool| tool.slain.contains(&monster))
+    let turned = |goal: &Goal| {
+        let mut tools = goal.tools();
+        let tool = tools.find(|tool| tool.slain.contains(&monster));
+        tool.map(|tool| tool.item)
     };
-    for (id, hunters) in turns::in_turn(world, killer, asks) {
+    for (id, hunters) in turns::in_turn(world, killer, |goal| turned(goal).is_some()) {
         let mut goals = quest(world, id).into_iter().flat_map(|quest| &quest.goals);
-        let tool = goals.find(|goal| asks(goal)).and_then(Goal::tool);
-        let Some(item) = tool.map(|tool| tool.item) else {
+        let Some(item) = goals.find_map(turned) else {
             continue;
         };
         let bag = |uid: u32| world.player(uid).map(|player| &player.character.bag);

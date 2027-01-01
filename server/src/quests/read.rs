@@ -224,7 +224,10 @@ impl Tables<'_> {
         let trial = self.trial(code)?;
         let trial = trial.map(|(line, trial)| (line, Task::Trial(trial)));
         let tools = self.tools(code)?.into_iter();
-        let tools = tools.map(|(line, tool)| (line, Task::Tool(tool)));
+        let (first, tools): (Vec<_>, Vec<_>) = tools.partition(|(_, tool)| tool.most.is_some());
+        let tools = tools
+            .into_iter()
+            .map(|(line, tool)| (line, Task::Tool(tool)));
         let traps = self.traps(code)?.into_iter();
         let traps = traps.map(|(line, trap)| (line, Task::Catch(trap)));
         let kills = self.kills(row)?.map(|task| (1, task));
@@ -257,6 +260,13 @@ impl Tables<'_> {
         let from = contents.least_level;
         let from = from.unwrap_or(row.required_level.saturating_sub(EARLY));
         let taker = self.taker(code, from, &before)?;
+        let mut goals = self.goals(row, &before, entry.monsters, tasks)?;
+        for (line, tool) in first {
+            let goal = usize::from(line).checked_sub(1);
+            let goal = goal.and_then(|goal| goals.get_mut(goal));
+            let goal = goal.ok_or_else(|| format!("it has no line {line}"))?;
+            goal.first.push(tool);
+        }
         let (limit, places) = self.times(code)?;
         let quest = Quest {
             id,
@@ -271,7 +281,7 @@ impl Tables<'_> {
             payer,
             texts,
             answers: self.answers(code)?,
-            goals: self.goals(row, &before, entry.monsters, tasks)?,
+            goals,
             drops: self.drops(code)?,
             after: taker.after,
             instead: taker.instead,
@@ -317,6 +327,7 @@ impl Tables<'_> {
             level: row.required_level,
             goals: vec![Goal {
                 line: line.clone(),
+                first: Vec::new(),
                 task: Task::Gather { monsters, item },
                 count: u32::MAX,
             }],
@@ -490,8 +501,8 @@ impl Tables<'_> {
         read().ok_or_else(|| format!("no monster comes up as {column}"))
     }
 
-    /// The tools that the list has for the quest `code`, by the numbers of their goals.
-    fn tools(&self, code: &str) -> Result<BTreeMap<u8, Tool>, String> {
+    /// The tools that the list has for the quest `code`, with the numbers of their goals.
+    fn tools(&self, code: &str) -> Result<Vec<(u8, Tool)>, String> {
         let rows = self.tools.get(code).into_iter().flatten();
         let tools = rows.map(|row| {
             let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, captive, says @ ..] =
@@ -532,6 +543,10 @@ impl Tables<'_> {
             let texts = texts.map_err(|texts| format!("{} texts of a tool", texts.len()))?;
             let text = |said: &str| (said != "0").then(|| self.key(code, said)).transpose();
             let [elsewhere, enough, failed, no_room, told, found, gained, alone] = texts.map(text);
+            let (piece, most) = match piece.split_once('=') {
+                Some((piece, most)) => (piece, Some(whole(most)?)),
+                None => (piece, None),
+            };
             let (chance, harder) = chance.split_once('-').unwrap_or((chance, "0"));
             let chance = whole(chance)?;
             let (told, rest) = (told?, 100_u8.saturating_sub(chance));
@@ -551,6 +566,7 @@ impl Tables<'_> {
                 slain: models(slain)?,
                 calls: calls?,
                 piece: self.item(piece)?,
+                most,
                 captive: listed(captive)
                     .map(|column| self.captive(code, column))
                     .transpose()?,
@@ -805,6 +821,7 @@ impl Tables<'_> {
             let goal = match tasks.remove(&number) {
                 Some(task) => Goal {
                     line: (*line).to_owned(),
+                    first: Vec::new(),
                     count: match task {
                         Task::Tool(_) => self.pieces(line)?,
                         Task::Slay { .. } => self.deaths(line)?,
@@ -929,6 +946,7 @@ impl Tables<'_> {
             let rarity = rarities.get(at).copied().flatten();
             goals.push(Goal {
                 line: line.to_owned(),
+                first: Vec::new(),
                 task: match item {
                     Some(item) => Task::Gather { monsters, item },
                     None => Task::Hunt { monsters, rarity },

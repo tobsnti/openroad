@@ -25,18 +25,17 @@ const CHANCE: f32 = 50.0;
 /// What a `monster`, its ref and its rarity, drops for the `goal`, if it does. Those that a tool
 /// calls have what there is with it, so many of 100 times.
 fn dropped(goal: &Goal, (monster, rarity): (u32, u8)) -> Option<(u32, Option<u8>)> {
-    match &goal.task {
-        Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, None)),
-        Task::Tool(tool) if tool.monsters.contains(&monster) => {
-            let its = tool.rarity.is_none_or(|asked| asked == rarity & 0x0F);
-            its.then_some((tool.item, None))
-        }
-        Task::Tool(tool) => {
-            let called = tool.calls.iter().any(|(called, _)| *called == monster);
-            called.then_some((tool.piece, Some(tool.chance)))
-        }
-        _ => None,
+    if let Task::Gather { monsters, item } = &goal.task {
+        return monsters.contains(&monster).then_some((*item, None));
     }
+    goal.tools().find_map(|tool| {
+        if tool.monsters.contains(&monster) {
+            let its = tool.rarity.is_none_or(|asked| asked == rarity & 0x0F);
+            return its.then_some((tool.item, None));
+        }
+        let called = tool.calls.iter().any(|(called, _)| *called == monster);
+        called.then_some((tool.piece, Some(tool.chance)))
+    })
 }
 
 /// How many of 100 monsters of the model `monster` drop something for the `quest`.

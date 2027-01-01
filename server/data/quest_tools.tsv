@@ -13,7 +13,8 @@
 #   into a piece when the character kills a monster, and it does nothing else: only these.
 # calls: the monsters that come up beside the character and drop the pieces, with a + between them and
 #   after a = how many of each, if it is not one. With - the character gets the piece at once.
-# piece: what the line asks for.
+# piece: what the line asks for. Where the character needs another tool for that, which this one gets
+#   it, that one, and after a = how many of them it can have at most.
 # chance: how many of 100 times there is a piece, and after a - how many fewer for each level that the
 #   monster in a snare is above the character.
 # bad: what there is the other times, or - for nothing. After a = stands how many of 100 times, where
@@ -55,3 +56,5 @@ QNO_CA_GORIA_6	1	ITEM_QNO_CA_GORIA_6_01=5	-	-	-	ITEM_QNO_CA_GORIA_6_02	50-3	-	0	
 QNO_EU_EASTEU_1	2	ITEM_QNO_EU_EASTEU_3_02=0	-	27211 249 24 759 200	-	ITEM_QNO_EU_EASTEU_1_02	50	-	10	9,11,12,10,0	-	4	-	-
 QNO_EU_IVY_2	1	ITEM_QNO_EU_IVY_2_03	MOB_AM_SOLDIER	25950 253 85 449 600	-	ITEM_QNO_EU_IVY_2_02	50	-	10	9,0,10,15,0	-	-	-	-
 QNO_CA_GORIA_2	1	ITEM_QNO_CA_GORIA_2_01=70	-	MOB_CA_GOLEM_CLON	-	ITEM_QNO_CA_GORIA_2_02	100	-	0	0,0,0,8,0	-	-	-	-
+QNO_EU_EASTEU_19	1	ITEM_QNO_EU_EASTEU_19_03=30	-	25420 126 -41 1863 400	-	ITEM_QNO_EU_EASTEU_19_01=20	100	-	10	12,0,0,11,0	-	7>8>9	14	10
+QNO_EU_EASTEU_19	1	ITEM_QNO_EU_EASTEU_19_01=0	-	25420 126 -41 1863 400	MOB_QT_01_LADON	ITEM_QNO_EU_EASTEU_19_02	50	-	0	13,0,0,0,0	-	-	-	-

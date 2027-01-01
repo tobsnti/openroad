@@ -11,7 +11,7 @@ use crate::features::testing::client::select;
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{arrive, depart};
 use crate::placed::Dropped;
-use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE, STONE};
+use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE, SHEARS, STONE};
 use crate::sight;
 use crate::store::{Item, BAG_START};
 use crate::walk::distance;
@@ -254,6 +254,25 @@ fn a_tool_can_call_monsters() {
     assert_eq!(wolves(&world).len(), 2);
     steps(&mut world, 2 * STEPS_PER_SECOND);
     assert!(wolves(&world).is_empty());
+}
+
+/// The shears get the hero a rag, but none while it has one, and a rag calls the wolf with the
+/// skin. Who has rags left gets new shears all the same.
+#[test]
+fn a_tool_can_get_the_hero_another() {
+    let (mut world, s, uid) = skinner(SHEARS, &[(TOOL, 2)]);
+    uses(&mut world, s);
+    steps(&mut world, 11 * STEPS_PER_SECOND);
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (RAG, 1)]);
+    assert_eq!(uses(&mut world, s), refused(cannot()));
+
+    fill(&mut world, uid, &[(RAG, 2)]);
+    uses(&mut world, s);
+    let skin = (uid, Item::one(0, SKIN));
+    assert_eq!(world.more_drops(uid, wolves(&world)[0]), [skin]);
+    assert_eq!(bag(&world, uid), [(RAG, 1)]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("12")]);
 }
 
 /// It does so only for who has none left, and if there is room for it.
