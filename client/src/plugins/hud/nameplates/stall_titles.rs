@@ -3,7 +3,8 @@
 //! Idea: `update_nameplates` has laid every plate at its head, and its order is kept here. The
 //! nearest title takes its own place, and each further one that would cover one already placed
 //! goes up over it, by its `UiTransform` alone, so that no layout runs again. The places taken are
-//! kept in rows as high as a line, so a title is compared with three rows and not with all.
+//! kept in rows as high as a line, so a title is compared with three rows and not with all. The
+//! names and the guilds of all plates are taken from the start, as they do not move.
 //! Farther titles are smaller, and the one under the pointer lies on top in full size.
 //!
 //! A stated deviation (ADR 0009): the original draws each title over its owner, whatever it covers
@@ -38,8 +39,6 @@ const GLIDE: f32 = 10.0;
 pub(super) struct StallTitle {
     /// Its line over the name, 0 for the lowest.
     pub line: usize,
-    /// The bottom centre of the plate, in UI pixels.
-    pub at: Vec2,
     /// `Label::rank`: the distance from the own character, 0 for who is picked.
     pub rank: f32,
 }
@@ -57,15 +56,20 @@ fn scale_at(distance: f32) -> f32 {
     1.0 + (FAR_SCALE - 1.0) * far.clamp(0.0, 1.0)
 }
 
-/// How far each title goes up, all of them one line high and the nearest first.
-fn rises(titles: &[Rect]) -> Vec<f32> {
+/// How far each title goes up over the `names` and the nearer titles. All are at most one line
+/// high, and the nearest title is the first.
+fn rises(names: &[Rect], titles: &[Rect]) -> Vec<f32> {
+    let row_of = |place: &Rect| (place.min.y / LINE_RISE).floor() as i32;
     let mut rows: HashMap<i32, Vec<Rect>> = HashMap::default();
+    for name in names {
+        rows.entry(row_of(name)).or_default().push(*name);
+    }
     let mut rise_of = |title: &Rect| {
         let mut rise = 0.0_f32;
         for _ in 0..MAX_STEPS {
             let up = Vec2::Y * rise;
             let place = Rect::from_corners(title.min - up, title.max - up);
-            let row = (place.min.y / LINE_RISE).floor() as i32;
+            let row = row_of(&place);
             let near = (row - 1..=row + 1)
                 .filter_map(|row| rows.get(&row))
                 .flatten();
@@ -98,21 +102,30 @@ pub(super) fn spread_stall_titles(
     mut commands: Commands,
 ) {
     let size = |node: &ComputedNode| node.size * node.inverse_scale_factor;
-    let mut titles = Vec::new();
+    let (mut names, mut titles) = (Vec::new(), Vec::new());
     if config.hud.spread_stall_titles {
         for (plate, name) in &plates {
-            let (Some(owner), Some(stall)) = (plate.of, &plate.stall) else {
+            let Some(owner) = plate.of else {
                 continue;
             };
-            let text = plate.above[stall.line];
-            let Ok((.., node, _)) = texts.get(text) else {
-                continue;
-            };
-            let scale = scale_at(stall.rank);
-            let half = Vec2::new(size(node).x * scale, LINE_RISE) / 2.0;
-            let up = size(name).y + stall.line as f32 * LINE_RISE + half.y;
-            let place = Rect::from_center_half_size(stall.at - Vec2::Y * up, half);
-            titles.push((stall.rank, owner, text, scale, place));
+            let name = size(name);
+            let middle = plate.at - Vec2::Y * name.y / 2.0;
+            let height = name.y.min(LINE_RISE);
+            names.push(Rect::from_center_size(middle, Vec2::new(name.x, height)));
+            for (line, text) in plate.above.into_iter().enumerate() {
+                let Ok((.., node, _)) = texts.get(text) else {
+                    continue;
+                };
+                let stall = plate.stall.as_ref().filter(|stall| stall.line == line);
+                let scale = stall.map_or(1.0, |stall| scale_at(stall.rank));
+                let half = Vec2::new(size(node).x * scale, LINE_RISE) / 2.0;
+                let up = name.y + line as f32 * LINE_RISE + half.y;
+                let place = Rect::from_center_half_size(plate.at - Vec2::Y * up, half);
+                match stall {
+                    Some(stall) => titles.push((stall.rank, owner, text, scale, place)),
+                    None => names.push(place),
+                }
+            }
         }
     }
     titles.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -121,7 +134,7 @@ pub(super) fn spread_stall_titles(
     let mut pointer = screen.cursor();
     let mut drawn: EntityHashMap<Drawn> = EntityHashMap::default();
     let mut now: EntityHashMap<f32> = EntityHashMap::default();
-    for ((_, owner, text, scale, place), goal) in titles.into_iter().zip(rises(&places)) {
+    for ((_, owner, text, scale, place), goal) in titles.into_iter().zip(rises(&names, &places)) {
         let mut rise = last.get(&owner).copied().unwrap_or(goal);
         rise.smooth_nudge(&goal, GLIDE, time.delta_secs());
         if (goal - rise).abs() < 0.5 {
@@ -179,20 +192,29 @@ mod tests {
     #[test]
     fn who_covers_a_nearer_title_goes_up_over_it() {
         let own_places = [title(100.0, 300.0), title(200.0, 300.0)];
-        assert_eq!(rises(&own_places), [0.0, 0.0]);
+        assert_eq!(rises(&[], &own_places), [0.0, 0.0]);
 
         let near = title(100.0, 300.0);
         let titles = [near, title(120.0, 305.0), title(90.0, 295.0)];
-        assert_eq!(rises(&titles), [0.0, 25.0, 35.0]);
+        assert_eq!(rises(&[], &titles), [0.0, 25.0, 35.0]);
+    }
+
+    /// A name that only touches the title from below is that of its owner.
+    #[test]
+    fn a_title_goes_up_over_the_name_of_another() {
+        let own_name = title(100.0, 320.0);
+        let titles = [title(100.0, 300.0)];
+        assert_eq!(rises(&[own_name], &titles), [0.0]);
+        assert_eq!(rises(&[own_name, title(150.0, 295.0)], &titles), [25.0]);
     }
 
     #[test]
     fn no_title_leaves_the_screen_or_goes_far_from_its_owner() {
-        let crowd = rises(&[title(100.0, 500.0); 100]);
+        let crowd = rises(&[], &[title(100.0, 500.0); 100]);
         assert_eq!(crowd.iter().filter(|rise| **rise > 0.0).count(), 6);
         assert!(crowd.iter().all(|rise| *rise <= MAX_RISE));
 
-        assert_eq!(rises(&[title(100.0, 15.0); 2]), [0.0, 0.0]);
+        assert_eq!(rises(&[], &[title(100.0, 15.0); 2]), [0.0, 0.0]);
     }
 
     /// Two stalls in the same place, with the pointer on the title of the farther one.
@@ -220,9 +242,9 @@ mod tests {
             let owner = world.spawn_empty().id();
             let mut plate = world.get_mut::<Nameplate>(slots[i]).expect("a slot");
             plate.of = Some(owner);
+            plate.at = Vec2::new(400.0, 300.0);
             plate.stall = Some(StallTitle {
                 line: 0,
-                at: Vec2::new(400.0, 300.0),
                 rank: [0.0, MAX_DISTANCE][i],
             });
             let text = plate.above[0];

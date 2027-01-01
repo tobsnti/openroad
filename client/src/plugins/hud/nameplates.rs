@@ -207,6 +207,8 @@ pub struct Nameplate {
     of: Option<Entity>,
     /// What moves with the head.
     anchor: Entity,
+    /// Where it was laid: the bottom centre of the plate, in UI pixels.
+    at: Vec2,
     /// The texts over the name, the lowest first.
     above: [Entity; 2],
     /// The title of the stall among them.
@@ -585,6 +587,7 @@ pub fn spawn_nameplate_pool(
                 Nameplate {
                     of: None,
                     anchor,
+                    at: Vec2::ZERO,
                     above,
                     stall: None,
                     crests,
@@ -971,7 +974,6 @@ pub fn update_nameplates(
         plate.stall = label.as_ref().and_then(|label| {
             Some(StallTitle {
                 line: label.stall_line?,
-                at: label.at,
                 rank: label.rank,
             })
         });
@@ -999,6 +1001,7 @@ pub fn update_nameplates(
         };
         if let Ok((mut transform, mut z, mut order, _)) = roots.get_mut(plate.anchor) {
             move_ui_node(&mut transform, label.at);
+            plate.at = label.at;
             let first = label.rank == 0.0;
             z.set_if_neq(if first {
                 layer::OWN_NAMEPLATE
