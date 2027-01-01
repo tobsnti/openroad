@@ -140,7 +140,7 @@ this says [ADR 0016](../adrs/adr-0016-feature-modules.md).
 - How far it is says `distance` in `server/src/walk.rs`. What is in the way says
   `server/src/ground.rs`, by the rules of `sro_nav`.
 - The world is cut into squares. A character sees its own and the eight around it
-  (`server/src/sight.rs`). The world knows which client was shown what (`server/src/shown.rs`), and
+  (`server/src/sight.rs`, [ADR 0029](../adrs/adr-0029-sight-is-nine-squares.md)). The world knows which client was shown what (`server/src/shown.rs`), and
   what happens to something goes to these clients only (`World::observers`).
 
 ## What is stored
