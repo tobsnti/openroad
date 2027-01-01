@@ -91,7 +91,7 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 |---|---|
 | 0001 | Rust and Bevy |
 | 0002 | PK2 access and the v1.188 basis |
-| 0003 | Networking and non-circumvention |
+| 0003 | Networking on public protocol knowledge |
 | 0004 | User-supplied assets and install location |
 | 0005 | Launcher GUI framework (iced) |
 | 0006 | Floating world origin |

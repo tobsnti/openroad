@@ -12,6 +12,3 @@ cargo run -p client
 - How it is built, feature by feature: [`../docs/README.md`](../docs/README.md)
 - How a feature hangs itself in: [`../docs/client-features.md`](../docs/client-features.md)
 - What to check before a pull request: [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
-
-Licence: GPL-3.0-or-later, like the rest of the repository
-([`../LICENSE`](../LICENSE), [`../THIRD-PARTY.md`](../THIRD-PARTY.md)).

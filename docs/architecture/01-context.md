@@ -81,10 +81,10 @@ How to set up the client is in [`RUNNING.md`](../RUNNING.md), what becomes of th
 
 ## What it does not do
 
-- **It brings no game content.** No art, no texts, no tables, no key, no link to any of them.
-- **It is no way around a protection.** It is made for servers that you run yourself or may use,
-  and is never tested against an official one
-  ([ADR 0003](../adrs/adr-0003-networking-and-non-circumvention.md)).
+- **It brings no game content.** Art, texts, tables and the key come from the player's own
+  installation.
+- **It is made for a server of your own.** Nothing here is tested against a live official one
+  ([ADR 0003](../adrs/adr-0003-public-protocol-knowledge.md)).
 - **It speaks one version of the game, v1.188**
   ([ADR 0002](../adrs/adr-0002-pk2-access-and-v1188-basis.md)).
 - **One process serves one world.** Gateway, agent and world run together, and a world is not
