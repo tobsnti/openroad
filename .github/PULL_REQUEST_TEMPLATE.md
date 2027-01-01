@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- What does this change do, and why? Link the issue: Closes #NN / Part of #NN. -->
+<!-- What does this change do, and why? Does it belong to something larger? Part of #NN. -->
 
 ## Evidence
 
