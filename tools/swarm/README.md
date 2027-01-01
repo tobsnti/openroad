@@ -20,7 +20,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - `--pause-ms` (default 50 = 20 log-ins a second) spaces the log-ins: the handshake has a time limit. `--hold` is how long the last bot acts.
 - One line a second: `t=… in_world=… failed=… packets_in=… packets_out=… bytes_in=… bytes_out=…` (bytes on the wire of the agent connections, since the start), and in a fight `standing=[…]`, how many of each side live. At the end the first failures, how often each reason came (`failures <count>: <why>`; a failure in the log-in names its part, `probe`, `gateway`, `agent` or `join`, and one that ends a bot in the world starts with `in the world`), the actions drawn and the log-in times (min/median/p99/max).
 - If the admin socket fails during the run, one line says why at once (`the monsters: …`, `the jobs: …` or `the skills: …`) and `failed` goes up by one: from then on the bots go by what it said last.
-- The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
+- The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address, `BENCH_CAPACITY` that of 1 000 per listener.
 
 ## Scene file
 Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Seven things may stand in it, alone or together:
@@ -126,7 +126,7 @@ A server on the same machine (a development build, 33.3 ms steps, 12 047 monster
 - All 20 were in the world 1.0 to 1.2 s after the first connection; no log-in failed. Per bot, gateway 20 / 28 / 114 ms and agent 0 / 3 / 118 ms (minimum / median / maximum).
 - The server's step took 0.10 ms at the median and 0.2 to 0.5 ms at the 99th percentile, at most 1.7 ms, of 33.3 ms; its step thread was 0 to 1 % busy. About 210 packets a second came in at the bots.
 - The swarm process held 9 MB and used less than 1 % of a core. Memory of the server is not given: under memory pressure the system compresses it, and the resident size then says little.
-Larger numbers (100, 300 bots) are not measured yet.
+Runs with 100 to 3 000 bots are in [`docs/capacity.md`](../../docs/capacity.md).
 
 The Battle Arena (`szenen/arena.toml`) on 2027-01-01, server 6caaa4c1c, with the game's whole world: 16 bots of level 20 with sword, shield and armour (1 398 life), in two matches of four against four at a time.
 - All 16 came from registering to the way home. They were told their reward 285 s after they had come in, and 15 s later they were home.
