@@ -103,7 +103,9 @@ impl Battle<'_, '_> {
         }
         let guild = self.roster.data.as_ref().ok_or(NO_RIGHT)?;
         if kind == StructureKind::CommandPost {
-            if self.war.is_defended_by(guild.guild_id) {
+            // Who holds a fortress, be it another one, attacks none.
+            let holds = self.holders.held_by(&guild.name).is_some();
+            if holds || self.war.is_defended_by(guild.guild_id) {
                 return Err(DEFENDS);
             }
         } else if self.holders.of(fortress_id).map(|holder| &holder.guild) != Some(&guild.name) {
@@ -546,9 +548,12 @@ mod tests {
         assert_eq!(refusal(BARRICADE, elsewhere), [NO_FORTRESS]);
         let peace = |world: &mut World| world.resource_mut::<FortressWar>().on = false;
         assert_eq!(refusal(BARRICADE, peace), [NO_WAR]);
+        let holds = |_: &mut World| ();
+        assert_eq!(refusal(COMMAND_POST, holds), [DEFENDS]);
         let defends = |world: &mut World| {
             let war = world.remove_resource::<FortressWar>().unwrap();
             world.insert_resource(war.with_defenders([record().guild_id]));
+            world.insert_resource(FortressHolders::with(1, "Others", "Other"));
         };
         assert_eq!(refusal(COMMAND_POST, defends), [DEFENDS]);
         let attacks = |world: &mut World| {
