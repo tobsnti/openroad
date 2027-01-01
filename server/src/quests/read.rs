@@ -462,13 +462,17 @@ impl Tables<'_> {
             let (monsters, rarity) = rarity(monsters)?;
             let monsters = parts(monsters, '+').map(|code| self.monster(code));
             let monsters: Result<Vec<_>, String> = monsters.collect();
-            let on = places.split_once(' ').filter(|(on, _)| on.starts_with("MOB_"));
-            let places = if on.is_some() { "-" } else { places };
-            let on = on.map(|(on, reach)| {
-                let on = on.split('+').map(|code| self.monster(code));
-                let on: Result<Vec<_>, String> = on.collect();
-                Ok::<_, String>((on?.concat(), whole(reach)?))
-            });
+            let (on, slain, places) = match places.split_once(' ') {
+                Some((on, reach)) if on.starts_with("MOB_") => (Some((on, reach)), "-", "-"),
+                None if places.starts_with("MOB_") => (None, places, "-"),
+                _ => (None, "-", places),
+            };
+            let models = |codes| {
+                let models = parts(codes, '+').map(|code| self.monster(code));
+                let models: Result<Vec<_>, String> = models.collect();
+                models.map(|models| models.concat())
+            };
+            let on = on.map(|(on, reach)| Ok::<_, String>((models(on)?, whole(reach)?)));
             let places = parts(places, '/').map(|column| {
                 let place = place(column).map(|(place, [reach])| (place, reach));
                 place.ok_or_else(|| format!("no place is {column}"))
@@ -502,6 +506,7 @@ impl Tables<'_> {
                 supply: self.supply(code, given, says)?,
                 places: places.collect::<Result<_, _>>()?,
                 on: on.transpose()?,
+                slain: models(slain)?,
                 calls: calls?,
                 piece: self.item(piece)?,
                 captive: listed(captive)

@@ -11,7 +11,7 @@ use crate::features::testing::client::select;
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{arrive, depart};
 use crate::placed::Dropped;
-use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE};
+use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE, STONE};
 use crate::sight;
 use crate::store::{Item, BAG_START};
 use crate::walk::distance;
@@ -275,6 +275,29 @@ fn an_npc_hands_over_its_tool_once_more() {
     assert_eq!(bag(&world, uid), [(TOOL, 1)]);
     talk(&mut world, s);
     assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
+}
+
+/// The stones turn into the two skins of the wolves that the hero kills, if there is room for
+/// them. They cannot be used.
+#[test]
+fn a_kill_can_turn_a_tool_into_a_piece() {
+    let (mut world, s, uid) = skinner(STONE, &[(TOOL, 3)]);
+    assert_eq!(uses(&mut world, s), refused(cannot()));
+    kill(&mut world, s, uid, 1936);
+    assert_eq!(bag(&world, uid), [(TOOL, 3)]);
+
+    let slots = world.player(uid).unwrap().character.free_slots().count();
+    let mut full = vec![(POTION, 1); slots + 1];
+    full[0] = (TOOL, 3);
+    fill(&mut world, uid, &full);
+    assert!(kill(&mut world, s, uid, WOLF).contains(&notice("11")));
+    assert_eq!(bag(&world, uid), full);
+
+    fill(&mut world, uid, &[(TOOL, 3)]);
+    for _ in 0..3 {
+        kill(&mut world, s, uid, WOLF);
+    }
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (SKIN, 2)]);
 }
 
 /// The soldier has no horn himself, and says so until the hero has one.

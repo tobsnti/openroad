@@ -459,6 +459,10 @@ pub(crate) const CHARM: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tMOB_CH_GYO_CLON+MO
     MOB_EU_BARUSWOLF_CLON 300\t-\tITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t\
     8,9,0,0,0,10\t-\t-\t-\t-";
 
+/// One more, a stone that turns into a skin when a wolf dies. The soldier hands three over.
+pub(crate) const STONE: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\tMOB_EU_BARUSWOLF_CLON\t-\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t0,9,0,11,0\t-\t-\t-\t-";
+
 /// One more, a cage that takes a wolf alive and lies on the ground like the snare: the hero has a
 /// wolf in it for 20 minutes, which one more comes to free every minute. It is less often that one
 /// above the hero is caught. He uses it with others only.
@@ -1592,6 +1596,7 @@ fn the_list_says_what_a_tool_does() {
         supply: Supply::default(),
         places: vec![(place, 100.0), (Position::at(25001, 1.0, 2.0, 3.0), 40.0)],
         on: None,
+        slain: vec![],
         calls: vec![],
         piece: 3951,
         captive: None,

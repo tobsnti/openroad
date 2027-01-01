@@ -14,10 +14,10 @@ use packets::agent::quest::{
 
 use super::catch::{self, NO_TARGET};
 use super::foe::come_up;
-use super::{journal, snare, trial, turns};
+use super::{journal, quest, snare, trial, turns};
 use crate::features::combat::api::stands;
-use crate::features::inventory::api::{stow, tell_given, GIVEN};
-use crate::quests::{Foe, Quest, Tool};
+use crate::features::inventory::api::{held, stow, take, tell_given, tell_left, GIVEN};
+use crate::quests::{Foe, Goal, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
 use crate::store::Item;
 use crate::tick::{Stage, STEPS_PER_SECOND};
@@ -29,6 +29,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.item_tells((3, 3, 9, 0), may, used);
     r.snares(may, used);
     r.handle(stop, Phases::GAME);
+    r.on_kill(turns_into_a_piece);
     r.on_kill(|world, _, uid| forget(world, uid));
     r.on_dismiss(forget);
     r.on_items(found);
@@ -101,7 +102,7 @@ fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     let mut called = tools.called.values();
     // Who still has the tool would call one monster after the other.
     let waits = tool.stays() && called.any(|called| called.by == character.id);
-    if waits || tools.works.contains_key(&character.id) {
+    if waits || !tool.slain.is_empty() || tools.works.contains_key(&character.id) {
         return Err(CANNOT);
     }
     let alone = tool.alone.as_deref();
@@ -181,6 +182,39 @@ pub(super) fn sprung(world: &mut World, uid: u32, skill: u32, monster: u32) -> b
         (refdata.skill_of_item(item) == Some(skill)).then_some(item)
     });
     tool.is_some_and(|item| done(world, uid, item, prey.saturating_sub(level)))
+}
+
+/// The character `killer` killed `monster`, and with that one of the tools that go with such kills
+/// is a piece: that of who is next in turn and has one.
+fn turns_into_a_piece(world: &mut World, killer: u32, monster: u32) {
+    let Some(monster) = world.monster(monster).map(|monster| monster.ref_id) else {
+        return;
+    };
+    let asks = |goal: &Goal| {
+        let tool = goal.tool();
+        tool.is_some_and(|tool| tool.slain.contains(&monster))
+    };
+    for (id, hunters) in turns::in_turn(world, killer, asks) {
+        let mut goals = quest(world, id).into_iter().flat_map(|quest| &quest.goals);
+        let tool = goals.find(|goal| asks(goal)).and_then(Goal::tool);
+        let Some(item) = tool.map(|tool| tool.item) else {
+            continue;
+        };
+        let bag = |uid: u32| world.player(uid).map(|player| &player.character.bag);
+        let has = |uid: &u32| bag(*uid).is_some_and(|bag| held(bag, item) > 0);
+        let Some(uid) = hunters.into_iter().find(has) else {
+            continue;
+        };
+        let Some(session) = world.session_of(uid) else {
+            continue;
+        };
+        if done(world, uid, item, 0) {
+            for left in take(world, uid, item, 1) {
+                tell_left(world, session, &left, 0);
+            }
+            turns::had_turn(world, id, uid);
+        }
+    }
 }
 
 /// What the character `uid` used the tool `item` for comes, if it still needs that, on a monster

@@ -402,6 +402,9 @@ pub struct Tool {
     /// The monsters that it works on, and how far from one the character may be, which has
     /// selected it.
     pub on: Option<(Vec<u32>, f32)>,
+    /// The monsters of which each turns one of it into a piece when the character kills it. It
+    /// cannot be used then.
+    pub slain: Vec<u32>,
     /// The monsters it calls, and how many of each.
     pub calls: Vec<(u32, u8)>,
     /// What the line asks for, and what becomes of it where that is a monster.
