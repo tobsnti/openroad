@@ -2,6 +2,7 @@
 
 mod abandon;
 mod answers;
+mod cage;
 mod catch;
 mod collection;
 mod gather;

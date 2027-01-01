@@ -441,23 +441,30 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
 /// rag.
 pub(crate) const KNIFE: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tMOB_CH_GYO_CLON+MOB_CH_GYO\t\
     25000 350 0 1419 100/25001 1 2 3 40\t-\tITEM_QNO_CH_SOLDIER_EA1_1_02\t70\t\
-    ITEM_QNO_EU_SPECIAL_1_01\t10\t8,9,0,11,10\t-\t-\t-";
+    ITEM_QNO_EU_SPECIAL_1_01\t10\t8,9,0,11,10\t-\t-\t-\t-";
 
 /// Another, which the soldier hands over, and once more to who has none left. It calls two
 /// wolves that have a skin.
 pub(crate) const HORN: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t-\tMOB_EU_BARUSWOLF_CLON=2\t\
-    ITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t0,9,0,0,0\t12\t13\t-";
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t0,9,0,0,0\t-\t12\t13\t-";
 
 /// One more, a snare: the soldier hands three over, and once more on another day. What steps
 /// into it gives a skin 2 of 100 times and a rag 28 times.
 pub(crate) const NET: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\t-\t-\t\
-    ITEM_QNO_CH_SOLDIER_EA1_1_02\t2\tITEM_QNO_EU_SPECIAL_1_01=28\t0\t0,9,10,11,8\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t2\tITEM_QNO_EU_SPECIAL_1_01=28\t0\t0,9,10,11,8\t-\t\
     12\t13\t14";
 
 /// One more, a charm that weasels drop. The hero has a skin when it uses that on a wolf.
 pub(crate) const CHARM: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tMOB_CH_GYO_CLON+MOB_CH_GYO\t\
     MOB_EU_BARUSWOLF_CLON 300\t-\tITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t\
-    8,9,0,0,0,10\t-\t-\t-";
+    8,9,0,0,0,10\t-\t-\t-\t-";
+
+/// One more, a cage that takes a wolf alive and lies on the ground like the snare: the hero has a
+/// wolf in it for 20 minutes, which one more comes to free every minute. It is less often that one
+/// above the hero is caught. He uses it with others only.
+pub(crate) const CAGE: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\t-\t-\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t50-3\t-\t0\t0,9,10,11,0,0,8,14\t\
+    20 7,12,13,14 MOB_EU_BARUSWOLF_CLON\t12\t13\t-";
 
 /// The three where the soldier wants two skins, which the hero gets with the `tool`.
 pub(crate) fn given_tool(tool: &str) -> RefData {
@@ -1514,12 +1521,15 @@ fn the_list_says_what_a_tool_does() {
     let knife = Tool {
         item: 3950,
         monsters: vec![1936, 1937],
+        rarity: None,
         supply: Supply::default(),
         places: vec![(place, 100.0), (Position::at(25001, 1.0, 2.0, 3.0), 40.0)],
         on: None,
         calls: vec![],
         piece: 3951,
+        captive: None,
         chance: 70,
+        harder: 0,
         bad: Some(Bad {
             item: 3952,
             chance: 30,
@@ -1531,6 +1541,8 @@ fn the_list_says_what_a_tool_does() {
         failed: None,
         no_room: text(11),
         found: None,
+        gained: None,
+        alone: None,
     };
     let horn = Tool {
         monsters: vec![],
@@ -1576,7 +1588,40 @@ fn the_list_says_what_a_tool_does() {
         found: text(10),
         ..knife.clone()
     };
-    for (row, tool) in [(KNIFE, knife), (HORN, horn), (NET, net), (CHARM, charm)] {
+    let said = |number| speech(WEASELS, &[number]).concat();
+    let cage = Tool {
+        supply: Supply {
+            tomorrow: vec![],
+            ..net.supply.clone()
+        },
+        captive: Some(Captive {
+            minutes: 20,
+            ten: said(7),
+            five: said(12),
+            over: said(13),
+            owner_died: said(14),
+            guard: Some(5854),
+        }),
+        chance: 50,
+        harder: 3,
+        bad: None,
+        gained: text(8),
+        alone: text(14),
+        ..net.clone()
+    };
+    let champion = KNIFE.replace("+MOB_CH_GYO\t", "+MOB_CH_GYO=champion\t");
+    let of_champions = Tool {
+        rarity: Some(1),
+        ..knife.clone()
+    };
+    for (row, tool) in [
+        (KNIFE, knife),
+        (champion.as_str(), of_champions),
+        (HORN, horn),
+        (NET, net),
+        (CHARM, charm),
+        (CAGE, cage),
+    ] {
         let data = given_tool(row);
         let quest = &data.quests()[0];
         assert_eq!(quest.parcel(), tool.supply.things);
@@ -1595,10 +1640,14 @@ fn the_list_says_what_a_tool_does() {
         (KNIFE, "8,9,0,11,10", "8,9,0,11"),
         (KNIFE, "8,9,0,11,10", "8,9,0,11,15"),
         (KNIFE, "SPECIAL_1_01", "SPECIAL_1_01=x"),
-        (KNIFE, "\t-\t-", "\t12\t-"),
+        (KNIFE, "\t-\t-\t-", "\t-\t12\t-"),
         (CHARM, " 300", ""),
         (CHARM, "BARUSWOLF", "NOBODY"),
         (CHARM, "0,10\t", "0,15\t"),
+        (CAGE, "50-3", "50-x"),
+        (CAGE, "20 7,", "7,"),
+        (CAGE, "7,12,13,14 ", "7,12,13 "),
+        (CAGE, " MOB_EU_BARUSWOLF", " MOB_EU_NOBODY"),
     ] {
         assert!(tool.contains(said), "{said}");
         let read = with_tool(&tool.replace(said, instead));

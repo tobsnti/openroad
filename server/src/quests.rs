@@ -374,8 +374,10 @@ pub struct Drops {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
     pub item: u32,
-    /// The monsters that drop it, as long as there are pieces to get.
+    /// The monsters that drop it, as long as there are pieces to get, and the rarity that they
+    /// must have, if only those do.
     pub monsters: Vec<u32>,
+    pub rarity: Option<u8>,
     /// What the NPC hands over where no monster drops it.
     pub supply: Supply,
     /// The places where it works, and how far from there it does. It works anywhere if

@@ -450,6 +450,7 @@ impl Tables<'_> {
                 Some(_) => Vec::new(),
                 None => self.parcel(item)?,
             };
+            let (monsters, rarity) = rarity(monsters)?;
             let monsters = parts(monsters, '+').map(|code| self.monster(code));
             let monsters: Result<Vec<_>, String> = monsters.collect();
             let on = places.split_once(' ').filter(|(on, _)| on.starts_with("MOB_"));
@@ -488,6 +489,7 @@ impl Tables<'_> {
             let tool = Tool {
                 item: self.item(name)?,
                 monsters: monsters?.concat(),
+                rarity,
                 supply: self.supply(code, given, says)?,
                 places: places.collect::<Result<_, _>>()?,
                 on: on.transpose()?,

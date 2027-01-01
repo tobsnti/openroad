@@ -22,12 +22,15 @@ pub(super) fn register(r: &mut Registrar) {
 /// This is our own choice [U].
 const CHANCE: f32 = 50.0;
 
-/// What the monsters of the model `monster` drop for the `goal`, if they do. Those that a tool
+/// What a `monster`, its ref and its rarity, drops for the `goal`, if it does. Those that a tool
 /// calls have what there is with it, so many of 100 times.
-fn dropped(goal: &Goal, monster: u32) -> Option<(u32, Option<u8>)> {
+fn dropped(goal: &Goal, (monster, rarity): (u32, u8)) -> Option<(u32, Option<u8>)> {
     match &goal.task {
         Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, None)),
-        Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, None)),
+        Task::Tool(tool) if tool.monsters.contains(&monster) => {
+            let its = tool.rarity.is_none_or(|asked| asked == rarity & 0x0F);
+            its.then_some((tool.item, None))
+        }
         Task::Tool(tool) => {
             let called = tool.calls.iter().any(|(called, _)| *called == monster);
             called.then_some((tool.piece, Some(tool.chance)))
@@ -54,7 +57,7 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
     let Some(monster) = world.monster(monster) else {
         return Vec::new();
     };
-    let monster = monster.ref_id;
+    let monster = (monster.ref_id, monster.data.rarity);
     let mut drops = Vec::new();
     for (id, hunters) in turns::in_turn(world, killer, |goal| dropped(goal, monster).is_some()) {
         let uid = hunters[0];
@@ -62,7 +65,7 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
         let goals = open(world, uid).filter(|(quest, _)| quest.id == id);
         let items = goals.filter_map(|(quest, goal)| {
             let (item, called) = dropped(goal, monster)?;
-            let known = || chance(quest, monster);
+            let known = || chance(quest, monster.0);
             Some((item, called.map_or_else(known, f32::from)))
         });
         let items: Vec<_> = items.collect();

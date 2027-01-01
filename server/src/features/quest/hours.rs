@@ -84,9 +84,6 @@ fn tick(world: &mut World) {
     if step.is_multiple_of(MINUTE) {
         for (uid, id, minutes) in pass_minute(world) {
             let held = captive(world, uid, id);
-            if let Some((_, captive)) = &held {
-                guard(world, uid, captive);
-            }
             match minutes {
                 0 => run_out(world, uid, id, held),
                 _ => has_left(world, uid, id, minutes, held),
@@ -116,17 +113,20 @@ fn pass_minute(world: &mut World) -> Vec<(u32, u32, u32)> {
 }
 
 /// The character `uid` has `minutes` left for the quest `id`, which its client is told every ten:
-/// so does the original. What it `held` alive has words of its own for that.
+/// so does the original. What it `held` alive has words of its own for that, and a guard.
 fn has_left(world: &mut World, uid: u32, id: u32, minutes: u32, held: Option<(u32, Captive)>) {
     if minutes.is_multiple_of(10) {
         journal::time_left(world, uid, id, Some(minutes));
     }
-    let text = held.and_then(|(_, captive)| match minutes {
-        10 => Some(captive.ten),
-        5 => Some(captive.five),
-        _ => None,
-    });
-    tell(world, uid, text);
+    let Some((_, captive)) = held else {
+        return;
+    };
+    guard(world, uid, &captive);
+    match minutes {
+        10 => tell(world, uid, Some(captive.ten)),
+        5 => tell(world, uid, Some(captive.five)),
+        _ => {}
+    }
 }
 
 /// The quests that the character `uid` took.
