@@ -13,8 +13,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Drops, Foe, Goal, Hours, Limit, Lists, Places, Quest, Speech, Stack, Suit, Supply,
-    Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+    Answer, Bad, Captive, Drops, Foe, Goal, Hours, Limit, Lists, Places, Quest, Speech, Stack,
+    Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -73,7 +73,7 @@ pub(crate) fn read(
         tables.takers.insert(quest, taker);
     }
     for line in tsv::lines(lists.tools) {
-        let [quest, tool @ ..] = tsv::columns::<14>(line);
+        let [quest, tool @ ..] = tsv::columns::<15>(line);
         tables.tools.entry(quest).or_default().push(tool);
     }
     for line in tsv::lines(lists.catches) {
@@ -179,7 +179,7 @@ struct Tables<'a> {
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
     trials: BTreeMap<&'a str, [&'a str; 17]>,
     takers: BTreeMap<&'a str, [&'a str; 4]>,
-    tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
+    tools: BTreeMap<&'a str, Vec<[&'a str; 14]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
     drops: BTreeMap<&'a str, [&'a str; 2]>,
     answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
@@ -443,7 +443,7 @@ impl Tables<'_> {
     fn tools(&self, code: &str) -> Result<BTreeMap<u8, Tool>, String> {
         let rows = self.tools.get(code).into_iter().flatten();
         let tools = rows.map(|row| {
-            let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, says @ ..] =
+            let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, captive, says @ ..] =
                 *row;
             let (name, _) = item.split_once('=').unwrap_or((item, "1"));
             let given = match listed(monsters) {
@@ -469,13 +469,14 @@ impl Tables<'_> {
             });
             let calls: Result<_, String> = calls.collect();
             let mut texts: Vec<&str> = texts.split(',').collect();
-            if texts.len() == 5 {
-                texts.push("0");
+            if (5..8).contains(&texts.len()) {
+                texts.resize(8, "0");
             }
-            let texts: Result<[&str; 6], _> = texts.try_into();
+            let texts: Result<[&str; 8], _> = texts.try_into();
             let texts = texts.map_err(|texts| format!("{} texts of a tool", texts.len()))?;
             let text = |said: &str| (said != "0").then(|| self.key(code, said)).transpose();
-            let [elsewhere, enough, failed, no_room, told, found] = texts.map(text);
+            let [elsewhere, enough, failed, no_room, told, found, gained, alone] = texts.map(text);
+            let (chance, harder) = chance.split_once('-').unwrap_or((chance, "0"));
             let chance = whole(chance)?;
             let (told, rest) = (told?, 100_u8.saturating_sub(chance));
             let bad = listed(bad).map(|bad| {
@@ -492,7 +493,11 @@ impl Tables<'_> {
                 on: on.transpose()?,
                 calls: calls?,
                 piece: self.item(piece)?,
+                captive: listed(captive)
+                    .map(|column| self.captive(code, column))
+                    .transpose()?,
                 chance,
+                harder: whole(harder)?,
                 bad: bad.transpose()?,
                 seconds: whole(seconds)?,
                 elsewhere: elsewhere?,
@@ -500,10 +505,35 @@ impl Tables<'_> {
                 no_room: no_room?,
                 failed: failed?,
                 found: found?,
+                gained: gained?,
+                alone: alone?,
             };
             Ok((whole(line)?, tool))
         });
         tools.collect()
+    }
+
+    /// The captive that a `column` of the list of tools has for the quest `code`.
+    fn captive(&self, code: &str, column: &str) -> Result<Captive, String> {
+        let words: Vec<&str> = column.split(' ').collect();
+        let (minutes, texts, guard) = match words[..] {
+            [minutes, texts] => (minutes, texts, None),
+            [minutes, texts, guard] => (minutes, texts, Some(guard)),
+            _ => return Err(format!("no captive is {column}")),
+        };
+        let texts = texts.split(',').map(|said| self.key(code, said));
+        let texts: Result<Vec<String>, String> = texts.collect();
+        let texts: Result<[String; 4], _> = texts?.try_into();
+        let texts = texts.map_err(|texts| format!("{} texts of a captive", texts.len()))?;
+        let [ten, five, over, owner_died] = texts;
+        Ok(Captive {
+            minutes: whole(minutes)?,
+            ten,
+            five,
+            over,
+            owner_died,
+            guard: guard.map(|code| self.model(code)).transpose()?,
+        })
     }
 
     /// The traps that the list has for the quest `code`, by the numbers of their goals.

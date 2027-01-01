@@ -386,22 +386,44 @@ pub struct Tool {
     pub on: Option<(Vec<u32>, f32)>,
     /// The monsters it calls, and how many of each.
     pub calls: Vec<(u32, u8)>,
-    /// What the line asks for.
+    /// What the line asks for, and what becomes of it where that is a monster.
     pub piece: u32,
-    /// How many of 100 times there is a piece, and what there can be else.
+    pub captive: Option<Captive>,
+    /// How many of 100 times there is a piece, how many fewer for each level that the monster in
+    /// a snare is above the character, and what there can be else.
     pub chance: u8,
+    pub harder: u8,
     pub bad: Option<Bad>,
     /// How many seconds the character works with it before that shows. A snare shows it when a
     /// monster has stepped into it.
     pub seconds: u8,
     /// What the player reads at any other place or with any other monster, with all the
-    /// pieces, without a free slot in the bag, when there is nothing, and when it gets the
-    /// tool.
+    /// pieces, without a free slot in the bag, when there is nothing, when it gets the tool,
+    /// when it gets a piece, and without the company that the quest asks for.
     pub elsewhere: Option<String>,
     pub enough: Option<String>,
     pub no_room: Option<String>,
     pub failed: Option<String>,
     pub found: Option<String>,
+    pub gained: Option<String>,
+    pub alone: Option<String>,
+}
+
+/// What a piece is that holds a monster alive: it gets away when its time is over and when the
+/// character dies, which can catch another then. The texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Captive {
+    /// How many minutes the character has to bring it to the NPC.
+    pub minutes: u32,
+    /// What the player reads with ten minutes left, with five, when the time is over, and when the
+    /// character dies.
+    pub ten: String,
+    pub five: String,
+    pub over: String,
+    pub owner_died: String,
+    /// The monster that comes up beside the character every minute until then, unless it is in a
+    /// town.
+    pub guard: Option<u32>,
 }
 
 /// What a tool gives that is not what the line asks for.

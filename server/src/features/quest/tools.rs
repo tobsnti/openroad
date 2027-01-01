@@ -14,7 +14,7 @@ use packets::agent::quest::{
 
 use super::catch::{self, NO_TARGET};
 use super::foe::come_up;
-use super::{journal, snare, trial};
+use super::{journal, snare, trial, turns};
 use crate::features::combat::api::stands;
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
 use crate::quests::{Foe, Quest, Tool};
@@ -88,7 +88,7 @@ fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     if skill.is_some_and(|skill| trial::stands(world, uid, skill).is_some()) {
         return snare::fits(world, uid, item).map(|()| true);
     }
-    let Some((_, tool)) = needed(world, uid, item) else {
+    let Some((quest, tool)) = needed(world, uid, item) else {
         let quests = world.refdata().quests().iter();
         let taken = quests.filter(|quest| journal::state(world, uid, quest.id).is_some());
         let mut tools = taken.flat_map(Quest::tools);
@@ -103,6 +103,10 @@ fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     let waits = tool.stays() && called.any(|called| called.by == character.id);
     if waits || tools.works.contains_key(&character.id) {
         return Err(CANNOT);
+    }
+    let alone = tool.alone.as_deref();
+    if let Some(alone) = alone.filter(|_| !turns::suits(world, uid, quest)) {
+        return Err(alone);
     }
     let mut places = tool.places.iter();
     let near = places.any(|(place, reach)| distance(character.position, *place) <= *reach);
@@ -151,7 +155,7 @@ fn used(world: &mut World, uid: u32, item: u32) {
     };
     let (quest, seconds) = (quest.id, tool.seconds);
     if seconds == 0 {
-        done(world, uid, item);
+        done(world, uid, item, 0);
         return;
     }
     let (character, session) = (player.character.id, player.session);
@@ -164,25 +168,29 @@ fn used(world: &mut World, uid: u32, item: u32) {
     world.send(session, QuestGatheringBegin { quest, seconds }.into());
 }
 
-/// A monster has stepped into what the character `uid` laid with the `skill` of a tool. Whether
-/// that gives it something.
-pub(super) fn sprung(world: &mut World, uid: u32, skill: u32) -> bool {
+/// The `monster` has stepped into what the character `uid` laid with the `skill` of a tool.
+/// Whether that gives it something.
+pub(super) fn sprung(world: &mut World, uid: u32, skill: u32, monster: u32) -> bool {
     let refdata = world.refdata();
+    let model = world.monster(monster).map(|monster| monster.ref_id);
+    let prey = model.and_then(|model| refdata.monster(model));
+    let prey = prey.map_or(0, |prey| prey.level);
+    let level = world.player(uid).map_or(0, |player| player.character.level);
     let tool = journal::open(world, uid).find_map(|(_, goal)| {
         let item = goal.tool()?.item;
         (refdata.skill_of_item(item) == Some(skill)).then_some(item)
     });
-    tool.is_some_and(|item| done(world, uid, item))
+    tool.is_some_and(|item| done(world, uid, item, prey.saturating_sub(level)))
 }
 
-/// What the character `uid` used the tool `item` for comes, if it still needs that. Whether it
-/// gets something.
-fn done(world: &mut World, uid: u32, item: u32) -> bool {
+/// What the character `uid` used the tool `item` for comes, if it still needs that, on a monster
+/// that is so many levels `above` it. Whether it gets something.
+fn done(world: &mut World, uid: u32, item: u32, above: u8) -> bool {
     let Some(tool) = needed(world, uid, item).map(|(_, tool)| tool.clone()) else {
         return false;
     };
     if !tool.calls.is_empty() {
-        call(world, uid, &tool.calls);
+        call(world, uid, &tool.calls, AROUND);
         return false;
     }
     let Some(player) = world.player(uid) else {
@@ -193,11 +201,13 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
         return false;
     }
     let dice = world.chance().u8(..100);
+    let harder = tool.harder.saturating_mul(above);
+    let chance = tool.chance.saturating_sub(harder);
     let bad = tool
         .bad
-        .filter(|bad| dice < tool.chance.saturating_add(bad.chance));
+        .filter(|bad| dice < chance.saturating_add(bad.chance));
     let (found, told) = match bad {
-        _ if dice < tool.chance => (tool.piece, None),
+        _ if dice < chance => (tool.piece, tool.gained),
         Some(bad) => (bad.item, bad.told),
         None => {
             tell(world, uid, tool.failed);
@@ -231,15 +241,14 @@ fn found(world: &mut World, uid: u32, ref_id: u32, more: i32) {
     tell(world, uid, text);
 }
 
-/// The monsters `models` come up around the character `uid`, so many of each.
-fn call(world: &mut World, uid: u32, models: &[(u32, u8)]) {
+/// The monsters `models` come up so far `away` from the character `uid`, so many of each.
+pub(super) fn call(world: &mut World, uid: u32, models: &[(u32, u8)], away: [f32; 2]) {
     let Some(player) = world.player(uid) else {
         return;
     };
     let (by, place) = (player.character.id, player.character.position);
     let leaves = world.steps() + STAYS;
     for &(model, count) in models {
-        let away = AROUND;
         let foe = Foe { model, place, away };
         for _ in 0..count {
             let monster = come_up(world, place.layer, &foe);
@@ -273,7 +282,7 @@ fn tick(world: &mut World) {
             continue;
         };
         world.state_mut::<Tools>().works.remove(&by);
-        done(world, uid, tool);
+        done(world, uid, tool, 0);
     }
 }
 
