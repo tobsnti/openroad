@@ -30,6 +30,7 @@ use crate::link::{Link, LinkError};
 use crate::probe::{self, Probe};
 use crate::scene::{Action, CueAction, Rng, Scene, Start};
 use crate::shops::Shopper;
+use crate::skills::Pupil;
 
 /// The opcodes a bot in the world reacts to; every other packet is only counted.
 const CHARACTER_DATA_END: u16 = 0x34A6;
@@ -67,6 +68,8 @@ pub struct Bot {
     pub ablauf: Option<Runner>,
     /// Its job.
     pub worker: Option<Worker>,
+    /// Its part among those who cast every skill.
+    pub pupil: Option<Pupil>,
     /// Its shopping.
     pub shopper: Option<Shopper>,
     rng: Rng,
@@ -272,6 +275,7 @@ impl Bot {
             fighter: None,
             ablauf: None,
             worker: None,
+            pupil: None,
             shopper: None,
             timings: Timings {
                 gateway: gateway_time,
@@ -306,6 +310,9 @@ impl Bot {
                     }
                     if let Some(worker) = &mut self.worker {
                         worker.hear(Instant::now(), opcode, &data);
+                    }
+                    if let Some(pupil) = &mut self.pupil {
+                        pupil.hear(Instant::now(), opcode, &data);
                     }
                     if let Some(shopper) = &mut self.shopper {
                         shopper.hear(Instant::now(), opcode, &data);
@@ -391,6 +398,9 @@ impl Bot {
     ) -> Result<(), String> {
         let signal = self.signal(scene, ready);
         let mut out = Vec::new();
+        if let Some(pupil) = &mut self.pupil {
+            out = pupil.act(now, signal);
+        }
         if let Some(worker) = &mut self.worker {
             let foes = worker.foes(now);
             let fights = self.fighter.as_mut().is_some_and(|f| f.meets(now, foes));

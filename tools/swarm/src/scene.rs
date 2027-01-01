@@ -8,7 +8,7 @@
 //! second one laughs", for scenes in which everybody stands where the world file
 //! put it (`face_step` turns it to the centre by one step). A **fight** (`fight.rs`)
 //! and an **ablauf** (`ablauf.rs`) can stand beside them, and so can **jobs**
-//! (`jobs.rs`) and **shops** (`shops.rs`).
+//! (`jobs.rs`), **skills** (`skills.rs`) and **shops** (`shops.rs`).
 //! `bot.rs` only carries an action out.
 
 use std::time::Duration;
@@ -19,6 +19,7 @@ use crate::ablauf::{self, Role};
 use crate::fight::Rules;
 use crate::jobs;
 use crate::shops;
+use crate::skills;
 
 #[derive(Debug, Deserialize)]
 pub struct Scene {
@@ -59,6 +60,8 @@ pub struct Scene {
     pub ablauf: Vec<Role>,
     /// Bots with a job (`jobs.rs`).
     pub jobs: Option<jobs::Rules>,
+    /// Bots that cast every skill (`skills.rs`).
+    pub skills: Option<skills::Rules>,
     /// Bots that go shopping (`shops.rs`).
     pub shops: Option<shops::Rules>,
 }
@@ -149,9 +152,11 @@ impl Scene {
             && scene.fight.is_none()
             && scene.ablauf.is_empty()
             && scene.jobs.is_none()
+            && scene.skills.is_none()
             && scene.shops.is_none()
         {
-            return Err("the scene has no weights, cues, fight, ablauf, jobs or shops".to_owned());
+            let what = "weights, cues, fight, ablauf, jobs, skills or shops";
+            return Err(format!("the scene has no {what}"));
         }
         if w.total() > 0
             && (scene.beat_ms == 0 || scene.radius < 0 || scene.radius_z.is_some_and(|r| r < 0))
@@ -181,6 +186,8 @@ impl Scene {
         }
         scene.fight.as_ref().map_or(Ok(()), Rules::check)?;
         scene.jobs.as_ref().map_or(Ok(()), jobs::Rules::check)?;
+        let skills = scene.skills.as_ref();
+        skills.map_or(Ok(()), skills::Rules::check)?;
         ablauf::check(&scene.ablauf)?;
         Ok(scene)
     }
