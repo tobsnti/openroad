@@ -215,6 +215,18 @@ fn clear_away(world: &mut World, uid: u32) {
     }
 }
 
+/// The nest of `layer` with the number `id` wakes, if it still sleeps: its first monster comes up.
+pub(super) fn wake(world: &mut World, layer: Layer, id: u32) {
+    let mut nests = world.refdata().nests_in(layer).iter();
+    let Some(at) = nests.position(|nest| nest.id == id && nest.asleep) else {
+        return;
+    };
+    let model = world.refdata().nests_in(layer)[at].ref_id;
+    if world.refdata().monster(model).is_some() && brood(world, layer).having[at] == 0 {
+        hatch(world, (layer, at), 0);
+    }
+}
+
 /// Nest `at` has a place again, if more than its first monsters come up there.
 fn vacate(world: &mut World, at: At) {
     let nest = nest(world, at);
@@ -409,19 +421,28 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     if !unique {
         up.heading = chance.u16(..);
     }
-    if nest.spread == 0.0 {
-        return up;
+    around(up, nest.spread, chance)
+}
+
+/// Somewhere around `middle`: in any direction, and [`away`] from it in `spread`.
+pub(super) fn around(middle: Position, spread: f32, chance: &mut Rng) -> Position {
+    if spread == 0.0 {
+        return middle;
     }
-    let away = away(nest.spread, chance);
+    let away = away(spread, chance);
     let (sin, cos) = (chance.f32() * TAU).sin_cos();
-    let there = in_world(up);
+    let there = in_world(middle);
     let (region, at) = in_region(Point {
         x: there.x + away * cos,
         z: there.z + away * sin,
         ..there
     });
-    (up.region, up.x, up.z) = (region, at.x, at.z);
-    up
+    Position {
+        region,
+        x: at.x,
+        z: at.z,
+        ..middle
+    }
 }
 
 #[cfg(test)]
@@ -436,6 +457,8 @@ mod tests {
     /// A nest at the western edge of its region.
     fn nest() -> Nest {
         Nest {
+            id: 0,
+            hive_id: 0,
             ref_id: 1933,
             position: Position::at(25000, 10.0, 0.0, 900.0),
             count: 1,

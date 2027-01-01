@@ -53,6 +53,7 @@ use crate::nest::{self, Nest, OwnCast, Tactics, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 use crate::store::{Item, Position};
+use crate::trigger::{self, Trigger};
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -778,6 +779,8 @@ pub struct RefData {
     pub(crate) helper_places: HashMap<String, RefGameWorldNpc>,
     /// The worlds of which there are copies, by their ids.
     pub(crate) worlds: HashMap<u16, GameWorld>,
+    /// What happens in each world when something else does, by the world's id.
+    pub(crate) triggers: HashMap<u16, Vec<Trigger>>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
@@ -849,6 +852,7 @@ impl Default for RefData {
             levels: LevelData::default(),
             nests: Vec::new(),
             worlds: HashMap::new(),
+            triggers: HashMap::new(),
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
@@ -904,6 +908,7 @@ impl RefData {
     /// ([`QUEST_FILES`]), the three
     /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the
     /// nests ([`NEST_FILES`]), of the worlds with copies ([`gameworld::read`]), of what
+    /// happens in them ([`trigger::read`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
     /// weather ([`RefClimate`]), of what the special traders pay ([`ItemQuotation`]) and of what
     /// a war for the fortresses brings ([`WarRewards`]).
@@ -1031,6 +1036,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
+        data.add_triggers(exported).map_err(std::io::Error::other)?;
         data.add_shapes(exported).map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
         data.add_resists(exported).map_err(std::io::Error::other)?;
@@ -2056,6 +2062,24 @@ impl RefData {
             self.quests.retain(|quest| quest.goals.iter().all(of_any));
         }
         Ok(())
+    }
+
+    /// What happens in the worlds, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. The rows of the monsters come before
+    /// ([`RefData::add_characters`]).
+    pub fn add_triggers<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
+        let model = |name: &str| {
+            let mut models = self.monsters.keys().copied();
+            models.find(|model| self.code_name(*model) == Some(name))
+        };
+        self.triggers = trigger::read(text, model)?;
+        Ok(())
+    }
+
+    /// What happens in `layer` when something else does. The world that all share is the first.
+    pub(crate) fn triggers_in(&self, layer: Layer) -> &[Trigger] {
+        let world = layer.world().unwrap_or(1);
+        self.triggers.get(&world).map_or(&[], Vec::as_slice)
     }
 
     /// What monsters drop, from the exported tables: `text` gives the text of a

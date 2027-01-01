@@ -53,6 +53,7 @@ mod talk;
 pub mod tick;
 mod timetable;
 pub mod transport;
+mod trigger;
 mod tsv;
 mod values;
 mod waits;
