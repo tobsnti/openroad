@@ -40,12 +40,12 @@ use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::inventory::ui::wear_request;
 use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::siege::guards::{FLAG, GUARD, TABLET};
+use crate::plugins::hud::siege::offers::{ShowPlaces, BUILDER};
 use crate::plugins::hud::siege::tools::{BOMB, REPAIR_TOOL};
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
-use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::textdata::Tables;
@@ -227,11 +227,11 @@ pub fn dispatch_item_use(
     tables: Res<Tables>,
     (chosen, summoned): (Res<CosBarSubject>, Res<ActiveCosList>),
     casts: Query<&Cast>,
-    places: FreePlaces,
+    mut commands: Commands,
     mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
-    let held = casts.iter().any(Cast::is_gathering);
+    let held = casts.iter().any(Cast::holds_hands);
     let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok(inventory) = players.single() else {
@@ -305,10 +305,9 @@ pub fn dispatch_item_use(
         // Adding the bias here would land 13 slots past the item, and the same
         // holds for `target_slot`.
         //
-        // `WithTarget` for what a COS gets, `WithPlace` for what builds in a
-        // fortress, `WithSlot` when the caller named a target item (the revival
-        // flow), else `Simple` — the no-tail class the underbar can drive
-        // (potions, pills, plain scrolls). `WithName` is sent by the box in which
+        // `WithTarget` for what a COS gets, `WithSlot` when the caller named a target
+        // item (the revival flow), else `Simple` — the no-tail class the underbar can
+        // drive (potions, pills, plain scrolls). `WithName` is sent by the box in which
         // the player writes it (`hud::global_chat`).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
@@ -327,18 +326,11 @@ pub fn dispatch_item_use(
                     }
                 }
             }
-            ((3, 3, 3, 8), _) => match places.for_item(&tables, row) {
-                Some((fortress, place)) => ItemUseRequest::WithPlace {
-                    slot,
-                    type_id,
-                    fortress,
-                    place,
-                },
-                None => {
-                    refusals.write(NO_PLACE);
-                    continue;
-                }
-            },
+            // The player shows first where it builds.
+            (BUILDER, _) => {
+                commands.trigger(ShowPlaces(*request));
+                continue;
+            }
             (_, Some(target_slot)) => ItemUseRequest::WithSlot {
                 slot,
                 type_id,

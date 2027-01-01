@@ -926,6 +926,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The item was not handed out: that member's bag is full.",
     },
     ErrorRow {
+        code: 0x18E0,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_POSITION",
+        fallback: "You don't have a position to use the items.",
+    },
+    ErrorRow {
         code: 0x18E1,
         shown: Shown::Line,
         key: "UIIT_STT_FORT_ITEMUSE_ERROR_FORTIN",
@@ -942,6 +948,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_FORT_ITEMUSE_ERROR_ONLY_ATTGUILD",
         fallback: "Only the attackers can use this item.",
+    },
+    ErrorRow {
+        code: 0x18E4,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_ONLY_DEFENGUILD",
+        fallback: "Siege guild is not allowed to use this item.",
     },
     ErrorRow {
         code: 0x18E5,

@@ -13,6 +13,7 @@ pub(super) mod forge;
 pub(super) mod greeting;
 pub(super) mod guards;
 mod news;
+pub(super) mod offers;
 mod plan;
 mod rank;
 pub(super) mod schedule;
@@ -23,8 +24,10 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use packets::agent::siege_request::SiegeRequest;
 
-use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
+use crate::core::hands::HandsAppExt;
+use crate::plugins::hud::focus::{confirm_focused_dialog_on_enter, FocusSystems};
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::underbar::cast::dispatch_item_use;
 use crate::plugins::net::siege::on_war_update;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
@@ -92,6 +95,18 @@ impl Plugin for SiegeHudPlugin {
             (greeting::show_window, greeting::count_letters).chain(),
             greeting::keep_enter.before(confirm_focused_dialog_on_enter),
         );
+        // The others are not run without an offer: a small app lacks what they draw with.
+        let is_offered = || any_with_component::<offers::Offer>;
+        let offers = (
+            offers::dismiss
+                .before(FocusSystems::Close)
+                .before(dispatch_item_use),
+            (offers::show, offers::choose).chain().run_if(is_offered()),
+            offers::build,
+            (offers::aim, offers::pulse).chain().run_if(is_offered()),
+        );
+        app.hold_hands_while(any_with_component::<offers::PointedAt>)
+            .add_observer(offers::offer);
         app.add_systems(
             OnEnter(SceneState::GameWorld),
             (
@@ -111,6 +126,7 @@ impl Plugin for SiegeHudPlugin {
             Update,
             (
                 (told, applying, taxes, plan, forge, greeting),
+                offers.chain(),
                 schedule::show_window,
             )
                 .run_if(in_state(SceneState::GameWorld)),

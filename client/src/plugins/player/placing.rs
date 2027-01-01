@@ -1,11 +1,9 @@
-//! Where an item of a fortress war builds: the free place of its kind that is nearest to the
-//! player.
+//! Where an item of a fortress war can build: on the free places of its kind near the player.
 //!
-//! Idea: the player names no place, the world has them. The places are fixed in the data
+//! Idea: the player names no spot, the world has them. The places are fixed in the data
 //! ([`FortressPlaces`]), and what stands on one is what the world already shows: a
 //! [`SiegeStructure`] with its number. So the choice is the places of the kind that the item
-//! builds, which nothing stands on, within the item's reach, and the nearest of them. The
-//! original shows every such place and has the player click one; this takes the nearest.
+//! builds, which nothing stands on, within the item's reach.
 //!
 //! A guard has no such place, but stands on any spot of the fortress. The original shows it under
 //! the pointer until the player clicks; this takes the spot that the pointer is on already.
@@ -22,16 +20,11 @@ use crate::assets::textdata::characterdata::StructureKind;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::textdata::siegeplaces::BuildPlace;
 use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
-use crate::plugins::error_text::Refusal;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::net::entities::EntityVitals;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::{server_position_to_sro, to_server_position};
-
-/// What an item that builds is refused with where no free place of its kind is in its reach
-/// [F OpenVSRO, e404152d5].
-pub const NO_PLACE: Refusal = Refusal::ItemOperation(0x18D8);
 
 /// A place is offered only this far inside the reach of the item: the original lists the
 /// places within the reach less 5 units [F OpenVSRO, e404152d5].
@@ -46,17 +39,19 @@ pub struct FreePlaces<'w, 's> {
 }
 
 impl FreePlaces<'_, '_> {
-    /// The fortress and the place that `item` builds at: the nearest free place of its kind
-    /// within its reach of the player, which is measured on the ground.
-    pub fn for_item(&self, tables: &Tables, item: &ItemDataRow) -> Option<(u32, u32)> {
-        let kind = builds(tables, item)?;
-        let reach = item.attack_reach()?;
-        let player = self.player.single().ok()?;
+    /// The free places that `item` can build at, within its reach of the player, which is
+    /// measured on the ground.
+    pub fn for_item<'a>(&self, tables: &'a Tables, item: &ItemDataRow) -> Vec<&'a BuildPlace> {
+        let (Some(kind), Some(reach)) = (builds(tables, item), item.attack_reach()) else {
+            return Vec::new();
+        };
+        let Ok(player) = self.player.single() else {
+            return Vec::new();
+        };
         let from = self.origin.to_sro(player.translation).xz();
         let places = tables.fortress_places.of_kind(kind);
-        let free = places.filter(|place| self.stands_free(place));
-        let place = nearest(free, from, reach)?;
-        Some((place.fortress_id, place.id))
+        let near = places.filter(|place| is_near(place, from, reach));
+        near.filter(|place| self.stands_free(place)).collect()
     }
 
     fn stands_free(&self, place: &BuildPlace) -> bool {
@@ -93,7 +88,7 @@ impl MeantSpot<'_, '_> {
 }
 
 /// What the item builds: the kind of the structure that its first parameter names.
-fn builds(tables: &Tables, item: &ItemDataRow) -> Option<StructureKind> {
+pub fn builds(tables: &Tables, item: &ItemDataRow) -> Option<StructureKind> {
     let id = tables.character_index.id(item.param_desc(1)?)?;
     tables.character_data.get(&id)?.structure_kind()
 }
@@ -110,16 +105,9 @@ fn ground(place: &BuildPlace) -> Vec2 {
     server_position_to_sro(place.region, x, y, z).xz()
 }
 
-/// The place nearest to `from` among those within `reach` of it.
-fn nearest<'a>(
-    places: impl Iterator<Item = &'a BuildPlace>,
-    from: Vec2,
-    reach: f32,
-) -> Option<&'a BuildPlace> {
-    let measured = places.map(|place| (place, ground(place).distance(from)));
-    let in_reach = measured.filter(|(_, away)| *away <= reach - END_OF_REACH);
-    let best = in_reach.min_by(|(_, one), (_, other)| one.total_cmp(other));
-    best.map(|(place, _)| place)
+/// Whether a place is offered to who stands at `from` with an item of this reach.
+fn is_near(place: &BuildPlace, from: Vec2, reach: f32) -> bool {
+    ground(place).distance(from) <= reach - END_OF_REACH
 }
 
 #[cfg(test)]
@@ -134,6 +122,7 @@ mod tests {
             shows: String::new(),
             region: 0x4647,
             at: [x, 0.0, 200.0],
+            yaw: 0.0,
         }
     }
 
@@ -142,29 +131,12 @@ mod tests {
         ground(&place(0, x))
     }
 
-    /// The nearest of the places within reach, and none where all are too far.
-    #[test]
-    fn the_nearest_place_in_reach_is_the_one_to_build_at() {
-        let places = [place(1, 100.0), place(2, 150.0), place(3, 400.0)];
-        let build_from = |x, reach| {
-            let found = nearest(places.iter(), standing_at(x), reach);
-            found.map(|place| place.id)
-        };
-        assert_eq!(build_from(130.0, 100.0), Some(2));
-        assert_eq!(build_from(110.0, 100.0), Some(1));
-        assert_eq!(build_from(250.0, 100.0), None);
-    }
-
     /// A place near the end of the reach is not offered, as in the original.
     #[test]
     fn a_place_at_the_end_of_the_reach_is_not_offered() {
-        let places = [place(1, 100.0)];
-        let build_from = |away: f32| {
-            let found = nearest(places.iter(), standing_at(100.0 + away), 100.0);
-            found.map(|place| place.id)
-        };
-        assert_eq!(build_from(94.0), Some(1));
-        assert_eq!(build_from(96.0), None);
+        let is_offered = |away: f32| is_near(&place(1, 100.0), standing_at(100.0 + away), 100.0);
+        assert!(is_offered(94.0));
+        assert!(!is_offered(96.0));
     }
 
     /// A command post place is free until a post with HP stands on it. Whatever stands on a

@@ -34,6 +34,8 @@ pub struct BuildPlace {
     /// Where it is, as the server counts: the region and the place in it.
     pub region: u16,
     pub at: [f32; 3],
+    /// Its turn about the upright axis, in radians.
+    pub yaw: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -112,6 +114,7 @@ impl FortressPlaces {
                 shows,
                 region: object.region,
                 at: object.position,
+                yaw: object.yaw,
             })
         };
         let steps = |row: &StructureUpgrade| {
@@ -228,6 +231,7 @@ mod tests {
             shows: shows.to_owned(),
             region,
             at,
+            yaw: 0.0,
         };
         let barricade = place(
             109,
