@@ -218,8 +218,7 @@ pub struct RenderDebugSettings {
     /// roots' graph handles — the same zero-cost gate the distance culling
     /// uses (see `animation_culling`). Playback resumes where it froze.
     pub play_animations: bool,
-    /// Terrain lighting model A/B (gap #6 in
-    /// `docs/rendering-mobile-shader-comparison.md`): 0 = dynamic PBR over
+    /// Terrain lighting model A/B (ADR 0050): 0 = dynamic PBR over
     /// the baked lightmap (current), 2 = fully baked albedo × lightmap
     /// (mobile port / original ground — no day/night response). Rides the
     /// shared `TerrainRenderParams` buffer, so cycling it never re-prepares a

@@ -1109,8 +1109,8 @@ fn close_attack_gap(
 /// The **local player** is special-cased (#141): its death sets the
 /// [`PlayerDeath`] flag (driving the death window + input lock) but still plays
 /// the die clip via [`EntityDied`] — `handle_entity_death` skips the corpse
-/// `Dying`/despawn for it. A later life→Alive (the SPEC-derived revive signal,
-/// see docs/re/notes/death-resurrect.md) clears the flag. It raises any player.
+/// `Dying`/despawn for it. A later life→Alive (the SPEC-derived revive signal)
+/// clears the flag. It raises any player.
 ///
 /// An update whose entity has not spawned yet is **retried**, not dropped:
 /// see [`STATE_UPDATE_RETRY_FRAMES`] for the race that makes that necessary.

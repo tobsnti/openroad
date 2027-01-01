@@ -1,14 +1,11 @@
 //! Which windows the original persists, and where the player left ours.
 //!
 //! Idea: `wndpos.dat` is the original's window-position store — a 96-byte file
-//! holding **ten** `i32` (x, y) pairs in a fixed, hardcoded order
-//! (`docs/formats/wndpos.md`, `docs/re/ui/wndpos-persistence.md` §2/§3). We
-//! reproduce the *set* and its order, because that is the fidelity-bearing
+//! holding **ten** `i32` (x, y) pairs in a fixed, hardcoded order.
+//! We reproduce the *set* and its order, because that is the fidelity-bearing
 //! part: it says which windows the original considered worth remembering, and
 //! it is not the same as the set of windows it lets you drag — 17 further
-//! `mframe_wnd_`-framed windows are movable and **not** persisted
-//! (`wndpos-persistence.md` §4, which refutes the "absent from wndpos =>
-//! not user-movable" reading).
+//! `mframe_wnd_`-framed windows are movable and **not** persisted.
 //!
 //! What we deliberately do **not** reproduce is the file. Our persistence is
 //! import-only by design (`persistence.rs`), so this rides
@@ -29,7 +26,7 @@ use bevy::prelude::Message;
 use serde::{Deserialize, Serialize};
 
 /// The ten slots of `wndpos.dat`, in the file's own order
-/// (`wndpos-persistence.md` §2 — array index x ginterface cross-check).
+/// (array index x ginterface cross-check).
 ///
 /// Serialised by name so the YAML stays readable and stable if the order is
 /// ever re-derived; the numeric order is the original's, and is asserted.
@@ -105,7 +102,7 @@ mod test {
     use super::*;
 
     /// The order is the file's, not alphabetical or aesthetic
-    /// (`wndpos-persistence.md` §2, byte-verified against the sample at §3).
+    /// (byte-verified against a sample).
     #[test]
     fn the_slot_order_is_the_files_order() {
         assert_eq!(WndPosSlot::ALL.len(), 10);

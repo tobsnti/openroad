@@ -141,8 +141,7 @@ const RESTART: &str = "GDR_SYSTEM_BTN_RESTART";
 const QUIT: &str = "GDR_SYSTEM_BTN_QUIT";
 /// "Help Request" is deliberately not shown: the customer-service flow behind
 /// it is unreachable for us today — whether it is protocol-blocked or merely
-/// unbuilt is unresolved (docs/re/ui/system-window.md §9-U5) — so its slot
-/// stays empty rather than stubbed.
+/// unbuilt is unresolved — so its slot stays empty rather than stubbed.
 const HELP_REQUEST: &str = "GDR_SYSTEM_BTN_CAS_HELP";
 
 /// The system menu: its layout, art and labels are the player's own, so the
