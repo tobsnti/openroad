@@ -10,8 +10,8 @@
 //! is gated on [`enabled`].
 //!
 //! This is **openroad-only** behaviour with zero counterpart in the original —
-//! and it is not the original's "Auto Login", which is a login queue
-//! (`docs/re/ui/scene-intro-autologin.md`). It stays off by default.
+//! and it is not the original's "Auto Login", which is a login queue.
+//! It stays off by default.
 //!
 //! The once-per-visit guards live in [`FastLoginProgress`] rather than in
 //! `Local`s: a `Local` survives leaving and re-entering the intro scene, so a

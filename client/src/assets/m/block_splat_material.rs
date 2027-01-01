@@ -303,9 +303,9 @@ pub struct TerrainAmbientRatioBuffer(pub Buffer);
 /// - `lightmap_flip_v`: mirrors the baked-lightmap V axis. The `.t` DDS row
 ///   order vs. world Z was never GPU-calibrated (`docs/formats/mapt-jmxvmapt.md`);
 ///   this makes the pending flip a data change instead of a shader edit.
-/// - `lighting_mode`: the terrain dynamic-lighting A/B
-///   (`docs/rendering-mobile-shader-comparison.md` gap #6). `Dynamic` is the
-///   current full PBR sun + ambient over the baked lightmap; `Baked` is
+/// - `lighting_mode`: the terrain dynamic-lighting A/B (ADR 0050).
+///   `Dynamic` is the current full PBR sun +
+///   ambient over the baked lightmap; `Baked` is
 ///   `albedo × lightmap`, full stop — the mobile port's (and probably the
 ///   original's) fully-baked ground. A third mode `FlatBaked` (GPU value 1.0)
 ///   was removed in ferdoran/openroad#5: it scaled the ground by the ambient

@@ -106,9 +106,9 @@ pub struct SheenSettings {
     /// (semantics UNKNOWN, see `docs/formats/bsr-jmxvres.md`); no payload
     /// field carries a per-resource tint. 0 disables.
     pub env_strength: f32,
-    /// Always-on rim light (mobile-port parity, gap #1 in
-    /// `docs/rendering-mobile-shader-comparison.md`): rgb = rim color,
-    /// a = strength; a == 0 (the default) disables the term. Applied
+    /// Always-on rim light (mobile-port parity):
+    /// rgb = rim color, a = strength; a == 0
+    /// (the default) disables the term. Applied
     /// post-lighting with the same fresnel as `sro_rim.wesl`. Populated
     /// from `graphics.rim` config by the .bmt loader.
     pub rim_color: Vec4,

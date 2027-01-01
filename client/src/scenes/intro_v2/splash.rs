@@ -10,8 +10,7 @@ pub struct SplashRoot;
 /// `GDR_STA_BIGLOGO`'s rect in `pstitle.txt` §`Title` (`:857`) is
 /// `360,448,896,300` in the original's 1600x1200 design space — i.e. the art at
 /// its native 896x300, centred: the rect's midpoint is `(808, 598)` against the
-/// screen centre `(800, 600)`. See `docs/re/ui/scene-intro-splash.md` §3 and
-/// `docs/re/ui/scene-intro-login-form.md:19`.
+/// screen centre `(800, 600)`.
 const BIG_LOGO_WIDTH: f32 = 896.0;
 const BIG_LOGO_HEIGHT: f32 = 300.0;
 
@@ -36,7 +35,7 @@ pub fn splash_logo(assets: &IntroV2Assets) -> impl Scene {
 }
 
 /// How the original advanced splash -> login is **UNKNOWN** — no string or
-/// control for it was found in the data (`docs/re/ui/scene-intro-splash.md` §9).
+/// control for it was found in the data.
 /// Advancing on a left click is therefore an openroad affordance, not a
 /// reproduction.
 pub fn on_splash_click(

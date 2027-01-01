@@ -20,9 +20,9 @@ mod probes {
 
     /// Diagnostic: census of every EnvMap ModData payload across all `.bsr`
     /// in Data.pk2 — does any field vary per resource enough to drive a
-    /// per-item sheen tint/metallicity? (Gap #3 in
-    /// docs/rendering-mobile-shader-comparison.md: the mobile port carries a
-    /// per-material `_MetalColor`; our TFACTOR is a constant because the
+    /// per-item sheen tint/metallicity? (The
+    /// mobile port carries a per-material `_MetalColor`;
+    /// our TFACTOR is a constant because the
     /// sampled ModData floats never deviated from 0.5 — this measures the
     /// whole corpus instead of a sample.) `envmap_mod_alpha_test` validates
     /// Float0 and then discards it; this dumps the distribution of Float0
