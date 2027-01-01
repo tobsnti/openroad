@@ -45,6 +45,8 @@ const NO_MP: u16 = 0x3004;
 const RESTS: u16 = 0x3005;
 const WRONG_TARGET: u16 = 0x3006;
 const WRONG_WEAPON: u16 = 0x300D;
+/// No code of the server's: the cast begins and ends, and nothing comes of it.
+const NOTHING: u16 = 0;
 /// A kind of weapon in the data that stands for none.
 const ANY: u8 = 255;
 /// The slots of both hands, and the first one of the bag.
@@ -373,13 +375,14 @@ impl Skill {
             .collect()
     }
 
-    /// With which code the server has to turn it down, or `None` if it has to work.
+    /// With which code the server has to turn it down, or `None` if it has to work. What wants a
+    /// target and has none only begins and ends [F OpenVSRO, e404152d5].
     fn due(&self, case: Case) -> Option<u16> {
         match case {
             Case::Poor => Some(NO_MP),
             Case::Misarmed => Some(WRONG_WEAPON),
             Case::Resting => Some(RESTS),
-            Case::Nobody => self.aims.then_some(WRONG_TARGET),
+            Case::Nobody => self.aims.then_some(NOTHING),
             whom => (!self.on.contains(&whom)).then_some(WRONG_TARGET),
         }
     }
@@ -442,10 +445,7 @@ impl fmt::Display for Found {
             self.raised.then(|| "raises".to_owned()),
         ];
         let all: Vec<String> = all.into_iter().flatten().collect();
-        match &all[..] {
-            [] => write!(f, "works, shows nothing"),
-            _ => write!(f, "{}", all.join(" + ")),
-        }
+        write!(f, "{}", all.join(" + "))
     }
 }
 
@@ -458,10 +458,10 @@ enum Verdict {
 }
 
 impl Verdict {
-    /// Whether that is what the data ask for. A cast that shows nothing does not prove anything.
+    /// Whether that is what the data ask for.
     fn is(self, due: Option<u16>) -> bool {
         match self {
-            Verdict::Works(found) => due.is_none() && found != Found::default(),
+            Verdict::Works(_) => due.is_none(),
             Verdict::Refused(code) => due == Some(code),
             Verdict::Silent => false,
         }
@@ -472,7 +472,7 @@ impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Verdict::Works(found) => write!(f, "{found}"),
-            Verdict::Refused(0) => write!(f, "comes to nothing"),
+            Verdict::Refused(NOTHING) => write!(f, "comes to nothing"),
             Verdict::Refused(code) => write!(f, "refused {code:04X}"),
             Verdict::Silent => write!(f, "no answer"),
         }
@@ -511,17 +511,18 @@ impl Cast {
         }
     }
 
-    /// How it came out, as soon as that is sure.
+    /// How it came out, as soon as that is sure. A cast that shows nothing does not prove that it
+    /// works.
     fn verdict(&self, now: Instant) -> Option<Verdict> {
         if let Some(code) = self.refused {
             return Some(Verdict::Refused(code));
         }
         let lasts = if self.begun { LASTS } else { SILENT };
         let over = self.ended.map_or(self.since + lasts, |ended| ended + SHOWS);
-        (over <= now).then_some(if self.begun {
-            Verdict::Works(self.found)
-        } else {
-            Verdict::Silent
+        (over <= now).then_some(match self.begun {
+            false => Verdict::Silent,
+            true if self.found == Found::default() => Verdict::Refused(NOTHING),
+            true => Verdict::Works(self.found),
         })
     }
 }
@@ -1009,8 +1010,8 @@ impl Caster {
         ObjectActionRequest::Execute(cast).into()
     }
 
-    /// Notes how a cast came out. If it worked, the skill rests now, and it is the time to try
-    /// that too.
+    /// Notes how a cast came out. If the server began it, the skill rests now, and it is the time
+    /// to try that too.
     fn judged(&mut self, now: Instant, cast: Cast, verdict: Verdict) -> Option<Packet> {
         let skill = self.skill(cast.skill);
         let (due, rests) = (skill.due(cast.case), skill.rests);
@@ -1033,7 +1034,7 @@ impl Caster {
             let this = (task.skill, task.case) == (cast.skill, cast.case);
             task.tries < TRIES && !(this && right)
         });
-        if !matches!(verdict, Verdict::Works(_)) {
+        if cast.instance.is_none() && !matches!(verdict, Verdict::Works(_)) {
             return None;
         }
         self.ready.insert(cast.skill, now + rests);
@@ -1273,7 +1274,7 @@ mod tests {
         let all = [
             (Case::Poor, Some(0x3004)),
             (Case::Misarmed, Some(0x300D)),
-            (Case::Nobody, Some(0x3006)),
+            (Case::Nobody, Some(NOTHING)),
             (Case::Own, Some(0x3006)),
             (Case::Friend, Some(0x3006)),
             (Case::Monster, None),
@@ -1309,8 +1310,11 @@ mod tests {
         };
         assert_eq!(over.verdict(after(5_799)), None);
         assert_eq!(over.verdict(after(5_800)), Some(Verdict::Works(found)));
-        assert!(Verdict::Works(found).is(None));
-        assert!(!Verdict::Works(Found::default()).is(None));
+        let empty = Cast {
+            found: Found::default(),
+            ..over
+        };
+        assert_eq!(empty.verdict(after(5_800)), Some(Verdict::Refused(NOTHING)));
     }
 
     #[test]
@@ -1341,7 +1345,8 @@ mod tests {
         }
         assert_eq!(people["mobs"].as_array().map(Vec::len), Some(1));
         let bag = people["charakter_skill257a"]["tasche"].as_array().unwrap();
-        let slots: Vec<(&Value, &Value)> = bag.iter().map(|it| (&it["fach"], &it["ref"])).collect();
+        let bag = bag.iter().map(|it| (&it["fach"], &it["ref"]));
+        let slots: Vec<(&Value, &Value)> = bag.collect();
         let all = [(4, 16), (0, 71), (1, 251), (2, 215), (3, 62)];
         assert_eq!(slots.len(), all.len());
         assert!(slots
@@ -1438,8 +1443,12 @@ mod tests {
                 (self.mp < skill.mp, NO_MP),
             ];
             let lacks = lacks.into_iter().find(|(is, _)| *is).map(|(_, code)| code);
-            if let Some(error) = lacks.or(skill.due(case)) {
-                return vec![ObjectActionUpdate::Failure { error }.into()];
+            let begins = ObjectActionResponse::Started { queue_len: 1 };
+            let ends = ObjectActionResponse::Ended { queue_len: 0 };
+            match lacks.or(skill.due(case)) {
+                None => {}
+                Some(NOTHING) => return vec![begins.into(), ends.into()],
+                Some(error) => return vec![ObjectActionUpdate::Failure { error }.into()],
             }
             self.mp -= skill.mp;
             self.rests.insert(skill.id, now + skill.rests);
@@ -1449,15 +1458,11 @@ mod tests {
                 buff_instance_id: 0,
                 skill_fields: Bytes::new(),
             };
-            let mut out = vec![
-                ObjectActionResponse::Started { queue_len: 1 }.into(),
-                buff.into(),
-                self.bars(),
-            ];
+            let mut out = vec![begins.into(), buff.into(), self.bars()];
             if case == Case::Dead {
                 out.push(self.friend(LIFE_STATE_ALIVE));
             }
-            out.push(ObjectActionResponse::Ended { queue_len: 0 }.into());
+            out.push(ends.into());
             out
         }
     }
