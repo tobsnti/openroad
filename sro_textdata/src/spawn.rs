@@ -151,6 +151,8 @@ mod test {
             name_key: "SN_NPC_CH_GATE".to_owned(),
             kind: 0,
             place: None,
+            height: 0.0,
+            radius: 0.0,
             model: None,
             fortress: None,
         };

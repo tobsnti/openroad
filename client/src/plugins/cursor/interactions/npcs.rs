@@ -25,9 +25,12 @@ use packets::agent::prelude::{
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::{HitProxyVolume, SelectedEntity};
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::{GateVolumeNeeded, NetworkId, NpcTalkOptions, RemoteEntity};
+use crate::plugins::net::entities::{
+    CharacterRef, GateVolumeNeeded, NetworkId, NpcTalkOptions, RemoteEntity,
+};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// Stop the approach this far (render units) from the NPC. Melee attacks stop
@@ -128,12 +131,20 @@ impl Plugin for NpcInteractionPlugin {
     }
 }
 
+/// Ours: how far below its point in the table a gate can still be clicked. The stone stands on a
+/// socket there, in the fountain of Hotan 68 units high.
+const SOCKET: f32 = 70.0;
+/// Ours: the most of a gate's radius that can be clicked. Some have that of the whole square, where
+/// no click on the ground would lead anywhere any more.
+const WIDEST: f32 = 15.0;
+
 /// Give meshless interactables (teleport gates — their stones are static map
 /// objects, the entity is just an anchor) an invisible clickable volume,
 /// following the hit-proxy recipe. `maintain_hit_proxies` never touches
 /// these roots (they have no mesh AABB sources).
 pub fn equip_gate_volumes(
-    gates: Query<Entity, With<GateVolumeNeeded>>,
+    gates: Query<(Entity, &CharacterRef), With<GateVolumeNeeded>>,
+    tables: Res<Tables>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut unit_cube: Local<Option<Handle<Mesh>>>,
     mut commands: Commands,
@@ -144,7 +155,10 @@ pub fn equip_gate_volumes(
     let unit_cube = unit_cube
         .get_or_insert_with(|| meshes.add(Cuboid::new(1.0, 1.0, 1.0)))
         .clone();
-    for gate in gates.iter() {
+    for (gate, building) in &gates {
+        let size = tables.teleport.owner_size(building.0 as i32);
+        let (height, radius) = size.unwrap_or((30.0, 8.0));
+        let width = 2.0 * radius.min(WIDEST);
         commands
             .entity(gate)
             .remove::<GateVolumeNeeded>()
@@ -152,9 +166,11 @@ pub fn equip_gate_volumes(
                 parent.spawn((
                     HitProxyVolume,
                     Mesh3d(unit_cube.clone()),
-                    // a generous stone-sized volume, centered above the anchor
-                    Transform::from_translation(Vec3::new(0.0, 15.0, 0.0))
-                        .with_scale(Vec3::new(16.0, 30.0, 16.0)),
+                    Transform::from_xyz(0.0, (height - SOCKET) / 2.0, 0.0).with_scale(Vec3::new(
+                        width,
+                        SOCKET + height,
+                        width,
+                    )),
                     Pickable::default(),
                     RayCastBackfaces,
                     Visibility::Hidden,
@@ -294,8 +310,11 @@ pub fn request_talk(out: &NetOut, unique_id: u32, talk_flag: u8) -> bool {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::teleport::{GateBuilding, TeleportTable};
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::textdata::ClientTeleport;
     use bevy::ecs::message::{MessageCursor, Messages};
+    use bevy::ecs::system::RunSystemOnce;
     use std::net::TcpStream;
 
     /// A player at the origin and `target` 300 to the east of it.
@@ -317,6 +336,40 @@ mod test {
         let there = Transform::from_xyz(300.0, 0.0, 0.0);
         let target = world.spawn((NetworkId(7), there, target)).id();
         (app, agent, player, peer, target)
+    }
+
+    /// The gate of Hotan is at 305, the floor of its fountain at 237 and the top of its stone at
+    /// 355. Its radius of 30 would take the walk around it.
+    #[test]
+    fn a_gate_can_be_clicked_from_its_socket_to_its_top() {
+        const HOTAN: u32 = 2096;
+        let building = GateBuilding {
+            codename: "STORE_KT_GATE".into(),
+            name_key: "SN_NPC_KT_GATE".into(),
+            kind: 0,
+            place: None,
+            height: 50.0,
+            radius: 30.0,
+            model: None,
+            fortress: Some("FORTRESS_HOTAN".into()),
+        };
+        let table = TeleportTable {
+            buildings: [(HOTAN as i32, building)].into(),
+            ..default()
+        };
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.insert_resource(Tables {
+            teleport: ClientTeleport::from_table(table),
+            ..default()
+        });
+        world.spawn((CharacterRef(HOTAN), GateVolumeNeeded));
+        world.run_system_once(equip_gate_volumes).unwrap();
+        let mut volumes = world.query_filtered::<&Transform, With<HitProxyVolume>>();
+        let volume = volumes.single(&world).unwrap();
+        let (middle, half) = (305.0 + volume.translation.y, volume.scale / 2.0);
+        assert!(middle - half.y <= 237.0 && middle + half.y == 355.0);
+        assert_eq!((half.x, half.z), (WIDEST, WIDEST));
     }
 
     /// The click on a player with a stall walks up to it, on the server too, and
