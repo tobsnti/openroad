@@ -283,7 +283,11 @@ pub(super) fn call(world: &mut World, uid: u32, models: &[(u32, u8)], away: [f32
     let (by, place) = (player.character.id, player.character.position);
     let leaves = world.steps() + STAYS;
     for &(model, count) in models {
-        let foe = Foe { model, place, away };
+        let foe = Foe {
+            model,
+            place: Some(place),
+            away,
+        };
         for _ in 0..count {
             let monster = come_up(world, place.layer, &foe);
             let called = &mut world.state_mut::<Tools>().called;

@@ -208,7 +208,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
         return talk::dismiss(world, uid);
     };
     let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
-    let enter = quest.trial().map(|(_, trial)| trial.enter.clone());
+    let enter = quest.trial().and_then(|(_, trial)| trial.enter.clone());
     let speech = speech(quest, matter, room);
     let said = |at: usize| speech.get(at).cloned();
     let (words, answer) = (said(2 * page), said(2 * page + 1));

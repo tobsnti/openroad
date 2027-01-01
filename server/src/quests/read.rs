@@ -13,8 +13,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Captive, Drops, Foe, Goal, Hours, Limit, Lists, Places, Quest, Refill, Speech,
-    Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+    Answer, Bad, Captive, Drops, Foe, Goal, Hours, Limit, Lists, Party, Places, Quest, Refill,
+    Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -56,6 +56,7 @@ pub(crate) fn read(
         answers: BTreeMap::new(),
         times: BTreeMap::new(),
         refills: BTreeMap::new(),
+        parties: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -96,6 +97,10 @@ pub(crate) fn read(
     for line in tsv::lines(lists.refills) {
         let [quest, refill @ ..] = tsv::columns::<7>(line);
         tables.refills.insert(quest, refill);
+    }
+    for line in tsv::lines(lists.parties) {
+        let [quest, party @ ..] = tsv::columns::<12>(line);
+        tables.parties.insert(quest, party);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
@@ -191,6 +196,7 @@ struct Tables<'a> {
     answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
     times: BTreeMap<&'a str, [&'a str; 6]>,
     refills: BTreeMap<&'a str, [&'a str; 6]>,
+    parties: BTreeMap<&'a str, [&'a str; 11]>,
 }
 
 impl Tables<'_> {
@@ -411,10 +417,14 @@ impl Tables<'_> {
             time.map_err(|_| format!("the time {column}"))
         };
         let text = |said: &str| listed(said).map(|said| self.key(code, said)).transpose();
+        let party = self.parties.get(code);
+        let again = party.map_or(["-"; 3], |[.., again, full, tomorrow]| {
+            [*again, *full, *tomorrow]
+        });
         let trial = Trial {
             world: format!("INS_{code}"),
             open: time(open)? * 60_000,
-            enter: self.key(code, enter)?,
+            enter: text(enter)?,
             suit: text(suit)?,
             cargo: text(cargo)?,
             waits: time(waits)?,
@@ -428,21 +438,53 @@ impl Tables<'_> {
             half: self.key(code, half)?,
             lost: text(lost)?,
             calm: text(calm)?,
-            takes: self.parcel(takes)?,
+            supply: self.supply(code, self.parcel(takes)?, again)?,
             gives: self.parcel(gives)?,
             stands: listed(stands).map_or(Ok(0), time)? * 1_000,
+            party: party.map(|row| self.party(code, row)).transpose()?,
         };
         Ok(Some((line, trial)))
     }
 
+    /// How a party gets into the trial of the quest `code`, as a `row` of the list says it.
+    fn party(&self, code: &str, row: &[&str; 11]) -> Result<Party, String> {
+        let [key, at, texts, says, begins, late, wins, dies, ..] = *row;
+        let text = |said: &str| self.key(code, said);
+        let (at, [reach]) = place(at).ok_or_else(|| format!("no place is {at}"))?;
+        let texts: Vec<&str> = texts.split(',').collect();
+        let &[elsewhere, alone, follows] = &texts[..] else {
+            return Err(format!("{} texts of a party", texts.len()));
+        };
+        let says: Result<_, String> = says.split('+').map(text).collect();
+        Ok(Party {
+            key: self.item(key)?,
+            place: (at, reach),
+            elsewhere: text(elsewhere)?,
+            alone: text(alone)?,
+            follows: text(follows)?,
+            says: says?,
+            begins: text(begins)?,
+            late: text(late)?,
+            wins: text(wins)?,
+            dies: text(dies)?,
+        })
+    }
+
     /// The monster in a `column` of the list of trials: its code name, the region and
     /// the place there, and how far from it it comes up at least and at most, with a
-    /// space between them.
+    /// space between them. Without the place it comes up beside a character.
     fn foe(&self, column: &str) -> Result<Foe, String> {
         let read = || {
             let (code, at) = column.split_once(' ')?;
-            let (place, away) = place(at)?;
             let model = *self.monster(code).ok()?.first()?;
+            let beside = || {
+                let (least, most) = at.split_once(' ')?;
+                Some([least.parse().ok()?, most.parse().ok()?])
+            };
+            let (place, away) = match beside() {
+                Some(away) => (None, away),
+                None => place(at).map(|(place, away)| (Some(place), away))?,
+            };
             Some(Foe { model, place, away })
         };
         read().ok_or_else(|| format!("no monster comes up as {column}"))

@@ -75,7 +75,7 @@ pub(super) fn stands(world: &World, uid: u32, skill: u32) -> Option<u32> {
     let refdata = world.refdata();
     journal::open(world, uid).find_map(|(_, goal)| {
         let trial = goal.trial()?;
-        let mut items = trial.takes.iter();
+        let mut items = trial.supply.things.iter();
         let lays = items.any(|(item, _)| refdata.skill_of_item(*item) == Some(skill));
         (lays && trial.stands > 0).then_some(trial.stands)
     })
@@ -251,7 +251,7 @@ fn time_left(world: &mut World, there: &[u32], id: u32, seconds: u32) {
 /// Everybody who is in the copy `layer` for the quest `id` has passed its trial.
 fn pass(world: &mut World, layer: Layer, id: u32) {
     let trial = of(world, id);
-    let takes: Vec<u32> = trial.takes.iter().map(|(item, _)| *item).collect();
+    let takes: Vec<u32> = trial.supply.things.iter().map(|(item, _)| *item).collect();
     for uid in there(world, layer, id) {
         if !trial.gives.is_empty() {
             hand_in(world, uid, &takes);

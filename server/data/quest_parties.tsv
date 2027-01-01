@@ -1,0 +1,16 @@
+# How a party gets into a trial of quest_trials.tsv, and what is said there: its leader uses an item at a
+# place, which opens the copy, and the others are asked whether they come along. The foe comes up beside
+# one of them and speaks. The trial is passed only when the foe is dead.
+#
+# key: the item that the leader uses. Who was there has it no longer when the foe is dead.
+# place: the region and the place there where it can be used, and how far from it.
+# texts: what the player reads whose character is not there, is in no party that shares its EXP and its
+#   items, and does not lead it, by the numbers of the texts as in quests.tsv, with a comma between.
+# says: what is said before the fight, every five seconds, by the foe, by a character, and so on in
+#   turn, with `+` between.
+# begins: what the players read when the fight begins. late: when five minutes of it are left.
+# wins: what the foe says when the time is up. dies: when it dies.
+# again, full, tomorrow: what the NPC says to hand the item over once more, as in quest_tools.tsv.
+# `-` for nothing.
+#
+# quest	key	place	texts	says	begins	late	wins	dies	again	full	tomorrow

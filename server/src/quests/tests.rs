@@ -1533,13 +1533,13 @@ fn the_list_says_what_a_trial_is() {
     let text = |number| speech(WEASELS, &[number]).concat();
     let foe = |model, away| Foe {
         model,
-        place: Position::at(25000, 900.0, 0.0, 1400.0),
+        place: Some(Position::at(25000, 900.0, 0.0, 1400.0)),
         away,
     };
     let trial = Trial {
         world: "INS_QNO_CH_SOLDIER_EA1_1".to_owned(),
         open: 120_000,
-        enter: text(8),
+        enter: Some(text(8)),
         suit: Some(text(9)),
         cargo: Some(text(9)),
         waits: 2,
@@ -1550,9 +1550,13 @@ fn the_list_says_what_a_trial_is() {
         half: text(10),
         lost: Some(text(11)),
         calm: None,
-        takes: vec![(3950, 1)],
+        supply: Supply {
+            things: vec![(3950, 1)],
+            ..Supply::default()
+        },
         gives: Vec::new(),
         stands: 0,
+        party: None,
     };
     assert_eq!(quest.trial(), Some((1, &trial)));
 
