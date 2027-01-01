@@ -1,7 +1,7 @@
 # ADR 0021: Positional sound and the distance curve
 
 Date: 2026-12-30, the curve revised 2026-12-31
-Status: Proposed
+Status: Accepted
 
 This ADR writes down what the client does; it decides nothing new.
 
@@ -65,3 +65,13 @@ All in `client/src/plugins/animation_sounds.rs`:
   (`the_mixer_leaves_the_loudness_to_the_rolloff`), the ear
   (`the_ear_is_at_the_character_and_looks_with_the_camera`) and the voices
   (`the_nearest_sounds_have_the_voices`).
+
+## Amendment (2027-01-01): what was built
+
+All of it is there as decided. Two things came with it:
+
+- **The animations of a giant are heard from farther away** (`giants_carry_farther` in
+  [`tracks.rs`](../../client/src/plugins/animation_sounds/tracks.rs)), as in the original.
+- **A step and a hit differ a little in pitch each time** (`audio.pitch_spread` in
+  [`config.example.yaml`](../../config.example.yaml)). That is an addition of ours, and 0.0 turns it
+  off.

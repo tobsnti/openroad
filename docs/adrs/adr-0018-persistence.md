@@ -1,7 +1,7 @@
 # ADR 0018: Persistence: one transaction per action, ordered prefix, fail-closed, feature-owned tables
 
 Date: 2026-12-22, revised 2026-12-24 (decisions 2, 3 and 5 as built)
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -100,3 +100,12 @@ outgoing hold per action and a way to keep later frames waiting.
   if recordings show the original client depends on database-error replies.
 - Check: `make gate db` kills a server in the middle of its work (`kill -9`), five
   times over, and finds whole actions only and none missing.
+
+## Amendment (2027-01-01): what was built
+
+All of it is there as decided, but for two details:
+
+- **No table uses `jsonb`** (decision 1). The quickslots are rows as well
+  (`server/src/features/settings/migrations/`).
+- **The supervisor is not a part of the repo** (decision 5). Whoever runs a server brings one
+  ([the server's database](../server-database.md)).

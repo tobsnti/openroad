@@ -5,7 +5,7 @@ folder of its own in the client, `client/src/features/<name>/`, with one plugin.
 reaches every feature through one plugin group. What a feature adds to the parts that
 all features share, a window, a key or an entry of a context menu, it adds through an
 extension point in `client/src/core/`, so no feature needs to know another. The reasons
-are in [ADR 0016](adrs/adr-0016-feature-modules.md) (proposed); the server's side is
+are in [ADR 0016](adrs/adr-0016-feature-modules.md); the server's side is
 [`server-features.md`](server-features.md).
 
 Most of the client is older than these folders. The windows of most features, with
