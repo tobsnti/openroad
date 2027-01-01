@@ -1122,7 +1122,9 @@ What goes on in a copy is in the user's data too: when the monsters before a doo
 opens and the next ones wake. `server/src/trigger.rs` reads these triggers, and
 `server/src/features/monster/trigger.rs` counts the dead of each copy and does what follows. A
 kind of event, condition or action that the server does not know yet gets a variant in
-`server/src/trigger.rs`; until then a trigger that waits for it is left out.
+`server/src/trigger.rs`; until then a trigger that waits for it is left out. The world that all
+share has triggers as well: an ordinary monster that dies there may bring a pillar, whose helpers
+drop the Dimension Holes.
 
 The doors of a world stand in each copy of it on their own, shut at first (`server/src/door.rs`),
 but open if the user's data lacks the tables of the triggers, as nothing would ever open them.

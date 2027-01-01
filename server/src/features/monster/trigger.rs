@@ -59,16 +59,16 @@ fn kills(world: &mut World, who: u32, uid: u32) {
     let Some(monster) = world.monster(uid) else {
         return;
     };
-    let (layer, model) = (monster.position.layer, monster.ref_id);
+    let layer = monster.position.layer;
     if let Some(at) = monster.nest {
         let hive = world.refdata().nests_in(layer)[at].hive_id;
         *run(world, layer).killed.entry(hive).or_default() += 1;
     }
-    happens(world, layer, Event::Kills, (who, Some(model)));
+    happens(world, layer, Event::Kills, (who, Some(uid)));
 }
 
-/// `event` happens in `layer`, and its triggers do what they do. `who` came in, or killed a
-/// monster of the model `killed`.
+/// `event` happens in `layer`, and its triggers do what they do. `who` came in, or killed the
+/// monster `killed`.
 fn happens(world: &mut World, layer: Layer, event: Event, (who, killed): (u32, Option<u32>)) {
     let run_so_far = world.state::<Runs>().0.get(&layer);
     let is_spent = |at: &usize| run_so_far.is_some_and(|run| run.spent.contains(at));
@@ -76,7 +76,7 @@ fn happens(world: &mut World, layer: Layer, event: Event, (who, killed): (u32, O
     let triggers = triggers.filter(|(at, trigger)| trigger.on == event && !is_spent(at));
     let go_off = triggers.filter(|(_, trigger)| {
         let mut asks = trigger.asks.iter();
-        asks.all(|asked| is_true(world, layer, *asked, killed))
+        asks.all(|asked| is_true(world, layer, *asked, (who, killed)))
     });
     let go_off: Vec<(usize, Trigger)> = go_off.map(|(at, its)| (at, its.clone())).collect();
     for (at, trigger) in go_off {
@@ -89,10 +89,24 @@ fn happens(world: &mut World, layer: Layer, event: Event, (who, killed): (u32, O
     }
 }
 
-/// Whether `asked` is true in `layer`, where a monster of the model `killed` was killed.
-fn is_true(world: &World, layer: Layer, asked: Condition, killed: Option<u32>) -> bool {
+/// Whether `asked` is true in `layer`, where `who` killed the monster `killed`, if any.
+fn is_true(
+    world: &World,
+    layer: Layer,
+    asked: Condition,
+    (who, killed): (u32, Option<u32>),
+) -> bool {
+    let killed = killed.and_then(|uid| world.monster(uid));
     match asked {
-        Condition::IsOf(model) => killed == Some(model),
+        Condition::IsOf(model) => killed.is_some_and(|it| it.ref_id == model),
+        Condition::HasRarity(rarity) => killed.is_some_and(|it| it.data.rarity == rarity),
+        Condition::HasLevel(least, most) => {
+            killed.is_some_and(|it| (least..=most).contains(&it.data.level))
+        }
+        Condition::KillerHasLevel(least, most) => {
+            let killer = world.player(who);
+            killer.is_some_and(|it| (least..=most).contains(&it.character.level))
+        }
         Condition::HiveIsDead(hive) => {
             let nests = world.refdata().nests_in(layer).iter();
             let nests = nests.filter(|nest| nest.hive_id == hive);

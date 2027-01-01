@@ -179,6 +179,24 @@ fn who_comes_in_is_told() {
     assert_eq!(news(&mut world, h), [told("KILL")]);
 }
 
+/// When a monster dies and `asked` is true, `count` elite Mangnyangs come up around each that
+/// `whom` means.
+fn sends(asked: Condition, count: u8, whom: Whom) -> Trigger {
+    let deed = Deed::Send {
+        ref_id: 1933,
+        rarity: 6,
+        chance: 1.0,
+        count,
+        whom,
+    };
+    Trigger {
+        on: Event::Kills,
+        asks: vec![asked],
+        repeats: true,
+        deeds: vec![deed],
+    }
+}
+
 /// Hero kills a Mangnyang, and two elite ones come up around each that the deed means: nobody
 /// stands more than 300 units from his. Another model's death sends none.
 #[test]
@@ -191,18 +209,7 @@ fn a_dead_monster_sends_others() {
         (1954, Whom::All, 0),
     ];
     for (of, whom, count) in cases {
-        let sends = Trigger {
-            on: Event::Kills,
-            asks: vec![Condition::IsOf(of)],
-            repeats: false,
-            deeds: vec![Deed::Send {
-                ref_id: mangnyang,
-                rarity: 6,
-                chance: 1.0,
-                count: 2,
-                whom,
-            }],
-        };
+        let sends = sends(Condition::IsOf(of), 2, whom);
         let cast = ["Hero", "Ada"].map(|name| character(name, 969.0, 1419.0));
         let (mut world, cast) = shard(village(vec![sends]), |_| {}, cast.to_vec());
         let copy = open(&mut world, 63, 60_000, 60_000).unwrap();
@@ -215,6 +222,30 @@ fn a_dead_monster_sends_others() {
         assert_eq!(sent.len(), count, "{whom:?}");
         let middle = character("", 969.0, 1419.0).position.in_layer(copy);
         assert!(sent.iter().all(|at| distance(*at, middle) <= 300.0));
+    }
+}
+
+/// In the world that all share, which is world 1. The Mangnyang is an ordinary monster of level 1,
+/// and Hero has level 10.
+#[test]
+fn what_a_dead_monster_brings_goes_by_its_level_and_its_killers() {
+    let cases = [
+        (Condition::HasRarity(0), 1),
+        (Condition::HasRarity(1), 0),
+        (Condition::HasLevel(1, 50), 1),
+        (Condition::HasLevel(2, 50), 0),
+        (Condition::KillerHasLevel(10, 57), 1),
+        (Condition::KillerHasLevel(0, 9), 0),
+    ];
+    for (asked, count) in cases {
+        let mut refdata = arena(MANGNYANG);
+        refdata.triggers.insert(1, vec![sends(asked, 1, Whom::Who)]);
+        let (mut world, cast) = shard(refdata, |_| {}, vec![hero()]);
+        let dead = alive(&world, Layer::SHARED)[0];
+        world.monster_mut(dead).unwrap().hp = 0;
+        world.killed(cast[0].1, dead);
+        let sent = world.monsters().filter(|(_, m)| m.data.rarity == 6);
+        assert_eq!(sent.count(), count, "{asked:?}");
     }
 }
 

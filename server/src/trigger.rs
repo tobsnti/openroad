@@ -37,6 +37,12 @@ pub(crate) enum Condition {
     HiveIsDead(u32),
     /// The monster that is killed is of this model.
     IsOf(u32),
+    /// It has this rarity, 0 for an ordinary one.
+    HasRarity(u8),
+    /// Its level is from the first to the second.
+    HasLevel(u8, u8),
+    /// The level of who kills it is from the first to the second.
+    KillerHasLevel(u8, u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +209,18 @@ impl<M: Fn(&str) -> Option<u32>> Tables<M> {
                 let model = (self.model)(values.get("MONSTER_SELECT")?)?;
                 Some(Condition::IsOf(model))
             }
+            "TRIGGER_CONDITION_MONSTER_RARITY_KILL" => {
+                let rarity = values.get("NUM_INPUT")?.parse().ok()?;
+                Some(Condition::HasRarity(rarity))
+            }
+            "TRIGGER_CONDITION_MONSTER_LEVEL_KILL" => {
+                let (least, most) = levels(values)?;
+                Some(Condition::HasLevel(least, most))
+            }
+            "TRIGGER_CONDITION_USER_LEVEL" => {
+                let (least, most) = levels(values)?;
+                Some(Condition::KillerHasLevel(least, most))
+            }
             _ => None,
         }
     }
@@ -243,6 +261,17 @@ impl<M: Fn(&str) -> Option<u32>> Tables<M> {
             }),
             _ => None,
         }
+    }
+}
+
+/// The lowest and the highest level that `values` allow. A trigger that wants both has a condition
+/// for each. Of the other signs that there are [F OpenVSRO, e404152d5] no row makes use.
+fn levels(values: &HashMap<String, String>) -> Option<(u8, u8)> {
+    let level = values.get("NUM_INPUT")?.parse().ok()?;
+    match values.get("SIGN_SELECT")?.as_str() {
+        "SIGN_LEFT_BIG_EQUAL" => Some((level, u8::MAX)),
+        "SIGN_RIGHT_BIG_EQUAL" => Some((0, level)),
+        _ => None,
     }
 }
 
@@ -381,14 +410,39 @@ mod tests {
         assert_eq!(read, expected);
     }
 
-    /// With the values of a trigger of the pillars (29) and of one of the temple of Jupiter (464).
+    /// With the values of trigger 29, which brings a pillar.
+    #[test]
+    fn a_trigger_may_ask_for_the_levels_of_a_monster_and_of_its_killer() {
+        let read = of_rows(&[(
+            "1",
+            "EVENT_MONSTER_KILL",
+            &[
+                "CONDITION_MONSTER_RARITY_KILL NUM_INPUT=0",
+                "CONDITION_MONSTER_LEVEL_KILL SIGN_SELECT=SIGN_LEFT_BIG_EQUAL NUM_INPUT=35",
+                "CONDITION_MONSTER_LEVEL_KILL SIGN_SELECT=SIGN_RIGHT_BIG_EQUAL NUM_INPUT=50",
+                "CONDITION_USER_LEVEL SIGN_SELECT=SIGN_LEFT_BIG_EQUAL NUM_INPUT=35",
+                "CONDITION_USER_LEVEL SIGN_SELECT=SIGN_RIGHT_BIG_EQUAL NUM_INPUT=57",
+            ],
+            &[],
+        )]);
+        let asks = [
+            Condition::HasRarity(0),
+            Condition::HasLevel(35, 255),
+            Condition::HasLevel(0, 50),
+            Condition::KillerHasLevel(35, 255),
+            Condition::KillerHasLevel(0, 57),
+        ];
+        assert_eq!(read[0].asks, asks);
+    }
+
+    /// The second has the values of one of the temple of Jupiter (464).
     #[test]
     fn a_trigger_that_asks_for_something_unknown_is_left_out_but_not_one_that_does() {
         let read = of_rows(&[
             (
                 "1",
                 "EVENT_MONSTER_KILL",
-                &["CONDITION_MONSTER_RARITY_KILL NUM_INPUT=0"],
+                &["CONDITION_POSITION_EVENTZONE_IN EVENT_ZONE_SELECT=POS_A"],
                 &["ACTION_MONSTER_ACTIVE_NEST NEST_MONSTER_SELECT=1"],
             ),
             (
