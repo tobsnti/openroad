@@ -3,27 +3,22 @@
 //!
 //! Idea: a passive skill is a buff without an end in the original, which it takes off and puts
 //! on again with the gear. Here nothing runs: whoever reckons with a value asks what adds to
-//! it ([`Registrar::boosts`]), and the skills answer by what the character wears then.
+//! it ([`Registrar::lasting_boosts`]), and the skills answer by what the character wears then.
 
 use crate::boosts::Boosts;
 use crate::durability::is_broken;
 use crate::refdata::{PassiveBoosts, RefData};
 use crate::registrar::Registrar;
-use crate::store::Item;
-use crate::world::World;
+use crate::store::{Character, Item};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.boosts(boosts);
+    r.lasting_boosts(boosts);
 }
 
 /// How many pieces a set of armour has.
 const SET: usize = 6;
 
-fn boosts(world: &World, uid: u32) -> Boosts {
-    let Some(player) = world.player(uid) else {
-        return Boosts::default();
-    };
-    let (c, refdata) = (&player.character, world.refdata());
+fn boosts(c: &Character, refdata: &RefData) -> Boosts {
     let passives = refdata.passive_boosts(&c.skills);
     let fitting = passives.filter(|passive| fits(passive, &c.equipment, refdata));
     fitting.map(|passive| passive.boosts).sum()
