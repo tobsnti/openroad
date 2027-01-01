@@ -152,10 +152,9 @@ pub(crate) enum Gait {
 
 impl Gait {
     /// The animation type to play. `has_walk` is whether the resource's group
-    /// actually resolves a WALK clip: only 958 of the corpus's groups do
-    /// (`docs/re/formats/anim-state-coverage.md`), and a walking entity
-    /// without one keeps the run clip it used before this existed rather than
-    /// freezing on stand.
+    /// actually resolves a WALK clip: only 958 of the corpus's groups do,
+    /// and a walking entity without one keeps the run
+    /// clip it used before this existed rather than freezing on stand.
     pub(crate) fn anim_type(self, has_walk: bool) -> u32 {
         match self {
             Gait::Standing => ANIM_TYPE_STAND,

@@ -4,9 +4,9 @@
 //! single tabbed window hosting eight mutually-exclusive pages, with a vertical
 //! seven-button tab rail hanging off its left edge at `x=-36`
 //! (`ifmainpopup.txt:7,27,46,65,84,103,122,141` and `:161-294`). We ship its
-//! pages as separate free-floating windows, which
-//! `docs/re/ui/scene-game-hud-composition.md` §5a calls the largest single
-//! structural drift in the HUD — five windows that can all be open at once and
+//! pages as separate free-floating windows,
+//! the largest single structural drift in the HUD —
+//! five windows that can all be open at once and
 //! overlap each other, where the original has one.
 //!
 //! This module closes the **behavioural** half of that (#302): the pages are
@@ -21,8 +21,8 @@
 //!
 //! * **The `sframe_wnd_` page chrome.** MainPopup pages use `sframe_wnd_`, not
 //!   the `mframe_wnd_` ring `hud::game_window` builds — that mismatch inflates
-//!   the character page by 26 units (`docs/re/ui/hud-character-info.md` §6).
-//!   `game_window.rs`'s own rule is "measure every piece before adding a family
+//!   the character page by 26 units. `game_window.rs`'s own
+//!   rule is "measure every piece before adding a family
 //!   here", and only two of the eight pieces have recorded extents (`16x36` /
 //!   `128x36` top pieces). **Blocked on a `pk2 unpack` of
 //!   `interface/frame/sframe_wnd_*`.**
@@ -30,8 +30,8 @@
 //!   (`GDR_BTN_CHAR -36,78`, `_SKILL -36,162`, `_PARTY -36,246`, i.e. a 42 px
 //!   pitch) and the art is `interface\mainpopup\main_sysbutton_*.ddj`, but the
 //!   rail's *order* and its remaining four entries live in
-//!   `ifmainpopup.txt:161-294`, unread. Two docs already disagree about which
-//!   button is topmost (`hud-apprenticeship-window.md:421` says Apprentice;
+//!   `ifmainpopup.txt:161-294`, unread. Two readings disagree about which
+//!   button is topmost (one says Apprentice;
 //!   the character page says `_CHAR` is at the first pitch), so drawing a rail
 //!   now would be inventing the answer.
 //!

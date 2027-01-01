@@ -48,9 +48,9 @@ impl Shown {
             _ => "-".to_string(),
         };
         // The lobby carries current HP/MP but no maximum; the maximum follows
-        // offline from the server's `1.02^(level-1) * stat * 10` curve
-        // (`docs/stat-derivation-server-spec.md` §5), whose shape alone is [V].
-        // Whether the original draws a partial bar here is [U].
+        // offline from the server's `1.02^(level-1) * stat * 10` curve,
+        // whose shape alone is [V]. Whether the
+        // original draws a partial bar here is [U].
         Self {
             name: info.name.clone(),
             level: info.level.to_string(),

@@ -7,7 +7,7 @@ the item `ref_id`). Columns verified against real v1.188 data (0-based indices,
 as used by `ItemdataFields` / `StatRange` in
 `sro_textdata/src/itemdata.rs`).
 
-**Field count: 160, not "~161" (round 2, gamedata.md G13).** The server's `ItemData_*.txt` has
+**Field count: 160, not "~161".** The server's `ItemData_*.txt` has
 **160** fields and no trailing tab; the client's `itemdata_*.txt` has the same 160 fields **plus a
 trailing tab**, which naive tab-splitting reports as 161. Split to 160 and ignore the empty tail.
 (The same trailing-tab artefact inflates characterdata to 105 and skilldata to 119; the real widths

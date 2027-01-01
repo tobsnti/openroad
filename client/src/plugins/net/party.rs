@@ -322,9 +322,8 @@ pub fn on_party_update(
 // original has *two* different "invite" opcodes and picking between them is the
 // only decision this half makes: `0x7060` forms a party around the target and
 // raises petition type 2 (`PartyCreation`) on them, `0x7062` adds the target to
-// a party that already exists and raises type 3 (`PartyInvitation`)
-// (`docs/re/systems/gameinvite-0x3080-assembly.md` §3 opcode table,
-// `docs/re/notes/party-guild.md:40-41`). One message type therefore carries the
+// a party that already exists and raises type 3 (`PartyInvitation`).
+// One message type therefore carries the
 // player's intent ("ask this person into my party") and the sender resolves it
 // against the roster, so no caller has to know the split.
 
@@ -345,8 +344,8 @@ pub enum PartyAction {
 ///
 /// Deliberately the empty set rather than a guessed sharing policy. The
 /// original picks these in `ifsetpartymode.txt` (two radio groups plus the
-/// checkbox that lets every member invite, `docs/re/ui/hud-party-window.md`
-/// §3g/§3h) *before* the create request goes out, and that dialog does not
+/// checkbox that lets every member invite)
+/// *before* the create request goes out, and that dialog does not
 /// exist here yet (#32). Sending flags the player
 /// never chose would invent a policy — and a visible one, since `EXP_SHARED`
 /// alone changes the party's capacity from 4 to 8. This resource is the seam
@@ -615,7 +614,7 @@ pub(crate) fn report_of(
 }
 
 /// 0xB060 — ack for our own 0x7060. Success also carries a `u32` whose meaning
-/// is [U] (`docs/re/net/inbound/party.md:538`), so it is logged, not modelled.
+/// is [U], so it is logged, not modelled.
 pub fn on_party_create_response(
     mut reader: MessageReader<PartyCreateResponse>,
     mut log: Option<ResMut<SystemMessageLog>>,

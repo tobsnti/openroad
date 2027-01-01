@@ -28,8 +28,8 @@
 //! The header row is transcribed **separately** from the slot template on
 //! purpose. It looks like the same row translated, and it is not: the ten
 //! shared controls sit at five distinct x-offsets and four distinct y-offsets
-//! from their slot counterparts (`docs/re/ui/hud-party-window.md` §3b). A dev
-//! who offsets one to get the other is wrong on eight of the ten.
+//! from their slot counterparts. A dev who offsets one
+//! to get the other is wrong on eight of the ten.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -1257,7 +1257,7 @@ mod tests {
     }
 
     /// Row 0 is the pinned header and is laid out by hand — it is NOT the slot
-    /// template offset. This pins the claim the RE doc proves, so a later
+    /// template offset. This pins that, so a later
     /// "simplification" that derives one from the other fails here first.
     #[test]
     fn the_header_row_is_not_the_slot_template_translated() {

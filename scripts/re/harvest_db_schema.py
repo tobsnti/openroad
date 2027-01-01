@@ -4,8 +4,7 @@
 The real SRO database ships as trojaned `.bak`/`.mdf` dumps, so the stub server's
 schema is reconstructed by *statically reading plain text*: go-sro's Go structs
 plus the SQL it embeds as string constants, and the plain-text certification SQL.
-Nothing is ever restored or executed. See
-`docs/re/machinery/db-schema-harvest.md` for the design and the citations.
+Nothing is ever restored or executed.
 
 What is recoverable, and what is honestly not:
 

@@ -2,8 +2,8 @@
 //!
 //! Idea: vanilla's Input pane offers a **two-state radio** — the wheel either
 //! changes the view or uses a shortcut, and the right button always takes the
-//! other role (`textuisystem.txt` 917/918, `docs/re/ui/options-controls.md`
-//! §3). That choice is persisted as SROptionSet id **3101**
+//! other role (`textuisystem.txt` 917/918).
+//! That choice is persisted as SROptionSet id **3101**
 //! (`isMouseShortcutSwapped`). openroad's own scheme is neither state: the
 //! wheel zooms, the right button orbits, and a click of the wheel uses the
 //! mouse's slot. This setting selects between our scheme and id 3101.

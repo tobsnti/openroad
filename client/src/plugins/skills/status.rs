@@ -10,10 +10,9 @@
 //! The skilldata path below is the OFFLINE simulation's, and it rests on
 //! weaker evidence: only `'st' <duration_ms> <prob%> <level>` (stun) is
 //! corpus-verified. `'fz'/'fb'/'es'/'bu'` — freeze / frostbite / electric
-//! shock / burn — have **inferred names**
-//! (`docs/re/gamedata/textdata-effect-option-tables.md`). Treat what it
-//! produces as a demo, not as fact. The local simulation applies them
-//! deterministically (no
+//! shock / burn — have **inferred names**.
+//! Treat what it produces as a demo, not as
+//! fact. The local simulation applies them deterministically (no
 //! probability roll — documented simplification, so a stun skill always
 //! demonstrably stuns). Incapacitated entities stop moving, stop facing,
 //! and get their in-flight one-shot cast cancelled by the player plugin;

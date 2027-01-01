@@ -88,7 +88,7 @@ pub struct SoundModEntry {
 /// A DyVertex ModData entry: the resource's flag that a material's mesh is
 /// **soft-body simulated** (cloth, wind) rather than rigid — capes, robes,
 /// wings, banners, sails, tent cloth. 1,015 of the corpus's 7,715 `.bsr`
-/// carry one (`docs/re/formats/moddata-unhandled.md` §3).
+/// carry one.
 ///
 /// The entry has no payload beyond its material index, so this is the whole
 /// type. Nothing simulates it yet: the payload it activates is the mesh-side
@@ -191,16 +191,15 @@ pub const ANIM_TYPE_READY: u32 = 6;
 pub const ANIM_TYPE_RUN: u32 = 7;
 
 /// Animation type id of the walking animation. Ships in 958 of the corpus's
-/// AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2) but is not
-/// universal — resources without it keep running, so every consumer must treat
-/// it as optional.
+/// AniGroup tables but is not universal — resources
+/// without it keep running, so every consumer must treat it as optional.
 pub const ANIM_TYPE_WALK: u32 = 1;
 
 /// Animation group holding the mounted (riding) poses, on every character
 /// resource in the 1.188 corpus: `0` → `cart_stand01.ban` (a breathing idle),
 /// `1` → `cart_walk.ban`, `7` → the same walk clip. Named `cart` because the
 /// original shipped riding with the trade carts; there is no `horse`/`ride`
-/// group. See `docs/re/systems/mount.md`.
+/// group.
 pub const ANIM_GROUP_RIDING: &str = "cart";
 
 /// Animation type ids of the basic-attack swings, in ANI_ATTACK1..4 order
@@ -230,8 +229,8 @@ pub const ANIM_TYPE_EMOTE: u32 = 50;
 pub const ANIM_TYPE_IDLE: [u32; 3] = [122, 61, 81];
 
 /// Animation type id of the stun/dizzy reaction loop. Ships in 181 of the
-/// corpus's AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2),
-/// so like WALK it is optional — groups without it keep standing.
+/// corpus's AniGroup tables, so like WALK it is
+/// optional — groups without it keep standing.
 pub const ANIM_TYPE_STUN: u32 = 79;
 
 /// Animation type ids of sitting on the ground (`plugins::player::sit`): sitting down, the loop
@@ -250,15 +249,14 @@ pub const ANIM_TYPE_VENDOR: u32 = 80;
 
 /// Animation type ids of the two hit reactions (DAMAGE1/DAMAGE2, ×480/×267
 /// in the corpus) and the knockdown block (DOWN, DOWN_RM, DOWN_DAMAGE,
-/// DOWN_UP, DOWN_DIE — 62..=66, ×367–387 each), per
-/// `docs/re/formats/anim-state-coverage.md` §2–§3.
+/// DOWN_UP, DOWN_DIE — 62..=66, ×367–387 each).
 ///
 /// DAMAGE1/DAMAGE2 are played as the victim's flinch off the damage popups
 /// (`plugins::player::play_hit_reactions`).
 ///
 /// The knockdown block's trigger is the displacement arms (4/5) of
-/// 0xB070/0xB071 — see `plugins::combat::EntityKnockedDown`. That resolves the
-/// "which server field selects DOWN" half of §9's UNKNOWN; how *long* a body
+/// 0xB070/0xB071 — see `plugins::combat::EntityKnockedDown`. That settles which
+/// server field selects DOWN; how *long* a body
 /// stays prone is still unstated by any packet in the corpus, so it is a
 /// config knob (`hud`-side `knockdown_hold_seconds`) rather than an invented
 /// constant.

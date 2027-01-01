@@ -33,9 +33,9 @@ pub struct CharacterSelectionActionRequest {
 ///
 /// Outbound requests never reach `packet_dump/` (we can't capture our own
 /// send), so the field set and order are transcribed from the public v1.188
-/// spec (skrillax `silkroad-protocol`, SilkroadDoc) via
-/// `docs/net-char-select-0x7007.md`. The original agrees with that
-/// transcription: it creates the character `Player001` as:
+/// spec (skrillax `silkroad-protocol`, SilkroadDoc).
+/// The original agrees with that transcription:
+/// it creates the character `Player001` as:
 ///
 /// ```text
 /// 01 0900 506c61796572303031 73070000 22 350e0000 360e0000 370e0000 300e0000

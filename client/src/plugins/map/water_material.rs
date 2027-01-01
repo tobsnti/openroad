@@ -23,7 +23,7 @@ use crate::plugins::map::water_hq_material::WaterHqSettings;
 // What remains is a `StandardMaterial` whose base-color UVs scroll with `globals.time`. The
 // scroll is computed in the shader rather than by mutating a uniform per frame on purpose:
 // mutating a material re-prepares its bind group every frame, which is the exact churn
-// `docs/perf-future-levers.md` §2 measures on the effect materials. A plain clock is enough
+// measured on the effect materials. A plain clock is enough
 // here because, unlike an effect node's `age`, water has no loop reset or pause to honour.
 //
 // Transparency is ordinary alpha blending (`AlphaMode::Blend` on the base material) instead

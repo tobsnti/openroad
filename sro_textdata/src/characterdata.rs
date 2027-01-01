@@ -578,7 +578,7 @@ impl CharacterDataRow {
     /// A COS (callable object summon): `TID1/2/3 == 1/2/3`, subtype in TID4.
     /// The tid3 gate is load-bearing — `1/2/4/*` holds `COS_GUARD_*` fortress
     /// guards *and* `STRUCTURE_*`/`MOB_FW_*` rows, so tid4 alone is ambiguous
-    /// (corpus census 2026-08-14, docs/re/systems/pet-growth-cos.md).
+    /// (corpus census 2026-08-14).
     pub fn cos_kind(&self) -> Option<CosKind> {
         match self.type_ids() {
             Some((1, 2, 3, tid4)) => CosKind::from_type_id4(tid4 as u8),

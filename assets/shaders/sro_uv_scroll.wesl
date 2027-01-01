@@ -5,7 +5,7 @@
 // translation, so this is the stock PBR fragment with the UVs offset by
 // `uv_speed * globals.time` before sampling. Shader-clock driven: the
 // material uniform never changes, so instances batch and there is no
-// per-frame CPU/bind-group churn (docs/perf-future-levers.md).
+// per-frame CPU/bind-group churn.
 import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};

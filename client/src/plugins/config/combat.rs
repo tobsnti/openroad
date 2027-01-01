@@ -16,8 +16,7 @@ pub struct CombatSettings {
     /// Why derived rather than a constant: the displacement arms of
     /// 0xB070/0xB071 are what say a hit knocked its target down, but **no
     /// packet in the corpus carries how long the body stays there** and the
-    /// original's value lives in its code
-    /// (`docs/re/formats/anim-state-coverage.md` §9). Both fallbacks are real
+    /// original's value lives in its code. Both fallbacks are real
     /// game data, so no number is invented.
     ///
     /// A model whose animation group ships no DOWN block is unaffected: it

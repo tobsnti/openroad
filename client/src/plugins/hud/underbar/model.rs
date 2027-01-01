@@ -29,8 +29,8 @@ use crate::plugins::textdata::{ClientLevelData, Tables};
 /// (20-29 / 30-39 / 40-49 / 50-59).
 ///
 /// The original has **three** distinct quickslot mechanisms and only the
-/// first two live in this tree (`docs/re/ui/ext-quickslot-widget.md`):
-/// ① this bar plus its banked pages, ② `ifunderbar.txt`'s separate
+/// first two live in this tree: ① this bar plus its
+/// banked pages, ② `ifunderbar.txt`'s separate
 /// `AdditionalQuickSlot` section (`TMPQS_41..50`) — **not** a fifth page, see
 /// [`QuickSlots::space`] — and ③ `GDR_EXT_QUICK_SLOT`, a standalone
 /// position-persisted 10-slot window (IDs 100-109) with its own option

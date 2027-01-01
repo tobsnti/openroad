@@ -58,8 +58,7 @@ pub fn quarter_turned(rect: (f32, f32, f32, f32), s: f32) -> (Node, UiTransform)
 /// The rounding is the point. At the shipped scale 1.5 every odd design value
 /// becomes a half (`11 -> 16.5`, `9 -> 13.5`, `8.5 -> 12.75`), and a fractional em
 /// rasterises the glyphs off the pixel grid. That is the blurry half of "font and spacing
-/// do not fit" — the one open `[U]` the font arc left
-/// (`FONT-PX-REST-UND-BILANZ.md`).
+/// do not fit" — the one open `[U]` the font arc left.
 ///
 /// One rule, one place; a surface that writes `FontSize::Px(design * s)`
 /// itself is the bug this replaces.

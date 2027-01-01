@@ -101,27 +101,17 @@ decisions go to `docs/adrs/adr-xxxx-*.md` with Date and Status.
 Every merge to `main` that changes the game also renews what a visitor sees first: "What works
 today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
 
-### Citations that point at documents this repository does not carry
+### A comment names only documents that are here
 
-Many comments cite `docs/re/…` or `docs/net-*.md`. **Those files are not here, and that is
-deliberate**: the reverse-engineering knowledge base was taken out of publication by the
-documentation cleanup (commit `dd4821019`), for the reasons the "Working process" bullet
-above gives. If you cannot find such a file, you have not missed anything — it was never
-published.
-
-The scale, measured on 2026-10-26: the tree cites **189** distinct `docs/*.md` targets in
-**590** places, and **157** of those targets are not in the repository. So a reader who
-follows a `docs/` path in a comment is more likely to find nothing than something.
-
-Two rules keep new code honest about this:
+A path that nobody can open looks like evidence and is none. `make doc-references`
+(`scripts/check_doc_references.py`, part of `make ci` and `make gate small`) is red when a
+file names a `docs/…` that is not in this repository. Two rules go with it:
 
 - **Cite the evidence, not a document.** A reader can act on `textuisystem.txt:917` or on a
   `packet_dump/<opcode>.log` line. A reading of the original binary is marked
   `[V original handler]` or `[V original builder]`; its address stays in the local RE
-  store (see "What this repository does not publish" above). A bare path into an
-  unpublished document is not evidence for anyone outside this machine. Where the long form
-  really lives in the local RE store, say so in the sentence ("kept in the local RE store,
-  not in this repo") rather than leaving a path that reads like a file next door.
-- **A citation of another repository carries that repository's name in the path.**
-  `silkroad-docs/docs/client_startup.md:223` is unambiguous; a bare `docs/messages/…` reads
-  like ours and sends readers and tools hunting in the wrong tree.
+  store (see "What this repository does not publish" above).
+- **A citation of another repository carries that repository's name**, in the path
+  (`silkroad-docs/docs/client_startup.md:223`) or in its mark
+  (`[F <source>, <version>: docs/…]`). A bare path reads like ours and sends readers and
+  tools hunting in the wrong tree.

@@ -1,7 +1,7 @@
 //! COS (companion) window shell + its three-page host.
 //!
-//! Idea: this is step 1 of `docs/re/ui/cos-pet-window.md` §8 — the vanilla
-//! shell and the frame that hosts its pages, with the pages themselves left as
+//! Idea: this is the vanilla shell and the frame that
+//! hosts its pages, with the pages themselves left as
 //! empty containers for the follow-up work. Geometry is transcribed from the
 //! user's own resinfo: the shell is `GDR_COS_WND:CIFCOS`
 //! (`resinfo/ginterface.txt:1330`, id 120, `Rect="0,0,355,390"`,

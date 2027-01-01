@@ -11,7 +11,7 @@
 //! 4px `_middle` tile repeated between them. Only two heights exist, 28px and
 //! 48px, and their 20px difference is exactly one text line, so a bubble is
 //! 4px of chrome + n*20px of lines + 4px of chrome and is never given an
-//! interpolated height. See `docs/re/ui/chat-bubble-widget.md`.
+//! interpolated height.
 
 use bevy::prelude::*;
 use bevy::text::{LineHeight, TextLayoutInfo};
@@ -67,8 +67,8 @@ const MAX_TEXT_W: f32 = 310.0;
 /// now with an origin instead of a coincidence.
 ///
 /// The out-of-range rule is **ours**, so what the original drew for index 7 is
-/// still unknown — as is the **face**: `docs/re/ui/hud-chat.md` records that
-/// `Media/fonts/` ships real TTFs; revisit when one is wired.
+/// still unknown — as is the **face**: `Media/fonts/`
+/// ships real TTFs; revisit when one is wired.
 const FONT_SIZE: f32 = font_index_px(7);
 /// How far over the top of the speaker the bubble starts, over the name so that the
 /// two do not overlap. **Ours** — the original's offset is not in the data.
@@ -324,8 +324,8 @@ pub fn update_chat_bubbles(
         // channels (party, guild, ...) have no entity to hang a bubble on.
         // NPC speech belongs here rather than with the dialog window: it is an
         // ambient broadcast sharing the same `u32 sender_id` wire shape as
-        // All/AllGm (`docs/re/net/wired-opcode-audit.md:251`).
-        // Own speech arrives here too — the log drops it as a duplicate of the
+        // All/AllGm. Own speech arrives here too —
+        // the log drops it as a duplicate of the
         // 0xB025 ack, but for a bubble it is the only source.
         let (speaker, said) = match update {
             ChatUpdate::All { sender_id, message } | ChatUpdate::AllGm { sender_id, message } => {

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """`make gate small` and `make gate full`: the named gates with a timing line.
 
-small  cargo check --workspace, then the ratchets, the provenance gate, the crate
-       layers and the server's features: the gate for every commit.
+small  cargo check --workspace, then the paths to documents, the ratchets, the
+       provenance gate, the crate layers and the server's features: the gate for
+       every commit.
 full   `make ci`, then the two live smokes (`testbench.py run --wait 40`, with
        and without `--actions`), the gate for every PR. A heavy run: start it
        inside the machine lock.
@@ -40,6 +41,7 @@ QUOTE_LINES = 12
 
 SMALL = [
     ("check", ["cargo", "check", "--workspace"]),
+    ("doc-references", [sys.executable, "scripts/check_doc_references.py"]),
     ("ratchets", [sys.executable, "scripts/ratchets.py"]),
     ("provenance", [sys.executable, "scripts/check_provenance.py"]),
     ("layers", ["cargo", "xtask", "layers"]),

@@ -7,7 +7,7 @@
 //! grid of 16x16-px frames; 236 of the 256 cells carry ink (0..=235) and their
 //! opaque-pixel counts fall monotonically 256 -> 12, i.e. frame 0 is a full
 //! black disc and frame 235 a 2 px sliver at twelve o'clock
-//! (`docs/re/ui/hud-cooldown.md` §3, measured from the file). So the animation
+//! (measured from the file). So the animation
 //! is an *index*, not a shader: the remaining fraction of the whole wait
 //! picks one of the 236 frames, and `ImageNode::rect`
 //! samples it out of the sheet — bevy's documented one-off alternative to a

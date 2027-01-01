@@ -235,8 +235,8 @@ packets! {
     // us; see the type — no dispatch table on either side carries this opcode.
     0x4000 => ClientIdentity { c2s, evidence: "captured: 201 frames, all c2s", rate: Rare },
     // XTrap anti-cheat challenge/response — one opcode, both directions, 1026
-    // bytes each way: u8 kind, u8 sub, u8[0x400] (sro_client.exe 00842ff0:44-89,
-    // docs/net-misc-0x2113.md). The original parses that framing inline in its
+    // bytes each way: u8 kind, u8 sub, u8[0x400] (sro_client.exe 00842ff0:44-89).
+    // The original parses that framing inline in its
     // receive loop; the 1024-byte blob stays opaque, so the body is kept whole and
     // kind()/sub() expose the two header bytes. XTrapIdentification::stub_reply()
     // builds the one outbound shape we have. Nothing sends it — an auto-reply is
@@ -326,8 +326,8 @@ packets! {
     // from packet_dump/0x300c.log; other subtypes keep their bytes.
     0x300C => NoticeUpdate { s2c },
 
-    // Entity events (docs/net-entity-events-0x3011.md). Only the two with
-    // evidence are wired: 0x3011 is source- and capture-verified, 0x304D is
+    // Entity events. Only the two with evidence are wired:
+    // 0x3011 is source- and capture-verified, 0x304D is
     // capture-verified. Their sibling 0x305C names an item and is wired with
     // item use below. 0x3091 EMOTE_USE is wired below in the inbound/outbound
     // sections: it is aliased in both directions AND carries a different body
@@ -339,7 +339,7 @@ packets! {
 
     // Death / resurrect: the death window's "Return" button (0x3053 CLIENT_GETUP,
     // empty body). C→S despite the 0x3xxx range — the documented exception; see
-    // agent/ingame.rs and docs/re/notes/death-resurrect.md.
+    // agent/ingame.rs.
     0x3053 => GetUpRequest { c2s, evidence: "built by the original client", rate: Action },
 
     // Character posture/gait, the action window's two toggle slots (1000
@@ -363,7 +363,7 @@ packets! {
     0x303D => CharacterStatsUpdate { s2c },
 
     // Misc captured world-join server pushes (EXPERIMENTAL — decoded from a live
-    // vSRO 1.188 capture, see docs/net-captured-opcodes.md + PR #179; typed here
+    // vSRO 1.188 capture, see PR #179; typed here
     // so the fan-out exists, client-side handling lands per-epic later).
     // 0x3153 own/gift/point silks are capture-VERIFIED; 0x3809 body is 2 bytes
     // capture-VERIFIED; 0x3077 was captured empty, so its list entry shapes are
@@ -381,7 +381,7 @@ packets! {
     0x705D => SiegeReturnRequest { c2s, rate: Action },
     0xB05D => SiegeReturnResponse { s2c },
 
-    // Invites (docs/net-invite-0x3080.md). The four funnel requests all carry a
+    // Invites. The four funnel requests all carry a
     // bare target uid; the server raises the 0x3080 popup on that target. It
     // and its answer are in the sections below.
     0x7062 => PartyInviteRequest { c2s, rate: Action },
@@ -483,7 +483,7 @@ packets! {
     // Skill/mastery learning — VERIFIED (#125, 2026-08-15). Requests read off
     // the original's builders (`sro_client.exe@0081dc60` writes one u32 for
     // 0x70A1; `@0081dd20` writes u32 + u8 for 0x70A2); acks capture-dated
-    // 2026-08-05 in docs/net-skills-learn-buffs.md.
+    // 2026-08-05.
     0x70A1 => SkillLearnRequest { c2s, rate: Action },
     0xB0A1 => SkillLearnResponse { s2c },
     0x70A2 => MasteryLearnRequest { c2s, rate: Action },
@@ -600,7 +600,7 @@ packets! {
     0x325F => ItemParamStarted { s2c },
     0x3261 => ItemParamEnded { s2c },
 
-    // Party wire family (see agent/party.rs, docs/net-party-0x3065.md).
+    // Party wire family (see agent/party.rs).
     // Spec-derived: no packet_dump exists for any of these yet.
     0x3065 => PartyData { s2c },
     0x3864 => PartyUpdate { s2c },
@@ -649,9 +649,9 @@ packets! {
     0xB0F0 => GuildCreatedData { s2c },
     0x70F9 => GuildNoticeEditRequest { c2s, rate: Rare },
 
-    // Guild lifecycle & membership acks (see agent/guild.rs,
-    // docs/net-guild-lifecycle.md). One shared body form for the whole
-    // 00881820-00881e70 handler cluster; 0xB258 is the only one with a
+    // Guild lifecycle & membership acks (see agent/guild.rs).
+    // One shared body form for the whole 00881820-00881e70
+    // handler cluster; 0xB258 is the only one with a
     // success payload. Still not wired here, deliberately: the union acks
     // 0xB0FB/0xB0FC/0xB0FD (guild union, #809) and the leadership acks
     // 0xB103/0xB105/0xB106/0xB107 (#811) — same cluster, different tickets.
@@ -666,9 +666,9 @@ packets! {
     0xB104 => GuildPermissionUpdateAck { s2c },
     0xB258 => GuildDonateAck { s2c },
 
-    // The C->S half of the same family (builders in
-    // docs/re/net/outbound/guild-union.md, all [V]). Deliberately absent:
-    // 0x70F6 and its answer 0xB0F6. The client can still build the one and read
+    // The C->S half of the same family (all builders
+    // [V]). Deliberately absent: 0x70F6 and its answer
+    // 0xB0F6. The client can still build the one and read
     // the other, but no UI path in v1.188 sends it and the server has neither;
     // points are given with 0x7258 [F OpenVSRO, 3fd41c714].
     0x70F0 => GuildCreateRequest { c2s, rate: Rare },
@@ -754,8 +754,8 @@ packets! {
     0x305C => ItemUseEffect { s2c },
 
     // Storage (capture-verified 2026-08-08/10 — layouts from xBot-WinForms;
-    // see agent/storage.rs and docs/net-storage-0x3047-0x3049.md). The push
-    // is begin/data/end like CHARACTER_DATA, with the data possibly split
+    // see agent/storage.rs). The push is begin/data/end
+    // like CHARACTER_DATA, with the data possibly split
     // across several 0x3049 packets — and it arrives only ONCE per character
     // session; repeat 0x703C requests are refused with a 0xB03C error ack.
     0x703C => StorageDataRequest { c2s, rate: Rare },
@@ -765,7 +765,7 @@ packets! {
     0x3048 => StorageDataEnd { s2c },
 
     // Guild storage (guild warehouse) — the same begin/data/end push one
-    // family over (agent/guild_storage.rs, docs/net-guild-storage-0x7250.md),
+    // family over (agent/guild_storage.rs),
     // with one structural difference: the stream is the REPLY to 0x7252,
     // which the original sends itself from the 0xB250 success arm. Bodies are
     // read from the original's builders/handlers (#266); no dump exists for
@@ -849,10 +849,10 @@ packets! {
     0x34B1 => FlagWarUpdate { s2c },
     0x74B2 => FlagWarRequest { c2s, evidence: "built by the original client", rate: Action },
 
-    // Pet / COS wire family (see agent/pet.rs, docs/re/net/{inbound,outbound}/
-    // pet-cos.md). Layouts come from the original client's own handlers and
+    // Pet / COS wire family (see agent/pet.rs).
+    // Layouts come from the original client's own handlers and
     // builders, cross-checked against the vSRO server's writers where one
-    // exists; the older xBot-derived docs/net-pet-0x30C8.md is superseded.
+    // exists.
     //
     // 0x30C8's tail layout and 0x30C9 arm 2's item records are selected by
     // loaded refdata (the model's tid4 / the item's itemdata row), which is not

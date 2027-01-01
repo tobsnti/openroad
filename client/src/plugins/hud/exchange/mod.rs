@@ -27,7 +27,7 @@ impl Plugin for ExchangePlugin {
                 (ui::despawn_closing_exchange, carry::finish_take_back),
             )
             // server-driven throughout: it opens on 0x3085 and closes only on
-            // an ack/cancel, never on a click (docs/re/systems/exchange.md §3)
+            // an ack/cancel, never on a click
             .add_systems(
                 Update,
                 (

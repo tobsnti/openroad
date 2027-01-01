@@ -11,7 +11,7 @@
 //! ([`QuestRewardRow`]).
 //! `refquestrewarditems.txt` also carries the literal comment line
 //! `//DBtoMedia`, which is why a line count of that file is one more than its
-//! row count (`docs/re/ui/quest-reward-window.md` §3).
+//! row count.
 
 use std::collections::HashMap;
 
@@ -252,7 +252,7 @@ mod test {
 
     /// Real rows from `refquestrewarditems.txt`, including the `//DBtoMedia`
     /// comment line that makes the file's line count one more than its row
-    /// count — a distinction `docs/re/systems/quest.md:113` got wrong.
+    /// count.
     #[test]
     fn reward_items_skip_the_comment_line() {
         let content = "6\tQNO_CH_POTION_1\t0\tITEM_ETC_HP_POTION_01\txxx\txxx\t0\t28\t0\txxx\r\n\

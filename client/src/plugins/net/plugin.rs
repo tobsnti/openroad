@@ -315,8 +315,7 @@ fn receive_packets(
 pub struct OutboundEncryption;
 
 /// Opcodes whose outbound body contains the account password in clear text:
-/// the gateway login `0x6102` and the agent login `0x6103` (`packets/src/lib.rs`,
-/// `docs/net-login-gateway.md`).
+/// the gateway login `0x6102` and the agent login `0x6103` (`packets/src/lib.rs`).
 pub(crate) fn carries_credentials(opcode: u16) -> bool {
     matches!(opcode, 0x6102 | 0x6103)
 }
@@ -325,10 +324,9 @@ pub(crate) fn carries_credentials(opcode: u16) -> bool {
 ///
 /// `make netcheck` runs with `packets_out=trace`, which hex-dumps every frame —
 /// including the two that carry the password, so the account password ended up
-/// in terminal scrollback and in anything pasted from it
-/// (`docs/re/ui/scene-intro-autologin.md` §Security). Those two frames are
-/// summarised instead of dumped; the on-disk `packet_dump/` withholds their
-/// body too.
+/// in terminal scrollback and in anything pasted from it.
+/// Those two frames are summarised instead of dumped;
+/// the on-disk `packet_dump/` withholds their body too.
 fn outbound_trace_line(frame: &SilkroadFrame) -> String {
     match frame_opcode(frame) {
         Some(opcode) if carries_credentials(opcode) => {
@@ -547,7 +545,7 @@ mod tests {
 
     /// The password must not reach the `packets_out` trace: `make netcheck`
     /// runs that target at trace level, so anything logged there lands in
-    /// terminal scrollback (`docs/re/ui/scene-intro-autologin.md` §Security).
+    /// terminal scrollback.
     #[test]
     fn outbound_trace_redacts_the_login_frames() {
         // 0x6102 LoginRequest body shape: content_id | username | password | shard

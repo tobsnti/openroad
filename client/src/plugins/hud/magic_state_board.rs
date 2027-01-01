@@ -603,8 +603,8 @@ mod test {
     use crate::plugins::textdata::ClientSkillData;
 
     /// The registry entry is the only anchor this board has: it is absent from
-    /// the 10-entry `wndpos` list (`docs/formats/wndpos.md:16-25`), so the
-    /// player cannot move it and `220,10` is not a default but *the* position.
+    /// the 10-entry `wndpos` list, so the player cannot move
+    /// it and `220,10` is not a default but *the* position.
     /// Three modules in this lane have drifted by hand-tuning a constant whose
     /// own doc comment states the data value (#344), so pin it.
     #[test]

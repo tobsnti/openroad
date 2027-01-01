@@ -130,7 +130,7 @@ pub struct ClientConfig {
     /// inspector and the nav debug draws, which between them cost double-digit
     /// FPS — so measuring through it measured a build nobody plays, and the
     /// shipping configuration was unobservable. This tier is cheap enough to
-    /// leave on while taking a baseline; see `docs/perf-baselines.md`.
+    /// leave on while taking a baseline.
     ///
     /// Restart-only, for the same reason as `dev_tools`: it decides plugin
     /// registration, and Bevy cannot add a plugin after startup.
@@ -138,9 +138,8 @@ pub struct ClientConfig {
     pub diagnostics: bool,
     /// Optional developer fast-login + first-character join on the intro_v2
     /// scene. Deliberately **not** called `autologin`: v1.188 ships a feature by
-    /// that name and it is a login queue, not this
-    /// (`docs/re/ui/scene-intro-autologin.md`). The `autologin` alias keeps
-    /// existing user `config.yaml` files working.
+    /// that name and it is a login queue, not this.
+    /// The `autologin` alias keeps existing user `config.yaml` files working.
     #[serde(default, alias = "autologin")]
     pub dev_fast_login: DevFastLoginSettings,
     /// Chat window customization (per-channel text colors).

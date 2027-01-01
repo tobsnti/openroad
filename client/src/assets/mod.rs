@@ -164,10 +164,10 @@ impl Plugin for SroAssetStructsPlugin {
 /// The original's UI faces, which ship in the user's own `Media.pk2` under
 /// `Media/fonts/` — three TrueType files beside the three `0/i/y.dat` bitmap
 /// stubs (100 / 88 / 124 bytes, three glyphs in total, so there is no `.dat`
-/// font to load; `docs/re/ui/localization-and-fonts.md` §3).
+/// font to load).
 ///
 /// Roles are read off the file names themselves, which is all the data
-/// supports: **which `FontIndex` selects which face is `[U]`** (§9-U1), so
+/// supports: **which `FontIndex` selects which face is `[U]`**, so
 /// every slot below resolves through [`FontRole::path`] — a later resolution
 /// is a one-file change, and no size ladder is invented here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,9 +344,8 @@ mod tests {
     }
 
     /// The three faces are addressed by role, read off the archive's own file
-    /// names. `FontIndex` -> face stays [U]
-    /// (`docs/re/ui/localization-and-fonts.md` §9-U1), so this mapping is the
-    /// single place a later resolution has to touch.
+    /// names. `FontIndex` -> face stays [U],
+    /// so this mapping is the single place a later resolution has to touch.
     #[test]
     fn font_roles_point_into_the_users_pk2() {
         assert_eq!(FontRole::DefaultUi.path(), "media://fonts/기본서체.ttf");

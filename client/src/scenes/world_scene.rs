@@ -13,8 +13,8 @@
 //! v1.188 executes a single global composition list (`ginterface.txt`, 84
 //! live windows) once at client init and never partitions UI by scene — so
 //! "which UI does the world scene spawn" is a question the original does not
-//! pose. Per-scene gating is entirely an openroad convention (see
-//! `docs/re/ui/scene-world.md`), and any HUD work belongs in the game scene.
+//! pose. Per-scene gating is entirely an openroad convention,
+//! and any HUD work belongs in the game scene.
 
 use bevy::prelude::*;
 use std::f32::consts::PI;
