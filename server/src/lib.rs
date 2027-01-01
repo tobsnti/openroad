@@ -57,6 +57,7 @@ mod tsv;
 mod values;
 mod waits;
 pub mod walk;
+mod watchdog;
 pub mod wirelog;
 pub mod world;
 

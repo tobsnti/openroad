@@ -83,4 +83,7 @@ One thread steps the world, and the registrar is the only way in. These parts ca
   not a Cargo feature.
 - **A panic of the world or of the store ends the process** (decision 6). One in the thread of a
   connection takes only that connection with it (`end_on_panic` in `runtime.rs`).
-- **There is no watchdog** (decision 6). A step that hangs holds the server until somebody ends it.
+- **The watchdog waits longer** (decision 6). After 10 s without a step it says what the world is
+  doing, because the world waits up to 5 s for its store. After 60 s it aborts, so that the system can
+  keep the stacks of all threads. Time in which the machine slept does not count
+  ([`watchdog.rs`](../../server/src/watchdog.rs)).
