@@ -268,17 +268,16 @@ impl Guild {
             member.map(|its| its.member_id).ok_or("not in the guild")
         };
         Ok(match step {
-            GuildStep::Found(npc) | GuildStep::Rise(npc) | GuildStep::Prize(npc) => {
+            GuildStep::Found(npc)
+            | GuildStep::Rise(npc)
+            | GuildStep::Prize(npc)
+            | GuildStep::Disband(npc) => {
                 let unique_id = self.board.admin.npc(*npc)?;
                 sends(SelectEntityRequest { unique_id })
             }
             GuildStep::Leave(npc) => {
                 let npc_unique_id = self.board.admin.npc(*npc)?;
                 sends(GuildLeaveRequest { npc_unique_id })
-            }
-            GuildStep::Disband(npc) => {
-                let npc_unique_id = self.board.admin.npc(*npc)?;
-                sends(GuildDisbandRequest { npc_unique_id })
             }
             GuildStep::HandOver { to, at } => sends(GuildMasterTransferRequest {
                 npc_unique_id: self.board.admin.npc(*at)?,
@@ -469,6 +468,7 @@ impl Guild {
                         name,
                     }),
                     Some(GuildStep::Rise(_)) => sends(GuildPromoteRequest { npc_unique_id }),
+                    Some(GuildStep::Disband(_)) => sends(GuildDisbandRequest { npc_unique_id }),
                     _ => sends(GuildWarRewardRequest { npc_unique_id }),
                 };
             }
@@ -688,6 +688,16 @@ mod tests {
         });
         assert_eq!(hears(&mut lead, selected(70)), founds);
         assert_eq!(hears(&mut lead, founded()), Goes::Done);
+    }
+
+    #[test]
+    fn a_guild_ends_at_the_npc_the_bot_selects_first() {
+        let [mut lead, _] = bots(&["a"]);
+        selects(&mut lead, GuildStep::Disband(2021));
+        let ends = sends(GuildDisbandRequest { npc_unique_id: 70 });
+        assert_eq!(hears(&mut lead, selected(70)), ends);
+        assert_eq!(hears(&mut lead, GuildUpdate::Disbanded), WAITS);
+        assert_eq!(hears(&mut lead, GuildDisbandAck::of(Ok(()))), Goes::Done);
     }
 
     #[test]
