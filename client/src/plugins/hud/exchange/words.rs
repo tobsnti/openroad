@@ -72,7 +72,9 @@ pub fn tell_trade(
     }
 }
 
-/// Who confirms first reads that it should look at the other and what it gives.
+/// Who confirms reads that it should look at the other and what it gives, even if the
+/// other was first [F OpenVSRO, e404152d5: CIFExchange::OnConfirmClicked, where
+/// "partner" is the side with the slots from 200 on, our own].
 pub fn tell_to_check(
     state: Res<ExchangeState>,
     mut confirmed: Local<bool>,
@@ -82,8 +84,7 @@ pub fn tell_to_check(
     let session = state.session.as_ref();
     let before = *confirmed;
     *confirmed = session.is_some_and(|session| session.own_confirmed);
-    let is_first = session.is_some_and(|session| !session.partner_confirmed);
-    if *confirmed && !before && is_first {
+    if *confirmed && !before {
         let text = tables.ui_strings.get_or(CHECK.0, CHECK.1).to_string();
         toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
         log.tell(text);
@@ -195,7 +196,7 @@ mod test {
     }
 
     #[test]
-    fn who_confirms_first_reads_to_check_the_other() {
+    fn who_confirms_reads_to_check_the_other() {
         for partner_confirmed in [false, true] {
             let mut app = App::new();
             app.init_resource::<ExchangeState>()
@@ -215,9 +216,8 @@ mod test {
             state.session.as_mut().unwrap().own_confirmed = true;
             app.update();
             app.update();
-            let told = Vec::from_iter((!partner_confirmed).then_some(CHECK.1));
-            assert_eq!(lines(&app), told);
-            assert_eq!(toasts(&mut app), told);
+            assert_eq!(lines(&app), [CHECK.1]);
+            assert_eq!(toasts(&mut app), [CHECK.1]);
         }
     }
 }
