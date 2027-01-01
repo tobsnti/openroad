@@ -507,6 +507,8 @@ impl Tables<'_> {
         let tools = rows.map(|row| {
             let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, captive, says @ ..] =
                 *row;
+            let (item, takes) = item.split_once('+').unwrap_or((item, "-"));
+            let takes = parts(takes, '+').map(|code| self.item(code));
             let (name, _) = item.split_once('=').unwrap_or((item, "1"));
             let given = match listed(monsters) {
                 Some(_) => Vec::new(),
@@ -547,6 +549,8 @@ impl Tables<'_> {
                 Some((piece, most)) => (piece, Some(whole(most)?)),
                 None => (piece, None),
             };
+            let shared = chance == "all";
+            let chance = if shared { "100" } else { chance };
             let (chance, harder) = chance.split_once('-').unwrap_or((chance, "0"));
             let chance = whole(chance)?;
             let (told, rest) = (told?, 100_u8.saturating_sub(chance));
@@ -558,6 +562,7 @@ impl Tables<'_> {
             });
             let tool = Tool {
                 item: self.item(name)?,
+                takes: takes.collect::<Result<_, _>>()?,
                 monsters: monsters?.concat(),
                 rarity,
                 supply: self.supply(code, given, says)?,
@@ -565,6 +570,7 @@ impl Tables<'_> {
                 on: on.transpose()?,
                 slain: models(slain)?,
                 calls: calls?,
+                shared,
                 piece: self.item(piece)?,
                 most,
                 captive: listed(captive)

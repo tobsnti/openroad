@@ -1639,6 +1639,7 @@ fn the_list_says_what_a_tool_does() {
     let place = Position::at(25000, 350.0, 0.0, 1419.0);
     let knife = Tool {
         item: 3950,
+        takes: vec![],
         monsters: vec![1936, 1937],
         rarity: None,
         supply: Supply::default(),
@@ -1646,6 +1647,7 @@ fn the_list_says_what_a_tool_does() {
         on: None,
         slain: vec![],
         calls: vec![],
+        shared: false,
         piece: 3951,
         most: None,
         captive: None,

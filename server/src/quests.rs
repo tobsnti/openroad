@@ -421,6 +421,8 @@ pub struct Drops {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
     pub item: u32,
+    /// What else the character needs for it, which is gone then, too.
+    pub takes: Vec<u32>,
     /// The monsters that drop it, as long as there are pieces to get, and the rarity that they
     /// must have, if only those do.
     pub monsters: Vec<u32>,
@@ -436,8 +438,10 @@ pub struct Tool {
     /// The monsters of which each turns one of it into a piece when the character kills it. It
     /// cannot be used then.
     pub slain: Vec<u32>,
-    /// The monsters it calls, and how many of each.
+    /// The monsters it calls, and how many of each. Where its pieces are `shared` a dead one
+    /// gives one to everybody in the party of the character, and drops none.
     pub calls: Vec<(u32, u8)>,
+    pub shared: bool,
     /// What the line asks for, and what becomes of it where that is a monster. A tool that is
     /// used [first](Goal::first) gets the character what it needs for that, and so many at most.
     pub piece: u32,

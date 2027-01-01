@@ -136,6 +136,8 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         // It can also just say where there are more of the tool.
         let tools = goal.tools().filter(|tool| !tool.supply.again.is_empty());
         let things = supply.things.iter().map(|(item, _)| *item);
+        let key = goal.trial().and_then(|trial| trial.party.as_ref());
+        let things = things.chain(key.map(|party| party.key));
         let mut things = things.chain(tools.map(|tool| tool.item));
         let left = things.any(|item| journal::pieces(bag, item) > 0);
         let waits = !supply.tomorrow.is_empty() && today(&number);

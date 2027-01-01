@@ -34,7 +34,7 @@ fn dropped(goal: &Goal, (monster, rarity): (u32, u8)) -> Option<(u32, Option<u8>
             return its.then_some((tool.item, None));
         }
         let called = tool.calls.iter().any(|(called, _)| *called == monster);
-        called.then_some((tool.piece, Some(tool.chance)))
+        (called && !tool.shared).then_some((tool.piece, Some(tool.chance)))
     })
 }
 

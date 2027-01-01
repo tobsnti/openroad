@@ -20,7 +20,7 @@ use crate::features::combat::api::stands;
 use crate::features::inventory::api::{held, stow, take, tell_given, tell_left, GIVEN};
 use crate::quests::{Foe, Goal, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
-use crate::store::Item;
+use crate::store::{Item, Position};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::walk::distance;
 use crate::world::{Player, Reason, SessionId, World};
@@ -31,6 +31,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.snares(may, used);
     r.handle(stop, Phases::GAME);
     r.on_kill(turns_into_a_piece);
+    r.on_kill(shares);
     r.on_kill(|world, _, uid| forget(world, uid));
     r.on_dismiss(forget);
     r.on_items(found);
@@ -71,18 +72,39 @@ struct Called {
     leaves: u64,
 }
 
-/// The tools that the character `uid` uses for what its quests still ask for, with these.
+/// The tools that the character `uid` uses for what its quests still ask for, as long as it needs
+/// more pieces, with these.
 fn in_use(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Tool)> {
     let open = journal::open(world, uid);
-    open.flat_map(|(quest, goal)| goal.tools().map(move |tool| (quest, tool)))
+    open.flat_map(move |(quest, goal)| {
+        let player = world.player(uid);
+        let tools = goal.tools().filter(move |tool| {
+            player.is_some_and(|player| lacks(&player.character.bag, goal, tool))
+        });
+        tools.map(move |tool| (quest, tool))
+    })
 }
 
-/// The tool that `item` is for the character `uid` as long as it needs more pieces, and
-/// the quest that asks for them.
+/// Whether who has this `bag` needs more of what the `tool` gets it for the `goal`. It needs none
+/// for another tool whose own piece it has already.
+fn lacks(bag: &[Item], goal: &Goal, tool: &Tool) -> bool {
+    let mut next = goal.tools().filter(|next| next.takes.contains(&tool.piece));
+    tool.most.is_none_or(|most| held(bag, tool.piece) < most)
+        && next.all(|next| lacks(bag, goal, next))
+}
+
+/// Whether the `tool` works at this `place`.
+fn works(tool: &Tool, place: Position) -> bool {
+    let mut places = tool.places.iter();
+    tool.places.is_empty() || places.any(|(there, reach)| distance(place, *there) <= *reach)
+}
+
+/// The tool that `item` is for the character `uid` as long as it needs more pieces, and the quest
+/// that asks for them. At each place that can be another one.
 fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
-    let bag = &world.player(uid)?.character.bag;
-    let lacks = |tool: &Tool| tool.most.is_none_or(|most| held(bag, tool.piece) < most);
-    in_use(world, uid).find(|(_, tool)| tool.item == item && lacks(tool))
+    let place = world.player(uid)?.character.position;
+    let its = in_use(world, uid).filter(|(_, tool)| tool.item == item);
+    its.min_by_key(|(_, tool)| !works(tool, place))
 }
 
 /// Whether the tool `item` is gone when the character `uid` uses it now, or the key of what its
@@ -117,10 +139,15 @@ fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     if let Some(alone) = alone.filter(|_| !turns::suits(world, uid, quest)) {
         return Err(alone);
     }
-    let mut places = tool.places.iter();
-    let near = places.any(|(place, reach)| distance(character.position, *place) <= *reach);
-    if !near && !tool.places.is_empty() {
+    if !works(tool, character.position) {
         return Err(tool.elsewhere.as_deref().unwrap_or(CANNOT));
+    }
+    if tool
+        .takes
+        .iter()
+        .any(|item| held(&character.bag, *item) == 0)
+    {
+        return Err(CANNOT);
     }
     if let Some((monsters, reach)) = &tool.on {
         let target = world.selected(player.session).ok_or(NO_TARGET)?;
@@ -213,14 +240,34 @@ fn turns_into_a_piece(world: &mut World, killer: u32, monster: u32) {
         let Some(uid) = hunters.into_iter().find(has) else {
             continue;
         };
-        let Some(session) = world.session_of(uid) else {
-            continue;
-        };
         if done(world, uid, item, 0) {
-            for left in take(world, uid, item, 1) {
-                tell_left(world, session, &left, 0);
-            }
+            lose(world, uid, item);
             turns::had_turn(world, id, uid);
+        }
+    }
+}
+
+/// The character `killer` killed `monster`, and with that everybody in its party who needs one has
+/// a piece, if it was called with a tool that shares them.
+fn shares(world: &mut World, killer: u32, monster: u32) {
+    let Some(monster) = world.monster(monster).map(|monster| monster.ref_id) else {
+        return;
+    };
+    let called = |tool: &&Tool| {
+        let mut calls = tool.calls.iter();
+        tool.shared && calls.any(|(model, _)| *model == monster)
+    };
+    let asks = |goal: &Goal| goal.tools().any(|tool| called(&tool));
+    for (id, hunters) in turns::in_turn(world, killer, asks) {
+        for uid in hunters {
+            let piece = in_use(world, uid)
+                .filter(|(quest, _)| quest.id == id)
+                .map(|(_, tool)| tool)
+                .find(called)
+                .map(|tool| tool.piece);
+            if let Some(piece) = piece {
+                find(world, uid, piece);
+            }
         }
     }
 }
@@ -258,9 +305,22 @@ fn done(world: &mut World, uid: u32, item: u32, above: u8) -> bool {
     };
     let has = find(world, uid, found);
     if has {
+        for item in tool.takes {
+            lose(world, uid, item);
+        }
         tell(world, uid, told);
     }
     has
+}
+
+/// The character `uid` has one of the item `item` less.
+fn lose(world: &mut World, uid: u32, item: u32) {
+    let Some(session) = world.session_of(uid) else {
+        return;
+    };
+    for left in take(world, uid, item, 1) {
+        tell_left(world, session, &left, 0);
+    }
 }
 
 /// The character `uid` has a piece more of `item`, if its bag has room for that.
