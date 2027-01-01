@@ -22,7 +22,8 @@ you see the repository for the first time.
      [`ui-windows.md`](../ui-windows.md) for its windows;
    - the wire: [`net-framing.md`](../net-framing.md) and the list of all
      [opcodes](../protocol/opcodes.md);
-   - the game's files: [`formats/`](../formats/README.md).
+   - the game's files: [Data](06-data.md) shows what is in which file and who reads it,
+     [`formats/`](../formats/README.md) what the bytes mean.
 
 5. Before the first change: [`AGENTS.md`](../../AGENTS.md) has the commands and the rules in
    short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green.
