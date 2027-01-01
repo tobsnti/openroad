@@ -5,7 +5,8 @@ shows what answers them, what each answer needs, and what no check can see.
 
 No service checks a push. The checks run on the machine of whoever makes the change. `make ci` is
 all that needs nothing but the repository, and it has to be green before a pull request
-([`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-gate)). When each check has its turn is in
+([`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-gate)). Why it is so says
+[ADR 0032](../adrs/adr-0032-the-gate-runs-locally.md), and when each check has its turn is in
 [the way of a change](09-process.md).
 
 ## The picture
@@ -63,7 +64,8 @@ After a repair, run the red step alone, for example `make ratchets`. Then there 
 ## A count that only goes down
 
 An old way can have hundreds of places, and nobody can change them all at once. But no new one has
-to come. So a **ratchet** counts them and holds the count:
+to come. So a **ratchet** counts them and holds the count
+([ADR 0033](../adrs/adr-0033-old-ways-shrink-by-a-ratchet.md)):
 
 ```mermaid
 flowchart LR
@@ -160,7 +162,8 @@ original does is right. Where we do something else on purpose, the code or a
 | What does a frame of the client cost? | `make perf`, with `diagnostics: true` in `config.yaml` ([`perf-remote.md`](../perf-remote.md)) |
 
 A measured number has its date, its commit and its way with it. Without them nobody can measure it
-again.
+again. Why a test counts what a step does and not how long it takes says
+[ADR 0034](../adrs/adr-0034-cost-is-counted-load-comes-from-bots.md).
 
 ## Where does it go?
 
