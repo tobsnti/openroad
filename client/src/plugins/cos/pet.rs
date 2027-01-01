@@ -6,8 +6,7 @@
 //! and the offensive/defensive AI switch. Both halves talk
 //! to the same 0x70C5 command envelope, so the split is by *subject*, not by
 //! opcode: this module holds the pet-shaped commands plus every COS ack the
-//! server answers them with. What it refuses is told in the original's words
-//! (`error_text`).
+//! server answers them with. What it refuses is told by `error_text`.
 
 use bevy::prelude::*;
 
@@ -175,8 +174,8 @@ pub fn on_pet_state(
 }
 
 /// 0x30E7 — the player goes no further, so as not to get too far from its transport or
-/// from the monster it caught. How far that is stands in the original's words and not in
-/// the packet [F OpenVSRO, e404152d5].
+/// from the monster it caught. How far that is stands in the text and not in the packet
+/// [F OpenVSRO, e404152d5].
 pub fn on_stuck_distance_warning(
     mut reader: MessageReader<StuckDistanceWarning>,
     tables: Res<Tables>,

@@ -166,7 +166,7 @@ pub fn describe_login_error(code: u8) -> &'static str {
 }
 
 /// The `textuisystem.txt` row the **original** shows for a `0xA102`
-/// `error_code`, as `(key, shipped English fallback)`.
+/// `error_code`, as `(key, English fallback)`. The fallbacks are ours.
 ///
 /// Idea: same split as [`crate::agent::lobby_error_text`] — `packets` owns the
 /// code -> key mapping (it is wire knowledge), the
@@ -236,7 +236,8 @@ pub fn login_error_text(code: u8) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Rendered as "Password entry has failed {cur} out of {max} times."
+/// The player reads which attempt this was and how many there are
+/// (`UIIT_STT_GLOBAL_PASSWORD_INPUT_ERROR`).
 ///
 /// Settled on the wire: a `0xA102` that refuses a wrong password reads
 /// `02 01 06 00 00 00 01 00 00 00` — `result 2`, `error_code 1`, then **two

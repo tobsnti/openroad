@@ -165,12 +165,9 @@ const MOUSE_ROWS: [(bool, &str, &str); 2] = [
     ),
 ];
 
-/// The original's hover help for the two mouse positions:
-/// `UIIT_STT_INPUT_TTDESC_01` = "Use the wheel as hot key and change view point
-/// with right button" and `_02` = "Right button is used as hot key and can
-/// change the view point with wheel button" (textuisystem :996-997). Index
-/// matches [`MOUSE_ROWS`]: `_01` describes wheel-as-shortcut, which is the
-/// `swapped = true` row, so it comes second.
+/// The hover help for the two mouse positions, `UIIT_STT_INPUT_TTDESC_01` and
+/// `_02` (textuisystem :996-997). Index matches [`MOUSE_ROWS`]: `_01` describes
+/// wheel-as-shortcut, which is the `swapped = true` row, so it comes second.
 ///
 /// The block continues with `_03..31` — **29 further strings**, one per keyboard
 /// shortcut (character window, skill window, party, community, ...), which

@@ -107,13 +107,11 @@ pub enum ActiveProfile {
 /// tree does not — but `textuisystem.txt` does, in the two description lines the
 /// pane itself renders next to each radio:
 ///
-/// * `UIIT_STT_SIGHT_FREE_DESC1/2` — "Mouse oriented camera control" /
-///   "Operates on multidirectional angle control and mouse movement"
-/// * `UIIT_STT_SIGHT_THIRD_PERSON_DESC1/2` — "Keyboard oriented camera control" /
-///   **"Camera angle is fixed behind the character"**
-/// * `UIIT_STT_SIGHT_QUATER_VIEW_DESC1` — **"The height is fixed to this
-///   perspective."**, confirmed by `UIIT_STT_CHANGED_SIGHT_QUARTER_VIEW_DESC`
-///   ("Camera angle has been set to Fixed height point")
+/// * `UIIT_STT_SIGHT_FREE_DESC1/2` — the mouse turns it, in every direction
+/// * `UIIT_STT_SIGHT_THIRD_PERSON_DESC1/2` — made for the keyboard, **it stays
+///   behind the character**
+/// * `UIIT_STT_SIGHT_QUATER_VIEW_DESC1` — **it stays at one height**, confirmed
+///   by `UIIT_STT_CHANGED_SIGHT_QUARTER_VIEW_DESC`
 ///
 /// So each mode is defined by *which orbit axis it takes away*: free takes
 /// none, third-person fixes yaw behind the character, quarter fixes pitch.

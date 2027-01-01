@@ -2,7 +2,7 @@
 //!
 //! IDEA. The packet crate already carries the original's own error tables —
 //! `login_error_text` and `lobby_error_text` read the dispatcher's jump table
-//! and hand back a `textuisystem` key plus the shipped English fallback. They
+//! and hand back a `textuisystem` key plus an English fallback of ours. They
 //! landed with tests and then nothing called them: the screens kept printing
 //! either a raw decimal ("error 1035") or one fixed sentence for every code.
 //! This module is the one place that turns a table row into the line the

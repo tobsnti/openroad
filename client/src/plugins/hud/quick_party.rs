@@ -31,9 +31,9 @@
 //! What a member in sight wears stands under the slot, where vanilla's
 //! `GDR_QPS_PARTY_BUFF:CIFBuffViewer` has it (`ifquickpartyslot.txt`, `32,39`):
 //! the skill buffs in one row of six small icons, the ailments in a row of six
-//! under it. The option "Quick Party View Buff Status" turns them off. Where a
-//! slot stands is the work of the original's code and not of the file, see
-//! [`slot_places`].
+//! under it. An option (`UIIT_MSG_QUICK_PARTY_CHARACTER_BUFF`) turns them off.
+//! Where a slot stands is the work of the original's code and not of the file,
+//! see [`slot_places`].
 //!
 //! A click on a slot makes its member the target, and the lock over the slots lets
 //! the player put them in an order of his own.

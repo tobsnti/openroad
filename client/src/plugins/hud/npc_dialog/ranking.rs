@@ -7,8 +7,8 @@
 //! master (0xB0E4) opens them.
 //!
 //! **Two stated deviations (ADR 0009).** Each pick of the line asks the master again; the original
-//! asks once and keeps the list. And the line "Last week's job activity ranking" is not drawn, for
-//! our server lists who the best are now.
+//! asks once and keeps the list. And the line `UIIT_STT_JOBGUILD_TITLE`, which speaks of last week,
+//! is not drawn, for our server lists who the best are now.
 
 use std::ops::RangeInclusive;
 

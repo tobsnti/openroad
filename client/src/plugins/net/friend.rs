@@ -200,7 +200,7 @@ pub fn on_friend_remove_response(mut reader: MessageReader<FriendRemoveResponse>
     }
 }
 
-/// The original's text for a code of 0xB302, or `None` for one it has none for.
+/// The original's row for a code of 0xB302, or `None` for one it has none for.
 fn refusal(response: &FriendAddResponse) -> Option<Row> {
     let row = match response.code {
         0x6408 => ("UIIT_MSG_FRIENDERR_FULLLIST", "Your friends list is full."),

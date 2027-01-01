@@ -455,13 +455,13 @@ fn spawn_countdown_overlay(
                 TextFont {
                     font: font.into(),
                     // 22 px is **ours**. The original ships the sentence
-                    // (`UIIT_MSG_LOGOUT_REMAIN_TIME`, "It will take %d seconds
-                    // to close the game.") but no control for it: there is no
-                    // countdown block in `ifsystemwnd.txt` — its eight blocks
-                    // are the five buttons, the two frame layers and the
-                    // OptionWnd shell — so there is no `FontIndex` to read. This is a centred full-screen
-                    // overlay of our own, sized to be read across the screen
-                    // rather than inside a 24 px button.
+                    // (`UIIT_MSG_LOGOUT_REMAIN_TIME`) but no control for it:
+                    // there is no countdown block in `ifsystemwnd.txt` — its
+                    // eight blocks are the five buttons, the two frame layers
+                    // and the OptionWnd shell — so there is no `FontIndex` to
+                    // read. This is a centred full-screen overlay of our own,
+                    // sized to be read across the screen rather than inside a
+                    // 24 px button.
                     font_size: FontSize::Px(22.0),
                     ..default()
                 },

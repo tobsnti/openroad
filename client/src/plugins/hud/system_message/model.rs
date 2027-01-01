@@ -139,11 +139,10 @@ impl SystemMessageLog {
 /// Fill one `UIIT_MSG_STATE_*` template with its arguments.
 ///
 /// The original's templates are C `printf` strings and use `%s`, `%d`, `%u` and
-/// MSVC's 64-bit `%I64d` (`docs/re/ui/hud-system-message.md` §4.4b, e.g.
-/// `[%I64d]Experience Points gained.`, `[%d]gold gained.`, `Dropped [%s] amount
-/// of gold on the ground.`). Substitution is positional, and the caller supplies
-/// already formatted arguments — the numeric grouping/locale rules are not in
-/// the data.
+/// MSVC's 64-bit `%I64d` (`docs/re/ui/hud-system-message.md` §4.4b: `%I64d` in
+/// the row of the experience, `%d` in the one of the gold, `%s` in that of
+/// dropped gold). Substitution is positional, and the caller supplies already
+/// formatted arguments — the numeric grouping/locale rules are not in the data.
 ///
 /// Deliberately not a printf implementation: unknown specifiers and a short
 /// argument list are left **verbatim** rather than guessed at or panicked on, so
@@ -195,8 +194,8 @@ pub fn format_template(template: &str, args: &[&str]) -> String {
 mod tests {
     use super::*;
 
-    /// The three specifier-carrying templates quoted verbatim in
-    /// `docs/re/ui/hud-system-message.md` §4.4b, at their textuisystem lines.
+    /// A template for each specifier that `docs/re/ui/hud-system-message.md`
+    /// §4.4b found, and the textuisystem line it stands for.
     const GAIN_EXP: &str = "[%I64d]Experience Points gained."; // :1986
     const GAIN_GOLD: &str = "[%d]gold gained."; // :1989
     const GAIN_GOLD_DROP: &str = "You dropped [%s] gold."; // :1996

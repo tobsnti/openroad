@@ -126,7 +126,7 @@ const QUESTION: BoxPlan = BoxPlan {
 const WHAT: Area = (30.0, 46.0, 300.0, 14.0);
 const WHETHER: Area = (30.0, 64.0, 300.0, 14.0);
 
-/// The original's line for a code that this is refused with [F OpenVSRO, e404152d5].
+/// The original's row for a code that this is refused with [F OpenVSRO, e404152d5].
 fn refusal(code: u16) -> Row {
     match code {
         0x5807 => (

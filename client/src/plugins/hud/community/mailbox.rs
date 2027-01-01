@@ -415,7 +415,7 @@ mod tests {
     }
 
     /// The answer to a sent letter stands over the world, and a refusal has the
-    /// original's words for it.
+    /// original's row for it.
     #[test]
     fn the_answer_to_a_letter_is_a_notice() {
         let mut app = hud_app();

@@ -36,9 +36,9 @@ use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
-/// "At the moment guild member %s is using guild storage, so it cannot be
-/// opened." — the original formats exactly this key with the name the 0xB250
-/// in-use arm carries (`textuisystem.txt:1423`).
+/// The storage is shut because a member is at it. The original fills exactly
+/// this key with the name the 0xB250 in-use arm carries
+/// (`textuisystem.txt:1423`).
 pub const IN_USE_KEY: &str = "UIIT_MSG_GUILD_WAREHOUSE_USE";
 pub const IN_USE_FALLBACK: &str = "%s is at the guild storage right now, so you have to wait.";
 

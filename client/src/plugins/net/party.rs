@@ -348,9 +348,9 @@ pub enum PartyAction {
 ///
 /// Deliberately the empty set rather than a guessed sharing policy. The
 /// original picks these in `ifsetpartymode.txt` (two radio groups plus the
-/// "can invite without master status" checkbox,
-/// `docs/re/ui/hud-party-window.md` §3g/§3h) *before* the create request goes
-/// out, and that dialog does not exist here yet (#32). Sending flags the player
+/// checkbox that lets every member invite, `docs/re/ui/hud-party-window.md`
+/// §3g/§3h) *before* the create request goes out, and that dialog does not
+/// exist here yet (#32). Sending flags the player
 /// never chose would invent a policy — and a visible one, since `EXP_SHARED`
 /// alone changes the party's capacity from 4 to 8. This resource is the seam
 /// the dialog writes to when it lands.
@@ -484,8 +484,8 @@ fn send_party_action(out: &NetOut, action: PartyAction, in_party: bool, setup: P
 /// client's message dispatcher — a **short** space (2..5) handled by one table
 /// and a **long** space (11271..11305) by another, with 11270 compared
 /// separately. That split is why the most frequent captured error, code 4, is
-/// not a party error at all but the generic `UIIT_STT_ERR_COMMON_TOO_FAR`
-/// ("The object is too far."): it lives in the short space.
+/// not a party error at all but the generic `UIIT_STT_ERR_COMMON_TOO_FAR`: it
+/// lives in the short space.
 ///
 /// Codes the original routes to its empty branch return `None` here and must
 /// print **nothing** — showing a line where the original is silent is as wrong

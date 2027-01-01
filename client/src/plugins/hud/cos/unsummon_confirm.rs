@@ -1,9 +1,9 @@
-//! "Will you destroy the selected transport?" — the confirm in front of letting
-//! a transport go, which drops its goods on the ground.
+//! The question in front of letting a transport go, which drops its goods on
+//! the ground.
 //!
-//! Idea: that is destructive and irreversible, and the original says so in its
-//! own words first. The bar opens this box for every transport, loaded or not,
-//! and only its Yes writes the command; a horse and a pet go at once
+//! Idea: that is destructive and irreversible, and the original says so first.
+//! The bar opens this box for every transport, loaded or not, and only its Yes
+//! writes the command; a horse and a pet go at once
 //! [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
 //!
 //! The box is the one yes/no box of [`crate::plugins::hud::yes_no`]. The
@@ -16,8 +16,8 @@ use bevy::prelude::*;
 use crate::plugins::cos::{ActiveCosList, CosCommand};
 use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
 
-/// `(key, shipped English)`, a row of the box each. The English is what the key carries in the
-/// player's own `textuisystem.txt`; a loaded row always wins.
+/// `(key, English)`, a row of the box each. The English is ours and stands in when the player's
+/// own `textuisystem.txt` has no such row; a loaded row always wins.
 const QUESTION: &[UiText] = &[
     (
         "UIIT_MSG_COS_CLEAN_CONFIRM1",

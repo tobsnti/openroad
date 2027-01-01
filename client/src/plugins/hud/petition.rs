@@ -25,8 +25,8 @@
 //! is also the correction of an earlier reading here ("resurrection belongs to
 //! the death flow"): the player's `textuisystem.txt` carries two separate
 //! families, and only one of them is the death flow.
-//! `UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_1..4` (L2096-L2099, "Choose a method to
-//! resurrect yourself") is the dialog you get for your *own* death, while
+//! `UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_1..4` (L2096-L2099, how to come back) is
+//! the dialog you get for your *own* death, while
 //! `UIIT_MSG_MSGBOX_ASK_SKL_RESURRECTION_0..2` (L2100-L2102) is a message box
 //! asking whether to accept somebody's resurrection — three lines, no `%s`,
 //! named for the box this file builds (`MSGBOX_ASK`). That is this petition.
@@ -161,8 +161,7 @@ const INTO_A_UNION: (&str, &str) = ("UIIT_STT_GUILD_RESPECT_ALLY_JOIN", "Apply "
 type Captions = [(&'static str, &'static str); 2];
 const YES_OR_NO: Captions = [("UIIT_CTL_YES", "Yes"), ("UIIT_CTL_NO", "No")];
 const ACCEPT_OR_REFUSE: Captions = [("UIIT_STT_ACCEPT", "Accept"), ("UIIT_STT_REFUSE", "Refuse")];
-/// L2074 `[%s] sent you  party invite.` (the double space is the data's) and
-/// L2075 `Accept party invitation?`.
+/// L2074, who invites, and L2075, the question.
 const PARTY_WHO: (&str, &str) = ("UIIT_STT_PARTY_SOMEUSER", "[%s] invites you to a party.");
 /// The exchange arm's single line, L1713 `UIIT_MSG_DEAL_ASK`. Unlike the party
 /// strings it carries **no `%s`** — the original names nobody in this box, and

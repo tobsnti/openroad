@@ -1,4 +1,4 @@
-//! A refusal, in the original's own words.
+//! What a refusal tells the player.
 //!
 //! Idea: the original shows an error code through one function. The handler
 //! that received it names an error category, and per category a table maps the
@@ -7,8 +7,8 @@
 //! whoever learns of a refusal writes [`Refusal`], and
 //! `hud::system_message::refusals` shows it.
 //! A category holds only the codes some consumer of ours can receive, each
-//! with the original's key; the English after it is what a player without
-//! the data reads.
+//! with the original's key. The English after it is ours, for a player without
+//! the data.
 
 use bevy::prelude::*;
 use packets::agent::cape::cape_error;
@@ -49,7 +49,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// The original's text and place, or `None` where it says nothing.
+    /// The original's key and place, or `None` where it says nothing.
     pub fn row(self) -> Option<&'static ErrorRow> {
         let (rows, code) = match self {
             Refusal::ItemOperation(code) => (ITEM_OPERATION, code),

@@ -60,8 +60,7 @@ pub fn reenable_connect_button(
 }
 
 /// The original's row for a gateway connection that has ended
-/// (`textuisystem.txt:97`), and its shipped English for a player without the
-/// data.
+/// (`textuisystem.txt:97`), and our English for a player without the data.
 const GATEWAY_ENDED_KEY: &str = "UILM_MSG_SERVICE_GATEWAY_CONNECT";
 const GATEWAY_ENDED_FALLBACK: &str = "The server has closed the connection. Try again later.";
 

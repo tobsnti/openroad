@@ -29,7 +29,7 @@ const OFF_HAND_SLOT: u8 = 7;
 /// The slots behind it are jewels, and no one else is told of them.
 const LAST_SEEN_SLOT: u8 = 8;
 
-/// The client says "Cannot equip the selected item".
+/// The client says that this item can't be put on (`UIIT_MSG_STRGERR_EQUIPITEM`).
 pub(super) const NOT_WORN_THERE: u16 = 0x180E;
 const OTHER_SEX: u16 = 0x1816;
 const OTHER_RACE: u16 = 0x182F;

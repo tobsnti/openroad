@@ -11,8 +11,8 @@
 //!    only as a diff against the item that was in the slot, which is why the
 //!    handler below reads the old item out of [`Inventory`] **before** it stores
 //!    the new one.
-//! 2. **Every line here is the archive's own**, keyed exactly as the archive
-//!    keys it. A code that the archive has no line for is shown as its number
+//! 2. **Every line here goes by the archive's key**, and the English beside it is
+//!    ours. A code that the archive has no line for is shown as its number
 //!    instead of an invented sentence.
 //!
 //! The visual half of the presenter (the window animation and its sounds) is not
@@ -95,7 +95,7 @@ const MSG_FUSED: Row = ("UIIT_MSG_ENCHANT_SUCCEED", "Fusing is successful.");
 /// A stone that did not take.
 pub(super) const MSG_NOT_FUSED: Row = ("UIIT_MSG_ENCHANT_FAILED", "Fusing has failed.");
 
-/// The original's line for a code that a fuse is refused with, or `None` for one
+/// The original's row for a code that a fuse is refused with, or `None` for one
 /// it has none for `[F OpenVSRO, 3fd41c714]`.
 pub fn refusal(code: u16) -> Option<Row> {
     let row = match code {
@@ -672,8 +672,8 @@ mod test {
         assert_eq!(told(&app), expected);
     }
 
-    /// A refusal is told with the original's line for its code, one without a line
-    /// with the number, and the page can be fused again at once.
+    /// A refusal is told with the row of its code, one without a row with the
+    /// number, and the page can be fused again at once.
     #[test]
     fn a_refusal_says_why() {
         let mut app = app_with_a_fuse();

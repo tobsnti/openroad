@@ -775,8 +775,8 @@ pub fn on_check_name_activate(
     });
 }
 
-/// Tells whether the name is free, in the original's words and in its place, the
-/// line of notices [F OpenVSRO, e404152d5].
+/// Tells whether the name is free, where the original does, in the line of
+/// notices [F OpenVSRO, e404152d5].
 pub fn on_check_name_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     tables: Res<Tables>,

@@ -301,10 +301,9 @@ pub(crate) fn spawn_audio_pane(
             offset(LABEL_XYWH, index),
             Pickable::IGNORE,
         ));
-        // The channel heading is what the original's tooltip describes ("Can
-        // select the background music, remove the sound, and turn the volume" —
-        // slider *and* mute together), so it hangs on the heading rather than on
-        // one of the two controls.
+        // The original's tooltip (`UIIT_STT_AUDIO_TTDESC_01`) describes slider
+        // *and* mute together, so it hangs on the heading rather than on one of
+        // the two controls.
         if let Some((tip_key, tip_english)) = channel.tooltip() {
             attach_tooltip(&mut label, ui_strings.get_or(tip_key, tip_english));
         }

@@ -208,9 +208,9 @@ pub struct CharacterJoinResponse {
 /// dispatcher serves the whole lobby in the original — login, select and the
 /// create screen all hand their error code to the same jump table. A
 /// per-screen copy would drift. The mapping returns only `(textuisystem key,
-/// shipped English fallback)`; resolving the key against the loaded
-/// `textuisystem.txt` stays in the client, so `packets` keeps no dependency on
-/// client string tables.
+/// English fallback)`; resolving the key against the loaded `textuisystem.txt`
+/// stays in the client, so `packets` keeps no dependency on client string
+/// tables.
 ///
 /// Shape of the table, read from the original's dispatcher: `0x0401` returns
 /// before selecting any string ([`LobbyErrorText::Silent`]); otherwise
@@ -312,8 +312,7 @@ pub fn lobby_error_text(code: u16) -> LobbyErrorText {
         // `0x0403` = `UIO_SMERR_INVALID_CHARGEN_INFO`, a *content* rejection of
         // the Create body, two arms above in this same table.
         0x0410 => keyed!("UIO_MSG_ERROR_ID", "This ID already exists.", false),
-        // jt[10], plain helper.
-        // The full shipped text, not a shortened form.
+        // jt[10], plain helper
         0x0411 => keyed!(
             "UIO_MSG_ERROR_OVERLAP",
             "This account is already online, maybe because the game crashed. Try again in 5 minutes.",

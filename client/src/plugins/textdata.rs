@@ -1863,10 +1863,10 @@ impl Plugin for TextdataPlugin {
 mod tests {
     use super::*;
 
-    /// Rows :3969 and :1753 verbatim from the user's
-    /// `media://server_dep/silkroad/textdata/textuisystem.txt` — 10 tab-separated
-    /// columns with the English text last. The first is authored for the
-    /// original's `CIFPML` control and carries markup; the second does not.
+    /// Two rows in the shape of `media://server_dep/silkroad/textdata/textuisystem.txt`
+    /// (:3969 and :1753): 10 tab-separated columns with the English text last. The
+    /// first is for the original's `CIFPML` control and carries markup; the
+    /// second does not.
     const TEXTUISYSTEM_ROWS: &str = concat!(
         "1\tUIIT_STT_GLOBAL_AUTHENTICATION_NOTICE\t\t\t\t\t\t\t\t",
         "<sml2>To show that you are not a program,<br>type the numbers or letters you see.</sml2>\r\n",

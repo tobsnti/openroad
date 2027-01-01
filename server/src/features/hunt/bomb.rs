@@ -1,10 +1,10 @@
 //! The bombs that So-Ok gives at Halloween: an egg, red or black paint, dust or a cobweb, all
 //! over the screen of whoever is hit.
 //!
-//! The user's data has the pictures, the sound and the rule: "you need to select an opponent to
-//! use this. This only can be used in towns." [V PK2]. The original's client does not say in its
-//! request whom it has selected, and shows nothing for a bomb [F OpenVSRO, e404152d5]. So the last
-//! one it selected is meant, and our client shows the picture [S].
+//! The user's data has the pictures, the sound and the rule: it takes a selected opponent, and it
+//! works in towns alone [V PK2]. The original's client does not say in its request whom it has
+//! selected, and shows nothing for a bomb [F OpenVSRO, e404152d5]. So the last one it selected is
+//! meant, and our client shows the picture [S].
 
 use std::ops::RangeInclusive;
 

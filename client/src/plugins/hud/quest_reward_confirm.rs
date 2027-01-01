@@ -4,8 +4,8 @@
 //!
 //! Idea: the picker (`quest_reward.rs`, `quest_re.2dt` root 188) is only the
 //! first half of the flow. `corfim.2dt` is its own root — no entry in either
-//! file references the other — and it is the step that asks
-//! *"Will you take this reward?"* once the player has chosen one. Confirm asks
+//! file references the other — and it is the step that asks once more
+//! (`UIIT_STT_QUESTREWARD_MSG02`) after the player has chosen one. Confirm asks
 //! the server for it, and Cancel returns to the picker with the selection intact.
 //!
 //! Geometry is transcribed from `docs/re/ui/corfim-quest-reward-confirm.md`

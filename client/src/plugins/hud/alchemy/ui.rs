@@ -226,8 +226,8 @@ fn page_caption(page: AlchemyPage) -> (&'static str, &'static str) {
 /// The description the shell's PML control carries for the page. Both keys are
 /// shipped and named after their page (`textuisystem.txt:779` / `:781`); which
 /// one the EXE feeds the single `GDR_ALCHEMYBOX_PML_TEXT` control is `[S]` from
-/// those names. The fallbacks are the shipped English text with its markup
-/// dropped, because our PML renderer draws plain text.
+/// those names. The fallbacks are ours and carry no markup, because our PML
+/// renderer draws plain text.
 fn page_description(page: AlchemyPage) -> (&'static str, &'static str) {
     match page {
         AlchemyPage::EquipEnhance => (
@@ -669,7 +669,7 @@ fn slot_rect(index: usize) -> (f32, f32, f32, f32) {
 /// where the player put them and the bag is untouched until the answer comes
 /// (`outcome.rs`). A press before that cancels the fuse.
 ///
-/// Two refusals, both with the archive's own line:
+/// Two refusals, both with a row of the archive:
 /// - fewer than two slots filled — `UIIT_MSG_REINFORCERR_NO_ITEM_LOADED`. This is
 ///   not politeness, it is the wire guard: the page cannot express such a fuse,
 ///   and on the stone opcode the body would sit one byte from a cancel
@@ -1220,16 +1220,16 @@ pub(super) mod test {
         assert_eq!(chance(12, &[&elixir]), None);
     }
 
-    /// Both fuse refusals are the archive's own lines, not invented sentences.
+    /// Both fuse refusals have a row in the archive, and a sentence without it.
     #[test]
-    fn both_fuse_refusals_are_shipped_lines() {
+    fn both_fuse_refusals_have_a_shipped_row() {
         let strings = ClientUiStrings::default();
         for (key, fallback) in [FUSE_INCOMPLETE, FUSE_UNAVAILABLE] {
             assert!(
                 key.starts_with("UIIT_MSG_REINFORCERR_"),
                 "{key} is a shipped key"
             );
-            // with the table absent the fallback is the shipped English
+            // with the table absent the player reads the fallback
             assert_eq!(strings.get_or(key, fallback), fallback);
             assert!(fallback.ends_with('.'), "{key} reads as a sentence");
         }
