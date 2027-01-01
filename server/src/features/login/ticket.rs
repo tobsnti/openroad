@@ -3,8 +3,9 @@
 //!
 //! A session starts in [`Phase::Title`]. With a good ticket it waits in
 //! [`Phase::Loading`] until the store has read the account, and reaches
-//! [`Phase::Lobby`]. A ticket is good for one login, under the account name the
-//! gateway checked the password of; a refused login closes the session.
+//! [`Phase::Lobby`]. A ticket is good for one login, for a short time
+//! ([`crate::ticket`]) and under the account name the gateway checked the
+//! password of; a refused login closes the session.
 
 use packets::agent::prelude::*;
 use packets::global::{KeepAlive, ModuleIdentification};

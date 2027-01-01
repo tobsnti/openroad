@@ -7,7 +7,7 @@ use crate::features::testing::{
     character, choosing, empty_shard, frames, join, listed, log_in, opcodes, send, ticket,
 };
 use crate::refdata::RefData;
-use crate::world::{Event, Phase, Reason, World};
+use crate::world::{Event, Phase, Reason, World, LOGIN_STEPS};
 
 /// A world nobody is in yet; Hero has an account of its name.
 fn shard() -> World {
@@ -52,6 +52,19 @@ fn a_ticket_is_good_for_one_login() {
     assert_eq!(frames(&mut world, second), [(0xA103, vec![0x02, 0x01])]);
     assert_eq!(world.take_events(), [Event::Closed(second)]);
     assert_eq!(world.phase(second), Some(Phase::Closed));
+}
+
+/// A client that comes too late is refused like one without a ticket.
+#[test]
+fn a_ticket_runs_out() {
+    let answer_after = |steps: u64| {
+        let (mut world, ticket) = admitted();
+        (0..steps).for_each(|_| world.step());
+        let s = log_in(&mut world, ticket, "Hero");
+        frames(&mut world, s)
+    };
+    assert_eq!(answer_after(LOGIN_STEPS - 1), [(0xA103, vec![0x01])]);
+    assert_eq!(answer_after(LOGIN_STEPS), [(0xA103, vec![0x02, 0x01])]);
 }
 
 #[test]

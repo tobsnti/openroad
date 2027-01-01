@@ -50,6 +50,7 @@ mod spirit;
 pub mod store;
 mod talk;
 pub mod tick;
+mod ticket;
 mod timetable;
 pub mod transport;
 mod tsv;
