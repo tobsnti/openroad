@@ -83,7 +83,7 @@ extra cargo invocation with different flags or features can mean another full Be
 - New grouped Make commands must use space-separated subcommands, not hyphenated target names (for example `make pk2 list`, not `make pk2-list`).
 - Avoid destructive git commands unless explicitly requested.
 - Reverting a merged PR: state the reason in one sentence on the revert (defect /
-  visual veto / collateral / precaution) and reopen the issue it closed
+  visual veto / collateral / precaution) and reopen the issue if it closed one
   (`docs/adrs/adr-0010-revert-rationale.md`).
 
 ## External sources
@@ -112,7 +112,7 @@ extra cargo invocation with different flags or features can mean another full Be
 - Data of other versions, such as the "Silkroad Origin" mobile remake.
 - Pictures and films of the game. They are kept locally.
 - Process documents: roadmaps, dashboards, backlogs, session reports, RE worklogs. Keep
-  them local; the issue tracker carries what is planned.
+  them local.
 - More on each: `CONTRIBUTING.md` § "What this repository does not publish".
 
 ## Safety
