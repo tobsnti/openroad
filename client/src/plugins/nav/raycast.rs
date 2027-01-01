@@ -283,12 +283,16 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
         Some((transform.affine(), meshes))
     }
 
-    fn is_shut(&self, object: Entity) -> bool {
+    fn shut(&self, object: Entity) -> u64 {
         let Ok(owner) = self.owners.get(object).map(ChildOf::parent) else {
-            return false;
+            return 0;
         };
+        // All of a door is shut. The mesh of a structure's own model is one zone.
+        if self.doors.contains(owner) {
+            return u64::MAX;
+        }
         let structure = self.structures.get(owner);
-        structure.is_ok_and(SiegeStructure::is_shut) || self.doors.contains(owner)
+        structure.is_ok_and(SiegeStructure::is_shut).into()
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {
