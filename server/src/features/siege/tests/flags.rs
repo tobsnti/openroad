@@ -221,7 +221,6 @@ fn a_flag_helps_its_guild_and_takes_only_plain_blows() {
     assert_eq!(buffs(&mut world, kiro.0, 2), [0xB072]);
 }
 
-/// The tower is one here.
 /// That of the Reds strikes the one of the Blues, and not their flag, which stands nearer.
 #[test]
 fn a_monster_of_a_tablet_goes_for_another_and_for_no_flag() {
@@ -238,6 +237,7 @@ fn a_monster_of_a_tablet_goes_for_another_and_for_no_flag() {
     assert!(hp(foe) < hanga.1);
 }
 
+/// The tower is one here.
 #[test]
 fn a_defensive_position_helps_the_guild_of_the_fortress() {
     let (mut world, [hero, kiro, ..]) = siege_in(with_flags());
