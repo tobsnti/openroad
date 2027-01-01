@@ -10,6 +10,8 @@
 use bevy::prelude::*;
 use bevy::text::TextLayoutInfo;
 
+use crate::tooltip::{Tooltip, TooltipSource};
+
 /// On a `Text` alone in its control: it is kept within the control's padding.
 #[derive(Component, Debug, Clone, Default)]
 pub struct FitText {
@@ -17,6 +19,25 @@ pub struct FitText {
     given: f32,
     /// What the present size was found for.
     found: Option<Found>,
+}
+
+/// Beside [`FitText`], for a line with no free place beside its label: the whole line, of which
+/// the label shows as much as its least size has room for. If that is not all, dots end it and
+/// the tooltip of the label has the rest. Who sets the line writes here, not into the `Text`.
+/// **Ours**, as the sizes are.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct CutText(pub String);
+
+const DOTS: &str = "...";
+
+/// `text`, which is `width` wide, without the letters that `room` has no place for.
+fn shortened(text: &str, width: f32, room: f32) -> String {
+    let stem = text.strip_suffix(DOTS).unwrap_or(text);
+    let fit = (text.chars().count() as f32 * room / width) as usize;
+    let fit = fit.saturating_sub(DOTS.len());
+    let fewer = stem.chars().count().saturating_sub(1);
+    let stem: String = stem.chars().take(fit.min(fewer)).collect();
+    format!("{}{DOTS}", stem.trim_end())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,22 +64,40 @@ fn least(size: f32) -> f32 {
 /// Runs after the layout; a new size shows in the next frame.
 pub(crate) fn fit_texts(
     mut texts: Query<(
-        &Text,
+        &mut Text,
         Ref<TextLayoutInfo>,
         &mut TextFont,
         &mut FitText,
+        Option<Ref<CutText>>,
         &ChildOf,
     )>,
     controls: Query<Ref<ComputedNode>>,
+    mut commands: Commands,
 ) {
-    for (text, line, mut font, mut fit, parent) in &mut texts {
+    for (mut text, line, mut font, mut fit, cut, parent) in &mut texts {
         let Ok(control) = controls.get(parent.parent()) else {
             continue;
         };
+        let (width, room) = (line.size.x, control.content_box().width());
+        let scale = control.inverse_scale_factor().recip();
+        if let Some(cut) = &cut {
+            let found = fit.found.as_ref();
+            let moved = found.is_some_and(|f| f.room != room || f.scale != scale);
+            if (cut.is_changed() || moved) && text.0 != cut.0 {
+                text.0.clone_from(&cut.0);
+                if fit.found.take().is_some() {
+                    font.font_size = FontSize::Px(fit.given);
+                }
+                commands
+                    .entity(parent.parent())
+                    .remove::<TooltipSource>()
+                    .insert(Pickable::IGNORE);
+                continue;
+            }
+        }
         if !line.is_changed() && !control.is_changed() {
             continue;
         }
-        let (width, room) = (line.size.x, control.content_box().width());
         let FontSize::Px(now) = font.font_size else {
             continue;
         };
@@ -70,9 +109,19 @@ pub(crate) fn fit_texts(
             fit.given = now;
             fit.found = None;
         }
-        let scale = control.inverse_scale_factor().recip();
         // Bevy draws whole pixels of the screen.
         let [given, drawn] = [fit.given, now].map(|size| (size * scale).round());
+        if let Some(cut) = cut.filter(|_| width > room && drawn <= least(given)) {
+            let shorter = shortened(&text.0, width, room);
+            if text.0 != shorter {
+                text.0 = shorter;
+                let whole = TooltipSource(Tooltip::plain(cut.0.as_str()));
+                commands
+                    .entity(parent.parent())
+                    .insert((whole, Pickable::default()));
+            }
+            continue;
+        }
         let same = fit
             .found
             .as_ref()
@@ -178,6 +227,33 @@ mod tests {
             [11.0, 10.0, 10.0, 10.0, 10.0],
             "55 + 2 is wider than 56"
         );
+    }
+
+    #[test]
+    fn a_line_that_is_cut_ends_in_dots_and_its_label_tells_the_rest() {
+        let (mut app, line) = app("", 60.0, 1.0);
+        let control = app.world().get::<ChildOf>(line).unwrap().parent();
+        let set = |app: &mut App, whole: &str| {
+            app.world_mut()
+                .entity_mut(line)
+                .insert(CutText(whole.into()));
+            let size = sizes(app, line, 0.0)[4];
+            let tip = app.world().get::<TooltipSource>(control).cloned();
+            let text = app.world().get::<Text>(line).unwrap().0.clone();
+            (text, size, tip.map(|tip| tip.0))
+        };
+        // twenty letters are 100 wide at 10
+        let whole = "abcdefghijklmnopqrst";
+        let tip = Some(Tooltip::plain(whole));
+        assert_eq!(set(&mut app, whole), ("abcdefghi...".into(), 10.0, tip));
+        assert_eq!(set(&mut app, "abc"), ("abc".into(), 12.0, None));
+        // the field grows: the whole line is back
+        set(&mut app, whole);
+        let mut node = app.world_mut().get_mut::<ComputedNode>(control).unwrap();
+        node.size.x = 120.0;
+        assert_eq!(sizes(&mut app, line, 0.0)[4], 12.0);
+        assert_eq!(app.world().get::<Text>(line).unwrap().0, whole);
+        assert!(!app.world().entity(control).contains::<TooltipSource>());
     }
 
     #[test]
