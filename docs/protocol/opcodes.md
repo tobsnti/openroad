@@ -92,8 +92,8 @@ implements none of it: its own launcher does an `SV.T` preflight. So the rows
 below are a reading, not a wiring.
 
 The original's own names for the chain, and the order it runs in, come from
-**JellyBitz/SilkroadLauncher** (MIT — portable; names, field order and control
-flow read, no code copied), `SilkroadLauncher/Network/DownloadModule.cs` and
+**JellyBitz/SilkroadLauncher** (names, field order and control flow read, no code
+copied), `SilkroadLauncher/Network/DownloadModule.cs` and
 `GatewayModule.cs`:
 
 `0x6005 SERVER_READY` → per file `0x6004 CLIENT_FILE_REQUEST` → n×
@@ -131,7 +131,7 @@ positive control for the search itself. Why they are absent is measured too: all
 **2,831** captured `0xA100` frames carry the body `0100` — result 1, up to date —
 so no recorded session ever had a file to fetch. The widths below therefore come
 from the user's own binaries (read statically, nothing executed) and the meanings
-from the MIT source; each row says which claim rests on which. The two binary
+from that source; each row says which claim rests on which. The two binary
 idioms are `MOV WORD PTR [reg], <opcode>` into the packet's opcode slot at
 `+0x1050` followed by payload writes, and `CMP WORD PTR [reg], <opcode>` in a
 dispatcher.
