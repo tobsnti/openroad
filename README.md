@@ -29,8 +29,7 @@ and a server of its own to play on.
 The client is not tied to our server. Many of its packets are pinned to captures of a real
 vSRO server: login, character select, movement, combat and a good part of the windows.
 [`docs/protocol/opcodes.md`](docs/protocol/opcodes.md) lists every wired opcode, and the
-gate fails if it disagrees with the `packets!` macro. Plans live in the issue tracker, not
-in a document.
+gate fails if it disagrees with the `packets!` macro.
 
 ## Vision and Notes
 - **Clone, not replica** (see [ADR 0009](docs/adrs/adr-0009-clone-not-replica.md)): the
@@ -384,7 +383,7 @@ is in [`docs/architecture/`](docs/architecture/README.md), and the index of all 
 ## Contributing
 This is an open source project. Contributions are welcome.
 
-If you plan a large change, open an issue or proposal first so we can align on scope and direction.
+If you plan a large change, open a draft pull request first so we can align on scope and direction.
 
 This project runs **no automatic CI gate** — no GitHub Actions workflow runs on a push
 or a pull request, and no check is required to merge. Quality is gated **locally**
