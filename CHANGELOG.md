@@ -34,7 +34,7 @@ in German.
 - **Masks and shapes:** drink the essence of a monster and walk as that monster, take the looks of another player, or look like
   somebody else to everyone. The warlock's Scream Mask stuns, the rogue's Scorn ties an enemy to him, his Tag Point shows an
   enemy on the maps, and a cleric wakes the fallen in the shape of a beast.
-- **Fortresses:** those of Hotan and Bijeokdan stand where the map has them and can be conquered. The guild that holds a
+- **Fortresses:** those of Hotan and Bijeokdan stand where the map has them. The guild that holds a
   fortress writes a greeting for it, sees the times of its wars, and mends gates and towers during one with a tool. Vibration
   Bombs stun whoever stands close.
 - **Picture:** a third kind of light, `hybrid`, keeps the light of the original and adds real shadows of the characters around
