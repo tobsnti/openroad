@@ -472,7 +472,7 @@ impl Runner {
             Step::Party(step) => self.group.begin(now, step),
             Step::Academy(step) => self.academy.begin(step),
             Step::Guild(step) => self.guild.begin(step),
-            Step::Siege(step) => self.siege.begin(now, *step),
+            Step::Siege(step) => self.siege.begin(*step),
             _ => WAITS,
         };
         self.goes(now, [goes]);

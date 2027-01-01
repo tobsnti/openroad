@@ -56,7 +56,7 @@ use shops::{Shopper, Town};
 use skills::{Pupil, Skills};
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 14] = [
+const SCENES: [(&str, &str); 11] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),

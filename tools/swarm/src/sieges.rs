@@ -488,15 +488,15 @@ impl Siege {
     }
 
     /// The bot takes `step` on.
-    pub fn begin(&mut self, now: Instant, step: SiegeStep) -> Goes {
+    pub fn begin(&mut self, step: SiegeStep) -> Goes {
         self.doing = Some(step);
         self.again = None;
         self.sent = None;
-        let goes = self.asks(now, step).unwrap_or_else(Goes::Not);
+        let goes = self.asks(step).unwrap_or_else(Goes::Not);
         self.ends(goes)
     }
 
-    fn asks(&mut self, now: Instant, step: SiegeStep) -> Result<Goes, String> {
+    fn asks(&mut self, step: SiegeStep) -> Result<Goes, String> {
         let board = Arc::clone(&self.board);
         let rules = board
             .siege
@@ -642,7 +642,7 @@ impl Siege {
             }
             SiegeStep::Returns => self.goes_home(now, rules, LOOKS * 4),
             SiegeStep::Applies => self.applies(rules, here),
-            SiegeStep::Begins(minutes) => self.begins(rules, minutes),
+            SiegeStep::Begins(minutes) => self.begins(minutes),
             SiegeStep::War => self.wars(now, rules, here),
             _ => WAITS,
         };
@@ -671,7 +671,7 @@ impl Siege {
     }
 
     /// The first bot begins the war when the others are ready for it.
-    fn begins(&mut self, rules: &Rules, minutes: u32) -> Goes {
+    fn begins(&mut self, minutes: u32) -> Goes {
         let bots = self.board.bots();
         let ready = self.board.siege.known().ready.len();
         if ready + 1 < bots {
@@ -679,7 +679,6 @@ impl Siege {
         }
         // The server says that it began to everybody (0x385F).
         self.again = Some(Instant::now() + Duration::from_secs(30));
-        let _ = rules;
         match self.board.admin.ask(&format!("war {minutes}")) {
             Ok(answer) => match answer["error"].as_str() {
                 Some(why) => Goes::Not(why.to_owned()),
