@@ -158,10 +158,15 @@ pub fn draw_debug_lines_for_nav_mesh(
     }
 }
 
-/// Whether the movement query tests an object's blocked edge whose middle is
-/// `dy` above the player: `blocked_edge_crossed` in `sro_nav`.
-fn is_tested(dy: f32, is_outline: bool, location: NavLocation) -> bool {
-    is_outline && location == NavLocation::Terrain || dy.abs() <= OBJECT_BLOCK_Y_BAND
+/// Whether the movement query tests a blocked edge of `object` whose middle is
+/// `dy` above the player: `object_crossing` and `blocked_edge_crossed` in
+/// `sro_nav`.
+fn is_tested(object: Entity, dy: f32, is_outline: bool, location: NavLocation) -> bool {
+    let is_on_storey = dy.abs() <= OBJECT_BLOCK_Y_BAND;
+    match location.object() {
+        Some(own) => own == object && is_on_storey,
+        None => is_outline || is_on_storey,
+    }
 }
 
 /// Draws every loaded map object's nav mesh: walkable triangles plus every
@@ -170,8 +175,9 @@ fn is_tested(dy: f32, is_outline: bool, location: NavLocation) -> bool {
 /// - **blue** — passable, movement crosses it freely
 /// - **red** — blocks, and the movement query will actually test it
 ///   ([`is_tested`])
-/// - **dark red** — blocks in the data, but sits outside
-///   [`OBJECT_BLOCK_Y_BAND`] of the player and is therefore *skipped* right now
+/// - **dark red** — blocks in the data, but is *skipped* right now: it sits
+///   outside [`OBJECT_BLOCK_Y_BAND`] of the player, or the player stands on
+///   another object
 ///
 /// That third colour is the point. A wall drawn dark red is one the data says
 /// is solid and the movement code is ignoring, which looks identical to a
@@ -183,7 +189,12 @@ pub fn draw_object_nav_meshes(
     // InheritedVisibility, not ViewVisibility: the nav mesh lives on the
     // resource *root*, which carries no mesh of its own, so the render-side
     // visibility check never marks it visible and the gizmo drew nothing.
-    objects: Query<(&ObjectNavMesh, &InheritedVisibility, &GlobalTransform)>,
+    objects: Query<(
+        Entity,
+        &ObjectNavMesh,
+        &InheritedVisibility,
+        &GlobalTransform,
+    )>,
     players: Query<(&GlobalTransform, &NavLocation), With<Player>>,
     bms_meshes: Res<Assets<BmsAsset>>,
 ) {
@@ -197,7 +208,7 @@ pub fn draw_object_nav_meshes(
 
     let player = players.single().ok();
 
-    for (object_nav, visibility, transform) in objects.iter() {
+    for (object, object_nav, visibility, transform) in objects.iter() {
         if !visibility.get() {
             continue;
         }
@@ -231,7 +242,8 @@ pub fn draw_object_nav_meshes(
                 } else {
                     let mid_y = 0.5 * (src.y + dst.y);
                     let tested = player.is_none_or(|(at, location)| {
-                        is_tested(mid_y - at.translation().y, is_outline, *location)
+                        let dy = mid_y - at.translation().y;
+                        is_tested(object, dy, is_outline, *location)
                     });
                     if tested {
                         BLOCKING_COLOR
@@ -491,7 +503,7 @@ pub fn dump_nav_snapshot(
 
     // Nearest blocked object edges, by distance from the player to the segment.
     let mut edges: Vec<(f32, String)> = Vec::new();
-    for (_, object_nav, object_transform, name) in objects.iter() {
+    for (entity, object_nav, object_transform, name) in objects.iter() {
         for handle in &object_nav.0 {
             let Some(bms) = bms_meshes.get(handle) else {
                 continue;
@@ -529,7 +541,7 @@ pub fn dump_nav_snapshot(
                         mid_y,
                         mid_y - player.y,
                         a2.distance(b2),
-                        if is_tested(mid_y - player.y, kind == "outline", *location) { "TESTED " } else { "skipped" },
+                        if is_tested(entity, mid_y - player.y, kind == "outline", *location) { "TESTED " } else { "skipped" },
                         name.map_or_else(String::new, |n| n.to_string()),
                     ),
                 ));
@@ -914,7 +926,7 @@ pub fn log_nav_diagnostics(
                     0.5 * (transform.transform_point(v0).y + transform.transform_point(v1).y);
                 nav_y_lo = nav_y_lo.min(edge_y);
                 nav_y_hi = nav_y_hi.max(edge_y);
-                if is_tested(edge_y - player.y, is_outline, *location) {
+                if is_tested(entity, edge_y - player.y, is_outline, *location) {
                     tested += 1;
                 }
             }

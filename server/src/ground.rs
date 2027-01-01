@@ -1054,6 +1054,23 @@ mod tests {
         }
     }
 
+    /// The wall of a fortress runs below the bridge to its gate. It stops who walks
+    /// on the land and nobody on the bridge.
+    #[test]
+    fn a_wall_below_a_bridge_stops_nobody_on_it() {
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let bridge = land.with_floor(at(500.0, 900.0), 60.0, 0);
+        let ground = bridge.with_floor(at(520.0, 900.0), 50.0, 3);
+        let on_it = |x| Position {
+            y: 60.0,
+            ..at(x, 900.0)
+        };
+        let end = ground.way(on_it(485.0), in_world(on_it(515.0)));
+        assert_eq!(end, Ok(60.0));
+        let end = ground.way(at(530.0, 950.0), in_world(at(530.0, 900.0)));
+        assert!(end.is_err());
+    }
+
     /// The world ends where no region is known, but where there never was one,
     /// as without the user's archive, every way is free and flat.
     #[test]
@@ -1255,6 +1272,29 @@ mod tests {
             assert!(piece.is_some(), "{}", place.name);
         }
         assert_eq!(named.len(), 146);
+    }
+
+    /// One comes up to each gate of a fortress from outside and from inside, over the bridges of
+    /// Hotan too.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn every_gate_of_a_fortress_can_be_reached() {
+        let [textdata, folder] = user_data();
+        let refdata = RefData::load(&textdata).unwrap();
+        let mut ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let names = refdata.siege_places.iter().map(|place| &place.name);
+        for name in names.filter(|name| name.to_ascii_lowercase().contains("_gate_")) {
+            let gate = ground.named(name).unwrap();
+            ground.shut(name, true);
+            let sides = (0..8).filter(|eighth| {
+                let away = ground.beside(gate, *eighth as f32 * FRAC_PI_4, 150.0);
+                away.is_ok_and(|away| {
+                    let stop = ground.way(away, in_world(gate)).unwrap_err();
+                    walk::span(stop, in_world(gate)) < 30.0
+                })
+            });
+            assert!(sides.count() >= 2, "{name}");
+        }
     }
 
     /// The dungeons of the user's data.

@@ -191,17 +191,18 @@ impl<M: NavMeshes> Walk<'_, M> {
     }
 
     /// A step taken while standing on `object`: only that object's own edges
-    /// and triangles apply.
+    /// and triangles apply, as in the original [F OpenVSRO, e404152d5]. That is
+    /// what makes bridges work: the edge of Hotan's wall runs below the bridges
+    /// to its gates. A [bare area](is_bare_area) is no floor: there the land and
+    /// the other objects hold as well.
     fn step_on_object(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> Step<M::Object> {
         let Some(crossing) = self.object_crossing(object, from, to_xz) else {
             // The object's meshes aren't loaded (yet). Not a wall.
             return Step::Unknown;
         };
 
-        // Other objects' walls still apply — only the *terrain* is ignored while
-        // standing on an object, which is what makes bridges work. A building
-        // next to the bridge is still a building.
-        if self.objects_block(from, to_xz, Some(object)) {
+        let mut meshes = self.0.object(object).into_iter().flat_map(|(_, it)| it);
+        if meshes.any(is_bare_area) && self.land_blocks(from, to_xz, Some(object)) {
             return Step::Blocked;
         }
 
@@ -217,8 +218,21 @@ impl<M: NavMeshes> Walk<'_, M> {
                 // instead of blocking, or movers strand on imperfect meshes.
                 None => self.step_after_transfer(from, to_xz, None),
             },
-            ObjectCrossing::Exits { edge } => {
-                self.step_after_transfer(from, to_xz, Some((object, edge)))
+            ObjectCrossing::Exits { edge: (v0, v1) } => {
+                let step = self.step_after_transfer(from, to_xz, Some((object, (v0, v1))));
+                let Step::Moved {
+                    location: Location::Terrain,
+                    ..
+                } = step
+                else {
+                    return step;
+                };
+                // From the edge on the mover is on the land.
+                let left = v0.lerp(v1, edge_param(from.xz(), to_xz, v0.xz(), v1.xz()));
+                if self.objects_block(left, to_xz, Some(object)) {
+                    return Step::Blocked;
+                }
+                step
             }
         }
     }
@@ -232,7 +246,7 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// its outline — correctly a wall from within — blocked every direction out
     /// again. Objects have to keep you out, or their insides become traps.
     fn step_on_terrain(&self, from: Vec3, to_xz: Vec2) -> Step<M::Object> {
-        if self.terrain_blocked(from.xz(), to_xz) || self.objects_block(from, to_xz, None) {
+        if self.land_blocks(from, to_xz, None) {
             return Step::Blocked;
         }
 
@@ -274,12 +288,16 @@ impl<M: NavMeshes> Walk<'_, M> {
         true
     }
 
-    /// Whether the step crosses a blocked edge of any nearby map object, other
-    /// than `standing_on` — that one is the mover's own surface and is handled
-    /// by [`object_crossing`](Self::object_crossing), which also has to
-    /// recognise the passable outline edges it leaves through.
+    /// Whether something stops a mover on the land: an edge of the land or an
+    /// object other than `skipped`.
+    fn land_blocks(&self, from: Vec3, to_xz: Vec2, skipped: Option<M::Object>) -> bool {
+        self.terrain_blocked(from.xz(), to_xz) || self.objects_block(from, to_xz, skipped)
+    }
+
+    /// Whether the step of a mover on the land crosses a blocked edge of any
+    /// nearby map object, other than `skipped`.
     ///
-    /// A mover on the terrain is held by a blocked outline at any height, as in
+    /// A blocked outline holds at any height, as in
     /// the original [F OpenVSRO, e404152d5]. The mesh of a town wall is the
     /// walkway on top of it, at Jangan up to 219 units above the land: with the
     /// storey asked for, one walked in underneath. Of 684 halts of the vSRO
@@ -287,27 +305,21 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// instead of 342; the 63 are all at Jangan's south gate [V capture, peer
     /// vSRO]. What can be walked under has an `Underpass` outline, which does not
     /// block.
-    fn objects_block(&self, from: Vec3, to_xz: Vec2, standing_on: Option<M::Object>) -> bool {
+    fn objects_block(&self, from: Vec3, to_xz: Vec2, skipped: Option<M::Object>) -> bool {
         // The whole swept step, not just its endpoints: a long step (high move
         // speed, or a long frame) crosses cells that contain neither end, and a
         // wall living only in those would be missed.
         let from_xz = from.xz();
         self.0
             .objects(from_xz.min(to_xz), from_xz.max(to_xz))
-            .filter(|object| standing_on != Some(*object))
-            .any(|object| self.blocked_edge_crossed(object, from, to_xz, standing_on.is_none()))
+            .filter(|object| skipped != Some(*object))
+            .any(|object| self.blocked_edge_crossed(object, from, to_xz))
     }
 
     /// Does the step cross one of this object's *blocked* edges, or come into a zone
     /// of it that is [shut](NavMeshes::shut)? Object-local throughout: the instance
     /// transform's X mirror would invert side tests done in world space.
-    fn blocked_edge_crossed(
-        &self,
-        object: M::Object,
-        from: Vec3,
-        to_xz: Vec2,
-        on_terrain: bool,
-    ) -> bool {
+    fn blocked_edge_crossed(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> bool {
         let Some((transform, meshes)) = self.0.object(object) else {
             return false;
         };
@@ -345,12 +357,8 @@ impl<M: NavMeshes> Walk<'_, M> {
                     Some(_) => enters_shut(nav, edge, &probe, a, shut),
                     None => false,
                 };
-                // A wall inside an object holds only on the mover's own storey,
-                // and so does the outline for a mover on another object: a
-                // bridge deck doesn't block the one beneath it.
-                if is_stopped
-                    && (on_terrain && is_outline
-                        || on_movers_storey(&transform, v0, v1, a, b, from.y))
+                // A wall inside an object holds only on the mover's own storey.
+                if is_stopped && (is_outline || on_movers_storey(&transform, v0, v1, a, b, from.y))
                 {
                     return true;
                 }
@@ -886,6 +894,13 @@ enum ObjectCrossing {
 /// still form one portal. 5 absorbs that slop while staying far below the
 /// length of any real outline edge, so unrelated edges never match.
 pub const SEAM_EPSILON: f32 = 5.0;
+
+/// Whether an object only marks a place of the ground, such as where an event is
+/// held: two triangles with the name "event" and no other.
+fn is_bare_area(mesh: &BmsNavMesh) -> bool {
+    mesh.cells.len() == 2
+        && matches!(&mesh.events[..], [name] if name.eq_ignore_ascii_case("event"))
+}
 
 /// Whether the step `a`→`b` (object-local XZ) crosses the object edge
 /// `v0`→`v1` on the mover's own storey: the edge's world height *where the
