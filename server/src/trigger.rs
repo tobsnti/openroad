@@ -229,3 +229,169 @@ impl<M: Fn(&str) -> Option<u32>> Tables<M> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of a trigger "1" if it repeats, its event, its conditions and its actions: each its kind
+    /// without `TRIGGER_`, and its values.
+    type Rows<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+
+    /// World 63 with `triggers`, read from rows with as many columns as the user's.
+    fn of_rows(triggers: &[Rows]) -> Vec<Trigger> {
+        let mut files = HashMap::<String, String>::new();
+        let mut add = |file: &str, row: String| {
+            let text = files.entry(format!("ref{file}.tsv")).or_default();
+            *text += &format!("1\t{}\n", row.replace(' ', "\t"));
+        };
+        add("gameworldbindtriggercategory", "2 63 4".to_owned());
+        let mut id = 100;
+        for (trigger, (repeats, event, asks, deeds)) in (14..).zip(triggers) {
+            let of_category = format!("{trigger} 4 {trigger}");
+            add("triggercategorybindtrigger", of_category);
+            add("trigger", format!("{trigger} TRI_GOD 1 {repeats} x 0"));
+            let event = std::slice::from_ref(event);
+            for (what, parts) in [("event", event), ("condition", *asks), ("action", *deeds)] {
+                for part in parts {
+                    id += 1;
+                    let mut words = part.split(' ');
+                    let kind = words.next().expect("its kind comes first");
+                    add("triggercommon", format!("{id} TRIGGER_{kind} x 0 0 0 0"));
+                    add(
+                        &format!("triggerbind{what}"),
+                        format!("{id} {trigger} {id}"),
+                    );
+                    let more = match what {
+                        "condition" => format!(" RETURN_TRUE RETURN_FALSE 0 GROUP_{id}"),
+                        "action" => format!(" 0 GROUP_{id}"),
+                        _ => String::new(),
+                    };
+                    add(&format!("trigger{what}"), format!("{id} {id}{more}"));
+                    for value in words {
+                        let value = value.replace('=', " ");
+                        let of_group = format!("{id} GROUP_{id} {value} x");
+                        add(&format!("trigger{what}param"), of_group);
+                    }
+                }
+            }
+        }
+        let text = |file: &str| files.get(file).map_or("", String::as_str);
+        let model = |name: &str| match name {
+            "MOB_GOD_GHOST_CURSE_A1" => Some(36343),
+            "MOB_GOD_GHOST_UNDINE_A1" => Some(36335),
+            _ => None,
+        };
+        read(text, model).unwrap().remove(&63).unwrap()
+    }
+
+    fn tell(place: u8, key: &str, whom: Whom) -> Deed {
+        Deed::Tell {
+            place,
+            key: key.to_owned(),
+            whom,
+        }
+    }
+
+    /// With the values of the triggers 14, 370, 72 and 408 of the user's tables.
+    #[test]
+    fn a_trigger_is_what_its_rows_say() {
+        let door = "POS_STRUCTURE_GOD_BIG_GATE_WRECK_B1_1";
+        let read = of_rows(&[
+            (
+                "0",
+                "EVENT_MONSTER_KILL",
+                &["CONDITION_MONSTER_HIVE_KILL HIVE_MONSTER_SELECT=675"],
+                &["ACTION_MONSTER_ACTIVE_NEST NEST_MONSTER_SELECT=30121"],
+            ),
+            (
+                "1",
+                "EVENT_WORLD_ENTRANCE",
+                &[],
+                &["ACTION_MESSAGE_NOTIFY_WINDOW STRING_INPUT=UIIT_KILL \
+                   TARGET_PLAYER_INS_SELECT=TARGET_PLAYER_EVENT_USER"],
+            ),
+            (
+                "0",
+                "EVENT_MONSTER_KILL",
+                &["CONDITION_MONSTER_HIVE_KILL HIVE_MONSTER_SELECT=809"],
+                &[
+                    "ACTION_MONSTER_LOAD_MONSTER NUM_INPUT_1=6 \
+                     MONSTER_SELECT=MOB_GOD_GHOST_CURSE_A1 FLOAT_INPUT=1 \
+                     TARGET_PLAYER_INS_SELECT=TARGET_PLAYER_RANDOM NUM_INPUT_2=1",
+                    "ACTION_SWITCH_EVENTZONE \
+                     EVENT_ZONE_SELECT=POS_STRUCTURE_GOD_BIG_GATE_WRECK_B1_1 ON_OFF_SWITCH=ON",
+                    "ACTION_MESSAGE_SYSTEM_WINDOW STRING_INPUT=UIIT_OPEN \
+                     TARGET_PLAYER_INS_SELECT=TARGET_PLAYER_ALL",
+                ],
+            ),
+            (
+                "0",
+                "EVENT_MONSTER_KILL",
+                &["CONDITION_MONSTER_KILL MONSTER_SELECT=MOB_GOD_GHOST_UNDINE_A1"],
+                &[],
+            ),
+        ]);
+        let once = |asks: Condition, deeds| Trigger {
+            on: Event::Kills,
+            asks: vec![asks],
+            repeats: false,
+            deeds,
+        };
+        let ghost = Deed::Send {
+            ref_id: 36343,
+            rarity: 6,
+            chance: 1.0,
+            count: 1,
+            whom: Whom::Anyone,
+        };
+        let opens = Deed::Switch {
+            door: door.to_owned(),
+            is_open: true,
+        };
+        let greeting = Trigger {
+            on: Event::Enters,
+            asks: vec![],
+            repeats: true,
+            deeds: vec![tell(1, "UIIT_KILL", Whom::Who)],
+        };
+        let said = tell(2, "UIIT_OPEN", Whom::All);
+        let expected = [
+            once(Condition::HiveIsDead(675), vec![Deed::Wake(30121)]),
+            greeting,
+            once(Condition::HiveIsDead(809), vec![ghost, opens, said]),
+            once(Condition::IsOf(36335), vec![]),
+        ];
+        assert_eq!(read, expected);
+    }
+
+    /// With the values of a trigger of the pillars (29) and of one of the temple of Jupiter (464).
+    #[test]
+    fn a_trigger_that_asks_for_something_unknown_is_left_out_but_not_one_that_does() {
+        let read = of_rows(&[
+            (
+                "1",
+                "EVENT_MONSTER_KILL",
+                &["CONDITION_MONSTER_RARITY_KILL NUM_INPUT=0"],
+                &["ACTION_MONSTER_ACTIVE_NEST NEST_MONSTER_SELECT=1"],
+            ),
+            (
+                "0",
+                "EVENT_MONSTER_KILL",
+                &["CONDITION_MONSTER_HIVE_KILL HIVE_MONSTER_SELECT=1438"],
+                &[
+                    "ACTION_CREATEOBJECT_TELEPORT RUNTIME_POTAL_SELECT=INS_QUEST_TELEPORT",
+                    "ACTION_MESSAGE_SYSTEM_WINDOW STRING_INPUT=UIIT_STT_JUPITER_A_008 \
+                     TARGET_PLAYER_INS_SELECT=TARGET_PLAYER_ALL",
+                ],
+            ),
+        ]);
+        let [trigger] = &read[..] else {
+            panic!("{read:?}");
+        };
+        assert_eq!(
+            trigger.deeds,
+            [tell(2, "UIIT_STT_JUPITER_A_008", Whom::All)]
+        );
+    }
+}
