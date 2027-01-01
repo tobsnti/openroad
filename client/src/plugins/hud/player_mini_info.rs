@@ -142,8 +142,8 @@ const CINFO_BUTTON_PRESS: &str = "media://interface/playerminiinfo/pmi_button_pr
 /// `DDJ="interface\ifcommon\com_plus_button.ddj"`, `Style=0`.
 ///
 /// The `Style=0` matters: the fifteen conditionally-drawn decorations of this
-/// tree all carry `Style=64` (see `docs/re/ui/hud-player-mini-info.md` §3), so
-/// this button is authored as **always present** and is greyed rather than
+/// tree all carry `Style=64`, so this button is authored
+/// as **always present** and is greyed rather than
 /// hidden when there is nothing to spend — the same treatment the C-window's
 /// two `+` buttons already get, down to the `_disable` art.
 const STATUP_BUTTON_RECT: (f32, f32, f32, f32) = (150.0, 3.0, 16.0, 16.0);
@@ -225,15 +225,15 @@ pub fn frame_own_selection(
 //
 // `GDR_PMI_EFFECT_HP` (77) and `GDR_PMI_EFFECT_MP` (78) are the two animated
 // warning overlays, and they are one of only six controls in the whole 247-file
-// corpus that carry the resinfo grammar's flipbook keys
-// (`docs/re/ui/timer-widgets.md`): `FrameCount=8 WidthCount=4 HeightCount=2
+// corpus that carry the resinfo grammar's flipbook keys:
+// `FrameCount=8 WidthCount=4 HeightCount=2
 // Speed=100 EnableLoop=1 ImageWidth=512 ImageHeight=64`. The sheet arithmetic
 // closes exactly — 512/4 = 128 and 64/2 = 32, which is the declared rect — so
 // the animation is fully described by the data.
 //
 // What the data does NOT say is *when* it shows: no threshold appears anywhere
-// in the tree (`docs/re/ui/hud-player-mini-info.md` §9). So the trigger is a
-// config value rather than a baked constant, and it ships disabled: a guessed
+// in the tree. So the trigger is a config value rather
+// than a baked constant, and it ships disabled: a guessed
 // threshold would be an invented number driving a visible effect.
 
 /// `ifplayerminiinfo.txt` ids 77 / 78, window space like every rect here.
@@ -801,10 +801,7 @@ fn stat_drawer(
 /// packet": balance is not on the wire at all, and is derived from the sheet's
 /// STR/INT and the character's level by [`balance_text`] — the same function
 /// the character window uses, so the two surfaces cannot print different text
-/// for one stat (#765). This supersedes
-/// `docs/re/ui/hud-player-mini-info.md` §8.1's "leave the two balance fields
-/// UNKNOWN", which predates the derivation shipping in `character_info`; the
-/// sourcing lives in `docs/re/gamedata/stat-derivation-model.md:182-184`.
+/// for one stat (#765).
 fn stat_value_text(sheet: Option<&CharacterStatsUpdate>, level: u8, stat: CinfoStat) -> String {
     let Some(s) = sheet else {
         return "-".to_string();
@@ -1549,9 +1546,9 @@ pub fn tag_player_meshes_for_portrait(
 /// Show and animate the low-HP/MP warning overlays.
 ///
 /// The threshold comes from `hud.low_vitals_caution_percent` and is `0` by
-/// default, i.e. off: the original's trigger is not in the data
-/// (`docs/re/ui/hud-player-mini-info.md` §9), so switching it on is an openroad
-/// choice and the number is the user's, not an invented constant. Everything
+/// default, i.e. off: the original's trigger is not in the data,
+/// so switching it on is an openroad choice and the number
+/// is the user's, not an invented constant. Everything
 /// else — the 8 frames, the 4x2 sheet, the 100 ms step, the loop — is the
 /// original's own `FrameCount`/`WidthCount`/`HeightCount`/`Speed`/`EnableLoop`.
 pub fn update_caution_overlays(

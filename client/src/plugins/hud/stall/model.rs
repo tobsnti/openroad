@@ -45,8 +45,7 @@ pub struct StallState {
     /// True while the stall on screen is **ours** (`0xB0B1` accepted our
     /// create, #781). The window is one shell for both roles — owner-only
     /// controls are runtime-toggled, not a second window
-    /// (`docs/re/ui/hud-stall-window.md` §4) — so this flag is what tells a
-    /// buy from an edit.
+    /// — so this flag is what tells a buy from an edit.
     pub owner: bool,
     /// `UIIT_STT_STALL_DEFAULT_TITLE` is `[%s]'s stall.` — the default is
     /// filled in by whoever knows the owner's name, not here.
@@ -56,8 +55,7 @@ pub struct StallState {
     pub trading: StallTradingState,
     /// Our stall is in the stall network.
     pub in_network: bool,
-    /// Ten cells, matching the grid and the wire capacity
-    /// (`docs/re/systems/stall.md:78-80`).
+    /// Ten cells, matching the grid and the wire capacity.
     pub slots: Vec<Option<StallRow>>,
 }
 

@@ -300,9 +300,8 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
 /// the rarity-strip frame when they carry a class, otherwise the plain enemy
 /// frame. NPCs stay on the enemy frame: which variant the original uses for an
 /// NPC is unresolved, and it is entangled with the 196-vs-236 frame-width
-/// question (`docs/re/ui/hud-target-window.md` §9-U1/U3). A player in the suit of a
-/// job has the plate of a player here as well, under the page of its own that
-/// covers it ([`TwJobPage`]).
+/// question. A player in the suit of a job has the plate of
+/// a player here as well, under the page of its own that covers it ([`TwJobPage`]).
 /// A COS takes the player plate for the same reason it takes the player's
 /// interaction path: it is a character to whoever is pointing at it, and the
 /// NPC plate reads as "this thing has a dialog".
@@ -1067,7 +1066,7 @@ mod tests {
             plate_for(&RemoteEntity::Monster, false, false),
             PLATE_COMMON
         );
-        // NPCs stay on the enemy plate pending §9-U1/U3...
+        // NPCs stay on the enemy plate for now...
         assert_eq!(plate_for(&RemoteEntity::Npc, false, false), PLATE_COMMON);
         // ...but a COS spawns as an NPC and is a character to the player, so
         // it takes the player plate.

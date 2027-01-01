@@ -1,5 +1,4 @@
-//! `CIFNotify` toasts — the transient centred banners drawn over the world
-//! (`docs/re/ui/notify-toast-widgets.md`).
+//! `CIFNotify` toasts — the transient centred banners drawn over the world.
 //!
 //! Idea: the original ships **three** `CIFNotify` instances that differ only by
 //! id and tint (`ginterface.txt:143` `GDR_UPDATE_QUEST_INFO` id 42, `:201`
@@ -42,8 +41,7 @@ use crate::plugins::hud::layer;
 /// `GDR_NOTIFY_TXT` `Rect="0,0,600,60"` (`ifnotify.txt:6`) — used as the text
 /// box's *maximum* width and *minimum* height: the widget auto-sizes (all three
 /// parents are `Rect=0,0,0,0`), so a long or multi-line string grows downwards
-/// instead of being clipped. Whether the original clips or grows is UNKNOWN
-/// (§9-U4).
+/// instead of being clipped. Whether the original clips or grows is UNKNOWN.
 const BODY_MAX_WIDTH: f32 = 600.0;
 const BODY_MIN_HEIGHT: f32 = 60.0;
 
@@ -126,7 +124,7 @@ impl ToastKind {
     }
 
     /// Vertical `ClientRect` padding: 6 px on `GDR_NOTICE`, zero on the other
-    /// two. Why only the notice has it is UNKNOWN (§9-U5).
+    /// two. Why only the notice has it is UNKNOWN.
     pub fn vertical_padding(self) -> f32 {
         match self {
             ToastKind::Notice => NOTICE_PADDING,

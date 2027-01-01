@@ -3,21 +3,21 @@
 //! Idea: the original raises **one** confirm box for party, exchange, guild,
 //! academy and resurrection invites, keyed by a leading `type` byte, and the
 //! answer travels back on the same opcode carrying *neither* an id nor a type
-//! — the server correlates it by session
-//! (`docs/net-invite-0x3080.md` §1-§2). That protocol shape makes a **single**
+//! — the server correlates it by session.
+//! That protocol shape makes a **single**
 //! pending slot an invariant rather than a simplification: two boxes on screen
 //! could not be answered independently, because the wire has no way to say
 //! which one. Hence one [`PendingPetition`] resource, and never two dialogs.
 //!
 //! What ships here are the **party arms** (`type` 2 `PartyCreation` and 3
-//! `PartyInvitation`, the two the assembly doc sequences first —
-//! `docs/re/systems/gameinvite-0x3080-assembly.md` §8.3), the **exchange arm**
-//! (`type` 1), whose continuation now exists: accepting it makes the server
+//! `PartyInvitation`, the two the assembly doc sequences first),
+//! the **exchange arm** (`type` 1), whose continuation
+//! now exists: accepting it makes the server
 //! send 0x3085 and `hud::exchange` takes over from there (#99/#36), the
 //! **resurrection arm** (`type` 4, and 8 for one in the form of a beast), the
 //! **guild arm** (`type` 5), the **union arm** (`type` 6) and the **academy
 //! arm** (`type` 9). All answer yes with
-//! `01 01`, and no with `01 00`, both `[V]` (§2), but for the party arms, the
+//! `01 01`, and no with `01 00`, both `[V]`, but for the party arms, the
 //! guild arm, the union arm and the academy arm, which decline with a code of
 //! their own.
 //!
@@ -33,7 +33,7 @@
 //!
 //! A type that has no arm is logged and told to the player as a system message
 //! without a box: sending an unverified decline would be the guess this file is
-//! built to avoid (§9.1/9.2).
+//! built to avoid.
 //!
 //! Two questions about friends share the slot and the box: whether to become
 //! one (0x7302) and whether to part with one (0x7304). The first carries its own
@@ -1303,7 +1303,7 @@ mod test {
     fn the_exchange_arm_is_one_sourced_line_naming_nobody() {
         assert!(!DEAL_ASK.1.contains("%s"));
         assert_eq!(DEAL_ASK.0, "UIIT_MSG_DEAL_ASK");
-        // and the arm carries no setup byte on the wire (0x3080 §1)
+        // and the arm carries no setup byte on the wire (0x3080)
         assert!(petition(PETITION_EXCHANGE, None).setup.is_none());
     }
 

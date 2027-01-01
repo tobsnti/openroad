@@ -11,9 +11,8 @@
 //! `character_info` does (#310: subtract the shell's own constants, never
 //! re-derive the origin from vanilla's interior art).
 //!
-//! This is the owning shell mail needs (`docs/re/ui/mail-letter-window.md` §8
-//! step 1) and the one `docs/re/ui/hud-guild-window.md:382` prescribes; it
-//! replaces the underbar's "community window not implemented yet" stub.
+//! This is the owning shell mail needs;
+//! it replaces the underbar's "community window not implemented yet" stub.
 //!
 //! `ifcommunity.txt` declares **no tab strip** for the pages. The trees the
 //! original goes by do, in `res_ui`: one for the guild and one for the community
@@ -95,9 +94,8 @@ fn tab_rect(index: usize) -> (f32, f32, f32, f32) {
 }
 
 /// Spawn anchor (right/top, physical px). **Ours**: `GDR_COMMUNITY` is one of
-/// the framed windows `wndpos.dat` does not persist
-/// (`docs/re/ui/wndpos-persistence.md:79`), so vanilla's own default position
-/// is not in the data.
+/// the framed windows `wndpos.dat` does not persist,
+/// so vanilla's own default position is not in the data.
 const WINDOW_RIGHT: f32 = 320.0;
 const WINDOW_TOP: f32 = 70.0;
 

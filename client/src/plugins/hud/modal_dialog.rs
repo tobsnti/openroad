@@ -2,8 +2,8 @@
 //!
 //! Idea: every dialog-style popup in the original is **one art image with
 //! absolutely-positioned children** — never the bordered `mframe_wnd_` chrome
-//! that `hud/game_window.rs` builds. `docs/re/ui/message-box.md` §3 states it
-//! after walking all 16 `ifmessagebox.txt` sections plus `ifconfirmbox.txt`,
+//! that `hud/game_window.rs` builds. That is the result of
+//! walking all 16 `ifmessagebox.txt` sections plus `ifconfirmbox.txt`,
 //! `ifcheckconfirmwnd.txt` and `pscharacterselect.txt`'s `Warning`: every one
 //! of them uses a dedicated static image or a tile composite, and none uses
 //! `mframe_wnd_`. So this module owns a *shell*, not a frame ring — the
@@ -11,7 +11,7 @@
 //!
 //! Deliberately **not** a rows x cols layout model. The deleted
 //! `plugins/ui/message_box.rs` (removed in `d5716e2`) modelled a dialog as a
-//! grid; `message-box.md` §8-1 refutes that, because the data authors every
+//! grid; that is wrong, because the data authors every
 //! child at its own rect inside the plate.
 //!
 //! Interior arithmetic, from the art and confirmed by an authored rect:
@@ -19,8 +19,7 @@
 //! (DDS headers, cited in PR #621), so the plate insets its interior by 16 at
 //! the sides, 40 at the top and 16 at the bottom. `ifpartymatch.txt` closes it
 //! independently: `GDR_PARTYMATCH_REGISTER` is `0,0,314,373` with `_MAIN_BG`
-//! `16,40,282,317` — `314 - 32 == 282` and `373 - 40 - 16 == 317`
-//! (`docs/re/ui/hud-party-matching.md` §3.10).
+//! `16,40,282,317` — `314 - 32 == 282` and `373 - 40 - 16 == 317`.
 
 use bevy::ecs::observer::IntoEntityObserver;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
@@ -521,7 +520,7 @@ mod tests {
 
     /// The insets are the art's, and one authored rect closes on them from the
     /// other side: `GDR_PARTYMATCH_REGISTER` `0,0,314,373` with `_MAIN_BG`
-    /// `16,40,282,317` (`hud-party-matching.md` §3.10).
+    /// `16,40,282,317`.
     #[test]
     fn the_plate_insets_match_the_msgbox2_art() {
         assert_eq!((MODAL_SIDE, MODAL_TOP, MODAL_BOTTOM), (16.0, 40.0, 16.0));

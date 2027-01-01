@@ -191,7 +191,7 @@ fn job_mark_ddj(job: Job) -> &'static str {
 
 /// `SROptionSet` display toggles that gate the plates (docs/formats/sroptionset.md,
 /// `UIIT_STT_*_SIGN`): own name, other players, monsters, NPCs — and the guild
-/// line. An id we have never received defaults to **enabled** (§9-U3: the
+/// line. An id we have never received defaults to **enabled** (the
 /// NAMEVIEW tab has 6 rows but only 5 known ids).
 const OPT_OWN_NAME: u16 = 2010;
 const OPT_OTHER_NAME: u16 = 2011;
@@ -265,7 +265,7 @@ struct Label {
 }
 
 /// Whether a display toggle is on. Ids we have never been told about default to
-/// enabled, so a stock client shows everything (docs/re/ui/hud-nameplates.md §9-U3).
+/// enabled, so a stock client shows everything.
 fn toggle_on(options: &GameOptions, id: u16) -> bool {
     options.gameplay.toggles.get(&id).copied().unwrap_or(true)
 }
@@ -428,8 +428,7 @@ impl NameplateLines<'_, '_> {
 
 /// The **held** `KeyViewDropItem` binding (id 3012) labels every dropped item
 /// in range at once — the original's bulk read, so a player can take in a whole
-/// drop pile in one look (`docs/re/ui/hud-nameplates.md` §1, the tooltip is
-/// `UIIT_STT_INPUT_TTDESC_23`).
+/// drop pile in one look (the tooltip is `UIIT_STT_INPUT_TTDESC_23`).
 ///
 /// This is the *additional* mode, not the only one: a drop under the cursor is
 /// always labelled (`update_nameplates` ORs the two).

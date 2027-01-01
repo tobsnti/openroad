@@ -15,9 +15,8 @@
 //! `com_lattice_` grid of 32x32 slots on a 36px pitch over a gold row, and one
 //! button pair sits at the bottom. The side split is taken from the element
 //! symbols themselves (`..._OTHER_SLOT_1xx`, `ifexchange.txt:341` /
-//! `..._MY_SLOT_2xx`, `:89`). `docs/re/ui/exchange-window.md:37` used to have
-//! the two ranges swapped — following it would have rendered our own goods in
-//! the partner's pane — but that doc agrees with this code since 2281556.
+//! `..._MY_SLOT_2xx`, `:89`). Swapping the
+//! two ranges would render our own goods in the partner's pane.
 //!
 //! Rects are consumed in **window** space and hung off the shell root rather
 //! than the chrome's content container, so the outer window measures the
@@ -830,9 +829,7 @@ mod test {
     /// Slot geometry is the load-bearing part of this window: the partner's
     /// twelve slots must land on ids 100-111 in the TOP pane and ours on
     /// 200-211 BELOW — getting it backwards would show our own goods as the
-    /// partner's offer. `docs/re/ui/exchange-window.md:37` stated the opposite
-    /// until 2281556; it agrees with this test now, so this is a regression
-    /// guard, no longer a documented disagreement.
+    /// partner's offer, so this is a regression guard.
     #[test]
     fn the_partner_pane_is_the_hundreds_range_and_sits_above_ours() {
         assert_eq!(ExchangeSide::Partner.slot_id(0), 100);

@@ -8,13 +8,13 @@
 //! (`UIIT_STT_QUESTREWARD_MSG02`) after the player has chosen one. Confirm asks
 //! the server for it, and Cancel returns to the picker with the selection intact.
 //!
-//! Geometry is transcribed from `docs/re/ui/corfim-quest-reward-confirm.md`
-//! §4.1, which reads the file's 19 entries (`4 + 19*976 = 18548` B). 2DT rects
+//! Geometry is transcribed from the file's 19
+//! entries (`4 + 19*976 = 18548` B). 2DT rects
 //! are absolute in one flat design space, so every constant here is the
 //! doc's **local** column, i.e. `child - root` against the root
 //! `568,293,379,250`.
 //!
-//! **Deviation (stated, per §5a):** the five reward frames are laid out on a
+//! **Deviation (stated):** the five reward frames are laid out on a
 //! uniform 48px pitch with their slots centred, where the data has 48/48/48/47
 //! for the frames, 48/47/49/49 for the slots and a non-constant `+2/+2/+1/+2/+4`
 //! slot-inside-frame offset. That jitter is hand-authoring noise, not a design;
@@ -296,7 +296,7 @@ mod test {
     use super::*;
     use crate::plugins::hud::modal_dialog::{MODAL_SIDE, MODAL_TOP};
 
-    /// The authored frame and slot x runs, from the doc's §4.3 table. Kept in
+    /// The authored frame and slot x runs. Kept in
     /// the test rather than in the code: they are what the deviation is
     /// measured against, not what we draw.
     const AUTHORED_FRAME_XS: [f32; 5] = [71.0, 119.0, 167.0, 215.0, 262.0];
@@ -371,8 +371,8 @@ mod test {
 
     /// The plate's interior tile is the authored `16,40,348,196`, which is the
     /// shared shell's inset applied to the authored root — origin exactly, and
-    /// the size 1x2 larger than `deflate(16,40,16,16)` predicts (doc §4.3,
-    /// recorded there as an authored overshoot, not corrected here).
+    /// the size 1x2 larger than `deflate(16,40,16,16)` predicts (an
+    /// authored overshoot, not corrected here).
     #[test]
     fn the_background_tile_is_the_authored_rect() {
         assert_eq!(BG_B_RECT, (16.0, 40.0, 348.0, 196.0));

@@ -10,9 +10,8 @@
 //! and `ifitemmallstorageroom.txt` exist). One `CIFStorageRoom` class with one
 //! interior layout file serves both windows, so every interior rect below is
 //! its `ifstorageroom.txt` rect — cited per constant — and not a fresh
-//! derivation. `docs/re/systems/guild-storage.md` §4 draws the same
-//! conclusion: "the guild window is not a new window to port: it is
-//! `hud/storage/ui.rs` with a different title and data source."
+//! derivation: the guild window is not a new window to port, it is
+//! `hud/storage/ui.rs` with a different title and data source.
 //!
 //! Items and gold move as at the personal warehouse, by the ops 29..=33 of
 //! `0x7034` (`packets/src/agent/inventory.rs`). Before an item goes in the

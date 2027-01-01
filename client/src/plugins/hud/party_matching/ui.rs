@@ -14,7 +14,7 @@
 //! exactly, on both axes — and puts the inner frame at content `(0,0)`.
 //! `the_shell_reproduces_the_vanilla_window` pins both numbers.
 //!
-//! Two transcription traps the RE doc flags, both honoured here:
+//! Two transcription traps, both honoured here:
 //!
 //! - **the header row is an abutment chain over OPAQUE widths, not file
 //!   widths.** `gil_subj_button03.ddj` is 44 wide with 3 transparent columns,
@@ -197,13 +197,13 @@ const ROW_W: f32 = 715.0;
 const ROW_H: f32 = 24.0;
 
 /// `_SLOT_SELECT` is a `CIFBarWnd` at `0,0,715,24` over `com_bar01_`
-/// (`hud-party-matching.md` §3.5) — the row's background *and* its selection
+/// — the row's background *and* its selection
 /// highlight, which is why the row draws a bar at all rather than nothing.
 const ROW_BAR_STEM: &str = "com_bar01_";
 /// The selected variant. **[S]**: `com_bar01select_{left,mid,right}.ddj` sits
 /// on disk next to the plain trio and no resinfo file references it, so the
-/// pairing is a naming convention rather than an authored binding
-/// (`hud-party-matching.md` §7). Both trios are RGB565 with **no alpha mask**,
+/// pairing is a naming convention rather than an authored binding.
+/// Both trios are RGB565 with **no alpha mask**,
 /// so neither may be keyed — bit 15 is not alpha.
 const ROW_BAR_SELECTED_STEM: &str = "com_bar01select_";
 
@@ -348,7 +348,7 @@ pub fn spawn_match_window(
         // The scrollbar track: vanilla's own `_SCROLL` is 232 tall against a
         // 276-tall row band, and with twelve fixed rows plus server paging it
         // has nothing to scroll. It is drawn as the plate the data declares and
-        // deliberately not wired (§9-F leaves its role UNKNOWN).
+        // deliberately not wired (its role is UNKNOWN).
         content.spawn(img(
             SCROLL_RECT,
             format!("{ART_COMMON}bg_tile/com_bg_tile_e.ddj"),
