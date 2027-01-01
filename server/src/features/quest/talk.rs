@@ -10,6 +10,7 @@ use super::{hours, quest, reward, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
+use crate::store::Item;
 use crate::talk::{self, Entry};
 use crate::world::World;
 
@@ -30,11 +31,13 @@ pub(super) enum Matter {
     Today,
     /// It gave the quest, which is not done, and what is left of it.
     Running(Left),
-    /// It hands over once more what it does for the goal of this number: the character has
-    /// none left.
-    Refill(u8),
+    /// It hands over once more what it does for the goal of this number, or without one what it
+    /// paid for the quest, which the character did ([`Quest::refill`]): that has none left.
+    Refill(Option<u8>),
     /// It did so today, and says that the character has to come again tomorrow.
-    Tomorrow(u8),
+    Tomorrow(Option<u8>),
+    /// It would hand over more of what it paid for the quest, but the character has some left.
+    Stocked,
     /// It pays for the quest, which is done but for the way to it.
     Reward,
     /// The quest sends the character to it, for the goal of this number. It is the last
@@ -71,7 +74,9 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let done = |(id, often): (&u32, &u32)| times(*id) >= *often;
         let next = quest.after.iter().all(|one| one.iter().any(done));
         let lost = |id: &u32| journal.is_some_and(|journal| journal.lost.contains(id));
-        let next = next && quest.instead.iter().all(lost);
+        let runs = |id: &u32| journal.is_some_and(|journal| journal.taken.contains_key(id));
+        let during = quest.during.iter().all(runs);
+        let next = next && during && quest.instead.iter().all(lost);
         let country = world.refdata().country(character.ref_id);
         let fits = character.level >= quest.from && [None, country].contains(&quest.country);
         let worn = worn_suit(world.refdata(), character);
@@ -89,7 +94,9 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
                 again: times(quest.id) > 0,
             },
         };
-        return (quest.npc == npc && can).then_some(offer);
+        let more = || more(world, journal?, bag, quest);
+        let has = || more().or(can.then_some(offer));
+        return (quest.npc == npc).then(has).flatten();
     };
 
     let goals = || journal::goals(quest).zip(&counts);
@@ -126,12 +133,14 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     };
     let refill = |((number, goal), &count): ((u8, &Goal), &u32)| {
         let supply = goal.supply().filter(|supply| !supply.again.is_empty())?;
-        let mut things = supply.things.iter();
-        let left = things.any(|(item, _)| journal::pieces(bag, *item) > 0);
+        // It can also just say where there are more of the tool.
+        let tool = goal.tool().map(|tool| tool.item);
+        let mut things = supply.things.iter().map(|(item, _)| *item).chain(tool);
+        let left = things.any(|item| journal::pieces(bag, item) > 0);
         let waits = !supply.tomorrow.is_empty() && today(&number);
         (count < goal.count && !left).then_some(match waits {
-            true => Matter::Tomorrow(number),
-            false => Matter::Refill(number),
+            true => Matter::Tomorrow(Some(number)),
+            false => Matter::Refill(Some(number)),
         })
     };
     let remains = || {
@@ -152,6 +161,21 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     };
     let running = (npc == quest.npc).then(refill);
     open.or(here.first()).copied().or(running)
+}
+
+/// What the NPC of `quest` has for a character with this `journal` and `bag` that did it, as long
+/// as what it is for runs.
+fn more(world: &World, journal: &Journal, bag: &[Item], quest: &Quest) -> Option<Matter> {
+    let refill = quest.refill.as_ref()?;
+    let runs = quest.during.iter().all(|id| journal.taken.contains_key(id));
+    let mut things = refill.supply.things.iter();
+    let left = things.any(|(item, _)| journal::pieces(bag, *item) > 0);
+    let today = journal.refilled.get(&quest.id) == Some(&journal::today(world));
+    (runs && journal.times(quest.id) > 0).then_some(match today {
+        _ if left => Matter::Stocked,
+        true => Matter::Tomorrow(None),
+        false => Matter::Refill(None),
+    })
 }
 
 /// The quest `id`, and what the NPC that talks to the character `uid` has to do with it.
@@ -240,6 +264,7 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
             way => way.map_or(NOTHING, |way| &way.says),
         },
         Matter::Visited(goal) => visit::of(quest, goal).map_or(NOTHING, |way| &way.again),
+        Matter::Stocked => quest.refill.as_ref().map_or(NOTHING, |refill| &refill.left),
     }
 }
 

@@ -40,8 +40,8 @@ pub const QUEST_FILES: [&str; 8] = [
 /// for a way to other NPCs, for a trial, for a monster alive or for a collection, pays in gold,
 /// experience, skill points, points for a shrine and items, and follows only quests
 /// that are given, too: the user's files say so of every one. The last lists say how often
-/// monsters drop something, what a character can answer to an offer besides yes and no, and what
-/// is given only for a time or only to a few.
+/// monsters drop something, what a character can answer to an offer besides yes and no, what
+/// is given only for a time or only to a few, and what an NPC hands over again after a quest.
 pub const LISTS: Lists = Lists {
     quests: include_str!("../data/quests.tsv"),
     visits: include_str!("../data/quest_visits.tsv"),
@@ -52,6 +52,7 @@ pub const LISTS: Lists = Lists {
     drops: include_str!("../data/quest_drops.tsv"),
     answers: include_str!("../data/quest_answers.tsv"),
     times: include_str!("../data/quest_times.tsv"),
+    refills: include_str!("../data/quest_refills.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -66,6 +67,7 @@ pub struct Lists<'a> {
     pub drops: &'a str,
     pub answers: &'a str,
     pub times: &'a str,
+    pub refills: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -99,6 +101,10 @@ pub struct Quest {
     /// The quests that have to be closed to a character before it: it gave them up, or one of its
     /// [`Answer`]s closed them.
     pub instead: BTreeSet<u32>,
+    /// The quest that it is for: its NPC gives it only while that one runs, and only then hands
+    /// over its [`Refill`].
+    pub during: Option<u32>,
+    pub refill: Option<Refill>,
     pub limit: Option<Limit>,
     pub places: Option<Places>,
     /// The NPC that gives it.
@@ -355,6 +361,16 @@ pub struct Supply {
     /// That the character had it today already. If the NPC does not say this, it hands it over
     /// as often as it is asked.
     pub tomorrow: Speech,
+}
+
+/// What the NPC of a quest hands over once more to who did it: what it paid for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refill {
+    pub supply: Supply,
+    /// What it says to who has some of it left.
+    pub left: Speech,
+    /// Whether the day on which it paid for the quest counts for [`Supply::tomorrow`].
+    pub paid: bool,
 }
 
 /// How monsters drop what a quest asks for, or the tool for it, as far as that is known.

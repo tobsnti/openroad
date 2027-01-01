@@ -13,8 +13,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Captive, Drops, Foe, Goal, Hours, Limit, Lists, Places, Quest, Speech, Stack,
-    Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+    Answer, Bad, Captive, Drops, Foe, Goal, Hours, Limit, Lists, Places, Quest, Refill, Speech,
+    Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -55,6 +55,7 @@ pub(crate) fn read(
         drops: BTreeMap::new(),
         answers: BTreeMap::new(),
         times: BTreeMap::new(),
+        refills: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -92,6 +93,10 @@ pub(crate) fn read(
         let [quest, times @ ..] = tsv::columns::<7>(line);
         tables.times.insert(quest, times);
     }
+    for line in tsv::lines(lists.refills) {
+        let [quest, refill @ ..] = tsv::columns::<7>(line);
+        tables.refills.insert(quest, refill);
+    }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
     for (id, row) in &tables.quests.by_id {
@@ -112,6 +117,7 @@ struct Taker {
     suit: Option<Suit>,
     after: Vec<BTreeMap<u32, u32>>,
     instead: BTreeSet<u32>,
+    during: Option<u32>,
 }
 
 /// What the list has for a quest where its texts are wrong or say nothing: its
@@ -184,6 +190,7 @@ struct Tables<'a> {
     drops: BTreeMap<&'a str, [&'a str; 2]>,
     answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
     times: BTreeMap<&'a str, [&'a str; 6]>,
+    refills: BTreeMap<&'a str, [&'a str; 6]>,
 }
 
 impl Tables<'_> {
@@ -262,6 +269,8 @@ impl Tables<'_> {
             drops: self.drops(code)?,
             after: taker.after,
             instead: taker.instead,
+            during: taker.during,
+            refill: self.refill(code)?,
             limit,
             places,
             gold: reward.gold,
@@ -578,7 +587,8 @@ impl Tables<'_> {
             full: full?,
             tomorrow: tomorrow?,
         };
-        if !supply.again.is_empty() && supply.full.is_empty() {
+        let gives = !supply.things.is_empty() && !supply.again.is_empty();
+        if gives && supply.full.is_empty() {
             return Err("nobody says that there is no room for what is given again".to_owned());
         }
         Ok(supply)
@@ -593,6 +603,7 @@ impl Tables<'_> {
             suit: None,
             after: before.iter().map(|id| [(*id, 1)].into()).collect(),
             instead: BTreeSet::new(),
+            during: None,
         };
         let Some([level, country, worn, after]) = self.takers.get(code) else {
             return Ok(taker);
@@ -609,6 +620,10 @@ impl Tables<'_> {
             for codes in after.split('+') {
                 if let Some(closed) = codes.strip_prefix('!') {
                     taker.instead.insert(self.id(closed)?);
+                    continue;
+                }
+                if let Some(running) = codes.strip_prefix('~') {
+                    taker.during = Some(self.id(running)?);
                     continue;
                 }
                 let one = codes.split('/').map(|code| {
@@ -664,6 +679,18 @@ impl Tables<'_> {
         };
         let limit = listed(minutes).map(limit).transpose()?;
         Ok((limit, listed(part).map(places).transpose()?))
+    }
+
+    /// What the NPC of the quest `code` hands over once more to who did it, as the list has it.
+    fn refill(&self, code: &str) -> Result<Option<Refill>, String> {
+        let Some([things, paid, left, says @ ..]) = self.refills.get(code) else {
+            return Ok(None);
+        };
+        Ok(Some(Refill {
+            supply: self.supply(code, self.parcel(things)?, *says)?,
+            left: self.speech(code, left)?,
+            paid: *paid == "x",
+        }))
     }
 
     /// The items in a `column` of a list, with a `/` between them and a

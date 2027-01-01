@@ -27,7 +27,7 @@
 #   for when the time is over and for when the character dies. A monster may follow after another
 #   space, one of which comes up beside the character every minute until then, outside of towns.
 # again: what the NPC says to give the tool once more to who has none left, as in quests.tsv, or - if
-#   it does not.
+#   it does not. Where it gives none (=0) it can say here where there are more.
 # full: what it says then without a free slot in the bag.
 # tomorrow: what it says to who got them today, or - if it hands them over at any time.
 #
@@ -51,3 +51,5 @@ QNO_EU_GENERAL_1	1	ITEM_QNO_EU_GENERAL_1_01=5	-	-	-	ITEM_QNO_EU_GENERAL_1_02	50-
 QNO_EU_GENERAL_2	1	ITEM_QNO_EU_GENERAL_2_01	MOB_AM_ROGUE=champion	25690 773 124 110 700	MOB_QT_01_ROGUE+MOB_QT_01_ROGUE_CLON=4	ITEM_QNO_EU_GENERAL_2_03	100	-	0	9,0,0,0,0,7,0,8	-	-	-	-
 QNO_EU_IVY_1	1	ITEM_QNO_EU_IVY_2_01=0	-	-	-	ITEM_QNO_EU_IVY_1_01	50-3	-	0	0,13,17,8,0,0,7	30 11,12,10,10 MOB_QT_02_PUNISHER_CLON	-	-	-
 QNO_CA_GORIA_6	1	ITEM_QNO_CA_GORIA_6_01=5	-	-	-	ITEM_QNO_CA_GORIA_6_02	50-3	-	0	0,18,20,13,0	20 16,17,15,14	5>6>7	9	8
+QNO_EU_EASTEU_1	2	ITEM_QNO_EU_EASTEU_3_02=0	-	27211 249 24 759 200	-	ITEM_QNO_EU_EASTEU_1_02	50	-	10	9,11,12,10,0	-	4	-	-
+QNO_EU_IVY_2	1	ITEM_QNO_EU_IVY_2_03	MOB_AM_SOLDIER	25950 253 85 449 600	-	ITEM_QNO_EU_IVY_2_02	50	-	10	9,0,10,15,0	-	-	-	-
