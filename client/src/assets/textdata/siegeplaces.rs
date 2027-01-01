@@ -247,13 +247,16 @@ mod tests {
             0x4647,
             [300.0, 20.0, 400.0],
         );
-        let gate = place(
-            88,
-            StructureKind::Gate,
-            "STRUCTURE_BIG_GATE_JA_01",
-            0x4649,
-            [100.0, 20.0, 50.0],
-        );
+        let gate = BuildPlace {
+            yaw: f32::from_bits(0x3fc9_0fd7),
+            ..place(
+                88,
+                StructureKind::Gate,
+                "STRUCTURE_BIG_GATE_JA_01",
+                0x4649,
+                [100.0, 20.0, 50.0],
+            )
+        };
         assert_eq!(
             places.places,
             [barricade.clone(), post.clone(), gate.clone()]

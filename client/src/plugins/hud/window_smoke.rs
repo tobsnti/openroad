@@ -1192,8 +1192,13 @@ fn a_trade_asks_for_the_approval_before_it_waits() {
         app.world_mut().resource_mut::<ExchangeState>().session = Some(session);
         app.update();
         app.update();
-        let mut texts = app.world_mut().query::<&Text>();
-        let said = Vec::from_iter(texts.iter(app.world()).map(|text| text.0.as_str()));
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<Entity, With<ExchangeWindowRoot>>();
+        let window = windows.single(world).expect("the trade");
+        let mut children = world.query::<&Children>();
+        let parts: Vec<_> = children.query(world).iter_descendants(window).collect();
+        let texts = parts.into_iter().filter_map(|part| world.get::<Text>(part));
+        let said = Vec::from_iter(texts.map(|text| text.0.as_str()));
         let captions = said.iter().filter(|s| ["Confirm", "Approve"].contains(s));
         assert_eq!(Vec::from_iter(captions), [&caption]);
         let waits = said.contains(&"The other player has yet to agree.");

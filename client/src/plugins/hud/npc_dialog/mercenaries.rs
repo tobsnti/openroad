@@ -186,7 +186,7 @@ mod tests {
         assert!(says(NONE).starts_with("The mercenary has no extra ability yet."));
         assert!(says(MERCENARY_HIT).contains(" is [Accuracy/parry rate increase]."));
         let two = says(MERCENARY_DEFENCE | MERCENARY_HEALTH);
-        assert!(two.contains(" are [Defense power increase]/ [Life increase]."));
+        assert!(two.contains(" are [Defense power increase] and [Life increase]."));
     }
 
     /// The HUD while the master of a guild of `level` talks to the NPC of the unique id 7.

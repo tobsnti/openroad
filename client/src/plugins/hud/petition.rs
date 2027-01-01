@@ -1817,10 +1817,9 @@ mod test {
                 .iter(world)
                 .map(|node| (node.left, node.top))
                 .collect();
-            let s = hud_scale();
             for x in [72.0, 152.0] {
-                let place = (px(x * s), px(INVITE_BUTTONS_Y * s));
-                assert!(at.contains(&place), "{at:?}");
+                let place = plate_node((x, INVITE_BUTTONS_Y, 76.0, 24.0));
+                assert!(at.contains(&(place.left, place.top)), "{at:?}");
             }
         }
     }

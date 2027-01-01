@@ -62,7 +62,7 @@ const PRICE_PER_LEVEL: u64 = 50_000;
 const TAKE: (&str, &str) = ("UIIT_STT_ALIAS_CREATE_WINDOW", "[%s] gets the alias [%s].");
 const CHANGE: (&str, &str) = (
     "UIIT_STT_ALIAS_MODIFY_WINDOW",
-    "The alias [%s] becomes [%s].<br> It costs [%s] gold.",
+    "The alias [%s] becomes [%s].<br>It costs [%s] gold.",
 );
 
 /// On the root of the box.

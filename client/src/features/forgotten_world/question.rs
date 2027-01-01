@@ -125,7 +125,7 @@ mod tests {
         for (button, accept) in [(YES, 1), (NO, 0)] {
             let mut app = called();
             let words = text_on(app.world_mut(), WORDS).expect("the question");
-            assert!(words.starts_with("Ada is summoning you."), "{words}");
+            assert!(words.starts_with("Ada calls you."), "{words}");
             let entity = control(app.world_mut(), button).expect("the box is drawn");
             app.world_mut().trigger(Activate { entity });
             app.update();

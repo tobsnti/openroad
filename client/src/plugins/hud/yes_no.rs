@@ -538,14 +538,15 @@ mod tests {
         app.update();
     }
 
-    /// Hidden while its words are not laid out, then drawn again as high as they are.
+    /// Hidden while its words are not laid out, then drawn again as high as they are. Three lines
+    /// fit over the buttons.
     #[test]
     fn the_box_shows_once_its_words_are_laid_out() {
         let mut app = asked();
         assert_eq!(shown(&mut app), Visibility::Hidden);
         let one_line = yes_at(&mut app);
-        lay_out(&mut app, 3.0);
-        assert_eq!(app.world().resource::<YesNo>().asked[0].lines, Some(3));
+        lay_out(&mut app, 4.0);
+        assert_eq!(app.world().resource::<YesNo>().asked[0].lines, Some(4));
         assert_eq!(shown(&mut app), Visibility::Inherited);
         assert_ne!(yes_at(&mut app), one_line, "the buttons come down");
     }
