@@ -1,5 +1,5 @@
-//! Placement by name (KONZEPT/06 §6.1.6, §6.4.9, C Nachtrag 44): a layout of
-//! our own that names blocks of the original's file and gives only their rect.
+//! Placement by name: a layout of our own that names blocks
+//! of the original's file and gives only their rect.
 //!
 //! Idea: the player's file has a window's controls, their art and their text
 //! keys; what it lacks is where the original's program put those it leaves at

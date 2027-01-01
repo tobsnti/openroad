@@ -1,4 +1,4 @@
-//! The one sound path of the windows (KONZEPT/06 §6.2.7): `sro_ui` says which
+//! The one sound path of the windows: `sro_ui` says which
 //! row of `effectsound.txt` a UI event sounds with, the client plays it.
 //!
 //! Idea: `sro_ui` does not know the client, so it writes [`UiSound`] with the
@@ -130,7 +130,7 @@ mod test {
         });
     }
 
-    /// PLAN M3.2h: a layout's button, pressed and released inside, asks for
+    /// A layout's button, pressed and released inside, asks for
     /// the button family's row, and the address it names is a row of the table.
     #[test]
     fn a_button_click_asks_for_the_button_row() {

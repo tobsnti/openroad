@@ -1,4 +1,4 @@
-//! The PK2 stamp (C-BESCHLUSS Nachtrag 2 #18): the SHA-256 over the names and
+//! The PK2 stamp: the SHA-256 over the names and
 //! sizes of the archives and of every entry in their indexes. It needs the
 //! indexes only, never an entry's content, so the client can take it at every
 //! start instead of a pass over gigabytes; another game version still changes
