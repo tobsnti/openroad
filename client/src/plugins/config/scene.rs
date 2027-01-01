@@ -23,6 +23,13 @@ pub(crate) struct SceneSettings {
     /// back.
     #[serde(default = "default_true")]
     pub whole_figure: bool,
+    /// The character of the creation has the round shadow of the game, where
+    /// `graphics.shadows.circle` is on.
+    ///
+    /// **Stated deviation (ADR 0009):** the original draws it without one
+    /// [F OpenVSRO, e404152d5]; `false` gives that back.
+    #[serde(default = "default_true")]
+    pub creation_shadow: bool,
 }
 
 impl Default for SceneSettings {
@@ -36,6 +43,7 @@ impl Default for SceneSettings {
             startup: String::from("world"),
             soft_transitions: true,
             whole_figure: true,
+            creation_shadow: true,
         }
     }
 }

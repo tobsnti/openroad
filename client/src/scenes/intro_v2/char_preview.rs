@@ -12,6 +12,7 @@ use std::f32::consts::FRAC_PI_4;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::RenderTarget;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, BlendState, RenderPipelineDescriptor, TextureFormat,
@@ -26,6 +27,7 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::environment::reflections::sky_reflection_env_light;
 use crate::plugins::hud::layer;
 use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::shadow_circle;
 use crate::plugins::world_origin::WorldOrigin;
 
 use super::camera_flight::set_off;
@@ -37,6 +39,8 @@ use super::scene_data::ActiveCharSelectSceneV2;
 
 /// Where the character stands.
 const FEET: Vec3 = Vec3::new(3.0, 0.5, 0.0);
+/// The BCRadius of every player character in `characterdata`, for its shadow.
+const RADIUS: u32 = 4;
 /// What the camera looks at, and from how far, with all of the character in the
 /// picture and close to its face. The face is that much higher on a taller one.
 const REST: (Vec3, f32) = (Vec3::new(0.5, 9.8, 0.0), 28.5);
@@ -255,6 +259,39 @@ pub fn open_preview(
         },
         MaterialNode(pictures.add(PreviewPicture { picture })),
         Pickable::IGNORE,
+    ));
+}
+
+/// Ours (`scenes.creation_shadow`): the round shadow of the game under the
+/// character, which would seem to float over the world behind it.
+/// `OnEnter(CharacterCreate)`, after [`open_preview`].
+#[allow(clippy::too_many_arguments)]
+pub fn lay_shadow(
+    selection: Res<CharCreateSelection>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    origin: Res<WorldOrigin>,
+    config: Res<ClientConfig>,
+    asset_server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    if !(config.scenes.creation_shadow && config.graphics.shadows.circle) {
+        return;
+    }
+    let Some(stage) = stage(&scene, &origin, selection.race) else {
+        return;
+    };
+    let edge = shadow_circle::edge(RADIUS);
+    commands.spawn((
+        PreviewPart,
+        Name::from("Character Create Shadow"),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(edge, edge))),
+        MeshMaterial3d(materials.add(shadow_circle::shade(&asset_server))),
+        Transform::from_translation(on_stage(&stage, FEET)),
+        RenderLayers::layer(CameraLayers::Creation.into()),
+        NotShadowCaster,
+        NotShadowReceiver,
     ));
 }
 

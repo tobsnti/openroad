@@ -371,6 +371,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_create::enter_character_create,
                     character_create::turn_world_camera,
                     char_preview::open_preview,
+                    char_preview::lay_shadow,
                 )
                     .chain(),
             )

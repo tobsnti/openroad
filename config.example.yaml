@@ -749,6 +749,9 @@ scenes:
   # The character creation shows the whole figure between its two bars. In the
   # original the upper bar covers the crown; false gives that back. A style key.
   # whole_figure: true
+  # A round shadow under the character of the creation, where the round shadows
+  # are on. The original has none there. A style key.
+  # creation_shadow: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /

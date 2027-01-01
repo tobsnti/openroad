@@ -76,6 +76,8 @@ scenes:
   soft_transitions: false
   # the upper bar of the creation covers the crown [F OpenVSRO, e404152d5]
   whole_figure: false
+  # no shadow under the character of the creation [F OpenVSRO, e404152d5]
+  creation_shadow: false
 fonts:
   # the original's face, from the player's own Media.pk2; without it the bundled one stays
   pk2_faces: true

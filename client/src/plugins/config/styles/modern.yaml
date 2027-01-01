@@ -72,6 +72,7 @@ audio:
 scenes:
   soft_transitions: true
   whole_figure: true
+  creation_shadow: true
 fonts:
   # the bundled face
   pk2_faces: false
