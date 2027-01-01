@@ -23,7 +23,7 @@
 //!
 //! **All three channels are live.** `AudioOptions::bgm_playback_settings` and
 //! `fx_playback` are read at every playback site (#373/#478) and by
-//! `apply_background_music_options` (#647); `env_playback_settings` /
+//! `audio_events::follow_sound_pane` (#647); `env_playback_settings` /
 //! `env_gain` / `env_oneshot` drive the zone ambience
 //! (`plugins::zone_ambience`, #772). Environment used to render dimmed and
 //! inert here because nothing read it — that is no longer true, so the row is
@@ -46,8 +46,10 @@
 //!    It is not a channel: it carries no mute, plays nothing itself, and at its
 //!    shipped 100 the three sound as the original's do. It repeats the groups'
 //!    rects one pitch further down, wears the colour `options_video.rs` gives
-//!    its own rows, and the pane is one group taller than the data's 219
+//!    its own rows, and the pane is that much taller than the data's 219
 //!    ([`PANE_H`]).
+//! 5. Under the groups stand rows of ours that step a value of `config.yaml`
+//!    ([`ExtraRow`]), as at the end of the Video list.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -56,7 +58,10 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::config::audio::InBackground;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::options_video::OPENROAD_COLOR;
+use crate::plugins::settings::extras::Extra;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
@@ -71,9 +76,13 @@ const TRACK_ART: &str = "media://interface/option/opt_volume.ddj";
 
 /// Group pitch, verified identical across all six control columns.
 const GROUP_PITCH: f32 = 64.0;
-/// The pane's height: the data's 219 (`ifoption.txt:148`, three groups) and the
-/// one more group of ours.
-pub(crate) const PANE_H: f32 = 219.0 + GROUP_PITCH;
+/// The first row of ours, under the master's frame (it ends at 264).
+const EXTRA_TOP: f32 = 268.0;
+/// As high as a row of the Video list.
+const EXTRA_H: f32 = 22.0;
+/// The pane's height: the data's 219 (`ifoption.txt:148`) holds the three groups,
+/// ours the master and the rows under it as well.
+pub(crate) const PANE_H: f32 = EXTRA_TOP + EXTRA_H * ExtraRow::ALL.len() as f32;
 /// First group's y for each control, pane-local. Groups 2 and 3 are these
 /// plus one and two [`GROUP_PITCH`]s.
 const FRAME_XYWH: (f32, f32, f32, f32) = (11.0, 10.0, 342.0, 62.0);
@@ -236,10 +245,14 @@ pub(crate) struct MuteBox(pub AudioChannel);
 struct DragStartVolume(u32);
 
 fn offset(base: (f32, f32, f32, f32), index: usize) -> Node {
+    stacked(base, GROUP_PITCH, index)
+}
+
+fn stacked(base: (f32, f32, f32, f32), pitch: f32, index: usize) -> Node {
     Node {
         position_type: PositionType::Absolute,
         left: Val::Px(base.0),
-        top: Val::Px(base.1 + GROUP_PITCH * index as f32),
+        top: Val::Px(base.1 + pitch * index as f32),
         width: Val::Px(base.2),
         height: Val::Px(base.3),
         ..default()
@@ -315,6 +328,125 @@ pub(crate) fn spawn_audio_pane(
             spawn_mute(
                 pane, font, ui_strings, channel, index, live, &off, &on, options,
             );
+        }
+    }
+    for (index, row) in ExtraRow::ALL.into_iter().enumerate() {
+        spawn_extra_row(pane, font, row, index);
+    }
+}
+
+/// A row of ours: a click steps a value of `config.yaml` ([`Extra`]). On the
+/// text that shows the value.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ExtraRow {
+    InBackground,
+    Calls,
+}
+
+impl ExtraRow {
+    const ALL: [ExtraRow; 2] = [ExtraRow::InBackground, ExtraRow::Calls];
+
+    fn extra(self) -> Extra {
+        match self {
+            ExtraRow::InBackground => Extra::SoundInBackground,
+            ExtraRow::Calls => Extra::CallSounds,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ExtraRow::InBackground => "Sound in Background (openroad)",
+            ExtraRow::Calls => "Call Sounds (openroad)",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            ExtraRow::InBackground => {
+                "What you hear while another window has the focus: everything, everything at \
+                 a quarter of its level, or nothing, as in the original."
+            }
+            ExtraRow::Calls => {
+                "A whisper plays a sound. It and the questions of other players (party, guild, \
+                 trade, friend) are heard even when the background is quiet or muted."
+            }
+        }
+    }
+
+    fn value_text(self, config: &ClientConfig) -> &'static str {
+        match self {
+            ExtraRow::InBackground => match config.audio.in_background {
+                InBackground::Full => "Full",
+                InBackground::Quiet => "Quiet",
+                InBackground::Mute => "Muted",
+            },
+            ExtraRow::Calls if config.audio.call_sounds => "On",
+            ExtraRow::Calls => "Off",
+        }
+    }
+}
+
+fn spawn_extra_row(
+    pane: &mut RelatedSpawnerCommands<ChildOf>,
+    font: &Handle<Font>,
+    row: ExtraRow,
+    index: usize,
+) {
+    let text = |text: &str| {
+        (
+            Text::new(text),
+            TextFont {
+                font: font.clone().into(),
+                font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
+                ..default()
+            },
+            TextColor(OPENROAD_COLOR),
+            Pickable::IGNORE,
+        )
+    };
+    let mut entity = pane.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            ..stacked(
+                (LABEL_XYWH.0, EXTRA_TOP, LABEL_XYWH.2, EXTRA_H),
+                EXTRA_H,
+                index,
+            )
+        },
+        Button,
+        Hovered::default(),
+        Pickable::default(),
+    ));
+    entity.observe(
+        move |_: On<Activate>, config: Res<ClientConfig>, mut options: ResMut<GameOptions>| {
+            row.extra().step(&mut options, &config);
+        },
+    );
+    attach_tooltip(&mut entity, row.help());
+    entity.with_children(|cells| {
+        cells.spawn(text(row.label()));
+        // `refresh_extra_rows` fills it: the spawner has no `ClientConfig`
+        cells.spawn((row, text("")));
+    });
+}
+
+/// The Default button of this tab takes back the choices of these rows too.
+pub(crate) fn reset_extras(options: &mut GameOptions) {
+    for row in ExtraRow::ALL {
+        options.extras.remove(row.extra().key());
+    }
+}
+
+/// Every frame and compare-first, like the rows of the Video tab.
+pub(crate) fn refresh_extra_rows(
+    config: Res<ClientConfig>,
+    mut rows: Query<(&ExtraRow, &mut Text)>,
+) {
+    for (row, mut text) in &mut rows {
+        let value = row.value_text(&config);
+        if text.0 != value {
+            text.0 = value.to_string();
         }
     }
 }
@@ -607,8 +739,8 @@ mod tests {
     }
 
     /// The master is a fourth group and nothing more: under the three, inside the
-    /// pane (the data's 219 and one group of ours), with no mute strip and no
-    /// string of the original's.
+    /// pane and above the rows of ours, with no mute strip and no string of the
+    /// original's.
     #[test]
     fn the_master_is_a_fourth_group_under_the_three_without_a_mute() {
         let pane = AudioChannel::PANE;
@@ -619,8 +751,7 @@ mod tests {
         assert!(AudioChannel::Master.label().0.is_none());
         assert!(AudioChannel::Master.tooltip().is_none());
 
-        assert_eq!(PANE_H, 219.0 + GROUP_PITCH);
-        assert!(FRAME_XYWH.1 + GROUP_PITCH * 3.0 + FRAME_XYWH.3 <= PANE_H);
+        assert!(FRAME_XYWH.1 + GROUP_PITCH * 3.0 + FRAME_XYWH.3 <= EXTRA_TOP);
     }
 
     /// The fill is what the player reads the volume off, so it has to track

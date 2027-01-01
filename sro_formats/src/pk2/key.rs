@@ -249,8 +249,13 @@ fn read_config_section(path: &Path) -> Result<Option<Pk2Section>, ResolveError> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ResolveError::Config(e.to_string())),
     };
-    let parsed: ConfigFile =
-        serde_yaml::from_str(&text).map_err(|e| ResolveError::Config(e.to_string()))?;
+    let parsed: ConfigFile = serde_yaml::from_str(&text).map_err(|e| {
+        // serde quotes a value it did not expect, and here that may be the key
+        ResolveError::Config(match serde_yaml::from_str::<serde_yaml::Value>(&text) {
+            Ok(_) => "`pk2:` must be a block with `key:` and `salt:`".into(),
+            Err(_) => e.to_string(),
+        })
+    })?;
     Ok(parsed.pk2)
 }
 
@@ -299,6 +304,24 @@ mod tests {
             Pk2Key::from_config("abcdef", "zz"),
             Err(KeyError::MalformedSaltHex)
         );
+    }
+
+    /// A number is a key as good as one in quotes, its zeros in front too. serde's own message
+    /// about a value in the wrong place would repeat it.
+    #[test]
+    fn a_key_in_the_wrong_place_is_refused_and_not_repeated() {
+        let path = std::env::temp_dir().join(format!("openroad-key-{}.yaml", std::process::id()));
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let read = read_config_section(&path);
+            std::fs::remove_file(&path).ok();
+            read
+        };
+        let section = read("pk2:\n  key: 0123456\n  salt: \"00\"\n").unwrap();
+        assert_eq!(section.unwrap().key.as_deref(), Some("0123456"));
+        let refused = read("pk2: 0123456\n").unwrap_err();
+        assert!(matches!(refused, ResolveError::Config(_)), "{refused:?}");
+        assert!(!format!("{refused} {refused:?}").contains("123456"));
     }
 
     /// The whole point of the type: a key must never reach a log line.

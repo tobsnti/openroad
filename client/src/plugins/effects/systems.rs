@@ -309,7 +309,7 @@ pub fn run_programs(
 /// by `dt` seconds.
 ///
 /// The original compiles one runtime command per occupied 50 ms row and runs
-/// each row's list once (compiler 0xca9070, executor 0xc84f90). Forces add
+/// each row's list once. Forces add
 /// their FULL authored magnitude per scheduled frame with no dt — that
 /// per-frame impulse IS the authored unit.
 pub fn run_program(

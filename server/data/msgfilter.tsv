@@ -11,6 +11,8 @@
 # `cast` is no filter rule of the original: its handlers of the two requests drop them, also
 # from who is a stone.
 # Its rule for riding (entry 9) is left out: the original never asks for it.
+# `flagpole` is no filter rule either: the original asks no filter then, but refuses every
+# request with the same answers (lines as in msgfilter_antwort.tsv).
 #
 # dimension	value	name	mode	opcodes	lines
 life	0	[U]	allow	-	:174
@@ -39,6 +41,7 @@ restraint	10	frozen	allow	0x7045,0x704C,0x7025,0x3053,0x7005,0x7006,0x706A,0x706
 restraint	19	status 6 [U]	allow	0x7045,0x704C,0x7025,0x3053,0x7005,0x7006,0x706A,0x706B,0x706C,0x706D,0x306E,0x7069,0x7074,0x7070	:192 :137
 body	2	untouchable	block	0x7070,0x7074	:212 :159
 cast	1	casts a skill	block	0x7021,0x704F	:183 :305
+flagpole	1	takes or places a flag	allow	-	:8364-8444
 teleport	1	under way	allow	0x7025,0x704C,0x705B,0x7005,0x34BF	:214 :160
 logout	2	leaves	allow	-	:217
 logout	3	leaves	allow	-	:218

@@ -33,7 +33,7 @@ pub struct UnloadedResource(pub Handle<SroResource>);
 /// A creature whose model is a `.cpd`: the first of its resources is the body, and the others
 /// are what that wears.
 #[derive(Component)]
-struct UnloadedCompound(Handle<CpdAsset>);
+pub(crate) struct UnloadedCompound(Handle<CpdAsset>);
 
 /// Gives a creature the model at `path`, a `.bsr` or a `.cpd`.
 pub fn load_creature(creature: &mut EntityCommands, asset_server: &AssetServer, path: String) {
@@ -113,8 +113,8 @@ impl Armed {
 #[require(Worn)]
 pub struct PendingItemAttachment(pub Handle<SroResource>);
 
-/// Hangs the models of an item on a character ([`Tables::models`]). Returned is the
-/// item's own, for a glow, or `None` if it has none, as a ring.
+/// Has a character wear an item: it counts for its set, and its models hang on the character
+/// ([`hang_models`]).
 pub fn hang_item<'a>(
     commands: &'a mut Commands,
     asset_server: &AssetServer,
@@ -123,6 +123,18 @@ pub fn hang_item<'a>(
     item: &ItemDataRow,
 ) -> Option<EntityCommands<'a>> {
     item_sets::put_on(commands, character, item);
+    hang_models(commands, asset_server, tables, character, item)
+}
+
+/// Hangs the models of an item on a character ([`Tables::models`]). Returned is the
+/// item's own, for a glow, or `None` if it has none, as a ring.
+pub fn hang_models<'a>(
+    commands: &'a mut Commands,
+    asset_server: &AssetServer,
+    tables: &Tables,
+    character: Entity,
+    item: &ItemDataRow,
+) -> Option<EntityCommands<'a>> {
     let mut models = tables.models(item).into_iter().map(|model| {
         (
             PendingItemAttachment(asset_server.load(model)),

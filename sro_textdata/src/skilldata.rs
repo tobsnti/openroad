@@ -286,6 +286,14 @@ impl SkillDataRow {
         enemy && !self.carries("lkdh")
     }
 
+    /// Whether the skill is for a foe that is a character, or for one that is none: a few rows
+    /// name only one of both (cols 30 and 29).
+    pub fn is_for(&self, character: bool) -> bool {
+        let others = self.target_group_enemy_monster != 0;
+        let characters = self.target_group_enemy_player != 0;
+        others == characters || characters == character
+    }
+
     /// Whether the skill lands on friendly characters (cols 27/28,
     /// TargetGroup_Ally / TargetGroup_Party) — heals, resurrections and
     /// buffs castable on others.
@@ -515,6 +523,17 @@ impl SkillDataRow {
         self.param_after("msch").and_then(shape)
     }
 
+    /// As whom who has it goes about (`'msch'`).
+    pub fn masks(&self) -> Option<Masks> {
+        let level = |n: i64| u8::try_from(n).ok();
+        match *self.param("msch")? {
+            [1, ..] => Some(Masks::Monster),
+            [2, most, ..] => Some(Masks::Character(level(most)?)),
+            [3, most, ..] => Some(Masks::Anybody(level(most)?)),
+            _ => None,
+        }
+    }
+
     /// What this passive skill sets the value `name` to (`'setv'`): the skills it changes
     /// name that in their `'getv'` [F OpenVSRO, e404152d5].
     pub fn sets(&self, name: &str) -> Option<i64> {
@@ -696,6 +715,19 @@ impl Veil {
     pub fn covers(self, other: Veil) -> bool {
         self.kinds & other.kinds != 0 && self.level >= other.level
     }
+}
+
+/// As whom somebody goes about, by the first number of a skill's `'msch'`
+/// [F OpenVSRO, e404152d5]. The 4 of the clerics changes no looks, and 5 and 6 are a
+/// [`shape`] of a monster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Masks {
+    /// As the monster that the item used was made of.
+    Monster,
+    /// As the character it is cast on, of this level at most.
+    Character(u8),
+    /// As somebody of this level at most, whom every client makes up by itself.
+    Anybody(u8),
 }
 
 /// Which of the shapes of a monster `number` stands for, in a skill (`'msch'`) and in a spawn:

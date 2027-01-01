@@ -875,7 +875,9 @@ impl From<ItemUseRequest> for Bytes {
             } => {
                 buf.put_u32_le(fortress);
                 buf.put_u16_le(region);
-                spot.map(|at| buf.put_f32_le(at));
+                for at in spot {
+                    buf.put_f32_le(at);
+                }
             }
             ItemUseRequest::WithTarget { target, .. } => buf.put_u32_le(target),
             ItemUseRequest::WithSlot { target_slot, .. } => buf.put_u8(target_slot),

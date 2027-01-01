@@ -27,6 +27,7 @@ use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::guild::GuildMember;
+use packets::agent::guild_leadership::GuildGpHistoryEntry;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::agent::murder::Mark;
@@ -84,6 +85,7 @@ pub struct Registrar {
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
     dismissals: Vec<Hook>,
     captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
+    collected: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
@@ -134,6 +136,8 @@ pub struct Registrar {
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
+    collections: Option<fn(&World, u32, u32) -> bool>,
+    disguises: Option<Disguises>,
     rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
@@ -151,7 +155,7 @@ pub struct Registrar {
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
-    guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
+    guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints, SpentPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
     matches: Option<(InMatch, Raises)>,
@@ -198,6 +202,7 @@ type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
 type SetPost = fn(&mut World, u32, u32, u8);
 type SpendPoints = fn(&mut World, u32, u32, u32, u8);
+type SpentPoints = fn(&World, u32) -> Vec<GuildGpHistoryEntry>;
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
@@ -257,6 +262,8 @@ pub struct KnownGuild<'a> {
     /// The number of its union, 0 without one.
     pub union: u32,
     pub union_crest: u32,
+    /// Whether it fights another guild.
+    pub at_war: bool,
     pub members: &'a [GuildMember],
 }
 
@@ -374,6 +381,23 @@ pub struct Guilt {
     pub points: u32,
 }
 
+/// What the module of the disguises knows and does ([`Registrar::disguise`]).
+struct Disguises {
+    goes_as: fn(&World, u32) -> Option<Disguise>,
+    unmask: fn(&mut World, u32),
+}
+
+/// As whom a character goes about who looks like somebody else ([`Registrar::disguise`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disguise {
+    /// As the monster of this model, whose speed and whose blow it has.
+    Monster(u32),
+    /// As another character, which is a matter of looks alone.
+    Character,
+    /// As itself, risen in the form of a beast, which only keeps it from going berserk.
+    Beast,
+}
+
 /// What a module adds to what a character gains by a kill ([`Registrar::kill_bonus`]).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct KillBonus {
@@ -403,6 +427,11 @@ pub(crate) enum ItemUse {
     },
     /// The item stays in the bag ([`Registrar::item_stays`]).
     Stays {
+        may: fn(&World, u32, Item) -> Result<(), u16>,
+        used: fn(&mut World, u32, Item),
+    },
+    /// One of the item is used up, whichever it is ([`Registrar::item_spent`]).
+    Spent {
         may: fn(&World, u32, Item) -> Result<(), u16>,
         used: fn(&mut World, u32, Item),
     },
@@ -764,6 +793,12 @@ impl Registrar {
         self.captive_losses.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that entered the last talisman of a theme
+    /// in its collection book, and the number of the theme.
+    pub fn on_collected(&mut self, hook: fn(&mut World, uid: u32, theme: u32)) {
+        self.collected.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character and the id of the skill that a
     /// potion took from it, or a level of it. The character knows it no more by then.
     pub fn on_unlearn(&mut self, hook: fn(&mut World, uid: u32, skill: u32)) {
@@ -973,6 +1008,25 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who must walk");
     }
 
+    /// The collection books: `has` says whether the character with the id `character` in the
+    /// store entered every talisman of the theme with the number `theme`. One module says so.
+    pub fn collections(&mut self, has: fn(&World, character: u32, theme: u32) -> bool) {
+        let other = self.collections.replace(has);
+        assert!(other.is_none(), "two modules have the collection books");
+    }
+
+    /// Who goes about as somebody else: `goes_as` says as whom the character `uid` does, if it
+    /// does, and with `unmask` it goes about as itself again. Whom it fights and what it earns
+    /// stay those of the character it is. One module says so.
+    pub fn disguise(
+        &mut self,
+        goes_as: fn(&World, uid: u32) -> Option<Disguise>,
+        unmask: fn(&mut World, uid: u32),
+    ) {
+        let other = self.disguises.replace(Disguises { goes_as, unmask });
+        assert!(other.is_none(), "two modules say who is in disguise");
+    }
+
     /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
     /// character on foot, a mount, a companion or a monster. One module says so.
     pub fn roots(&mut self, rooted: fn(&World, uid: u32) -> bool) {
@@ -1135,15 +1189,16 @@ impl Registrar {
     /// guild with a number, or `None` if it is no more. `set_post` gives the member with a
     /// character id a post in the war for a fortress, or 0, and tells the guild. `spend` takes
     /// points of the guild that the character `uid` spends, tells the guild and notes it in its
-    /// history. One module says so.
+    /// history, and `spent` gives that history. One module says so.
     pub fn guilds(
         &mut self,
         of: GuildOf,
         known: KnownGuildOf,
         set_post: SetPost,
         spend: SpendPoints,
+        spent: SpentPoints,
     ) {
-        let other = self.guilds.replace((of, known, set_post, spend));
+        let other = self.guilds.replace((of, known, set_post, spend, spent));
         assert!(other.is_none(), "two modules have the guilds");
     }
 
@@ -1215,6 +1270,17 @@ impl Registrar {
         used: fn(&mut World, uid: u32, item: Item),
     ) {
         self.add_item_use(kind, ItemUse::Stays { may, used });
+    }
+
+    /// As [`Registrar::item_stays`], for an item that is used up, such as the essence of a
+    /// monster.
+    pub fn item_spent(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, item: Item) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, item: Item),
+    ) {
+        self.add_item_use(kind, ItemUse::Spent { may, used });
     }
 
     /// As [`Registrar::item_use`], for an item that is used on another one, such as what
@@ -1603,6 +1669,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` completed the `theme` of its collection book
+    /// ([`Registrar::on_collected`]).
+    pub(crate) fn collected(&mut self, uid: u32, theme: u32) {
+        for hook in &self.registrar().collected {
+            hook(self, uid, theme);
+        }
+    }
+
     /// Tells the modules that the character `uid` no longer knows `skill`
     /// ([`Registrar::on_unlearn`]).
     pub(crate) fn unlearned(&mut self, uid: u32, skill: u32) {
@@ -1833,6 +1907,36 @@ impl World {
         must_walk.is_some_and(|must_walk| must_walk(self, uid))
     }
 
+    /// Whether the character with the id `character` in the store has the whole `theme` in its
+    /// collection book ([`Registrar::collections`]).
+    pub(crate) fn has_collected(&self, character: u32, theme: u32) -> bool {
+        let collections = self.registrar().collections;
+        collections.is_some_and(|has| has(self, character, theme))
+    }
+
+    /// As whom the character `uid` goes about, if not as itself ([`Registrar::disguise`]).
+    pub(crate) fn disguise(&self, uid: u32) -> Option<Disguise> {
+        let registrar = self.registrar();
+        let disguises = registrar.disguises.as_ref()?;
+        (disguises.goes_as)(self, uid)
+    }
+
+    /// The monster as which the character `uid` goes about, if it is one.
+    pub(crate) fn goes_as(&self, uid: u32) -> Option<u32> {
+        match self.disguise(uid)? {
+            Disguise::Monster(model) => Some(model),
+            Disguise::Character | Disguise::Beast => None,
+        }
+    }
+
+    /// The character `uid` goes about as itself from here ([`Registrar::disguise`]).
+    pub(crate) fn unmask(&mut self, uid: u32) {
+        let registrar = self.registrar();
+        if let Some(disguises) = &registrar.disguises {
+            (disguises.unmask)(self, uid);
+        }
+    }
+
     /// Whether something holds `uid` where it stands ([`Registrar::roots`]).
     pub(crate) fn rooted(&self, uid: u32) -> bool {
         let rooted = self.registrar().rooted;
@@ -1992,7 +2096,7 @@ impl World {
     /// The member `character` of the guild `number` has the `post` in the war for a fortress
     /// from now on, none if 0 ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn set_siege_post(&mut self, number: u32, character: u32, post: u8) {
-        if let Some((_, _, set_post, _)) = self.registrar().guilds {
+        if let Some((_, _, set_post, ..)) = self.registrar().guilds {
             set_post(self, number, character, post);
         }
     }
@@ -2001,9 +2105,16 @@ impl World {
     /// `reason` (`packets::agent::guild_leadership::GuildGpHistoryEntry::reason`)
     /// ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn spend_guild_points(&mut self, number: u32, uid: u32, points: u32, reason: u8) {
-        if let Some((.., spend)) = self.registrar().guilds {
+        if let Some((.., spend, _)) = self.registrar().guilds {
             spend(self, number, uid, points, reason);
         }
+    }
+
+    /// What the points of the guild `number` went for, the last first ([`Registrar::guilds`]).
+    /// For the fortresses.
+    pub(crate) fn spent_guild_points(&self, number: u32) -> Vec<GuildGpHistoryEntry> {
+        let guilds = self.registrar().guilds;
+        guilds.map_or(Vec::new(), |(.., spent)| spent(self, number))
     }
 
     /// Why the character `uid` may not attack `structure`, if it may not

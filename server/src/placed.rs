@@ -76,6 +76,12 @@ impl Gate {
         offered.extend(self.opened.as_ref().map(|_| PASSAGE));
         offered
     }
+
+    /// The code name of its building.
+    pub(crate) fn code_name<'a>(&self, table: &'a TeleportTable) -> Option<&'a str> {
+        let building = table.buildings.get(&i32::try_from(self.ref_id).ok()?)?;
+        Some(&building.codename)
+    }
 }
 
 /// For whom an item on the ground is kept, and how long.
@@ -164,7 +170,7 @@ pub(crate) fn lay(
 
 /// A place on the ground as far as `scatter` says from `at`, in any direction
 /// and with any heading, or before the first wall on the way there.
-fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Position {
+pub(crate) fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Position {
     let chance = world.chance();
     let (angle, roll) = (chance.f32() * TAU, chance.f32());
     let heading = chance.u16(..);
@@ -237,8 +243,12 @@ const GUIDE: u8 = 0x1E;
 /// The manager of the Battle Arena.
 pub(crate) const ARENA: u8 = SelectEntityResponse::ARENA;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
+/// Calls a party into a part of the Forgotten World.
+pub(crate) const PARTY_CALL: u8 = 0x27;
 /// Leads out of the cave of a fortress.
 pub(crate) const CAVE_EXIT: u8 = 0x28;
+/// Leads out of a part of the Forgotten World.
+pub(crate) const WORLD_EXIT: u8 = 0x29;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
 /// this one has no quest of theirs yet.
@@ -288,8 +298,14 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
     }
+    if name.contains("NPC_FWORLD_RECALL_PARTY") {
+        options.push(PARTY_CALL);
+    }
     if name == "NPC_SIEGE_DUNGEON_TELEPORT" {
         options.push(CAVE_EXIT);
+    }
+    if name.contains("NPC_INS_EXIT_TELEPORT") {
+        options.push(WORLD_EXIT);
     }
     if name.contains("NPC_BATTLE_ARENA_MANAGER") {
         options.push(ARENA);

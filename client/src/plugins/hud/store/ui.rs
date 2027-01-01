@@ -52,7 +52,7 @@ use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
 use crate::plugins::hud::store::goods::GoodsPrices;
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
@@ -354,6 +354,7 @@ struct BuybackSlotArt {
     /// `None` when itemdata does not know the sold ref id — the slot can still
     /// be clicked, it just has no picture.
     icon: Option<String>,
+    edge: SlotEdge,
     count: StackCount,
 }
 
@@ -363,10 +364,10 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
     let newest_first = list.iter().enumerate().rev();
     newest_first
         .map(|(index, item)| {
+            let row = item_data.get(&(item.ref_id as i32));
             let art = BuybackSlotArt {
-                icon: item_data
-                    .get(&(item.ref_id as i32))
-                    .and_then(|row| row.icon_path()),
+                icon: row.and_then(|row| row.icon_path()),
+                edge: SlotEdge::of(row, Some(item)),
                 count: StackCount::of(Some(item), item_data),
             };
             (index as u8, art)
@@ -379,7 +380,7 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
 pub fn sync_store_window(
     state: Res<StoreState>,
     dialog: Res<NpcDialogState>,
-    existing: Query<(Entity, &Node), With<StoreWindowRoot>>,
+    existing: Query<Entity, With<StoreWindowRoot>>,
     tables: Res<Tables>,
     inventories: Query<&Inventory, With<Player>>,
     fonts: Res<FontAssets>,
@@ -395,10 +396,7 @@ pub fn sync_store_window(
     if !state.is_changed() {
         return;
     }
-    // tab/page switches rebuild the window — keep a dragged position
-    let mut anchor = None;
-    for (entity, node) in existing.iter() {
-        anchor = game_window::anchor_of(node);
+    for entity in &existing {
         commands.entity(entity).insert(StoreClosing);
     }
     let Some(session) = &state.session else {
@@ -417,15 +415,14 @@ pub fn sync_store_window(
         camera,
         &session.title,
         (CONTENT_W, CONTENT_H),
-        anchor.unwrap_or_default(),
+        default(),
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((StoreWindowRoot, PersistedWindow(WndPosSlot::Store)));
-    if anchor.is_none() {
-        commands.entity(window.root).insert(Stand::LeftMiddle);
-    }
+    commands.entity(window.root).insert((
+        StoreWindowRoot,
+        PersistedWindow(WndPosSlot::Store),
+        Stand::LeftMiddle,
+    ));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
@@ -537,10 +534,10 @@ pub fn sync_store_window(
                     ));
                     cell_cmd.observe(on_good_press);
                     if let Some(good) = good {
-                        let icon = item_index
+                        let row = item_index
                             .id(&good.item_codename)
-                            .and_then(|id| item_data.get(&id))
-                            .and_then(|row| row.icon_path());
+                            .and_then(|id| item_data.get(&id));
+                        let icon = row.and_then(|row| row.icon_path());
                         if let Some(icon) = icon {
                             cell_cmd.with_children(|slot| {
                                 slot.spawn((
@@ -552,6 +549,7 @@ pub fn sync_store_window(
                                     },
                                     Pickable::IGNORE,
                                 ));
+                                slot.spawn(SlotEdge::of(row, None));
                                 if good.opt_level > 0 {
                                     slot.spawn((
                                         Text::new(format!("+{}", good.opt_level)),
@@ -736,6 +734,7 @@ pub fn sync_store_window(
                         Pickable::IGNORE,
                     ));
                 }
+                slot.spawn(art.edge);
                 slot.spawn(art.count);
             });
         }
@@ -1536,6 +1535,12 @@ pub fn sync_quantity_modal(
         let [label, unit] = words.unwrap_or_default();
         boxes.write(&drawn, PRICE_LABEL, label);
         boxes.write(&drawn, PRICE_UNIT, unit);
+        // The control is narrower than its word, and in its middle the word would touch the amount.
+        if let Some(&unit) = drawn.by_id.get(&PRICE_UNIT) {
+            let mut unit = boxes.commands.entity(unit);
+            unit.entry::<Node>()
+                .and_modify(|mut node| node.justify_content = JustifyContent::FlexStart);
+        }
         let due = due(one, priced, prompt.tax);
         boxes.write(&drawn, PRICE, due.to_string());
         if let Some(&total) = drawn.text_by_id.get(&PRICE) {
@@ -2177,6 +2182,7 @@ mod test {
         use crate::assets::textdata::itemdata::ItemData;
 
         let mut fields = vec![String::from("0"); 161];
+        fields[2] = String::from("ITEM_CH_SPEAR_11_A_RARE");
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
         fields[57] = String::from("50");
         let rows = [(7, crate::assets::textdata::test_row(fields))];
@@ -2186,11 +2192,13 @@ mod test {
         let spear = "media://icon/item/china/weapon/icon_spear.ddj";
         let first = BuybackSlotArt {
             icon: Some(spear.to_string()),
+            edge: SlotEdge::Rare,
             count: StackCount(Some(1)),
         };
         // ref id 9 is not in itemdata: occupied, but no picture and no number
         let last = BuybackSlotArt {
             icon: None,
+            edge: SlotEdge::None,
             count: StackCount(None),
         };
         assert_eq!(strip, [(1, last), (0, first)]);

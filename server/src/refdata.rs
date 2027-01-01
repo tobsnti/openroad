@@ -18,7 +18,7 @@ use sro_textdata::characterdata::{
     StructureKind,
 };
 use sro_textdata::climate::RefClimate;
-use sro_textdata::collectionbook::CollectionBookTable;
+use sro_textdata::collectionbook::{CollectionBookTable, CollectionTheme};
 use sro_textdata::gameworld::{
     fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefGameWorldNpc, RefStartPos,
     RefWorldGroup, Region, StructureUpgrade, WorldGroupSetting,
@@ -38,7 +38,7 @@ use sro_textdata::siegefortress::{
     BattleRankTable, ForgeWare, Fortress, FortressCave, FortressGuard,
 };
 use sro_textdata::siegereward::{RefSiegeFortressReward, RefSiegeQuest, RefSiegeQuestReward};
-use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
+use sro_textdata::skilldata::{Masks, SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
@@ -294,6 +294,9 @@ pub struct AttackSkill {
     /// [F OpenVSRO, e404152d5].
     pub sure: u32,
     pub of_most_hp: u32,
+    /// Whether each hit deals from five to ten times the level of who strikes instead, whatever
+    /// the two are like ([`RefData::blow_of`]).
+    pub by_level: bool,
     /// What percent of what its hits take who strikes gets as HP and as MP, but no more than
     /// whom they are on had of it (`'dmgt'`) [F OpenVSRO, e404152d5].
     pub drains: [u32; 2],
@@ -410,6 +413,11 @@ pub struct Curse {
     pub lasts_ms: u32,
     pub turns: Option<Turns>,
     pub stone: Option<Stone>,
+    /// Whom it is on can aim at nobody but its caster (`'hitm'`) [F OpenVSRO, e404152d5].
+    pub baits: bool,
+    /// Its caster hears where whom it is on goes (`'hntp'`), for as long as this ties the two
+    /// [F OpenVSRO, e404152d5].
+    pub traces: Option<Link>,
 }
 
 /// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
@@ -567,6 +575,15 @@ pub struct Buff {
     pub hides: Option<Veil>,
     pub sees: Option<Veil>,
     pub reveals: Option<Veil>,
+    /// As whom who has it goes about.
+    pub masks: Option<Masks>,
+    /// Whether who has it is in the form of a beast, which changes no looks (`'msch'` 4).
+    pub beast: bool,
+    /// The percent of its maxima that who has it keeps of its HP and of its MP at most when it
+    /// ends (`'chcr'`, `'cmcr'`) [F OpenVSRO, e404152d5].
+    pub leaves: Option<[u32; 2]>,
+    /// What it makes of the dead monster it is cast on, instead of a buff (`'mcap'`).
+    pub captures: Option<Capture>,
     /// How many ms a passive skill lets it run longer, if one may ([`RefData::learned_buff`]).
     pub longer_ms: Option<u32>,
     /// What ties its caster to whom it is on (`'lnks'`).
@@ -582,6 +599,9 @@ pub struct Buff {
     pub draws: Option<u32>,
     /// What its caster gets of each hit of whom it is on.
     pub feeds: Option<Feed>,
+    /// Who hits whom it is on from less far away than this may come into its stun (`'abnb'`)
+    /// [F OpenVSRO, e404152d5].
+    pub stuns_within: Option<f32>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     pub cures: Option<Cure>,
@@ -628,6 +648,15 @@ impl Buff {
             0x3002
         }
     }
+}
+
+/// What a skill makes of a dead monster (`'mcap'`) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capture {
+    /// The highest level that monster may have.
+    pub most_level: u8,
+    /// The item it leaves, which keeps what monster it was.
+    pub item: u32,
 }
 
 /// A wall that takes the physical or the magical hits, or both, on who holds it (`'pw'`)
@@ -678,6 +707,8 @@ pub struct Revival {
     /// The HP and MP it stands up with, and those in percent of its maxima (`'heal'`).
     pub fixed: [u32; 2],
     pub of_max: [u32; 2],
+    /// The buff that it takes on once it stands (`'rmut'`).
+    pub then: Option<u32>,
 }
 
 /// A buff that its caster holds together with whom it is on, or with what it laid: it ends for
@@ -1061,13 +1092,21 @@ impl RefData {
         self.collection_book.place_of(code)
     }
 
+    /// The theme of the collection book with the number `number`.
+    pub(crate) fn theme(&self, number: u32) -> Option<&CollectionTheme> {
+        let mut themes = self.collection_book.themes.iter();
+        themes.find(|theme| theme.index == number)
+    }
+
     /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]), and so does where
-    /// they stand ([`RefData::add_npcs`]).
+    /// they stand ([`RefData::add_npcs`]), and the collection book
+    /// ([`RefData::add_collection_book`]).
     pub fn add_quests(&mut self, lists: quests::Lists, tables: [&str; 8]) -> Result<(), String> {
         let nests = &self.nests;
-        self.quests = quests::read(lists, tables, &self.characters, &self.items, nests)?;
+        let themes = &self.collection_book.themes;
+        self.quests = quests::read(lists, tables, &self.characters, &self.items, nests, themes)?;
         Ok(())
     }
 
@@ -1484,6 +1523,20 @@ impl RefData {
         attack(skill, row, self.reach(weapon, boosts))
     }
 
+    /// The blow of a character that goes about as the monster `ref_id`: the first skill of that
+    /// one's row, if it strikes with it. Its hits deal by the level of the character, and none
+    /// is critical [F OpenVSRO, e404152d5].
+    pub(crate) fn blow_of(&self, ref_id: u32) -> Option<AttackSkill> {
+        let first = self.row(ref_id)?.default_skills().next()?;
+        let blow = self.attack_skill(first, None, &Boosts::default())?;
+        (!blow.harmless).then_some(AttackSkill {
+            by_level: true,
+            critical: false,
+            imbued: 0,
+            ..blow
+        })
+    }
+
     /// The attack skill `id` (a cast skill) of a character with
     /// `boosts` holding `weapon`. It reaches as far as its Action_Range says,
     /// and where that is 0, as the sword's skills have it, as far as the weapon
@@ -1591,6 +1644,9 @@ impl RefData {
         let heals = row.param("heal").is_some();
         let pulse = pulse(row);
         let traps = trap(row).is_some();
+        let masks = row.masks();
+        let beast = row.param_after("msch") == Some(4);
+        let captures = capture(row);
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
@@ -1599,9 +1655,16 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "dtnt" | "mwdt" => true,
-            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" => true,
+            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" | "abnb" => true,
+            "st" => row.param("abnb").is_some(),
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
+            "msch" => masks.is_some() || beast,
+            // What the illusions add to the threat of who has them is 0 percent in every row.
+            "tant" => masks.is_some(),
+            "rmut" => row.param("resu").is_some(),
+            "chcr" | "cmcr" => true,
+            "mcap" => captures.is_some(),
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
             "pdmg" | "ps" => pulse.is_some(),
@@ -1672,7 +1735,7 @@ impl RefData {
             3 if upkeep.is_some() => None,
             3 if stays => row.duration_ms(),
             3 => Some(falcon_ms.or(row.duration_ms())?),
-            0 if heals || cures.is_some() || calms.is_some() => None,
+            0 if heals || cures.is_some() || calms.is_some() || captures.is_some() => None,
             _ => return None,
         };
         let music = match (row.param_after("scls"), row.param_after("reqc")) {
@@ -1686,6 +1749,7 @@ impl RefData {
             Some(&[12 | 15, acts @ (0 | 2 | 10), kept, ..]) => {
                 (100u32.checked_sub(whole(kept)?)?, acts != 0)
             }
+            Some(&[0, acts, ..]) if masks.is_some() => (0, acts & 2 != 0),
             Some(_) => return None,
             None => (0, false),
         };
@@ -1695,8 +1759,13 @@ impl RefData {
                 exp: whole(exp)?,
                 fixed: [whole(hp)?, whole(mp)?],
                 of_max: [whole(of_hp)?, whole(of_mp)?],
+                then: row.param_after("rmut").and_then(whole),
             }),
             _ => None,
+        };
+        let leaves = match row.param_after("chcr").zip(row.param_after("cmcr")) {
+            Some((hp, mp)) => Some([whole(hp)?, whole(mp)?]),
+            None => None,
         };
         let heal = match row.param("heal").filter(|_| revives.is_none()) {
             Some(&[hp, of_hp, mp, of_mp]) => Some(Heal {
@@ -1711,14 +1780,7 @@ impl RefData {
         };
         // One that keeps to itself: no other has to give way to it, nor it to them.
         let alone = row.carries("lks2");
-        let link = match row.param("lnks") {
-            Some(&[kind, range, most, ..]) => Some(Link {
-                kind: if alone { 0 } else { kind },
-                range: range as f32,
-                most: whole(most)?,
-            }),
-            _ => None,
-        };
+        let link = link(row);
         let takes = match row.param("lkdr") {
             Some(&[kind, percent, 0, ..]) => {
                 let percent = whole(percent)?;
@@ -1758,6 +1820,7 @@ impl RefData {
         };
         let whose = row.targets_dead() == revives.is_some();
         let others = (row.targets_ally() || row.ai_type() == b'D') && whose;
+        let others = others || captures.is_some() && row.targets_dead();
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }
@@ -1790,12 +1853,17 @@ impl RefData {
             hides: row.veil("hide").filter(|_| !traps),
             sees,
             reveals,
+            masks,
+            beast,
+            leaves,
+            captures,
             longer_ms: (row.carries("STDU") || row.carries("RPBU")).then_some(0),
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,
             draws: row.param_after("lkag").and_then(whole),
             feeds,
+            stuns_within: row.param_after("abnb").map(|range| range as f32),
             heal,
             revives,
             cures,
@@ -1879,7 +1947,7 @@ impl RefData {
 
     /// How far `weapon` reaches past the bodies, with what `boosts` adds; 0 for
     /// bare hands, where the original's value is open [U].
-    fn reach(&self, weapon: Option<u32>, boosts: &Boosts) -> f32 {
+    pub(crate) fn reach(&self, weapon: Option<u32>, boosts: &Boosts) -> f32 {
         let reach = self.weapon(weapon).and_then(|w| w.attack_reach());
         boosts.on(Value::Reach, reach.unwrap_or(0.0))
     }
@@ -2484,6 +2552,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         harmless: bare && (sure + of_most_hp == 0 || pulse(row).is_some()),
         sure,
         of_most_hp,
+        by_level: false,
         drains: [0, 1].map(drains),
         calls: row.helpers().next().is_some(),
         helps: false,
@@ -2553,6 +2622,13 @@ fn trap(row: &SkillDataRow) -> Option<f32> {
     Some(area(row, 3).filter(|_| strikes)?.radius)
 }
 
+fn capture(row: &SkillDataRow) -> Option<Capture> {
+    Some(Capture {
+        most_level: u8::try_from(row.param_after("mcap")?).ok()?,
+        item: u32::try_from(row.param_arg("mcap", 1)?).ok()?,
+    })
+}
+
 fn curse(row: &SkillDataRow) -> Option<Curse> {
     let turns = || {
         Some(Turns {
@@ -2574,8 +2650,24 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
         lasts_ms: row.duration_ms()?,
         turns,
         stone: stone(),
+        baits: row.carries("hitm"),
+        traces: link(row).filter(|_| row.carries("hntp")),
     };
-    (takes || curse.turns.is_some() || curse.stone.is_some()).then_some(curse)
+    let ties = curse.turns.is_some() || curse.baits || curse.traces.is_some();
+    (takes || ties || curse.stone.is_some()).then_some(curse)
+}
+
+/// What a buff ties its caster to whom it is on with (`'lnks'`). One that keeps to itself is of
+/// no kind.
+fn link(row: &SkillDataRow) -> Option<Link> {
+    let &[kind, range, most, ..] = row.param("lnks")? else {
+        return None;
+    };
+    Some(Link {
+        kind: if row.carries("lks2") { 0 } else { kind },
+        range: range as f32,
+        most: u32::try_from(most).ok()?,
+    })
 }
 
 /// What a skill lays on the ground for a monster to step into.

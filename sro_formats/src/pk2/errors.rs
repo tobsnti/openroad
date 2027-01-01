@@ -3,6 +3,8 @@ use std::io;
 #[derive(std::fmt::Debug)]
 pub enum Error {
     InvalidHeader(&'static str),
+    /// The archive is fine, but another key made it.
+    WrongKey,
     IO(io::Error),
     InvalidBlock(&'static str),
     /// The block chain revisited an offset, or ran past the block cap. A

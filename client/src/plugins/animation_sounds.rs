@@ -19,7 +19,9 @@
 
 use bevy::app::{AnimationSystems, App, Plugin, PostUpdate, Startup, Update};
 use bevy::asset::AssetServer;
-use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, SpatialListener, SpatialScale, Volume};
+use bevy::audio::{
+    AudioSinkPlayback, GlobalVolume, SpatialAudioSink, SpatialListener, SpatialScale, Volume,
+};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::{
@@ -27,9 +29,11 @@ use bevy::prelude::{
     MessageReader, Name, Or, Query, Res, Single, Transform, With, Without,
 };
 use bevy::transform::TransformSystems;
+use rand::Rng;
 
 use crate::plugins::audio_events::{self, Channel};
 use crate::plugins::camera::{main_world_camera, WorldCameras};
+use crate::plugins::config::ClientConfig;
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
@@ -168,6 +172,7 @@ fn place_ear(
 /// palette's sounds last longer than two seconds, and in two seconds he runs
 /// 100 units.
 fn follow_distance(
+    volume: Res<GlobalVolume>,
     ear: Single<&GlobalTransform, With<SpatialListener>>,
     mut voices: Query<(
         &GlobalTransform,
@@ -177,7 +182,7 @@ fn follow_distance(
 ) {
     for (emitter, voice, mut sink) in &mut voices {
         let distance = emitter.translation().distance(ear.translation()) * voice.factor;
-        sink.set_volume(voice.volume * Volume::Linear(rolloff(distance)));
+        sink.set_volume(voice.volume * Volume::Linear(rolloff(distance)) * volume.volume);
     }
 }
 
@@ -190,6 +195,9 @@ pub struct WorldSound {
     pub path: String,
     /// 1.0 is as loud as the file.
     pub volume: f32,
+    /// It comes so often that its pitch strays a little each time
+    /// (`audio.pitch_spread`): a step, a hit.
+    pub varied: bool,
 }
 
 /// A foot of `who` comes down, as the clip of its `body` says.
@@ -214,6 +222,7 @@ fn play_sounds(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     options: Res<GameOptions>,
+    config: Res<ClientConfig>,
     mut sounds: MessageReader<WorldSound>,
     hearing: Hearing,
     // only voices actually playing: a sound whose file failed to load never
@@ -250,9 +259,15 @@ fn play_sounds(
             Sound::Due(sound, factor) if heard => {
                 let path = &sound.path;
                 let source = asset_server.load(format!("data://{path}"));
+                let speed = if sound.varied {
+                    config.audio.stray_speed(rand::rng().random())
+                } else {
+                    1.0
+                };
                 let spatial = audio_events::Sound {
                     gain: sound.volume * rolloff(distance),
                     spatial: Some(SpatialScale::new(SPATIAL_SCALE * factor)),
+                    speed,
                     ..audio_events::Sound::new(source, Channel::Effect)
                 };
                 let started = audio_events::spawn_sound(&mut commands, &options.audio, spatial);
@@ -298,7 +313,8 @@ impl Plugin for AnimationSoundsPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
-    use bevy::audio::{AudioSink, AudioSource};
+    use crate::plugins::config::tests::example_config;
+    use bevy::audio::{AudioSink, AudioSource, PlaybackSettings};
     use bevy::camera::{Camera, Camera3d, RenderTarget};
     use bevy::prelude::{AssetApp, AssetPlugin, MinimalPlugins, Vec3, World};
     use bevy::window::WindowRef;
@@ -391,6 +407,7 @@ mod test {
             emitter,
             path: path.to_string(),
             volume: 1.0,
+            varied: false,
         }
     }
 
@@ -400,6 +417,7 @@ mod test {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<AudioSource>()
             .init_resource::<GameOptions>()
+            .insert_resource(example_config())
             .add_message::<WorldSound>()
             .add_systems(Update, play_sounds);
         app.world_mut().spawn((ears(), GlobalTransform::default()));
@@ -424,6 +442,31 @@ mod test {
         }
         app.update();
         assert_eq!(started(&mut app), ["anim sound: fire"]);
+    }
+
+    /// Only what is asked to strays from the pitch of its file.
+    #[test]
+    fn a_step_strays_in_pitch_and_a_skill_does_not() {
+        let mut app = app();
+        let world = app.world_mut();
+        // so wide that a draw of exactly the middle is the only way to miss it
+        world.resource_mut::<ClientConfig>().audio.pitch_spread = 0.5;
+        let here = world.spawn(GlobalTransform::default()).id();
+        let step = WorldSound {
+            varied: true,
+            ..sound(here, "step")
+        };
+        world.write_message(step);
+        world.write_message(sound(here, "fire"));
+        app.update();
+
+        let world = app.world_mut();
+        let mut voices = world.query::<(&Name, &PlaybackSettings)>();
+        for (name, settings) in voices.iter(world) {
+            let strays = name.as_str() == "anim sound: step";
+            assert_eq!(settings.speed != 1.0, strays, "{name}");
+        }
+        assert_eq!(voices.iter(world).count(), 2);
     }
 
     /// With every voice taken he still hears his own step, and the farthest

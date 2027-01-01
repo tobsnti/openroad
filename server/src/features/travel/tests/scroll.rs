@@ -291,7 +291,7 @@ fn a_working_scroll_bars_a_logout() {
     assert_eq!(frames(&mut world, s), []);
 }
 
-/// The cast gauge's 0x705B stops the scroll: `01` and scroll state 0, no
+/// The cast gauge's 0x705B stops the scroll: scroll state 0 and no answer, no
 /// teleport after its time, and the scroll stays used. A second cancel finds
 /// nothing working and is answered 6.
 #[test]
@@ -300,8 +300,7 @@ fn the_cast_gauges_cancel_stops_the_scroll() {
     use_scroll(&mut world, s);
     frames(&mut world, s);
     world.receive(s, 0x705B, Bytes::new());
-    let stopped = [(0xB05B, vec![1]), (0x30BF, of(uid, &[11, 0]))];
-    assert_eq!(frames(&mut world, s), stopped);
+    assert_eq!(frames(&mut world, s), [(0x30BF, of(uid, &[11, 0]))]);
     steps(&mut world, 900);
     assert!(frames(&mut world, s).is_empty());
     let bag = &world.player(uid).unwrap().character.bag;

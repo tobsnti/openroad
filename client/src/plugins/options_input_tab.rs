@@ -656,12 +656,12 @@ mod tests {
 
         let row = |id| (KeyBindingLabel(id), Text::default(), TextColor(ROW_COLOR));
         let inventory = app.world_mut().spawn(row(3002)).id();
-        let target_enemy = app.world_mut().spawn(row(3029)).id();
+        let last_target = app.world_mut().spawn(row(3030)).id();
         app.update();
 
         let caption = |label| app.world().get::<Text>(label).unwrap().0.clone();
         assert_eq!(caption(inventory), "I");
-        assert_eq!(caption(target_enemy), "", "no key by default");
+        assert_eq!(caption(last_target), "", "no key by default");
     }
 
     /// The whole page, laid out.

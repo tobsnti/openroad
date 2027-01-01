@@ -24,24 +24,48 @@
 //! gate as `zone_bgm`, so a sector crossing inside one zone does not restart
 //! the ambience.
 //!
+//! One bed goes into the next over [`FADE_SECS`], where the original cuts
+//! (`audio.ambience_fades`). It is not the fade of the music (`music_fade`), which
+//! ends in silence before the next track starts: wind that stops and starts again
+//! is what the cut sounds like already. Most zones share one of two winds, so a bed
+//! that the new list has too simply plays on. The fade is a share of the bed's
+//! gain, so the sound pane and the focus apply to it as to any loop.
+//!
 //! Deviation (ADR-0009): the ambience is **non-positional**. The table gives a
 //! zone, not a source position, so there is nothing to pan against — the
 //! positional pass (#774) is about entity-emitted sounds.
+
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::zonesound::{Ambient, TimeOfDay as AmbientPhase, ZoneSound};
-use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
+use crate::plugins::audio_events::{spawn_sound, Channel, Looping, Sound};
+use crate::plugins::config::ClientConfig;
 use crate::plugins::environment::celestial::is_night;
 use crate::plugins::environment::TimeOfDay;
+use crate::plugins::music_fade::FADE_SECS;
 use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::settings::options::GameOptions;
 use crate::scenes::SceneState;
 
-/// Marker for a looping ambience bed of the current zone.
+/// A looping ambience bed: of the current zone, or `leaving`, on its way out.
 #[derive(Component)]
-pub struct ZoneAmbienceBed;
+pub struct ZoneAmbienceBed {
+    path: String,
+    /// 0.0 silent, 1.0 all of it.
+    level: f32,
+    leaving: bool,
+}
+
+impl ZoneAmbienceBed {
+    /// Its share of the gain. Two winds have nothing in common, so their power
+    /// adds up, and sine and cosine keep the sum of it the same all the way.
+    fn gain(&self) -> f32 {
+        (self.level * FRAC_PI_2).sin()
+    }
+}
 
 /// A ranged entry of the current zone's list, with the time its next play is
 /// due (seconds on `Time::elapsed_secs`).
@@ -125,7 +149,7 @@ pub fn update_zone_ambience(
     time_of_day: Res<TimeOfDay>,
     time: Res<Time>,
     asset_server: Res<AssetServer>,
-    beds: Query<Entity, With<ZoneAmbienceBed>>,
+    mut playing: Query<&mut ZoneAmbienceBed>,
     mut state: ResMut<ZoneAmbienceState>,
     mut commands: Commands,
 ) {
@@ -144,9 +168,8 @@ pub fn update_zone_ambience(
         return;
     }
 
-    for entity in beds.iter() {
-        commands.entity(entity).despawn();
-    }
+    let ambients = zone.map_or(&[][..], |zone| zone.ambients(phase));
+    let starting = hand_over(ambients, &mut playing);
     state.phase = Some(phase);
     state.zone = zone.map(|z| z.name.clone());
 
@@ -154,26 +177,76 @@ pub fn update_zone_ambience(
         state.scheduled.clear();
         return;
     };
-    let ambients = zone.ambients(phase);
     let now = time.elapsed_secs();
     let mut rng = rand::rng();
     state.scheduled = schedule(ambients, now, || rng.random::<f32>());
 
-    let beds = ambients.iter().filter(|a| a.is_continuous());
-    let mut bed_count = 0;
-    for bed in beds {
-        let sound = Sound::new(asset_server.load(bed.asset_path()), Channel::AmbientBed);
-        if let Some(mut playing) = spawn_sound(&mut commands, &options.audio, sound) {
-            playing.insert((ZoneAmbienceBed, Name::from("Zone Ambience Bed")));
+    let bed_count = starting.len();
+    for path in starting {
+        let sound = Sound {
+            gain: 0.0,
+            ..Sound::new(asset_server.load(path.clone()), Channel::AmbientBed)
+        };
+        if let Some(mut started) = spawn_sound(&mut commands, &options.audio, sound) {
+            let bed = ZoneAmbienceBed {
+                path,
+                level: 0.0,
+                leaving: false,
+            };
+            started.insert((bed, Name::from("Zone Ambience Bed")));
         }
-        bed_count += 1;
     }
     info!(
-        "zone {} ({:?}): {bed_count} ambience bed(s), {} scheduled one-shot(s)",
+        "zone {} ({:?}): {bed_count} new ambience bed(s), {} scheduled one-shot(s)",
         zone.name,
         phase,
         state.scheduled.len()
     );
+}
+
+/// Sends the beds out that `ambients` does not have, and keeps or takes back
+/// those it has. Returns the paths of the beds that are still to start.
+fn hand_over(ambients: &[Ambient], playing: &mut Query<&mut ZoneAmbienceBed>) -> Vec<String> {
+    let beds = ambients.iter().filter(|a| a.is_continuous());
+    let mut wanted: Vec<String> = beds.map(Ambient::asset_path).collect();
+    for mut bed in playing {
+        let place = wanted.iter().position(|path| *path == bed.path);
+        bed.leaving = place.is_none();
+        if let Some(place) = place {
+            wanted.remove(place);
+        }
+    }
+    wanted
+}
+
+/// Moves each bed towards all of it or towards silence, where it ends. Without
+/// `audio.ambience_fades` it gets there at once.
+fn fade_beds(
+    time: Res<Time>,
+    config: Res<ClientConfig>,
+    mut beds: Query<(Entity, &mut ZoneAmbienceBed, &mut Looping, Has<AudioSink>)>,
+    mut commands: Commands,
+) {
+    let step = if config.audio.ambience_fades {
+        time.delta_secs() / FADE_SECS
+    } else {
+        1.0
+    };
+    for (entity, mut bed, mut looping, sounds) in &mut beds {
+        if bed.leaving {
+            bed.level -= step;
+            // one whose file never loaded has nothing to fade
+            if bed.level <= 0.0 || !sounds {
+                commands.entity(entity).despawn();
+                continue;
+            }
+        } else if sounds && bed.level < 1.0 {
+            bed.level = (bed.level + step).min(1.0);
+        } else {
+            continue;
+        }
+        looping.gain = bed.gain();
+    }
 }
 
 /// Fires the ranged entries whose window has elapsed and rolls their next one.
@@ -224,7 +297,8 @@ impl Plugin for ZoneAmbiencePlugin {
             .add_systems(OnExit(SceneState::GameWorld), cleanup_zone_ambience)
             .add_systems(
                 Update,
-                (update_zone_ambience, fire_scheduled_ambients)
+                (update_zone_ambience, fade_beds, fire_scheduled_ambients)
+                    .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             );
     }
@@ -232,7 +306,89 @@ impl Plugin for ZoneAmbiencePlugin {
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::plugins::config::tests::example_config;
+
+    /// A world in which `path` plays at `level`.
+    fn playing(path: &str, level: f32) -> (World, Entity) {
+        let mut world = World::new();
+        world.insert_resource(example_config());
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(FADE_SECS / 4.0));
+        world.insert_resource(time);
+        let bed = spawn_bed(&mut world, path, level);
+        (world, bed)
+    }
+
+    fn spawn_bed(world: &mut World, file: &str, level: f32) -> Entity {
+        let bed = ZoneAmbienceBed {
+            path: ambient(file, 0, 0).asset_path(),
+            level,
+            leaving: false,
+        };
+        let looping = Looping {
+            channel: Channel::AmbientBed,
+            gain: bed.gain(),
+        };
+        let sink = AudioSink::new(rodio::Player::new().0);
+        world.spawn((bed, looping, sink)).id()
+    }
+
+    fn enter(world: &mut World, ambients: Vec<Ambient>) -> Vec<String> {
+        let go = move |mut beds: Query<&mut ZoneAmbienceBed>| hand_over(&ambients, &mut beds);
+        world.run_system_once(go).unwrap()
+    }
+
+    fn gain(world: &World, bed: Entity) -> Option<f32> {
+        world.get::<Looping>(bed).map(|looping| looping.gain)
+    }
+
+    #[test]
+    fn one_bed_goes_as_the_other_comes_and_the_power_stays() {
+        let (mut world, old) = playing("day_wind.wav", 1.0);
+        let new = ambient("night_wind.wav", 0, 0);
+        assert_eq!(enter(&mut world, vec![new.clone()]), [new.asset_path()]);
+        let new = spawn_bed(&mut world, "night_wind.wav", 0.0);
+        for _ in 0..3 {
+            world.run_system_once(fade_beds).unwrap();
+            let [old, new] = [old, new].map(|bed| gain(&world, bed).unwrap());
+            assert!((old * old + new * new - 1.0).abs() < 1e-5, "{old} {new}");
+        }
+        world.run_system_once(fade_beds).unwrap();
+        assert_eq!(gain(&world, old), None);
+        assert_eq!(gain(&world, new), Some(1.0));
+    }
+
+    /// Over a border and back again: the bed turns where it is, and is not
+    /// started a second time.
+    #[test]
+    fn a_bed_that_is_wanted_again_comes_back_from_where_it_is() {
+        let (mut world, bed) = playing("night_wind.wav", 1.0);
+        assert!(enter(&mut world, day_list()).is_empty());
+        world.run_system_once(fade_beds).unwrap();
+        assert_eq!(gain(&world, bed), Some(1.0));
+
+        enter(&mut world, vec![]);
+        world.run_system_once(fade_beds).unwrap();
+        world.run_system_once(fade_beds).unwrap();
+        assert!(enter(&mut world, day_list()).is_empty());
+        world.run_system_once(fade_beds).unwrap();
+        let level = world.get::<ZoneAmbienceBed>(bed).unwrap().level;
+        assert!((level - 0.75).abs() < 1e-5, "{level}");
+    }
+
+    #[test]
+    fn without_fades_a_bed_is_there_or_gone_at_once() {
+        let (mut world, old) = playing("day_wind.wav", 1.0);
+        world.resource_mut::<ClientConfig>().audio.ambience_fades = false;
+        enter(&mut world, vec![]);
+        let new = spawn_bed(&mut world, "night_wind.wav", 0.0);
+        world.run_system_once(fade_beds).unwrap();
+        assert_eq!(gain(&world, old), None);
+        assert_eq!(gain(&world, new), Some(1.0));
+    }
 
     fn ambient(file: &str, min: u32, max: u32) -> Ambient {
         Ambient {

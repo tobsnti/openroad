@@ -155,6 +155,13 @@ impl ActionSlot {
         self.server_busy || self.in_flight.is_some()
     }
 
+    /// Whether `action` waits for its turn, or for the first answer of the server.
+    pub fn awaits(&self, action: Action) -> bool {
+        let waits = self.next.as_ref().is_some_and(|next| next.action == action);
+        let sent = self.in_flight.as_ref();
+        waits || sent.is_some_and(|sent| sent.action == action)
+    }
+
     /// Drop the waiting intent and send a `Cancel`'s worth of forgetting — a
     /// deliberate stop must not be followed by the thing it interrupted.
     pub fn clear_pending(&mut self) {

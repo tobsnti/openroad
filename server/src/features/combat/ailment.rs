@@ -10,12 +10,11 @@
 
 use std::collections::BTreeMap;
 
-use bytes::Bytes;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
     Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, SelectEntityRequest,
     SelectEntityResponse, SkillEvent, StateBoard, StateSlot, BARS_SOURCE_AILMENT,
-    BARS_SOURCE_DAMAGE,
+    BARS_SOURCE_DAMAGE, SELECT_NO_TARGET,
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
@@ -42,13 +41,10 @@ pub(super) fn register(r: &mut Registrar) {
     r.boosts(weakened);
     r.roots(rooted);
     r.bars_request::<SelectEntityRequest>(|world, uid, request| {
-        let refused = SelectEntityResponse {
-            result: 2,
-            unique_id: 0,
-            tail: Bytes::from_static(&[FEARED]),
-        };
-        let fears = fears(world, uid, request.unique_id);
-        fears.then(|| vec![Packet::SelectEntityResponse(refused)])
+        let picks = request.unique_id;
+        let baited = buff::baited(world, uid).is_some_and(|by| by != picks);
+        let refused = SelectEntityResponse::refused(SELECT_NO_TARGET);
+        (baited || fears(world, uid, picks)).then(|| vec![Packet::SelectEntityResponse(refused)])
     });
     r.dimension("restraint", |world, uid| motion(world, uid).unwrap_or(0));
     r.look(shows);
@@ -74,9 +70,6 @@ fn shows(world: &World, uid: u32, shown: &mut SpawnedEntity) {
         state.hwan_speed = 100.0 * pace.lasts;
     }
 }
-
-/// Why a character cannot pick whom it fears (0xB045) [F OpenVSRO, e404152d5].
-const FEARED: u8 = 3;
 
 /// The motions of who is frozen or thaws, of who is stunned and of who sleeps, by their numbers
 /// in 0x3015 and in the dimension `restraint` of `server/data/msgfilter.tsv`.
@@ -368,6 +361,8 @@ struct Ailments {
     /// one for all its skills [F OpenVSRO, e404152d5]. Who is stunned has one for its
     /// waking ([`rouse`]).
     counters: BTreeMap<u32, BTreeMap<&'static str, i32>>,
+    /// What comes back upon who hit somebody, as the arguments of [`bring`] ([`answer`]).
+    answers: Vec<(u32, u32, u32, u32)>,
 }
 
 #[derive(Default)]
@@ -397,7 +392,7 @@ struct Running {
 pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
     let state = |key| KINDS.iter().any(|kind| kind.key == key);
     let brings = |key| state(key) || matches!(key, "tant" | "tnt2");
-    let read = |key| brings(key) || matches!(key, "pwtt" | "efr" | "getv" | "reqi");
+    let read = |key| brings(key) || matches!(key, "pwtt" | "efr" | "getv" | "reqi" | "kb");
     let row = refdata.skill(skill);
     row.is_some_and(|row| {
         row.params().any(|(key, _)| brings(key)) && row.params().all(|(key, _)| read(key))
@@ -420,13 +415,24 @@ pub(super) fn taken(world: &World, uid: u32, skill: u32) -> u32 {
     }
 }
 
+/// The hits of `by` on `uid` did what `toll` says. What is on that one may stun `by` for it
+/// ([`target::stuns`]), but only in the next [`step`], for `by` is still at what it does
+/// [F OpenVSRO, e404152d5].
+pub(super) fn answer(world: &mut World, uid: u32, by: u32, toll: &blow::Toll) {
+    let stuns = target::stuns(world, by, uid).filter(|_| toll.dealt > 0);
+    if let Some(skill) = stuns {
+        let answers = &mut world.state_mut::<Ailments>().answers;
+        answers.push((uid, by, skill, toll.counted.struck));
+    }
+}
+
 /// `struck` hits of `by` landed on `uid`, or on the mount under it, with the states of
-/// `skill`.
-pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
+/// `skill`. Whether one of them came upon it.
+pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) -> bool {
     let uid = world.mover(uid);
     let names = |row: &SkillDataRow| KINDS.iter().any(|kind| row.param(kind.key).is_some());
     if !lives(world, uid) || !world.refdata().skill(skill).is_some_and(names) {
-        return;
+        return false;
     }
     let resists = target::creature(world, uid).map_or_else(RefObjChar::default, |c| c.resists);
     let bomb = world.refdata().skill(skill).and_then(|row| row.param("tb"));
@@ -539,6 +545,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     if brought {
         tell_board(world, uid);
     }
+    brought
 }
 
 /// How much a state may take off this `defense` of `uid`: 70 percent of what it has now, with
@@ -885,6 +892,12 @@ fn step(world: &mut World) {
     let now = world.steps();
     let ailments = world.state_mut::<Ailments>();
     ailments.still.retain(|_, until| *until > now);
+    for (by, uid, skill, struck) in std::mem::take(&mut ailments.answers) {
+        if bring(world, by, uid, skill, struck) {
+            tell_hp(world, uid, 0);
+        }
+    }
+    let ailments = world.state::<Ailments>();
     for uid in ailments.of.keys().copied().collect::<Vec<_>>() {
         let lives = lives(world, uid);
         if !lives && world.player(uid).is_none() {

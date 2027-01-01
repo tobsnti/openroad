@@ -18,6 +18,7 @@ mod hit_shakes;
 pub(crate) mod hit_sounds;
 pub(crate) mod leap;
 mod orbs;
+pub(crate) mod struck;
 
 use packets::agent::prelude::{
     ActionKind, AilmentDamage, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate,
@@ -26,6 +27,7 @@ use packets::agent::prelude::{
 };
 
 use crate::commands::SpawnedFromResource;
+use crate::core::hands::hands_are_free;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
@@ -317,7 +319,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin))
+        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin, struck::plugin))
             .init_resource::<ActiveAttack>()
             .init_resource::<action_slot::ActionSlot>()
             .add_message::<action_slot::ActionRefused>()
@@ -330,8 +332,9 @@ impl Plugin for CombatPlugin {
                 Update,
                 (
                     // Who sits gets up first (`player::sit`).
-                    send_attack_request.run_if(not(player_sits)),
-                    send_pickup_request.run_if(not(player_sits)),
+                    (send_attack_request, send_pickup_request)
+                        .run_if(not(player_sits))
+                        .run_if(hands_are_free),
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
                     // A refused skill brings a failed 0xB070 as well, which only

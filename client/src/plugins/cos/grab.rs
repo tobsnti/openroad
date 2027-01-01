@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::ingame::DropUnlocked;
@@ -60,6 +61,24 @@ impl Errand {
     }
 }
 
+/// For whom an item may be kept that the player gets all the same.
+#[derive(SystemParam)]
+pub struct OwnLoot<'w, 's> {
+    roster: Res<'w, PartyRoster>,
+    player: Query<'w, 's, &'static CharacterInfo, With<Player>>,
+}
+
+impl OwnLoot<'_, '_> {
+    /// The JIDs of the player and of those in its party.
+    pub fn jids(&self) -> Vec<u32> {
+        let player = self.player.single().ok();
+        let extras = player.and_then(|info| info.extras.as_ref());
+        let members = self.roster.members.iter();
+        let members = members.filter_map(|member| member.member_id);
+        members.chain(extras.map(|extras| extras.jid)).collect()
+    }
+}
+
 /// Whether a pet with `settings` goes for `loot` where the player and those in its party
 /// are `own`. What is kept for nobody it takes only if it takes everything.
 fn wants(settings: PickPetSettings, loot: &Loot, items: &ClientItemData, own: &[u32]) -> bool {
@@ -80,19 +99,16 @@ fn wants(settings: PickPetSettings, loot: &Loot, items: &ClientItemData, own: &[
 pub fn send_for_loot(
     pets: Res<CosState>,
     tables: Res<Tables>,
-    roster: Res<PartyRoster>,
+    own: OwnLoot,
     index: Res<NetworkEntities>,
     time: Res<Time>,
-    player: Query<&CharacterInfo, With<Player>>,
     places: Query<&Transform>,
     items: Query<(Entity, &NetworkId, &Loot, &Transform, Option<&Errand>)>,
     mut orders: MessageWriter<PetCommand>,
     mut commands: Commands,
 ) {
     let now = time.elapsed();
-    let extras = player.single().ok().and_then(|info| info.extras.as_ref());
-    let members = roster.members.iter().filter_map(|member| member.member_id);
-    let own: Vec<u32> = members.chain(extras.map(|extras| extras.jid)).collect();
+    let own = own.jids();
     for pet in pets.cos.iter().filter(|pet| pet.kind == CosKind::GrabPet) {
         let settings = PickPetSettings(pet.settings());
         let mut errands = items.iter().filter_map(|(.., errand)| errand);

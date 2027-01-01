@@ -45,7 +45,7 @@ fn refdata() -> RefData {
 
 /// Hero, whose Reds hold the fortress, Kiro, whose Blues are in their union, and Zoe, who is in
 /// no guild, while the taxes are open.
-fn town() -> (World, [(SessionId, u32); 3]) {
+pub(super) fn town() -> (World, [(SessionId, u32); 3]) {
     let (mut world, cast) = crowd_in(refdata());
     let [hero, kiro, zoe] = [cast[0], cast[1], cast[2]];
     for (who, guild) in [(hero, "Reds"), (kiro, "Blues")] {

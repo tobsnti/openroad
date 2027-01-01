@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use bevy::ui::Overflow;
 use bevy::ui_widgets::Activate;
 use sro_ui::fade::FadeTo;
+use sro_ui::focus::{EnterConsumed, EscConsumed, FocusKeys};
 use sro_ui::screen::UiScreen;
 
 use crate::assets::char_select_scene::{backwards, FlightKey, StageIdol, StageModel};
@@ -37,20 +38,21 @@ use crate::plugins::cursor::interactions::entity_select::{merged_subtree_bounds,
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, project_world_anchor};
+use crate::plugins::map::surroundings::{Surroundings, MAX_WAIT_SECS};
 use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ButtonSound;
 use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::intro_v2::character_create::{
-    figure_variants, CharCreateSelection, Gender, Race,
+    creation_place, figure_variants, CharCreateSelection, Gender, Race,
 };
 use crate::scenes::loading_screen::spawn_loading_surface;
 
 use super::assets::IntroV2Assets;
-use super::camera_flight::LobbyCamera;
+use super::camera_flight::{CameraFlight, LobbyCamera};
 use super::character_select::CharSelectControls;
 use super::chrome::InfoTextV2Update;
-use super::fade::FadeToBlack;
+use super::fade::{brighten, FadeToBlack};
 use super::login_form::main_button_style;
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{IntroV2State, IntroV2Ui};
@@ -71,6 +73,11 @@ pub struct BoardFlight {
     timer: Timer,
     then: Option<IntroV2State>,
 }
+
+/// There from the click that ended a flight until its button is up: what the
+/// camera has brought under the pointer is not chosen by that click.
+#[derive(Resource)]
+pub struct SpentClick;
 
 /// Stands on the stage or over it with the lineup, and goes with it.
 #[derive(Component)]
@@ -93,11 +100,17 @@ pub struct RegionPlates;
 pub struct RegionPlate(pub Race);
 
 /// The full-screen loading cut shown between the board and the creation
-/// screen (original: GDR_LOADING_CHINA/EUROPE). Ticks down inside
-/// `CharacterCreate` and despawns; the original gauge is skipped (no real
-/// progress source — the creation stage loads asynchronously anyway).
+/// screen (original: GDR_LOADING_CHINA/EUROPE), and the black one on the way back.
+/// The camera jumps to another part of the world under it, so it stays until that
+/// is there. The original gauge is skipped.
 #[derive(Component)]
-pub struct CreationLoadingCut(pub Timer);
+pub struct CreationLoadingCut {
+    /// How long it stays at least, and how long it has been up, in seconds.
+    least: f32,
+    waited: f32,
+    /// The region the camera has gone to.
+    region: u16,
+}
 
 /// Plate texture paths from pscharacterselect.txt, section `Select`.
 const PLATE_CHINA_DDJ: &str = "media://interface/outer/china.ddj";
@@ -157,8 +170,8 @@ const LOADING_CHINA_DDJ: &str = "media://interface/loading/loading_charactercust
 const LOADING_EUROPE_DDJ: &str = "media://interface/loading/loading_charactercustom_europe.ddj";
 
 /// Minimum display time of the loading cut. The original shows it for the
-/// duration of the scene load; ours loads fast, so this keeps the cut
-/// readable (timing UNKNOWN — not data-derived).
+/// duration of the scene load; what we have seen before is there at once, so
+/// this keeps the cut readable (**ours**).
 const LOADING_CUT_SECS: f32 = 1.2;
 
 /// Dim tint of a data-blocked plate (no body rows for the race).
@@ -364,6 +377,60 @@ fn fade_all(
     for (root, is_title) in roots {
         let secs = [CONTROL_FADE_SECS, flight_secs][usize::from(is_title)];
         commands.entity(root).insert(FadeTo { shown, secs });
+    }
+}
+
+/// Enter, Escape or a click brings the camera to the end of its way. Whatever runs
+/// beside it is brought there too, so all stands as after the whole flight. Before
+/// the lineup a click already picks a figure, so only the keys do it there.
+pub fn skip_flight(
+    In(over_ui): In<bool>,
+    keys: FocusKeys,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut escape: ResMut<EscConsumed>,
+    mut enter: ResMut<EnterConsumed>,
+    mut camera: Single<&mut CameraFlight, With<CinematicCamera2>>,
+    board: Option<ResMut<BoardFlight>>,
+    mut fades: Query<
+        &mut FadeTo,
+        Or<(
+            With<RegionSelectRoot>,
+            With<SelectTitle>,
+            With<CharSelectControls>,
+        )>,
+    >,
+    mut commands: Commands,
+) {
+    if !camera.under_way() {
+        return;
+    }
+    let clicked = board.is_some() && !over_ui && buttons.just_pressed(MouseButton::Left);
+    let pressed = (keys.esc() && escape.claim()) || (keys.enter() && enter.claim());
+    if !clicked && !pressed {
+        return;
+    }
+    if clicked {
+        commands.insert_resource(SpentClick);
+    }
+    camera.skip();
+    let Some(mut board) = board else {
+        return;
+    };
+    let end = board.timer.duration();
+    board.timer.set_elapsed(end);
+    for mut fade in &mut fades {
+        fade.secs = 0.0;
+    }
+    if board.then == Some(IntroV2State::CharacterCreate) {
+        // the dark half of the fade is over
+        commands.run_system_cached(brighten::<255, 1000>);
+    }
+}
+
+/// The release is a click for picking before this runs, so that one is spent too.
+pub fn forget_spent_click(buttons: Res<ButtonInput<MouseButton>>, mut commands: Commands) {
+    if !buttons.pressed(MouseButton::Left) {
+        commands.remove_resource::<SpentClick>();
     }
 }
 
@@ -639,6 +706,7 @@ fn on_idol_clicked(
     idols: Query<&Idol>,
     state: Res<State<IntroV2State>>,
     flight: Option<Res<BoardFlight>>,
+    spent: Option<Res<SpentClick>>,
     tables: Res<Tables>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
@@ -651,6 +719,7 @@ fn on_idol_clicked(
     let char_data = &tables.character_data;
     if *state.get() != IntroV2State::RegionSelect
         || flight.is_some()
+        || spent.is_some()
         || click.button != PointerButton::Primary
     {
         return;
@@ -688,13 +757,53 @@ fn on_idol_clicked(
 /// From the board to the creation, in the dark of the fade.
 pub fn cut_to_creation(
     selection: Res<CharCreateSelection>,
+    scene: Res<ActiveCharSelectSceneV2>,
     asset_server: Res<AssetServer>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
     if let Some(camera) = cam_query.iter().next() {
-        spawn_loading_cut(&mut commands, &asset_server, selection.race, camera);
+        let region = creation_place(&scene, selection.race).region();
+        spawn_loading_cut(&mut commands, &asset_server, selection.race, region, camera);
     }
+}
+
+/// From the creation back to the lineup, whose harbour has to load again.
+pub fn cover_way_back(
+    scene: Res<ActiveCharSelectSceneV2>,
+    cam_query: Query<Entity, With<Camera2d>>,
+    mut commands: Commands,
+) {
+    if let Some(camera) = cam_query.iter().next() {
+        spawn_cover(&mut commands, 0.0, scene.0.stage_region(), camera);
+    }
+}
+
+fn spawn_cover<'a>(
+    commands: &'a mut Commands,
+    least: f32,
+    region: u16,
+    camera: Entity,
+) -> EntityCommands<'a> {
+    commands.spawn((
+        CreationLoadingCut {
+            least,
+            waited: 0.0,
+            region,
+        },
+        UiTargetCamera(camera),
+        Name::from("Creation Loading Cut"),
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            // the backdrop overflows on the axis that does not fit
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(Color::BLACK),
+        layer::LOADING,
+    ))
 }
 
 /// The original board→creation cut: the race's art over its blurred backdrop, and the loading-bar
@@ -703,42 +812,47 @@ fn spawn_loading_cut(
     commands: &mut Commands,
     asset_server: &AssetServer,
     race: Race,
+    region: u16,
     camera: Entity,
 ) {
     let art = match race {
         Race::Chinese => LOADING_CHINA_DDJ,
         Race::European => LOADING_EUROPE_DDJ,
     };
-    commands
-        .spawn((
-            CreationLoadingCut(Timer::from_seconds(LOADING_CUT_SECS, TimerMode::Once)),
-            UiTargetCamera(camera),
-            Name::from("Creation Loading Cut"),
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                // the backdrop overflows on the axis that does not fit
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            layer::LOADING,
-        ))
-        .with_children(|cut| {
-            spawn_loading_surface(cut, asset_server, asset_server.load(art), false);
-        });
+    spawn_cover(commands, LOADING_CUT_SECS, region, camera).with_children(|cut| {
+        spawn_loading_surface(cut, asset_server, asset_server.load(art), false);
+    });
 }
 
-/// Ticks the loading cut down and removes it (runs in `CharacterCreate`).
+/// Lifts the loading cut once the world around the camera stands, and lets it come
+/// out of the dark.
 pub fn tick_loading_cut(
     time: Res<Time>,
+    around: Surroundings,
+    eye: Query<&Transform, With<CinematicCamera2>>,
     mut cuts: Query<(Entity, &mut CreationLoadingCut)>,
     mut commands: Commands,
 ) {
     for (entity, mut cut) in cuts.iter_mut() {
-        if cut.0.tick(time.delta()).just_finished() {
-            commands.entity(entity).despawn();
+        cut.waited += time.delta_secs();
+        if cut.waited < cut.least {
+            continue;
         }
+        let eye = eye.single().ok();
+        if !eye.is_some_and(|eye| around.stand(cut.region, eye.translation)) {
+            if cut.waited < MAX_WAIT_SECS {
+                continue;
+            }
+            warn!(
+                "creation loading cut lifted by the {MAX_WAIT_SECS}s safety net: region={:04X} \
+                 terrain={:?} models coming={:?}",
+                cut.region,
+                around.terrain(Some(cut.region)),
+                eye.map(|eye| around.coming(eye.translation)),
+            );
+        }
+        commands.entity(entity).despawn();
+        commands.run_system_cached(brighten::<255, 500>);
     }
 }
 
@@ -757,7 +871,7 @@ pub fn despawn_region_select(
     }
 }
 
-/// Safety net: a lingering cut is removed when creation is left.
+/// Safety net: a lingering cut is removed when creation or the lineup is left.
 pub fn despawn_loading_cut(cuts: Query<Entity, With<CreationLoadingCut>>, mut commands: Commands) {
     for entity in cuts.iter() {
         commands.entity(entity).despawn();
@@ -766,11 +880,22 @@ pub fn despawn_loading_cut(cuts: Query<Entity, With<CreationLoadingCut>>, mut co
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::NormalizedRenderTarget;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerId};
 
     use super::*;
+    use crate::assets::char_select_scene::CameraShot;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::plugins::map::terrain::{Terrain, TerrainId};
+    use crate::scenes::intro_v2::camera_flight::fly_camera;
+    use crate::scenes::intro_v2::character_select::{
+        on_character_clicked, CharacterInfoV2, SelectedCharacterV2,
+    };
     use crate::scenes::loading_screen::DesignFit;
+    use crate::scenes::testing::char_select_ui::dummy_character;
     use std::collections::HashMap;
 
     /// The picture is 4:3 and the window seldom is, so something has to lie over what is left of
@@ -787,12 +912,210 @@ mod tests {
         let camera = world.spawn_empty().id();
         world
             .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
-                spawn_loading_cut(&mut commands, &assets, Race::Chinese, camera);
+                spawn_loading_cut(&mut commands, &assets, Race::Chinese, 0, camera);
             })
             .unwrap();
 
         let mut fits = world.query::<&DesignFit>();
         assert!(fits.iter(world).any(|fit| *fit == DesignFit::COVER));
+    }
+
+    fn shot(x: f32) -> CameraShot {
+        CameraShot {
+            point: Vec3::X * x,
+            pitch: 0.2,
+            yaw: 1.0,
+            distance: 30.0,
+        }
+    }
+
+    /// The camera and a title on a way of five seconds.
+    fn on_the_way(then: Option<IntroV2State>) -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_plugins(sro_ui::fade::FadePlugin)
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<EscConsumed>()
+            .init_resource::<EnterConsumed>()
+            .init_resource::<NextState<IntroV2State>>()
+            .add_systems(
+                Update,
+                (
+                    ((|| false).pipe(skip_flight), fly_camera, land)
+                        .chain()
+                        .run_if(any_with_component::<CameraFlight>),
+                    forget_spent_click.run_if(resource_exists::<SpentClick>),
+                ),
+            );
+        let world = app.world_mut();
+        let eye = (CinematicCamera2, Transform::default(), shot(0.0));
+        let eye = world.spawn(eye).id();
+        let title = world.spawn((SelectTitle, Node::default())).id();
+        world
+            .run_system_once(move |mut commands: Commands, mut camera: LobbyCamera| {
+                let keys = [(0.0, shot(0.0)), (5.0, shot(9.0))];
+                let keys = keys.map(|(secs, shot)| FlightKey { secs, shot });
+                fly(&mut commands, &mut camera, keys.into(), 0.0, then);
+                fade_all(&mut commands, [(title, true)].into_iter(), false, 5.0);
+            })
+            .unwrap();
+        (app, eye, title)
+    }
+
+    fn pass(app: &mut App, secs: f32) {
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs_f32(secs));
+        app.update();
+    }
+
+    /// Skipped on its second frame, the way home ends as after all its seconds;
+    /// the press that sent it off does not skip it.
+    #[test]
+    fn a_skipped_flight_ends_like_a_whole_one() {
+        let end = |skipped: bool| {
+            let (mut app, eye, title) = on_the_way(Some(IntroV2State::CharacterList));
+            let press = |app: &mut App| {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                keys.press(KeyCode::Enter);
+            };
+            press(&mut app);
+            pass(&mut app, 0.1);
+            assert!(app.world().get::<CameraFlight>(eye).is_some());
+            if skipped {
+                press(&mut app);
+                pass(&mut app, 0.1);
+            } else {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .reset_all();
+                pass(&mut app, 5.0);
+            }
+            let world = app.world();
+            assert!(world.get::<CameraFlight>(eye).is_none());
+            assert!(matches!(
+                world.resource::<NextState<IntroV2State>>(),
+                NextState::Pending(IntroV2State::CharacterList)
+            ));
+            (
+                *world.get::<CameraShot>(eye).unwrap(),
+                *world.get::<Visibility>(title).unwrap(),
+            )
+        };
+        assert_eq!(end(true), end(false));
+        assert_eq!(end(true), (shot(9.0), Visibility::Hidden));
+    }
+
+    /// Neither an idol nor a figure that comes to lie under the pointer, up to and
+    /// with the release. The click after it chooses again.
+    #[test]
+    fn the_click_that_ends_a_flight_chooses_nothing() {
+        let (mut app, eye, _) = on_the_way(None);
+        app.add_message::<InfoTextV2Update>()
+            .add_message::<FadeToBlack>()
+            .init_resource::<Tables>()
+            .init_resource::<WorldOrigin>()
+            .insert_resource(ActiveCharSelectSceneV2(default()));
+        let world = app.world_mut();
+        let idol = world
+            .spawn(Idol(Race::Chinese))
+            .observe(on_idol_clicked)
+            .id();
+        let figure = (Transform::default(), CharacterInfoV2(dummy_character()));
+        let figure = world.spawn(figure).observe(on_character_clicked).id();
+
+        // Without character data an idol only says so.
+        let chosen = |app: &mut App| {
+            let world = app.world_mut();
+            for (state, entity) in [
+                (IntroV2State::RegionSelect, idol),
+                (IntroV2State::CharacterList, figure),
+            ] {
+                world.insert_resource(State::new(state));
+                world.trigger(click_on(entity));
+                world.flush();
+            }
+            let mut said = world.resource_mut::<Messages<InfoTextV2Update>>();
+            let said = said.drain().count() == 1;
+            let selected = world.remove_resource::<SelectedCharacterV2>();
+            [said, selected.is_some()]
+        };
+        let button = |app: &mut App, down: bool| {
+            let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            buttons.clear();
+            if down {
+                buttons.press(MouseButton::Left);
+            } else {
+                buttons.release(MouseButton::Left);
+            }
+        };
+
+        pass(&mut app, 0.1);
+        button(&mut app, true);
+        pass(&mut app, 0.1);
+        assert!(app.world().get::<CameraFlight>(eye).is_none());
+        assert_eq!(chosen(&mut app), [false; 2], "in the same frame");
+        button(&mut app, true);
+        pass(&mut app, 0.1);
+        assert_eq!(chosen(&mut app), [false; 2], "while it is held");
+        button(&mut app, false);
+        assert_eq!(chosen(&mut app), [false; 2], "with the release");
+        pass(&mut app, 0.1);
+        assert_eq!(chosen(&mut app), [true; 2], "with the next click");
+    }
+
+    fn click_on(entity: Entity) -> PointerClick {
+        let nowhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        PointerClick {
+            entity,
+            pointer: Pointer::new(PointerId::Mouse, nowhere),
+            button: PointerButton::Primary,
+            hit: HitData::new(entity, 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        }
+    }
+
+    /// The regions left behind are done, and the time is up: still it waits for the
+    /// one the camera has gone to, but not for ever.
+    #[test]
+    fn the_cut_waits_for_the_place_behind_it() {
+        let up = |here: bool, secs: f32| {
+            let mut app = App::new();
+            app.add_plugins((
+                bevy::app::TaskPoolPlugin::default(),
+                bevy::asset::AssetPlugin::default(),
+            ))
+            .init_resource::<Time>();
+            let world = app.world_mut();
+            world.spawn((CinematicCamera2, Transform::default()));
+            world.spawn(Terrain(TerrainId(1)));
+            if here {
+                world.spawn(Terrain(TerrainId(2)));
+            }
+            let camera = world.spawn_empty().id();
+            world
+                .run_system_once(move |mut commands: Commands| {
+                    spawn_cover(&mut commands, LOADING_CUT_SECS, 2, camera);
+                })
+                .unwrap();
+            let mut time = world.resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            world.run_system_once(tick_loading_cut).unwrap();
+            let mut cuts = world.query::<&CreationLoadingCut>();
+            cuts.iter(world).next().is_some()
+        };
+        assert!(up(true, LOADING_CUT_SECS / 2.0), "it can be read");
+        assert!(!up(true, LOADING_CUT_SECS));
+        assert!(up(false, LOADING_CUT_SECS), "only the old region is there");
+        assert!(!up(false, MAX_WAIT_SECS));
     }
 
     /// Every rect this screen takes from `resinfo/pscharacterselect.txt`

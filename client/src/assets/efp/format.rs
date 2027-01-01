@@ -455,8 +455,8 @@ fn parse_command(rd: &mut Rd, name: &str) -> Result<EffectCommand, ParseError> {
     })
 }
 
-/// One authored command with its execution schedule. Exe RE (serializer
-/// 0xca29d0, decoder 0xca0f40, row compiler 0xca9070): the command occupies
+/// One authored command with its execution schedule. As the original's
+/// serializer, decoder and row compiler read it, the command occupies
 /// the effect frames `trunc(start + k·step)` up to `end` inclusive and
 /// executes once per occupied frame; `mode` selects how the three floats
 /// decode (absolute frames, percent of program length, relative, count —
@@ -758,8 +758,8 @@ pub struct EfStoredObject {
     pub data_offset: u32,
     pub name: String,
     pub controllers: Vec<EfController>,
-    /// The node's program length in effect frames (exe RE: the u32 at
-    /// node+0x7c, serialized first in the runtime block 0xca45f0) — the
+    /// The node's program length in effect frames (in the original, the u32
+    /// serialized first in the node's runtime block) — the
     /// instance lifetime (NormalTimeExtinct kills at this age), the loop
     /// modulus, the row count graphs bake to, and the base percent-mode
     /// command schedules resolve against.

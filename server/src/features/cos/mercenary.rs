@@ -31,6 +31,7 @@ use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::scroll_holds;
+use crate::outfit;
 use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
@@ -75,6 +76,9 @@ pub(super) struct Squad {
 // CGItemExpendable::UseGuildItem].
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
+const CHANGES_SUIT: u16 = 0x189D;
+const CHANGES_CAPE: u16 = 0x18AD;
+const IN_CAPE: u16 = 0x18C8;
 const LOCKED: u16 = 0x18BF;
 const OTHER_PEOPLE: u16 = 0x18D2;
 const NO_SUCH_SOLDIER: u16 = 0x1811;
@@ -100,17 +104,21 @@ const SIGHT: f32 = 130.0;
 const PURSUIT: f32 = 500.0;
 
 /// Whether the scroll `scroll` calls the mercenaries of the guild of the character `uid` now.
-/// The questions stand in the original's order, but for those about a quest and about the
-/// free battle, which this server does not know [F OpenVSRO, e404152d5:
-/// CGItemExpendable::UseGuildItem].
+/// The questions stand in the original's order, but for the one about a quest, which this server
+/// does not know [F OpenVSRO, e404152d5: CGItemExpendable::UseGuildItem].
 fn may_call(world: &World, uid: u32, scroll: u32) -> Result<(), u16> {
     let player = world.player(uid).expect("who uses an item is a player");
     let character = &player.character;
     let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
+    let changing = outfit::changing(world, uid);
     world.mercenaries(uid).unwrap_or(Err(NOT_NOW))?;
     first_of([
         (scroll_holds(world, uid), TELEPORTS),
-        (sits || combat::casts(world, uid), NOT_NOW),
+        (sits, NOT_NOW),
+        (changing == Some(outfit::SUIT), CHANGES_SUIT),
+        (changing == Some(outfit::CAPE), CHANGES_CAPE),
+        (outfit::wears_cape(world, uid), IN_CAPE),
+        (combat::casts(world, uid), NOT_NOW),
     ])?;
     let soldier = soldier(world, scroll, character.level);
     let people = world.refdata().country(character.ref_id).map(u32::from);

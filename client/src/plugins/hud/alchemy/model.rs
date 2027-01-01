@@ -18,6 +18,7 @@ use packets::agent::alchemy::{
     Alchemy7155Request, AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_MIN_FUSE_SLOTS,
 };
 
+use crate::core::hands::Hands;
 use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::net::out::NetOut;
 use crate::plugins::net::inventory::Inventory;
@@ -174,6 +175,16 @@ impl AlchemyState {
         }
     }
 
+    /// Opens the window for who has the hands free, or closes it.
+    pub fn toggle(&mut self, hands: Option<&Hands>) {
+        if self.open {
+            self.open = false;
+            self.clear();
+        } else {
+            self.open = hands.is_none_or(Hands::are_free);
+        }
+    }
+
     /// Drop every placement on *every* page (closing the window releases the
     /// references, and it closes both pages at once).
     pub fn clear(&mut self) {
@@ -238,13 +249,11 @@ pub(crate) const ALCHEMY_KEY: KeyAction = KeyAction {
 /// The alchemy shortcut toggles the window.
 pub fn toggle_alchemy_window(
     mut pressed: MessageReader<KeyActionPressed>,
+    hands: Option<Res<Hands>>,
     mut state: ResMut<AlchemyState>,
 ) {
     for _ in pressed.read().filter(|press| press.is(ALCHEMY_KEY)) {
-        state.open = !state.open;
-        if !state.open {
-            state.clear();
-        }
+        state.toggle(hands.as_deref());
     }
 }
 

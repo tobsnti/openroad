@@ -65,10 +65,20 @@ The events that play one (`AudioEventsPlugin`):
 | A potion is drunk | `SND_POTION` | a scroll is silent |
 | HP or MP falls to the warning | `SND_WARNING` | once per drop; `hud.low_vitals_caution_percent` sets the warning, `hud.low_vitals_caution_sound` mutes the beep |
 | The own character puts on a weapon or a job's suit | `ITEM / SND_EQUIP` | by weapon class or job; armour and accessories play nothing yet |
+| An item falls to the ground in sight | `ITEM / SND_DROPITEM` | gold, a rare find, an elixir or a stone of the alchemist; the rest has no row. As loud from afar as from near |
 
 A click on a window's button goes the same way: `sro_ui` writes `UiSound` and the
 client plays it through `audio_events::play` (see
 [`ui-windows.md`](ui-windows.md#sounds)).
+
+### Our own cues
+
+Three things have a short sound that is ours (`cues.rs`, `audio.own_cues`), because
+the original is silent there and nothing else tells the player at once: a whisper, a
+click on ground where nobody can stand, and a picture taken with Print Screen.
+`scripts/make_cues.py` computes the files in `assets/sounds/`; nothing of the
+original's sounds is in them. A feature writes a `Cue`. Without the key a whisper
+plays `SND_QUEST`, if `audio.call_sounds` is on.
 
 ### Animations
 
@@ -114,11 +124,15 @@ sounds like (`assets/textdata/zonesound.rs`,
 - Music (`zone_bgm.rs`): the zone's track from `Music.pk2` on the music channel. It
   is keyed by the zone's name, so a step into the next sector of the same zone keeps
   the track, and a new zone swaps it. A zone without a track keeps the one that
-  plays, and says so once in the log.
+  plays, and says so once in the log. A creature can bring the music of its fight, as
+  the Roc does: it plays as long as he is in sight (`presence.rs`), and then the zone's
+  track begins anew.
 - Ambience (`zone_ambience.rs`): the zone's day or night list on the environment
   channel. An entry `0~0` is a bed that loops; any other range `a~b` is a one-shot
   every `a` to `b` seconds. Day and night come from the world clock the sky uses. A
-  new zone or a change of day and night rebuilds the list; a step does not.
+  new zone or a change of day and night rebuilds the list; a step does not. One bed
+  goes over into the next in 2.5 s, as long as the music takes to go; a bed that both
+  lists have plays on.
 
 ### Other one-shots
 
@@ -150,7 +164,12 @@ once, and the nearest have the voices (`MAX_ANIMATION_SOUNDS`). The decision and
 | Volume scale | not known; the file stores 30/50/50 | 0–100 percent | fits the stored values; the clamp stops a hand-edited file going past the file's level | none |
 | Volume of a sound in the room | squeezes the distance curve above −30 dB | a share of the level at every distance | ADR 0021 | none |
 | Voices | the sound card's | 32, the nearest | ADR 0021 | none |
-| Zone music changes | the data has no fade | a hard cut | a fade time would be a number of our own | none |
+| Zone music changes | ten steps down in 2.5 s, then the next track [F OpenVSRO, e404152d5] | the same as a smooth ramp (`music_fade`) | a step of 3 dB is heard as a stair | none |
+| Zone ambience changes | a hard cut, and day or night only with the next zone [F OpenVSRO, e404152d5] | the beds go over into each other, at dawn and dusk too | a cut in the wind is heard as a fault | `audio.ambience_fades` for the fade |
+| Without the focus | silent [F OpenVSRO, e404152d5] | everything goes on | two clients, or a look at a browser | `audio.in_background` |
+| A whisper | silent [F OpenVSRO, e404152d5] | has a sound; calls are heard in the background | who looks elsewhere misses it | `audio.call_sounds` |
+| A click on ground nobody can stand on, a picture taken | silent [F OpenVSRO, e404152d5] | a cue of our own | nothing else says that the click or the key was taken | `audio.own_cues` |
+| Pitch of steps and hits | always the file's [F OpenVSRO, e404152d5] | up to 4% off | the same file many times sounds like a machine | `audio.pitch_spread` |
 | Zone without music | not known | the track that plays goes on | silence would look like a fault | none |
 | Ambience | not known | at the ear | the table gives a zone, not a place | none |
 | Wall without a sound | silent | the blow is heard | not given in the code (`hit_sounds.rs`) | none |
@@ -163,8 +182,8 @@ once, and the nearest have the voices (`MAX_ANIMATION_SOUNDS`). The decision and
 | `audio_events` | A row's volume scales the channel; a muted row starts no one-shot and a paused loop; a handle without a row is silent; both clicks and all three repairs can be picked; the level-up rows agree; the warning beeps once per drop of each gauge; weapon classes and job suits find their equip row. |
 | `animation_sounds::tracks` | A track plays at the clip's start and once per lap; a player's step sounds like the ground, his blow like the weapon, the skill or the berserk, a monster like its kind and its attack; a row rests for everybody; a giant is heard from farther away; the lobby is silent. |
 | `animation_sounds` | A sound is full up to 100 units and 30 dB down at 300, and none starts from there on but what carries farther; what is on the right is heard on the right; the mixer leaves the level to the distance; the ear is at the character and looks with the camera; a skill keeps its voice while who uses it is there; the nearest sounds have the voices. |
-| `zone_bgm` | A step inside a zone keeps the track, a new zone swaps it; a zone without a track keeps the music. |
-| `zone_ambience` | A bed is never scheduled; a ranged entry is due only inside its window; a new zone and the dawn rebuild, a step does not; day and night follow the sun; a muted environment pauses the bed and drops the one-shots. |
+| `zone_bgm` | A step inside a zone keeps the track, a new zone swaps it; a zone without a track keeps the music. The music of a fight is heard as long as who brings it is there. |
+| `zone_ambience` | A bed is never scheduled; a ranged entry is due only inside its window; a new zone and the dawn rebuild, a step does not; one bed goes as the other comes, a shared one plays on, and without fades it is at once; day and night follow the sun; a muted environment pauses the bed and drops the one-shots. |
 | `options_audio` | Three channels and no voice channel; each reads and writes its own field; muting one leaves the others playing; the master is a fourth group without a mute. |
 | `combat::hit_sounds` | A player sounds like what it strikes with, a monster like its kind and its attack; a shield and a wall are heard at who is hit; a blow on many is heard once. |
 | `skills::sounds` | A sound waits for its time and goes with who makes it. |

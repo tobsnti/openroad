@@ -971,6 +971,18 @@ impl ClientTeleport {
             .map(|building| building.codename.as_str())
     }
 
+    /// The model of a gate building that does not stand on the map.
+    pub fn owner_model(&self, owner_ref: i32) -> Option<&str> {
+        let buildings = &self.0.as_ref()?.buildings;
+        buildings.get(&owner_ref)?.model.as_deref()
+    }
+
+    /// How high a gate building is, and how far it reaches to each side.
+    pub fn owner_size(&self, owner_ref: i32) -> Option<(f32, f32)> {
+        let building = self.0.as_ref()?.buildings.get(&owner_ref)?;
+        Some((building.height, building.radius))
+    }
+
     /// The fortress that the building belongs to, by its codename.
     pub fn owner_fortress(&self, owner_ref: i32) -> Option<&str> {
         let table = self.0.as_ref()?;
@@ -1186,6 +1198,11 @@ impl ClientHints {
 pub struct ClientZoneNames(Option<ZoneNames>);
 
 impl ClientZoneNames {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: ZoneNames) -> Self {
+        Self(Some(table))
+    }
+
     /// Area name for a region id, from textzonename.txt.
     pub fn name(&self, region: u16) -> Option<&str> {
         self.0.as_ref().and_then(|names| names.name(region))

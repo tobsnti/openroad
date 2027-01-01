@@ -233,9 +233,8 @@ pub enum CosInfoField {
     /// threshold at the pet's level. **`[V]`.**
     ///
     /// It shipped `[S]` first, reasoned from the binary: the original's pet
-    /// level-up loop reads `FUN_00937f20(pet_level)`, which
-    /// `docs/re/net/inbound/misc-debug.md:618` identifies as the `CRefLevel`
-    /// (= `leveldata.txt`) row accessor, and round 2
+    /// level-up loop reads the `leveldata.txt` row of the pet's level
+    /// (`docs/re/net/inbound/misc-debug.md:618`), and round 2
     /// (`docs/re/round2/gamedata.md` G6a) reconstructs that record as
     /// `vtable | int Level | __int64 Exp | int×7` — putting the `__int64 Exp`
     /// at `+0x8` on **column 1**, the same curve a character levels on.

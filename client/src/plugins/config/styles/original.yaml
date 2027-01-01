@@ -1,0 +1,79 @@
+# style: original — the look of the v1.188 client. It lies over the quality preset
+# (it only switches additions off, so it never costs more) and under config.yaml.
+# modern.yaml holds the same keys and `edge_smoothing`, which stays the preset's
+# here (fxaa where it sets none). See plugins/config/style.rs.
+graphics:
+  # the original has no rim light on characters
+  rim:
+    enabled: false
+  sheen:
+    # exponent 1: the streak texture as it is authored
+    shine_pow: 1.0
+  # fixed-function D3D8: no tonemap curve
+  tonemapping: none
+  terrain:
+    # one projection from above, stretched on cliffs
+    slope_sampling: "off"
+  water:
+    # the surface meets the ground on a hard line and has no depth colour
+    shore_fade: 0.0
+    absorption: 0.0
+    # nothing changes when the camera is under water
+    underwater_view: false
+  # particles end at the ground in a hard line
+  effect_soft_fade: 0.0
+  weather:
+    # snow falls, but does not settle
+    snow_cover: false
+  # only the firework items a player fires
+  fireworks: "off"
+combat:
+  # the key for the next enemy finds enemy players only [F OpenVSRO, e404152d5]
+  target_key_finds_monsters: false
+  # one press of the pickup key takes the nearest item [F OpenVSRO, e404152d5]
+  gather_all: false
+hud:
+  # windows open and close in one frame
+  window_fades: false
+  # the bars of the target and of the party jump
+  gauge_glide: false
+  # the target window has the bar alone
+  target_percent: false
+  # a buff has the time gauge alone
+  buff_time: false
+  # each title is over its stall, whatever it covers
+  spread_stall_titles: false
+  # a window stays where it is let go
+  window_snap: false
+  # only its title bar brings a window to the front
+  raise_on_click: false
+  # the warning toast has the colour of the quest update (255,119,119,251 ARGB)
+  toast_original_warning_color: true
+  # always drawn, grey without points (Style=0 and a _disable picture)
+  hide_statup_when_empty: false
+  party:
+    # the original's roster has no mastery icons
+    show_masteries: false
+input:
+  # where the original's wheel ends [F OpenVSRO, e404152d5]
+  camera_farthest: 150.0
+  # only the right button and the keys use a quickslot [F OpenVSRO, e404152d5]
+  left_click_uses_slot: false
+  # straight on until a wall [F OpenVSRO, e404152d5]
+  walk_around: false
+audio:
+  # silent without the focus [F OpenVSRO, e404152d5]
+  in_background: mute
+  # a whisper is silent [F OpenVSRO, e404152d5]
+  call_sounds: false
+  # every sound at the pitch of its file [F OpenVSRO, e404152d5]
+  pitch_spread: 0.0
+  # the ambience of a zone stops as the next one starts [F OpenVSRO, e404152d5]
+  ambience_fades: false
+  own_cues: false
+scenes:
+  # the loading screen goes, and names appear, in one frame [F OpenVSRO, e404152d5]
+  soft_transitions: false
+fonts:
+  # the original's face, from the player's own Media.pk2; without it the bundled one stays
+  pk2_faces: true

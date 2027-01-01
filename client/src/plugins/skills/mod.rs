@@ -14,12 +14,14 @@ use std::collections::HashMap;
 
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::textdata::skilldata::SkillData;
+use crate::core::hands::hands_are_free;
 use crate::plugins::net::inventory::{Inventory, WEAPON_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
+mod bait;
 pub mod berserk;
 mod blast;
 pub mod body;
@@ -215,6 +217,7 @@ impl Plugin for SkillsPlugin {
                     catch::show_catches.before_ignore_deferred(on_single_spawn),
                     blast::show_blasts.before_ignore_deferred(on_single_spawn),
                     firework::go_off,
+                    (bait::turn_to_who_baits, bait::take_the_key).chain(),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )
@@ -254,7 +257,7 @@ impl Plugin for SkillsPlugin {
                         .run_if(in_state(SceneState::GameWorld)),
                     status::apply_network_buffs.run_if(in_state(SceneState::GameWorld)),
                     cast::apply_cooldown_replay.run_if(in_state(SceneState::GameWorld)),
-                    cast::dispatch_casts,
+                    cast::dispatch_casts.run_if(hands_are_free),
                     cast::advance_chain_casts,
                     cast::retract_refused_casts,
                     cast::resume_auto_attack,

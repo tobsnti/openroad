@@ -9,6 +9,8 @@ pub mod withdrawal;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
+
 /// Self-registration for the skill window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct SkillWindowPlugin;
@@ -23,6 +25,7 @@ impl Plugin for SkillWindowPlugin {
         app.init_resource::<model::SkillWindowState>()
             .init_resource::<withdrawal::Withdrawal>()
             .init_resource::<model::SkillTreeRace>()
+            .hold_hands_while(|state: Res<withdrawal::Withdrawal>| state.is_in_talk())
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_skill_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_skill_window)
             // the skill window also lives in the offline Skills test scene

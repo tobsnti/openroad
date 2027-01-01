@@ -7,15 +7,15 @@
 //! the one binding (the 32 actions of `OptionSet.csv`, their defaults and what
 //! the player rebound), and one system here asks it which key each added action
 //! has. A feature names its action by the `OptionSet.csv` id and never reads a
-//! `KeyCode`; nothing fires while a text field has the focus.
+//! `KeyCode`; nothing fires while a field has the keyboard ([`FieldFocus`]).
 
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
-use bevy::text::EditableText;
+use sro_ui::focus::FieldFocus;
 
-use crate::plugins::settings::keymap::{action, text_field_focused};
+use crate::plugins::settings::keymap::action;
 use crate::plugins::settings::options::GameOptions;
 
 /// A KeyMap action a feature carries out.
@@ -75,9 +75,7 @@ impl KeyAppExt for App {
                 .add_message::<KeyActionPressed>()
                 .add_systems(
                     RunFixedMainLoop,
-                    text_field_focused
-                        .pipe(read_key_actions)
-                        .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+                    read_key_actions.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
                 );
         }
         let mut actions = self.world_mut().resource_mut::<KeyActions>();
@@ -92,16 +90,16 @@ impl KeyAppExt for App {
 }
 
 /// The added actions whose key went down or is held, as the keymap binds them.
-/// While the player types, no key presses or holds an action.
+/// While a field has the keyboard, no key presses or holds an action.
 fn read_key_actions(
-    In(typing): In<bool>,
+    field: FieldFocus,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     options: Option<Res<GameOptions>>,
     actions: Res<KeyActions>,
     mut pressed: MessageWriter<KeyActionPressed>,
     mut held: ResMut<KeyActionsHeld>,
 ) {
-    let (Some(keys), Some(options), false) = (keys, options, typing) else {
+    let (Some(keys), Some(options), false) = (keys, options, field.holds_keys()) else {
         held.set_if_neq(KeyActionsHeld::default());
         return;
     };
@@ -174,23 +172,17 @@ impl FixedKey {
     }
 }
 
-/// The fixed keys, read with the same guard as the actions: while a text field
-/// has the focus, none is pressed or held.
+/// The fixed keys, read with the same guard as the actions: while a field
+/// has the keyboard, none is pressed or held.
 #[derive(SystemParam)]
 pub struct FixedKeys<'w, 's> {
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
-    focus: Option<Res<'w, InputFocus>>,
-    fields: Query<'w, 's, (), With<EditableText>>,
+    field: FieldFocus<'w, 's>,
 }
 
 impl FixedKeys<'_, '_> {
     fn free(&self) -> Option<&ButtonInput<KeyCode>> {
-        let typing = self
-            .focus
-            .as_ref()
-            .and_then(|focus| focus.get())
-            .is_some_and(|entity| self.fields.contains(entity));
-        self.keys.as_deref().filter(|_| !typing)
+        self.keys.as_deref().filter(|_| !self.field.holds_keys())
     }
 
     /// Which key of `key` went down this frame, counted in its order.
@@ -221,6 +213,8 @@ pub fn let_go(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::input_focus::tab_navigation::TabGroup;
+    use bevy::text::EditableText;
 
     use super::*;
     use crate::plugins::settings::keymap::{KEY_INVENTORY, KEY_SKILL, KEY_TARGET_SEE};
@@ -325,6 +319,23 @@ mod tests {
             .release(KeyCode::KeyI);
         app.update();
         assert!(!held(&app));
+    }
+
+    /// Nor is a key pressed inside an open modal window, such as a letter;
+    /// once it closes, the key is a shortcut again.
+    #[test]
+    fn nothing_fires_while_a_modal_window_has_the_focus() {
+        let mut app = app();
+        let window = app.world_mut().spawn(TabGroup::modal()).id();
+        let button = app.world_mut().spawn(ChildOf(window)).id();
+        app.world_mut()
+            .insert_resource(InputFocus::from_entity(button));
+        press(&mut app, KeyCode::KeyI);
+        assert!(app.world().resource::<Got>().0.is_empty());
+        // the focus still names the despawned button until Bevy clears it
+        app.world_mut().despawn(window);
+        press(&mut app, KeyCode::KeyI);
+        assert_eq!(app.world().resource::<Got>().0, [KEY_INVENTORY]);
     }
 
     /// An action that ships unbound has no key to press.

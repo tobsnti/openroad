@@ -39,7 +39,6 @@ ROOT = Path(__file__).resolve().parent.parent
 # directory that is not listed has a ceiling of (0, 0, 0).
 CEILING = {
     "assets": (0, 1, 0),
-    "client": (7, 46, 4),
     "packets": (0, 62, 0),
     "scripts": (8, 24, 11),
     "sro_formats": (0, 8, 0),

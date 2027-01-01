@@ -25,7 +25,7 @@ use bevy::light::light_consts;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::time::common_conditions::on_timer;
-use bevy::window::{Window, WindowPlugin};
+use bevy::window::{PresentMode, Window, WindowPlugin};
 use bevy_asset_loader::prelude::{
     ConfigureLoadingState, LoadingState, LoadingStateAppExt, LoadingStateConfig,
 };
@@ -60,9 +60,14 @@ pub struct WorldDebugScenePlugin;
 /// one state inside the normal client.  The normal scene manager registers
 /// every client subsystem even when a scene never spawns its entities; this
 /// entry point intentionally does not register those systems at all.
-pub fn run_terrain_benchmark(config: ClientConfig, assets_dir: PathBuf) {
+pub fn run_terrain_benchmark(
+    config: ClientConfig,
+    sro_assets: SroAssetPlugin,
+    assets_dir: PathBuf,
+) -> AppExit {
     let material_defaults = config.graphics.to_material_defaults();
-    let present_mode = config.window_settings.present_mode.to_present_mode();
+    // a benchmark: VSync would make it measure the display
+    let present_mode = PresentMode::Immediate;
     let desired_maximum_frame_latency = config.window_settings.frame_latency();
     // the same draw-path choice the full client makes in MapPlugin
     let terrain_pipeline = config.graphics.terrain.pipeline;
@@ -71,7 +76,7 @@ pub fn run_terrain_benchmark(config: ClientConfig, assets_dir: PathBuf) {
         .insert_resource(config)
         .insert_resource(material_defaults)
         .add_plugins((
-            SroAssetPlugin,
+            sro_assets,
             crate::crash::without_panic_handler(DefaultPlugins.build())
                 .set(bevy::asset::AssetPlugin {
                     file_path: assets_dir.to_string_lossy().into_owned(),
@@ -112,7 +117,7 @@ pub fn run_terrain_benchmark(config: ClientConfig, assets_dir: PathBuf) {
             // `OPENROAD_SCREENSHOT` is set.
             crate::plugins::dev::auto_screenshot::AutoScreenshotPlugin,
         ))
-        .run();
+        .run()
 }
 
 /// The smallest OpenRoad application which still uses its real terrain

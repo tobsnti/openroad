@@ -43,7 +43,7 @@ use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
 use super::pose::missing;
-use super::region_select::{Idol, StageProp};
+use super::region_select::{Idol, SpentClick, StageProp};
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{fill_placeholders, unescape_newlines, IntroV2State};
 
@@ -569,13 +569,15 @@ pub fn clear_highlights(tinted: Query<(Entity, &OriginalMaterial)>, mut commands
 pub fn on_character_clicked(
     click: On<PointerClick>,
     selected: Option<Res<SelectedCharacterV2>>,
+    spent: Option<Res<SpentClick>>,
     state: Option<Res<State<IntroV2State>>>,
     figures: Query<(&Transform, &CharacterInfoV2)>,
     tables: Res<Tables>,
     mut camera: LobbyCamera,
     mut commands: Commands,
 ) {
-    if selected.is_some() || !lineup_open(state) || click.button != PointerButton::Primary {
+    let blocked = selected.is_some() || spent.is_some() || !lineup_open(state);
+    if blocked || click.button != PointerButton::Primary {
         return;
     }
 

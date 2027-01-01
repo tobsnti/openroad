@@ -24,7 +24,6 @@
 //! short drags silently do nothing.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -32,7 +31,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::character_data::{InventoryItem, COS_STATE_SUMMONED};
+use packets::agent::character_data::InventoryItem;
 use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -46,7 +45,6 @@ use crate::plugins::hud::collection;
 use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::cos::carry::CosBag;
 use crate::plugins::hud::exchange::carry::Offer;
-use crate::plugins::hud::flipbook::{Flipbook, Sheet};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
@@ -60,7 +58,7 @@ use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, sheet, SlotMark, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::store::quick::{QuickHand, QuickTrade};
 use crate::plugins::hud::underbar::model::PlayerProgress;
@@ -89,33 +87,6 @@ const DEAD_PET_TINT: Color = Color::srgb(0.45, 0.6, 0.95);
 /// Wash of an item that is out of reach: the original lays a black shade at
 /// half opacity over its slot [F OpenVSRO, e404152d5: `CIFSlotWithHelp::RenderItemOverlays`].
 const OUT_OF_REACH_TINT: Color = Color::srgb(0.5, 0.5, 0.5);
-
-// --- Animated icon effects --------------------------------------------------
-//
-// The original animates the *item icon itself* for special items, with a
-// sprite sheet of 32x32 tiles — the icon's own size — per category under
-// `icon/item/etc/`. That folder holds nine such sheets (measured from the DDS
-// headers): these two, `icon_edge_legendry.ddj` and six for event items. This
-// is what the pulsing gold rectangle we used to draw was standing in for. The
-// sheets are controls of our `or_slot.txt`, which also says why their cadence
-// is ours; `hud.icon_effect_frame_ms` overrides it.
-
-/// Seal-grade items (`_RARE` / `_B_RARE` / `_C_RARE`).
-static RARE: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_RARE"));
-/// A devil's spirit while it is awake
-/// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`.
-static NASRUN: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_NASRUN"));
-
-/// Tint for the summoned-COS use of the icon effect.
-///
-/// ⚠️ **Ours.** The sheet census is exhaustive and holds nothing COS-shaped, so
-/// while the *mechanism* here is the original's, marking a summoned scroll with
-/// it is an addition (ADR-0009). The state behind it is not invented: it is the
-/// wire's own `COS_STATE_SUMMONED`, kept current by 0x3040's `0x40` mask bit.
-///
-/// Green rather than the dead-pet blue because the two are opposite readings of
-/// the same field and must not be confusable at a glance.
-const PET_SUMMONED_TINT: Color = Color::srgb(0.36, 0.9, 0.45);
 
 /// Gap between the inventory and equipment panels: `GDR_EQUIPMENT` starts at
 /// x 198, 9 after `GDR_INVENTORY`'s 13 + 176 (`ifmainpopup.txt:131,150`).
@@ -277,32 +248,6 @@ pub struct AvatarToggleButton;
 /// The item-icon image inside a slot cell (hidden when the slot is empty).
 #[derive(Component)]
 pub struct SlotIcon;
-
-/// The animated overlay drawn on top of a slot's icon: the original's
-/// `icon_edge_*` frame sheets.
-///
-/// Hidden for ordinary items. Carries its own [`Flipbook`] because the three
-/// sheets have different grids and frame counts, so the animation cannot be a
-/// constant of the system that drives it.
-///
-/// This replaced a static pulsing rectangle behind the icon, which was the
-/// stand-in for exactly this — `hud-inventory.md` §6 had already flagged that
-/// rectangle as an un-flagged non-original enhancement to remove.
-#[derive(Component)]
-pub struct SlotIconEffect {
-    pub flipbook: Flipbook,
-    /// Which sheet is currently loaded into the node's `ImageNode`, or `""`
-    /// before any has been.
-    ///
-    /// **This, not the flipbook, is the reload key.** Keying on the flipbook
-    /// meant a slot spawned with the rare grid and then asked to draw the rare
-    /// grid compared equal, so the load never ran and the node kept
-    /// `Handle::default()` — which Bevy draws as an opaque white 1x1 texture
-    /// stretched over the whole icon. Every Seal item rendered as a white
-    /// square. The empty string gives "nothing loaded yet" a value the code can
-    /// actually see, which is the state the old version could not express.
-    pub sheet: &'static str,
-}
 
 #[derive(Component)]
 pub struct GoldText;
@@ -473,6 +418,7 @@ pub fn cleanup_inventory_window(
         Or<(
             With<InventoryRoot>,
             With<tooltip::InventoryTooltipRoot>,
+            With<tooltip::WornTooltipRoot>,
             With<DragGhost>,
             With<crate::plugins::hud::inventory::paperdoll::PaperDollClone>,
             // The split box is its own root (it targets the UI camera, not the
@@ -629,7 +575,7 @@ fn spawn_inventory_panel(
                     // icon, then its animated edge on top, then the clock of
                     // its wait, then the count
                     spawn_slot_icon(cell);
-                    spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotEdge::default());
                     cell.spawn(clock(asset_server));
                     cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
@@ -772,7 +718,7 @@ fn spawn_equipment_panel(
                     // Seal item you are *wearing* is as rare as one in the bag,
                     // and the bag was the only grid that said so.
                     spawn_slot_icon(cell);
-                    spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotEdge::default());
                     cell.spawn(SlotMark::default());
                     // Equipment stacks: ammunition is the one equippable
                     // expendable, and slot 7 holds a quiver of up to 10000.
@@ -798,7 +744,7 @@ fn spawn_equipment_panel(
                 ))
                 .with_children(|cell| {
                     spawn_slot_icon(cell);
-                    spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotEdge::default());
                     cell.spawn(SlotMark::default());
                 })
                 .observe(avatar::on_avatar_over)
@@ -864,146 +810,6 @@ fn spawn_equipment_panel(
             };
         }
     });
-}
-
-/// Which animated overlay a slot should draw, if any.
-///
-/// Ordered by how much the player needs to see it: the Seal grade is the
-/// headline fact about an item, so it wins over a devil's spirit that is awake
-/// and over the summoned marker on the same scroll.
-fn icon_effect_for(
-    row: Option<&ItemDataRow>,
-    item: Option<&InventoryItem>,
-    frame_ms: Option<f32>,
-) -> Option<(Flipbook, &'static str, Color)> {
-    let row = row?;
-    if row.seal_tier().is_some() {
-        return Some(at_cadence(&RARE, frame_ms, Color::WHITE));
-    }
-    if item.and_then(awake_for).is_some_and(|left| left > 0) {
-        return Some(at_cadence(&NASRUN, frame_ms, Color::WHITE));
-    }
-    // The summoned-COS marker. Reuses the mechanism and the subtlest sheet;
-    // the tint is what makes it read as a state rather than a rarity.
-    if item
-        .and_then(|item| item.data.cos_state())
-        .is_some_and(|state| state == COS_STATE_SUMMONED)
-    {
-        return Some(at_cadence(&NASRUN, frame_ms, PET_SUMMONED_TINT));
-    }
-    None
-}
-
-/// `sheet` at the configured cadence, or at its own `Speed` without one.
-fn at_cadence(
-    sheet: &'static Sheet,
-    frame_ms: Option<f32>,
-    tint: Color,
-) -> (Flipbook, &'static str, Color) {
-    let frame_ms = frame_ms.unwrap_or(sheet.book.frame_ms);
-    let book = Flipbook {
-        frame_ms,
-        ..sheet.book
-    };
-    (book, sheet.art.as_str(), tint)
-}
-
-/// Everything [`refresh_inventory`] needs to drive the animated icon overlays.
-///
-/// Bundled because `refresh_inventory` is at Bevy's system-parameter ceiling —
-/// the query plus its two lookups pushed it past the limit and the function
-/// stopped satisfying `IntoSystem`. Same reason as [`ArmedModes`] below.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct IconEffects<'w, 's> {
-    slots: Query<
-        'w,
-        's,
-        (
-            &'static mut Visibility,
-            &'static mut SlotIconEffect,
-            &'static mut ImageNode,
-        ),
-        (Without<SlotIcon>, Without<InventoryTabCell>),
-    >,
-    /// Optional: the offline preview scenes build the window without a config.
-    config: Option<Res<'w, crate::plugins::config::ClientConfig>>,
-}
-
-impl IconEffects<'_, '_> {
-    /// The configured frame cadence, if any; without one each sheet runs at
-    /// its own `Speed`.
-    fn frame_ms(&self) -> Option<f32> {
-        self.config
-            .as_deref()
-            .and_then(|c| c.hud.icon_effect_frame_ms)
-    }
-
-    /// Which overlay a slot holding `item` should draw, if any.
-    fn select(
-        &self,
-        row: Option<&ItemDataRow>,
-        item: Option<&InventoryItem>,
-    ) -> Option<(Flipbook, &'static str, Color)> {
-        icon_effect_for(row, item, self.frame_ms())
-    }
-
-    /// Show or hide one slot's overlay and point it at the right sheet.
-    ///
-    /// Shared by the three grids so a rare item looks the same whether it is in
-    /// the bag, worn, or in the avatar view — the old glow drew only in the
-    /// bag, which read as "equipping it made it ordinary".
-    fn apply(
-        &mut self,
-        asset_server: &AssetServer,
-        child: Entity,
-        effect: Option<(Flipbook, &'static str, Color)>,
-    ) {
-        let Ok((mut visibility, mut slot_effect, mut image)) = self.slots.get_mut(child) else {
-            return;
-        };
-        match effect {
-            Some((flipbook, file, tint)) => {
-                // The grid is assigned unconditionally: it is cheap, and making
-                // it a precondition of the load is what broke this before.
-                slot_effect.flipbook = flipbook;
-                if slot_effect.sheet != file {
-                    slot_effect.sheet = file;
-                    image.image = asset_server.load(file);
-                    // Start at frame 0 so a slot that just changed sheets does
-                    // not show one frame of the previous grid's tiling.
-                    image.rect = Some(flipbook.frame_rect(0));
-                }
-                if image.color != tint {
-                    image.color = tint;
-                }
-                *visibility = Visibility::Inherited;
-            }
-            None => *visibility = Visibility::Hidden,
-        }
-    }
-}
-
-/// Spawn the (hidden) animated overlay over a slot's icon.
-///
-/// Sized and positioned to the icon rather than the cell: the sheets are 32x32
-/// tiles authored for the icon box, so stretching one across the whole cell
-/// would misalign the art with what it decorates.
-fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands) {
-    cell.spawn((
-        SlotIconEffect {
-            flipbook: RARE.book,
-            // No sheet loaded yet; the first `apply` fills it in.
-            sheet: "",
-        },
-        over_slot(),
-        ImageNode {
-            image: Handle::default(),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        Visibility::Hidden,
-        Pickable::IGNORE,
-    ));
 }
 
 fn spawn_slot_icon(cell: &mut ChildSpawnerCommands) {
@@ -1223,7 +1029,7 @@ pub fn refresh_inventory(
         (&mut ImageNode, &mut Visibility),
         (With<SlotIcon>, Without<InventoryTabCell>),
     >,
-    mut effects: IconEffects,
+    mut edges: Query<&mut SlotEdge>,
     mut counts: Query<&mut StackCount>,
     mut tabs: Query<(&InventoryTabCell, &mut ImageNode, &mut Node), Without<SlotIcon>>,
     mut tab_labels: Query<(&InventoryTabLabel, &mut TextFont)>,
@@ -1252,13 +1058,7 @@ pub fn refresh_inventory(
             _ if item.is_some_and(|item| item.data.cos_is_dead()) => DEAD_PET_TINT,
             _ => Color::WHITE,
         };
-        // The animated edge, gated on the icon: an overlay with no icon under
-        // it is just art floating in an apparently empty slot. The summoned-COS
-        // case reads straight off the wire — 0x3013 seeds the state and
-        // 0x3040's `0x40` mask bit keeps it current — so it needs no link from
-        // the spawned COS entity back to the slot (there is none, and growth
-        // re-keys the pet's ref id anyway).
-        let effect = icon.is_some().then(|| effects.select(row, item)).flatten();
+        let edge = SlotEdge::of(row, item);
         let count = StackCount::of(item, item_data);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
@@ -1274,7 +1074,9 @@ pub fn refresh_inventory(
             if let Ok(mut shown) = counts.get_mut(child) {
                 shown.set_if_neq(count);
             }
-            effects.apply(&asset_server, child, effect);
+            if let Ok(mut shown) = edges.get_mut(child) {
+                shown.set_if_neq(edge);
+            }
         }
     }
 
@@ -1282,7 +1084,7 @@ pub fn refresh_inventory(
         let item = inventory.get(cell.slot);
         let row = item.and_then(|item| item_data.get(&(item.ref_id as i32)));
         let icon = row.and_then(|row| row.icon_path());
-        let effect = icon.is_some().then(|| effects.select(row, item)).flatten();
+        let edge = SlotEdge::of(row, item);
         // Equipped ammunition carries a stack (slot 7, up to 10000), so this
         // loop needs the bag's count treatment too — without it an equipped
         // quiver rendered as a bare icon with no quantity at all.
@@ -1300,7 +1102,9 @@ pub fn refresh_inventory(
             if let Ok(mut shown) = counts.get_mut(child) {
                 shown.set_if_neq(count);
             }
-            effects.apply(&asset_server, child, effect);
+            if let Ok(mut shown) = edges.get_mut(child) {
+                shown.set_if_neq(edge);
+            }
         }
     }
 
@@ -1308,7 +1112,7 @@ pub fn refresh_inventory(
         let item = avatar::worn(inventory, item_data, cell.kind);
         let row = item.and_then(|item| item_data.get(&(item.ref_id as i32)));
         let icon = row.and_then(|row| row.icon_path());
-        let effect = icon.is_some().then(|| effects.select(row, item)).flatten();
+        let edge = SlotEdge::of(row, item);
         for child in children.iter() {
             if let Ok((mut image, mut visibility)) = icons.get_mut(child) {
                 match &icon {
@@ -1319,7 +1123,9 @@ pub fn refresh_inventory(
                     None => *visibility = Visibility::Hidden,
                 }
             }
-            effects.apply(&asset_server, child, effect);
+            if let Ok(mut shown) = edges.get_mut(child) {
+                shown.set_if_neq(edge);
+            }
         }
     }
 
@@ -1350,28 +1156,6 @@ pub fn refresh_inventory(
         if text.0 != value {
             text.0 = value;
             color.0 = gold_color(inventory.gold);
-        }
-    }
-}
-
-/// Advance every visible slot icon effect to the frame its sheet is on.
-///
-/// Its own per-frame system rather than part of `refresh_inventory`, which is
-/// change-gated (`inventory_needs_refresh`) and therefore cannot animate
-/// anything — an animation driven from there would freeze the moment the
-/// inventory stopped changing, i.e. immediately.
-pub fn animate_slot_icon_effects(
-    time: Res<Time>,
-    mut effects: Query<(&mut ImageNode, &Visibility, &SlotIconEffect)>,
-) {
-    let now = time.elapsed_secs();
-    for (mut image, visibility, effect) in effects.iter_mut() {
-        if *visibility == Visibility::Hidden {
-            continue;
-        }
-        let rect = Some(effect.flipbook.rect_at(now));
-        if image.rect != rect {
-            image.rect = rect;
         }
     }
 }
@@ -1767,18 +1551,18 @@ pub(crate) fn end_carry(
 /// Ask the server to move the carried item. The inventory itself only changes
 /// when 0xB034 confirms (model.rs).
 fn send_move(source: u8, target: u8, inventories: &Query<&Inventory, With<Player>>, out: &NetOut) {
-    let amount = inventories
-        .single()
-        .ok()
-        .and_then(|inv| inv.get(source))
-        .and_then(|item| item.data.stack_count())
-        .unwrap_or(1);
+    let item = inventories.single().ok().and_then(|inv| inv.get(source));
+    out.send(move_request(source, target, item));
+}
+
+fn move_request(source: u8, target: u8, item: Option<&InventoryItem>) -> InventoryOperationRequest {
+    let amount = item.and_then(|item| item.data.stack_count()).unwrap_or(1);
     debug!("inventory: requesting move {source} -> {target} (x{amount})");
-    out.send(InventoryOperationRequest::Move(InventoryMoveRequest {
+    InventoryOperationRequest::Move(InventoryMoveRequest {
         source,
         target,
         amount,
-    }));
+    })
 }
 
 /// The "next click is the argument" modes a slot press has to check before it
@@ -1853,6 +1637,19 @@ fn right_click_action(
         Some((3, 3, 1, 6)) | Some((3, 3, 13, 8 | 11 | 12 | 15 | 16)) => RightClick::UseOnItem,
         Some(collection::TALISMAN) => RightClick::Collect,
         _ => RightClick::Use,
+    }
+}
+
+/// What asks to wear the item in `slot` of the bag, if it is one to wear.
+pub(crate) fn wear_request(
+    slot: u8,
+    type_ids: (u32, u32, u32, u32),
+    inventory: &Inventory,
+) -> Option<InventoryOperationRequest> {
+    match right_click_action(slot, Some(type_ids), inventory) {
+        RightClick::Move(target) => Some(move_request(slot, target, inventory.get(slot))),
+        RightClick::PutOn(kind) => Some(avatar::put_on(slot, Some(kind), inventory)),
+        _ => None,
     }
 }
 
@@ -2296,132 +2093,28 @@ mod test {
     /// An itemdata row carrying only the columns the equip criteria read:
     /// TID1..4 (9..12), required level (33) and sex (58; 0 = Woman, 1 = Man,
     /// anything else = universal).
-    /// Every icon-effect node must start with **no sheet loaded**.
-    ///
-    /// This is the sentinel the reload keys on. It replaced keying on the
-    /// flipbook, which had a silent hole: a node spawned with the rare grid and
-    /// then asked to draw the rare grid compared equal, so the image was never
-    /// loaded and the node kept `Handle::default()` — an opaque white texture
-    /// stretched over the icon. Every Seal item rendered as a white square.
-    #[test]
-    fn an_icon_effect_starts_with_no_sheet_loaded() {
-        let mut app = inventory_app();
-        let mut found = 0;
-        let world = app.world_mut();
-        let mut query = world.query::<(&SlotIconEffect, &ImageNode)>();
-        for (effect, image) in query.iter(&world) {
-            assert_eq!(
-                effect.sheet, "",
-                "a slot spawned already claiming a loaded sheet would never load one"
-            );
-            assert_eq!(
-                image.image,
-                Handle::default(),
-                "and its image must be the placeholder until `apply` loads one"
-            );
-            found += 1;
-        }
-        assert!(found > 0, "the window spawned no icon-effect nodes at all");
-    }
-
-    /// The icon-effect sheets of `or_slot.txt` describe real art, so each must
-    /// tile **exactly** into 32x32 tiles — the icon's own size — and its frame
-    /// count must be the grid it describes. A sheet whose grid does not divide
-    /// cleanly is a mis-read header, and the animation would walk off the edge
-    /// of the art.
-    #[test]
-    fn the_icon_effect_sheets_tile_exactly_into_icon_sized_frames() {
-        for sheet in [&*RARE, &*NASRUN] {
-            let fb = sheet.book;
-            assert_eq!(
-                fb.tile(),
-                (32.0, 32.0),
-                "{} does not tile into 32px frames",
-                sheet.art
-            );
-            assert_eq!(
-                fb.frame_count,
-                fb.cols * fb.rows,
-                "{} declares {} frames for a {}x{} grid",
-                sheet.art,
-                fb.frame_count,
-                fb.cols,
-                fb.rows
-            );
-            // and the last frame is inside the sheet
-            let last = fb.frame_rect(fb.frame_count - 1);
-            assert!(last.max.x <= fb.sheet.0 && last.max.y <= fb.sheet.1);
-        }
-    }
-
-    /// Seal grade is the headline fact about an item, so it wins over the other
-    /// two uses of the same overlay. The summoned marker is last because a COS
-    /// scroll can be rare *and* out at once, and "this is a Seal item" is the
-    /// thing the player is scanning the bag for.
-    #[test]
-    fn the_seal_grade_outranks_the_other_icon_effects() {
-        // a rare COS scroll whose pet is out picks the rare sheet
-        let summoned = InventoryItem {
-            slot: 13,
-            rent: packets::agent::character_data::RentInfo::default(),
-            ref_id: 1,
-            data: ItemTypeData::CosPet {
-                state: COS_STATE_SUMMONED,
-                cos_ref_id: None,
-                name: None,
-                rent_seconds: None,
-                extras: None,
-            },
-        };
-        let mut rare_row = criteria_fields((3, 2, 1, 1), 0, None);
-        rare_row[2] = "ITEM_COS_P_WOLF_B_RARE".into();
-        let rare_row: ItemDataRow = crate::assets::textdata::test_row(rare_row);
-        let (book, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), None)
-            .expect("a rare item must draw an effect");
-        assert_eq!((book, file), (RARE.book, RARE.art.as_str()));
-        assert_eq!(tint, Color::WHITE, "rarity is not tinted");
-        // the config's cadence wins over the sheet's own `Speed`
-        let (book, ..) = icon_effect_for(Some(&rare_row), None, Some(25.0)).expect("rare");
-        assert_eq!(book.frame_ms, 25.0);
-
-        // the same scroll when it is NOT rare falls through to the summoned marker
-        let plain = criteria_row((3, 2, 1, 1), 0, None);
-        let (_, file, tint) = icon_effect_for(Some(&plain), Some(&summoned), None)
-            .expect("a summoned pet must be marked");
-        assert_eq!(file, NASRUN.art.as_str());
-        assert_eq!(tint, PET_SUMMONED_TINT, "the marker is the tinted one");
-    }
-
-    /// An ordinary item draws nothing — the overlay is for the few items that
-    /// carry one, and a sheet on every slot would be noise.
-    #[test]
-    fn an_ordinary_item_draws_no_icon_effect() {
-        let plain = criteria_row((3, 1, 6, 2), 0, None);
-        assert!(icon_effect_for(Some(&plain), None, None).is_none());
-        assert!(icon_effect_for(None, None, None).is_none());
-    }
-
     /// The edge is for the one that is awake. One that sleeps looks like any other item.
     #[test]
     fn the_slot_of_a_devils_spirit_says_whether_it_is_awake() {
         let mut app = inventory_app();
         app.init_resource::<PlayerProgress>();
-        let row = criteria_row(DEVIL_SPIRIT, 0, None);
+        let mut row = criteria_fields(DEVIL_SPIRIT, 0, None);
+        row[54] = "item\\avatar\\spirit.ddj".into();
+        let row = crate::assets::textdata::test_row(row);
         let items = [(1, criteria_row(DEVIL_SPIRIT, 0, None))].into();
         let items = crate::assets::textdata::itemdata::ItemData(items);
         app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
-        let edge = Some(NASRUN.art.as_str());
         for (awake, shown) in [
-            (None, (None, SlotMark::None)),
-            (Some(1), (edge, SlotMark::None)),
-            (Some(0), (None, SlotMark::TimeOver)),
+            (None, (SlotEdge::None, SlotMark::None)),
+            (Some(1), (SlotEdge::Awake, SlotMark::None)),
+            (Some(0), (SlotEdge::None, SlotMark::TimeOver)),
         ] {
             let mut bag = inventory(vec![equipment(BAG_FIRST_SLOT, 0)]);
             if let Some(seconds) = awake {
                 bag.set_awake(BAG_FIRST_SLOT, seconds);
             }
             let spirit = bag.get(BAG_FIRST_SLOT).cloned();
-            let edge = icon_effect_for(Some(&row), spirit.as_ref(), None).map(|(_, file, _)| file);
+            let edge = SlotEdge::of(Some(&row), spirit.as_ref());
             let marked = move |wearer: Wearer| wearer.mark(spirit.as_ref(), &bag);
             let mark = app.world_mut().run_system_once(marked).unwrap();
             assert_eq!((edge, mark), shown);

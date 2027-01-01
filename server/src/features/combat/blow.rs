@@ -503,6 +503,7 @@ pub(super) fn landed(world: &mut World, by: u32, skill: &AttackSkill, tolls: Vec
     let mut given = Vec::new();
     for (uid, mut toll) in tolls {
         given.push((uid, mem::take(&mut toll.back)));
+        ailment::answer(world, uid, by, &toll);
         if world.monster(uid).is_none() {
             hurt(world, uid, skill.cast.skill, toll, by);
         } else if toll.dealt > 0 {

@@ -35,7 +35,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{HoverTeller, StorageState, STORAGE_SLOTS_PER_PAGE};
 use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
@@ -139,7 +139,7 @@ fn wire_slot(state: &StorageState, cell: usize) -> u8 {
 #[allow(clippy::too_many_arguments)]
 pub fn sync_storage_window(
     state: Res<StorageState>,
-    existing: Query<(Entity, &Node), With<StorageWindowRoot>>,
+    existing: Query<Entity, With<StorageWindowRoot>>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -151,10 +151,7 @@ pub fn sync_storage_window(
     if !state.is_changed() {
         return;
     }
-    // page flips + applied acks rebuild the window — keep a dragged position
-    let mut anchor = None;
-    for (entity, node) in existing.iter() {
-        anchor = game_window::anchor_of(node);
+    for entity in &existing {
         commands.entity(entity).insert(StorageClosing);
     }
     if state.session.is_none() {
@@ -173,15 +170,14 @@ pub fn sync_storage_window(
         camera,
         ui_strings.get_or("UIIT_STT_STORAGEROOM", "Storage"),
         (CONTENT_W, CONTENT_H),
-        anchor.unwrap_or_default(),
+        default(),
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((StorageWindowRoot, PersistedWindow(WndPosSlot::StorageRoom)));
-    if anchor.is_none() {
-        commands.entity(window.root).insert(Stand::LeftMiddle);
-    }
+    commands.entity(window.root).insert((
+        StorageWindowRoot,
+        PersistedWindow(WndPosSlot::StorageRoom),
+        Stand::LeftMiddle,
+    ));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
@@ -282,6 +278,7 @@ pub fn sync_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
+                        slot.spawn(SlotEdge::of(row, Some(item)));
                         slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((

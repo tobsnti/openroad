@@ -21,6 +21,7 @@ use bevy::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::error::{BevyError, ErrorContext, FallbackErrorHandler, Severity};
 use bevy::ecs::observer::ObservedBy;
+use bevy::ecs::system::RunSystemOnce;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::MouseButtonInput;
 use bevy::input::{ButtonState, InputPlugin};
@@ -37,20 +38,27 @@ use bevy::ui::{RelativeCursorPosition, UiGlobalTransform, VisualBox};
 use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use packets::agent::ingame::GameReset;
+use packets::agent::quest::{QuestGatheringBegin, TalkMenu};
 use sro_ui::bind::WindowSpec;
 use sro_ui::windows::{WindowLook, WindowRoot};
 
 use super::academy::AcademyWindowState;
+use super::action::{ActionOrder, ACTION_COMMAND_FREE_PVP};
+use super::alchemy::{grant::GrantWindow, model::AlchemyState};
 use super::buff_viewer::fill_viewers;
 use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityPage, CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
+use super::consignment::model::Consignment;
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::CosUnsummonConfirm;
 use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
+use super::free_pvp::FreePvpState;
 use super::game_window::ChromeDragTarget;
+use super::guild_storage::model::{GuildStorageSession, GuildStorageState};
 use super::inventory::drop_item::{DropConfirm, DropPrompt};
 use super::inventory::model::InventoryState;
 use super::inventory::ui::InventoryRoot;
@@ -65,7 +73,11 @@ use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::scale::{hud_scale, text_px};
 use super::stall::model::{StallState, StallTradingState};
+use super::stall::owner::OpenStallCommand;
 use super::stall::stock::{StockModal, StockTarget};
+use super::stall::wording::StallWording;
+use super::stall_network::model::{StallNetwork, ToggleStallNetwork};
+use super::storage::model::{StorageSession, StorageState};
 use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, StoreState};
 use super::store::ui::RepairConfirmRoot;
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
@@ -82,16 +94,20 @@ use crate::assets::nvm::NvmAsset;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::core::chat::ChatCommandUsed;
+use crate::core::hands::hands_are_free;
 use crate::features::FeaturePlugins;
 use crate::net::connection::{AgentConnection, SilkroadConnection};
 use crate::plugins::camera::CameraRig;
+use crate::plugins::combat::action_slot::{ActionRefused, ActionSlot};
 use crate::plugins::combat::{AttackOrder, DamagePopup, LocalAttackLanded, PickupOrder};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
-use crate::plugins::gm::{GmState, SlashCommand};
+use crate::plugins::error_text::{refusals_told, Refusal};
+use crate::plugins::gm::GmState;
 use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
@@ -249,7 +265,7 @@ pub(crate) fn hud_app() -> App {
         .init_resource::<SelectedEntity>()
         .init_resource::<GmState>()
         .add_message::<TalkStarted>()
-        .add_message::<SlashCommand>()
+        .add_message::<ChatCommandUsed>()
         // CameraPlugin
         .init_resource::<CameraRig>()
         // SkillsPlugin and CombatPlugin
@@ -260,6 +276,8 @@ pub(crate) fn hud_app() -> App {
         .add_message::<CastRequest>()
         .add_message::<AttackOrder>()
         .add_message::<PickupOrder>()
+        .init_resource::<ActionSlot>()
+        .add_message::<ActionRefused>()
         .add_message::<DamagePopup>()
         .add_message::<LocalAttackLanded>()
         // PlayerPlugin and NavPlugin
@@ -850,6 +868,215 @@ fn a_right_click_on_the_ui_leaves_the_popups_to_the_ui() {
             want,
             "over the UI: {over_ui}, a player selected: {selected}"
         );
+    }
+}
+
+/// An NPC the player talks to. What is open at it closes with the talk.
+fn talk(world: &mut World, page: DialogPage) -> Entity {
+    let npc = world.spawn(NetworkId(7)).id();
+    world.insert_resource(SelectedEntity(Some(npc)));
+    world.insert_resource(NpcDialogState::Open {
+        npc,
+        page,
+        offers: Vec::new(),
+    });
+    npc
+}
+
+fn end_the_talk(world: &mut World) {
+    world.resource_mut::<SelectedEntity>().0 = None;
+}
+
+type Change = fn(&mut World);
+
+/// What keeps the hands of the player busy: its name, how it begins and how it ends.
+const HOLDS: [(&str, Change, Change); 10] = [
+    (
+        "trade",
+        |world| world.resource_mut::<ExchangeState>().session = Some(default()),
+        |world| world.resource_mut::<ExchangeState>().session = None,
+    ),
+    (
+        "stall",
+        |world| world.resource_mut::<StallState>().open = true,
+        |world| world.resource_mut::<StallState>().open = false,
+    ),
+    (
+        "stall network",
+        |world| world.resource_mut::<StallNetwork>().open = true,
+        |world| world.resource_mut::<StallNetwork>().open = false,
+    ),
+    (
+        "alchemy",
+        |world| world.resource_mut::<AlchemyState>().open = true,
+        |world| world.resource_mut::<AlchemyState>().open = false,
+    ),
+    (
+        "magic options",
+        |world| {
+            let npc = talk(world, DialogPage::Options);
+            let stay = DespawnOnExit(SceneState::GameWorld);
+            world.spawn((GrantWindow::default(), stay, ChildOf(npc)));
+        },
+        |world| {
+            let npc = world.resource::<SelectedEntity>().0.expect("the smith");
+            world.despawn(npc);
+        },
+    ),
+    (
+        "talk",
+        |world| {
+            let text = String::new();
+            talk(world, DialogPage::Menu(TalkMenu::Confirm { text }));
+        },
+        end_the_talk,
+    ),
+    (
+        "store",
+        |world| {
+            let npc = talk(world, DialogPage::Options);
+            world.resource_mut::<StoreState>().session = Some(StoreSession {
+                npc,
+                npc_id: 7,
+                title: String::new(),
+                layout: default(),
+                tab: 0,
+                page: 0,
+            });
+        },
+        end_the_talk,
+    ),
+    (
+        "storage",
+        |world| {
+            let npc = talk(world, DialogPage::Options);
+            world.resource_mut::<StorageState>().session = Some(StorageSession {
+                npc,
+                npc_id: 7,
+                title: String::new(),
+            });
+        },
+        end_the_talk,
+    ),
+    (
+        "guild storage",
+        |world| {
+            let npc = talk(world, DialogPage::Options);
+            let session = GuildStorageSession { npc, npc_id: 7 };
+            world.resource_mut::<GuildStorageState>().session = Some(session);
+        },
+        end_the_talk,
+    ),
+    (
+        "consignment",
+        |world| {
+            let npc = talk(world, DialogPage::Options);
+            world.resource_mut::<Consignment>().open(npc);
+        },
+        end_the_talk,
+    ),
+];
+
+/// A message that nobody reads goes with the next fixed step. Each frame here is longer than one.
+fn hands_app() -> App {
+    let frame = std::time::Duration::from_millis(20);
+    let mut app = hud_app();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+    app
+}
+
+/// A few frames on, whether the hands are free.
+fn free_after_a_while(app: &mut App) -> bool {
+    for _ in 0..3 {
+        app.update();
+    }
+    let free = app.world_mut().run_system_once(hands_are_free);
+    free.expect("the condition runs")
+}
+
+/// An order of the action window waits for free hands, and is not made up for.
+#[test]
+fn the_hands_are_busy_from_its_begin_to_its_end() {
+    for (what, begin, end) in HOLDS {
+        let mut app = hands_app();
+        let carried_out = |app: &mut App| {
+            app.world_mut()
+                .write_message(ActionOrder(ACTION_COMMAND_FREE_PVP));
+            let free = free_after_a_while(app);
+            (free, app.world().resource::<FreePvpState>().open)
+        };
+        begin(app.world_mut());
+        app.update();
+        assert_eq!(carried_out(&mut app), (false, false), "{what}");
+        end(app.world_mut());
+        assert!(free_after_a_while(&mut app), "{what} holds them on");
+        assert_eq!(carried_out(&mut app), (true, true), "{what}");
+    }
+}
+
+/// Nor does a stall, the stall network or the alchemy window open.
+#[test]
+fn busy_hands_open_nothing_else() {
+    for (what, begin, end) in HOLDS {
+        if ["stall network", "alchemy"].contains(&what) {
+            // They would close.
+            continue;
+        }
+        let mut app = hands_app();
+        let opened = |app: &mut App| {
+            app.world_mut().write_message(ToggleStallNetwork);
+            key(app, KeyCode::KeyY, ButtonState::Pressed);
+            let told = refusals_told(app);
+            key(app, KeyCode::KeyY, ButtonState::Released);
+            let alchemy = std::mem::take(&mut app.world_mut().resource_mut::<AlchemyState>().open);
+            free_after_a_while(app);
+            let title = None;
+            app.world_mut().write_message(OpenStallCommand { title });
+            app.update();
+            let asks = app.world().resource::<StallWording>().0.is_some();
+            (told, alchemy, asks)
+        };
+        begin(app.world_mut());
+        app.update();
+        assert_eq!(opened(&mut app), (Vec::new(), false, false), "{what}");
+        end(app.world_mut());
+        assert!(free_after_a_while(&mut app), "{what} holds them on");
+        // The network opens in a town alone, and says so.
+        let not_in_a_town = vec![Refusal::Stall(0x3C49)];
+        assert_eq!(opened(&mut app), (not_in_a_town, true, true), "{what}");
+    }
+}
+
+/// Nobody closes a window whose scene is gone.
+#[test]
+fn who_leaves_the_world_has_the_hands_free() {
+    for (what, begin, _) in HOLDS {
+        let mut app = hud_app();
+        begin(app.world_mut());
+        assert!(!free_after_a_while(&mut app), "{what}");
+        let mut next = app.world_mut().resource_mut::<NextState<SceneState>>();
+        next.set(SceneState::IntroV2);
+        assert!(free_after_a_while(&mut app), "{what} holds them on");
+    }
+}
+
+/// These end only by a word of the server, which has none for who is taken elsewhere.
+#[test]
+fn who_is_taken_elsewhere_has_the_hands_free() {
+    let gathers: Change = |world| {
+        let gathering = QuestGatheringBegin {
+            quest: 1,
+            seconds: 60,
+        };
+        world.write_message(gathering);
+    };
+    let [(_, trades, _), (_, sells, _), ..] = HOLDS;
+    for begin in [trades, sells, gathers] {
+        let mut app = hud_app();
+        begin(app.world_mut());
+        assert!(!free_after_a_while(&mut app));
+        app.world_mut().write_message(GameReset { region: 0x61A7 });
+        assert!(free_after_a_while(&mut app));
     }
 }
 

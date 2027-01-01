@@ -112,14 +112,9 @@ fn in_the_temples(world: &World) -> (usize, usize) {
 /// What a character hears of the gates in the desert as it selects one: how many of each side are
 /// in the hall and the temples, as two numbers [F OpenVSRO, e404152d5].
 fn greeting(world: &World, _: u32, gate: u32) -> Vec<u8> {
-    let Some(gate) = world.gate(gate) else {
-        return Vec::new();
-    };
-    let buildings = &world.refdata().teleports().buildings;
-    let named = i32::try_from(gate.ref_id)
-        .ok()
-        .and_then(|id| buildings.get(&id));
-    if !named.is_some_and(|it| [MERCHANT_HUNTER_GATE, THIEF_GATE].contains(&it.codename.as_str())) {
+    let table = world.refdata().teleports();
+    let name = world.gate(gate).and_then(|gate| gate.code_name(table));
+    if !name.is_some_and(|name| [MERCHANT_HUNTER_GATE, THIEF_GATE].contains(&name)) {
         return Vec::new();
     }
     let (traders_and_hunters, thieves) = in_the_temples(world);

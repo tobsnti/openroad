@@ -38,6 +38,7 @@ use packets::agent::character_data::{parse_character_info, EntityMovement, ItemC
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
+use crate::core::hands::hands_are_free;
 use crate::features::item_sets::SetPieces;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
@@ -50,6 +51,7 @@ use crate::plugins::capes::{wear, CapeCut, OutfitChange};
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::GameCursorTarget;
+use crate::plugins::dropped::{self, JustDropped};
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
@@ -62,25 +64,25 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::layer;
-use crate::plugins::map::objects::ComingModels;
-use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
+use crate::plugins::map::surroundings::{Surroundings, MAX_WAIT_SECS};
+use crate::plugins::map::terrain::Terrain;
 use crate::plugins::murder;
 use crate::plugins::nav::NavLocation;
 use crate::plugins::net::berserk::{BerserkLevel, United};
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
+    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Gate, Loot, MonsterRarity,
     NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
     UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
-use crate::plugins::net::guild::GuildNumber;
+use crate::plugins::net::guild::{war_mark, GuildNumber};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::fade::fade_away;
-use crate::plugins::player::shapes;
+use crate::plugins::player::shapes::{self, Turning};
 use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::structure::{PostedGuard, SiegeStructure};
 use crate::plugins::player::{
@@ -91,9 +93,11 @@ use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::teams;
 use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
+use crate::scenes::disguise::{self, GoesAs};
 use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, Journey, LoadingProgress};
+use crate::scenes::look_round;
 use crate::scenes::robber::dress;
 use crate::scenes::soldier;
 use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_point, SpawnPoints};
@@ -129,6 +133,7 @@ pub struct GameScenePlugin;
 impl Plugin for GameScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LocalPlayer>()
+            .add_plugins((look_round::plugin, disguise::plugin))
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (
@@ -169,7 +174,9 @@ impl Plugin for GameScenePlugin {
                     on_group_spawn,
                     on_single_spawn,
                     mark_item_drops_no_shadow,
-                    send_movement_request.run_if(not(player_sits)),
+                    send_movement_request
+                        .run_if(not(player_sits))
+                        .run_if(hands_are_free),
                     on_movement_response,
                     on_movement_position_update,
                     on_entity_position_update,
@@ -226,7 +233,7 @@ fn reset_local_player(mut local: ResMut<LocalPlayer>) {
 /// dropping the player into an unbuilt world. Same trap `dev_fast_login`
 /// documents for its once-per-visit guards.
 #[derive(Component, Default)]
-struct GameLoadingOverlay {
+pub(super) struct GameLoadingOverlay {
     /// Seconds this overlay has been up, for [`MAX_WAIT_SECS`].
     elapsed: f32,
     /// Highest readiness fraction reported so far (0..=1). Monotonic: the
@@ -529,54 +536,26 @@ fn spawn_overlay(
         });
 }
 
-/// How long the world-entry overlay may stay up before it is lifted regardless.
-/// A safety net, not a schedule: it keeps a stalled asset or an absent server
-/// (the standalone `SCENE=game` dev path) from trapping the player behind the
-/// overlay forever. Reaching it is a defect, so the dismissal says so.
-const MAX_WAIT_SECS: f32 = 30.0;
-
 /// How long the overlay fades out with `scenes.soft_transitions`: the time the
 /// original's own dialogs take to fade
 /// [F OpenVSRO, e404152d5: CPSCharacterSelect::SetRenameDialogVisible]. Its
 /// loading screen does not fade at all ([`lift`]).
 const FADE_SECS: f32 = 0.5;
 
-/// How far around the player every model stands before the overlay goes, in
-/// world units. **Ours**: what fills the screen at first. The rest comes in the
-/// distance.
-const SURROUNDINGS: f32 = 600.0;
-
 /// Drive the loading gauge and remove the overlay once the world is actually
 /// ready to be shown: the server's self-spawn stream has completed (so the
 /// player is at its final position), the player's body wrapper has streamed in
 /// (a child carrying [`SpawnedFromResource`]), the region the server named is
-/// there and none is still loading, and the models in the [`SURROUNDINGS`]
-/// stand. Those bring most of the render pipelines with them, whose making
-/// would stop the first steps.
+/// there and none is still loading, and the models around the player stand. Those
+/// bring most of the render pipelines with them, whose making would stop the first
+/// steps.
 ///
-/// Idea: readiness is asked of the terrain plugin in the terms *it* maintains.
-/// A region that is still loading is a region that still carries a
-/// [`TerrainLoadState`] — `load_terrain_objects_system` removes the component
-/// one poll after `Completed` precisely to disarm the per-frame polling — so
-/// "absent" and `Completed` both mean done. This check used to filter on
-/// `With<PreloadedTerrain>` *and* read `&TerrainLoadState`, and both of those
-/// components are retired while the world loads: `load_terrain_dynamically`
-/// drops the preload marker as soon as the camera is in range (it is a head
-/// start, not a pin), and the object pass drops the load state on completion.
-/// The query therefore emptied a frame or two after scene entry, `terrain_ready`
-/// could never become true again, and every world entry sat behind the overlay
-/// for the full [`MAX_WAIT_SECS`] with all its packets long since arrived.
-///
-/// Reading whatever terrain is currently resident, rather than a set captured at
-/// scene entry, also survives the world-origin re-anchor:
 /// `preload_starting_area` preloads around Jangan, but
 /// [`apply_pending_character_data`] moves the origin onto the server's actual
-/// spawn, after which those regions stream out and the ones around the real
-/// spawn stream in. A captured set would be measuring the wrong area. Until the
-/// new ones are spawned only the old ones are resident, all of them done, so
-/// the region the player came to has to be among them.
+/// spawn, so what is resident changes under the overlay; [`Surroundings`] minds
+/// that.
 #[allow(clippy::too_many_arguments)]
-fn dismiss_loading_overlay_when_ready(
+pub(super) fn dismiss_loading_overlay_when_ready(
     mut commands: Commands,
     time: Res<Time>,
     config: Res<ClientConfig>,
@@ -585,8 +564,7 @@ fn dismiss_loading_overlay_when_ready(
     mut overlay: Query<(Entity, &mut GameLoadingOverlay)>,
     player: Query<(&Children, &GlobalTransform), With<Player>>,
     body_wrappers: Query<(), With<SpawnedFromResource>>,
-    terrain: Query<(&Terrain, Option<&TerrainLoadState>), Without<RegionUnloading>>,
-    models: ComingModels,
+    around: Surroundings,
     dungeon: Option<Res<ActiveDungeon>>,
     arriving: Option<Res<PendingArrivalSnap>>,
     // The overlay owns the only gauge in this scene: the boot screen's is
@@ -607,18 +585,10 @@ fn dismiss_loading_overlay_when_ready(
     let applied = local.pending_character_data.is_none();
     let stream_ready = agent.is_empty() || (local.stream_complete && applied);
 
-    let (mut total, mut done) = (0usize, 0usize);
-    // that path has no server to name a region either
-    let mut arrived = local.region.is_none();
-    for (region, load_state) in terrain.iter() {
-        total += 1;
-        if matches!(load_state, None | Some(TerrainLoadState::Completed)) {
-            done += 1;
-        }
-        arrived |= local.region == Some(region.0 .0);
-    }
+    // The standalone path has no server to name a region either.
+    let (mut done, total) = around.terrain(local.region);
     // Until then these are the regions the player leaves.
-    if !stream_ready || !arrived {
+    if !stream_ready {
         done = 0;
     }
     // `total == 0` is not readiness but its opposite: no region has been spawned
@@ -632,7 +602,7 @@ fn dismiss_loading_overlay_when_ready(
     // Before that the terrain has not sent for all of them.
     let coming = player
         .filter(|_| terrain_ready)
-        .map(|(_, place)| models.near(place.translation(), SURROUNDINGS));
+        .map(|(_, place)| around.coming(place.translation()));
 
     let ready = player_ready && coming == Some(0);
 
@@ -790,7 +760,7 @@ pub(crate) fn to_server_position(
 
 /// Whether the server lets one at `here` set out for `goal`: for a place in its own
 /// region or one of the eight around it. It does not answer for one further off.
-fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
+pub(crate) fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
     let region = |at| (origin.to_sro(at).xz() / REGION_SIZE).floor();
     (region(here) - region(goal)).abs().max_element() <= 1.0
 }
@@ -1578,7 +1548,7 @@ pub(crate) fn on_single_spawn(
             "network: single spawn uid={} ref={}",
             entity.unique_id, entity.ref_id
         );
-        let came_up = how == SingleTail::CAME_UP;
+        let came_up = matches!(how, SingleTail::CAME_UP | SingleTail::Item { .. });
         spawn_remote_entity(
             &mut commands,
             &asset_server,
@@ -1684,7 +1654,7 @@ fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec
 /// itemdata) at the server position, tagged with a [`RemoteEntity`] marker and a
 /// [`NetworkId`] so later per-entity packets resolve to it. Players also attach
 /// their equipment and get a [`RemoteMovement`] so `MovementResponse` can walk
-/// them. Whether it `came_up` there just now, a pet shows.
+/// them. Whether it `came_up` there just now, a pet and an item show.
 #[allow(clippy::too_many_arguments)]
 fn spawn_remote_entity(
     commands: &mut Commands,
@@ -1752,6 +1722,7 @@ fn spawn_remote_entity(
             stall,
             guild_after_name,
             guild_tail,
+            mask,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1789,10 +1760,16 @@ fn spawn_remote_entity(
             if let Some(path) = row.resource_path() {
                 parent_cmd.insert(UnloadedResource(asset_server.load(path)));
             }
+            // Its own body stays out of sight.
+            if let Some(mask) = mask.clone() {
+                parent_cmd.insert((GoesAs::new(mask), Turning));
+            }
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
                 let crests = Crests::of_record(*guild_after_name, guild_tail);
                 parent_cmd.insert((guild, GuildNumber(*guild_after_name), crests));
+                let [.., at_peace, _fortress_position] = *guild_tail;
+                war_mark::set(&mut parent_cmd, *guild_after_name, at_peace);
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
             parent_cmd.insert((
@@ -1842,37 +1819,39 @@ fn spawn_remote_entity(
                 equipment.iter().chain(avatar).copied(),
             );
         }
-        SpawnKind::Structure { .. } => {
-            // Teleport gate buildings have no characterdata rows (their
-            // visuals are static map objects) but spawn as interactable
-            // entities: create an invisible click anchor so the stone opens
-            // the teleport dialog like an NPC. The dialog resolves speech via
-            // the building codename (`ClientTeleport::owner_codename`).
-            //
-            // No `MirroredResource` here on purpose: this anchor loads no
-            // resource of its own, so there is no mesh whose winding could
-            // need reversing — the gate's visible stone is a map object, and
-            // `map::objects` already mirrors that.
+        SpawnKind::Structure {
+            pass, opened_with, ..
+        } => {
+            // Teleport gate buildings have no characterdata rows but spawn as
+            // interactable entities, and open the teleport dialog like an NPC.
+            // The dialog resolves speech via the building codename
+            // (`ClientTeleport::owner_codename`). What the player sees and
+            // clicks of one comes from `features::gates`.
             let display = teleport
                 .owner_name_key(entity.ref_id as i32)
                 .and_then(|key| names.name(key))
                 .unwrap_or("Teleport Gate")
                 .to_string();
-            commands.spawn((
+            let server_y = Some(transform.translation.y);
+            let mut gate = commands.spawn((
                 Name::from(format!("gate {}", entity.unique_id)),
                 DisplayName(display),
                 RemoteEntity::Npc,
                 NetworkId(entity.unique_id),
                 CharacterRef(entity.ref_id),
-                crate::plugins::net::entities::GateVolumeNeeded,
+                Gate {
+                    pass: pass.clone(),
+                    opened_with: *opened_with,
+                },
                 movement,
                 speed,
-                NeedsGroundSnap {
-                    server_y: Some(transform.translation.y),
-                },
                 transform,
                 Visibility::default(),
             ));
+            // A building stands at the height of the table, above the floor that one walks on.
+            if *opened_with != 0 {
+                gate.insert(NeedsGroundSnap { server_y });
+            }
         }
         SpawnKind::Skill { skill_id, .. } => {
             commands.spawn((
@@ -2096,7 +2075,15 @@ fn spawn_remote_entity(
                 cmd.insert(MirroredResource);
             }
             if let Some(path) = resource {
-                cmd.insert(UnloadedResource(asset_server.load(path)));
+                let model = asset_server.load(path);
+                if came_up && row.is_some_and(|row| row.is_gold()) {
+                    cmd.insert(dropped::falling_gold(asset_server, model));
+                } else {
+                    cmd.insert(UnloadedResource(model));
+                }
+            }
+            if came_up {
+                cmd.insert(JustDropped);
             }
             let item_entity = cmd.id();
             drop(cmd);
@@ -2156,7 +2143,8 @@ mod test {
     use crate::net::connection::SilkroadConnection;
     use crate::net::out::queued;
     use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
-    use crate::plugins::map::terrain::TerrainId;
+    use crate::plugins::map::surroundings::SURROUNDINGS;
+    use crate::plugins::map::terrain::{RegionUnloading, TerrainId, TerrainLoadState};
 
     /// 0x34A5 drops a body left from an earlier stream, as the original
     /// resets its buffer, and runs before 0x3013 when both land in one frame,

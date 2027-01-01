@@ -18,11 +18,12 @@
 //! A player's guild stands over the name. For the others it is the
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
 //! stands the title of an open stall ([`StallOwner`]), which stays when the names
-//! are switched off [F OpenVSRO, e404152d5]. A beginner has a sprout left of its name
-//! ([`NameFlags`]), and who wears the suit of a job has the mark of it right of the name
-//! ([`WornSuit`]) and no guild over it. The own plate says the alias of the job then, in
-//! place of the name [F OpenVSRO, e404152d5]. Without a suit, a character with a level of the
-//! berserk has its title before the name ([`BerserkLevel`]).
+//! are switched off [F OpenVSRO, e404152d5]; [`stall_titles`] moves those apart that cover
+//! each other. A beginner has a sprout left of its name ([`NameFlags`]), and who wears the suit
+//! of a job has the mark of it right of the name ([`WornSuit`]) and no guild over it. The own
+//! plate says the alias of the job then, in place of the name [F OpenVSRO, e404152d5]. Without a
+//! suit, a character with a level of the berserk has its title before the name
+//! ([`BerserkLevel`]).
 
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
@@ -62,6 +63,10 @@ use packets::agent::job::Job;
 use packets::agent::spawn_reader::GuildTag;
 use sro_ui::fade::FadeTo;
 use sro_ui::screen::UiScreen;
+
+use stall_titles::{spread_stall_titles, StallTitle};
+
+mod stall_titles;
 
 /// Pooled nameplate nodes: this many labels are on screen at once, see
 /// [`Label::rank`] for who has one in a larger crowd.
@@ -204,6 +209,8 @@ pub struct Nameplate {
     anchor: Entity,
     /// The texts over the name, the lowest first.
     above: [Entity; 2],
+    /// The title of the stall among them.
+    stall: Option<StallTitle>,
     /// Left of the guild, its crest and that of its union.
     crests: [Entity; 2],
     title: Entity,
@@ -249,6 +256,8 @@ struct Label {
     /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`] or that of a
     /// pet, [`owner_line`].
     above: Vec<(String, Color)>,
+    /// Which of them is the title of a stall.
+    stall_line: Option<usize>,
     crests: Crests,
     title: String,
     beginner: bool,
@@ -577,6 +586,7 @@ pub fn spawn_nameplate_pool(
                     of: None,
                     anchor,
                     above,
+                    stall: None,
                     crests,
                     title,
                     sprout,
@@ -768,11 +778,13 @@ pub fn update_nameplates(
     // No mount is named while somebody rides it [F OpenVSRO, e404152d5].
     let ridden: EntityHashSet = riders.iter().map(|rider| rider.0).collect();
 
-    let lines_above = |tag: Option<&GuildTag>, stall: Option<&StallOwner>| -> Vec<_> {
+    let lines_above = |tag: Option<&GuildTag>, stall: Option<&StallOwner>| {
         let tag = tag.filter(|_| show_guild);
         let guild = tag.map(|tag| guild_line(tag, &input.roster, &colors));
         let stall = stall.and_then(|stall| stall_line(stall, &colors));
-        guild.into_iter().chain(stall).collect()
+        let stall_line = stall.is_some().then_some(usize::from(guild.is_some()));
+        let above: Vec<_> = guild.into_iter().chain(stall).collect();
+        (above, stall_line)
     };
     let crests_of = |tag: Option<&GuildTag>, seen: Option<&Crests>| {
         let tag = tag.filter(|_| show_guild);
@@ -834,7 +846,7 @@ pub fn update_nameplates(
             let line = owner_line(owner?, suit);
             Some((line, owner_color(pet.owner_uid)))
         });
-        let mut above = lines_above(guild, stall);
+        let (mut above, stall_line) = lines_above(guild, stall);
         above.extend(owner);
         if !shows_name && above.is_empty() {
             continue;
@@ -881,6 +893,7 @@ pub fn update_nameplates(
             name,
             color,
             above,
+            stall_line,
             crests: crests_of(guild, crests),
             title: title_of(level, model.map(|model| model.0)),
             beginner: shows_name && is_beginner(flags),
@@ -890,7 +903,7 @@ pub fn update_nameplates(
     // our own character's plate (never a hover target)
     if let Ok((entity, head, name, stall, flags, suit, info, level)) = local.single() {
         let guild = input.roster.tag(&name.0).filter(|_| suit.is_none());
-        let above = lines_above(guild.as_ref(), stall);
+        let (above, stall_line) = lines_above(guild.as_ref(), stall);
         let alias = info
             .and_then(|info| info.job.as_ref())
             .map(|job| job.job_name.as_str())
@@ -914,6 +927,7 @@ pub fn update_nameplates(
                 name,
                 color: color_of(entity),
                 above,
+                stall_line,
                 crests: crests_of(guild.as_ref(), None),
                 title: title_of(level, stats.map(|stats| stats.ref_id)),
                 beginner: shows_name && is_beginner(flags),
@@ -954,6 +968,13 @@ pub fn update_nameplates(
         }
         let label = label.or_else(|| new.next());
         plate.of = label.as_ref().map(|label| label.entity);
+        plate.stall = label.as_ref().and_then(|label| {
+            Some(StallTitle {
+                line: label.stall_line?,
+                at: label.at,
+                rank: label.rank,
+            })
+        });
         let goal = FadeTo {
             shown: label.is_some(),
             secs,
@@ -1038,7 +1059,12 @@ impl Plugin for NameplatesPlugin {
             )
             .add_systems(OnEnter(SceneState::GameWorld), spawn_nameplate_pool)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_nameplates)
-            .add_systems(Update, update_nameplates.run_if(super::hud_scenes));
+            .add_systems(
+                Update,
+                (update_nameplates, spread_stall_titles)
+                    .chain()
+                    .run_if(super::hud_scenes),
+            );
     }
 }
 

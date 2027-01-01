@@ -23,10 +23,13 @@ use crate::plugins::hud::consignment::ui::{
 };
 use crate::plugins::hud::file_window::{small_font, FileWindows};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
-use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
+use crate::plugins::hud::market_search::{
+    spawn_field, tell_nothing_picked, Field, Picked, SEARCH_REST,
+};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
 use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::{is_repairable, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -255,12 +258,15 @@ fn on_search(
     fields: Query<(&Field<StallNetworkWindow>, &ComboBox)>,
     tables: Res<Tables>,
     mut state: ResMut<StallNetwork>,
+    mut log: ResMut<SystemMessageLog>,
     mut commands: Commands,
 ) {
     if let Some((kind, grade)) = Picked::of(fields.iter()).wanted(&tables) {
         state.look_for(kind, grade);
         let rest = Rest::seconds(SEARCH_REST);
         commands.entity(activate.entity).insert(rest);
+    } else {
+        tell_nothing_picked(&mut log, &tables.ui_strings);
     }
 }
 

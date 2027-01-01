@@ -13,4 +13,4 @@ pub(crate) mod util;
 pub use archive::{normalize, Archive};
 pub use blowfish::Blowfish;
 pub use errors::Error;
-pub use key::{KeyError, Pk2Key, ResolveError};
+pub use key::{KeyError, Pk2Key, ResolveError, CONFIG_FILE};

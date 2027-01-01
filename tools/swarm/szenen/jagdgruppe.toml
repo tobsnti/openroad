@@ -1,0 +1,30 @@
+# Parties that hunt: of each four bots the first leads and all strike the monsters nearest to it. Each waits until the
+# monsters of the others brought it experience too. Then the first picks up what fell from their monsters until each of
+# the four has got something, for that goes to one after another. For the shares in a party (0x3056, 0x3068) under load.
+# It needs `--admin SOCKET`, which knows the monsters and what lies on the ground, and a template whose character has a
+# weapon and stands among monsters: on this meadow south of Jangan `"steht": {"region": 24744, "x": 960, "y": -49,
+# "z": 700}`.
+name = "jagdgruppe"
+region = 24744
+x = 960
+y = -49
+z = 700
+
+[fight]
+at = 0.4
+spread = 0.8
+beat_ms = [2000, 3000]
+
+[[fight.side]]
+prefix = "schwarm"
+hunts = true
+party = 4
+
+[[ablauf]]
+name = "leader"
+every = 4
+steps = [{ party = { holds = 4 } }, { party = { gains = 3 } }, { party = "shares" }]
+
+[[ablauf]]
+name = "member"
+steps = [{ party = { holds = 4 } }, { party = { gains = 3 } }, { party = "gets" }]

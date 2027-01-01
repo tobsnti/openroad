@@ -10,12 +10,13 @@
 //! original's code moves it to the right on opening [F OpenVSRO, e404152d5].
 
 use bevy::input::mouse::MouseWheel;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::{Overflow, RelativeCursorPosition, ScrollPosition, UiTargetCamera};
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Activate;
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
+use super::filter::{self, FilterBoard};
 use super::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
@@ -29,17 +30,18 @@ use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
-use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 const LAYOUT_FILE: &str = "ifsystemmessage.txt";
 
-// The controls of the file, by the ids the original finds them with. Its scroll bar (24) and its
-// filter button (13) with the board (50) are not drawn: the wheel scrolls, nothing filters yet.
+// The controls of the file, by the ids the original finds them with. Its scroll bar (24) is not
+// drawn: the wheel scrolls.
 const TOP_ID: i32 = 5;
 const MIDDLE_ID: i32 = 6;
 const BOTTOM_ID: i32 = 7;
+const FILTER_BUTTON_ID: i32 = 13;
 const SIZE_BUTTON_ID: i32 = 15;
 const TEXT_ID: i32 = 19;
+const BOARD_ID: i32 = 50;
 
 // The place on the screen [F OpenVSRO, e404152d5].
 const WIDTH: f32 = 357.0;
@@ -70,7 +72,7 @@ pub struct SystemMessageWindow {
 #[derive(Component)]
 pub struct LayoutPending;
 
-/// The frame and the size button. The lines stay when these hide.
+/// The frame and the buttons. The lines stay when these hide.
 #[derive(Component)]
 pub struct Chrome;
 
@@ -108,6 +110,7 @@ pub fn spawn_window(
         return;
     };
     layouts.request(&asset_server, LAYOUT_FILE);
+    layouts.request(&asset_server, filter::LAYOUT_FILE);
     commands.spawn((
         Name::new("SystemMessageWindow"),
         SystemMessageWindow { step: FIRST_STEP },
@@ -160,6 +163,8 @@ pub fn build_window(
     };
     let rect_of = |id: i32| control_by_id(section, id).map(control_rect);
     let s = hud_scale();
+    let tip =
+        |key: &str, english: &str| TooltipSource(Tooltip::plain(ui_strings.get_or(key, english)));
 
     let chrome = spawn_controls(
         &mut commands,
@@ -170,7 +175,7 @@ pub fn build_window(
             matches!(
                 control.entries.get("ID"),
                 Some(Value::Integer(
-                    TOP_ID | MIDDLE_ID | BOTTOM_ID | SIZE_BUTTON_ID
+                    TOP_ID | MIDDLE_ID | BOTTOM_ID | SIZE_BUTTON_ID | FILTER_BUTTON_ID | BOARD_ID
                 ))
             )
         }),
@@ -179,6 +184,10 @@ pub fn build_window(
     );
     for (&id, &piece) in &chrome.by_id {
         let mut piece = commands.entity(piece);
+        if id == BOARD_ID {
+            piece.insert(filter::closed_board(s));
+            continue;
+        }
         piece.insert(Chrome);
         match (id, rect_of(id)) {
             (MIDDLE_ID, Some(rect)) => {
@@ -191,25 +200,18 @@ pub fn build_window(
         }
     }
     if let Some(&button) = chrome.by_id.get(&SIZE_BUTTON_ID) {
-        let art = |state: &str| {
-            asset_server.load(format!(
-                "media://interface/chattingwnd/chat_zoom{state}.ddj"
-            ))
-        };
+        let tip = tip(
+            "UIIT_STT_TOGGLE_CHATING_WINDOW_SETING",
+            "Extend/lessen chatting window",
+        );
+        commands.entity(button).insert(tip).observe(grow);
+    }
+    if let Some(&button) = chrome.by_id.get(&FILTER_BUTTON_ID) {
+        let tip = tip("UIIT_STT_MESSAGE_FILTERING", "Message filtering");
         commands
             .entity(button)
-            .insert((
-                Button,
-                Hovered::default(),
-                Pickable::default(),
-                ImageButtonStyle {
-                    normal: art(""),
-                    hover: art("_focus"),
-                    press: art("_press"),
-                    ..default()
-                },
-            ))
-            .observe(grow);
+            .insert(tip)
+            .observe(filter::toggle_board);
     }
 
     if let Some(rect) = rect_of(TEXT_ID) {
@@ -238,9 +240,12 @@ pub fn build_window(
     }
 }
 
-/// Give every new line of the log its row and drop the rows of the oldest.
+/// Give every new line of the log its row and drop the rows of the oldest. A line that the filter
+/// hides when it comes never gets one, and a row that is there stays, as in the original
+/// [F OpenVSRO, e404152d5].
 pub fn show_new_lines(
     mut commands: Commands,
+    options: Res<GameOptions>,
     log: Res<SystemMessageLog>,
     fonts: Res<FontAssets>,
     mut columns: Query<(Entity, &mut Lines, Option<&Children>)>,
@@ -251,10 +256,14 @@ pub fn show_new_lines(
     else {
         return;
     };
-    let new = log.after(lines.shown);
-    if new.len() == 0 {
+    if log.pushed() == lines.shown {
         return;
     }
+    let new: Vec<_> = log
+        .after(lines.shown)
+        .filter(|line| line.passes(&options.message_filter))
+        .collect();
+    lines.shown = log.pushed();
     let kept = rows.map_or(0, |rows| rows.len()) + new.len();
     for &row in rows
         .into_iter()
@@ -273,6 +282,8 @@ pub fn show_new_lines(
                 ..default()
             },
             LineHeight::Px(text_px(LINE_H, s)),
+            // the path of a picture may be wider than the window
+            TextLayout::linebreak(LineBreak::WordOrCharacter),
             TextColor(LINE_COLOR),
             Node {
                 flex_shrink: 0.0,
@@ -282,7 +293,6 @@ pub fn show_new_lines(
             ChildOf(column),
         ));
     }
-    lines.shown = log.pushed();
     // A player who scrolled up to read keeps the place. The layout pass clamps the value.
     let end = text_box.content_size.y - text_box.size.y;
     if text_box.scroll_position.y >= end - 1.0 {
@@ -290,15 +300,20 @@ pub fn show_new_lines(
     }
 }
 
-/// The frame and the size button show while the pointer is over the window, or always without
-/// the autohide [F OpenVSRO, e404152d5].
+/// The frame and the buttons show while the pointer is over the window or its open filter board,
+/// or always without the autohide. The board closes with them [F OpenVSRO, e404152d5].
 pub fn show_chrome(
     options: Res<GameOptions>,
     windows: Query<&RelativeCursorPosition, With<SystemMessageWindow>>,
-    mut chrome: Query<&mut Visibility, With<Chrome>>,
+    mut chrome: Query<&mut Visibility, (With<Chrome>, Without<FilterBoard>)>,
+    mut boards: Query<(&RelativeCursorPosition, &mut Visibility), With<FilterBoard>>,
 ) {
-    let shown =
-        !toggle_on(&options, AUTOHIDE_OPTION) || windows.iter().any(|cursor| cursor.cursor_over());
+    let over_board = boards
+        .iter()
+        .any(|(cursor, board)| *board != Visibility::Hidden && cursor.cursor_over());
+    let shown = !toggle_on(&options, AUTOHIDE_OPTION)
+        || over_board
+        || windows.iter().any(|cursor| cursor.cursor_over());
     let wanted = if shown {
         Visibility::Inherited
     } else {
@@ -306,6 +321,11 @@ pub fn show_chrome(
     };
     for mut visibility in &mut chrome {
         visibility.set_if_neq(wanted);
+    }
+    if !shown {
+        for (_, mut board) in &mut boards {
+            board.set_if_neq(Visibility::Hidden);
+        }
     }
 }
 

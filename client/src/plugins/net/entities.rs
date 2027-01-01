@@ -15,10 +15,12 @@
 use std::collections::HashMap;
 
 use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
 use packets::agent::character_data::ActiveBuff;
+use packets::agent::entity_spawn::Pass;
 use packets::agent::prelude::{BadStatus, EntityBarsUpdate, SelectEntityResponse};
 
 use crate::assets::nvm::NvmAsset;
@@ -63,6 +65,13 @@ pub struct CharacterRef(pub u32);
 /// reliable. A gate has no such list.
 #[derive(Component, Clone, Debug)]
 pub struct NpcTalkOptions(pub Vec<u8>);
+
+/// A gate, who may go through it, and the item that opened it, 0 with a building.
+#[derive(Component)]
+pub struct Gate {
+    pub pass: Pass,
+    pub opened_with: u32,
+}
 
 /// A meshless interactable (teleport gate) still waiting for its invisible
 /// clickable volume (`cursor::interactions::npcs::equip_gate_volumes`).
@@ -241,6 +250,39 @@ impl EntityVitals {
 /// unique-id suffix) so the nameplate reads a clean display string uniformly.
 #[derive(Component, Clone, Debug)]
 pub struct DisplayName(pub String);
+
+/// The other players in sight, to find one by the name it shows: a request
+/// that asks a player (trade, party, guild) carries its spawn id, never a name.
+#[derive(SystemParam)]
+pub struct PlayersInSight<'w, 's> {
+    players: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static DisplayName,
+            &'static NetworkId,
+            &'static RemoteEntity,
+        ),
+    >,
+}
+
+impl PlayersInSight<'_, '_> {
+    /// The entity and the spawn id of the player called `name`; a monster of
+    /// that name is not one.
+    pub fn named(&self, name: &str) -> Option<(Entity, u32)> {
+        let (entity, _, id, _) = self
+            .players
+            .iter()
+            .find(|(_, shown, _, kind)| **kind == RemoteEntity::Player && shown.0 == name)?;
+        Some((entity, id.0))
+    }
+}
+
+/// What the player reads when no player in sight has the name. Our wording: the
+/// original's own "no such user" string is not bound to these commands by any
+/// source we have.
+pub const NO_SUCH_PLAYER_FALLBACK: &str = "No such player nearby.";
 
 /// Server-driven movement target for a [`RemoteEntity`]: the render-space point
 /// the entity is walking toward (from a `MovementResponse`, or from the record of

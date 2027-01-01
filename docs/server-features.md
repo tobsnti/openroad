@@ -641,9 +641,11 @@ What the arena has to know of the other features they say through the registrar:
 - The buff of who carries a flag is one of `r.earned_buffs(skills, earned)`. That is looked at once
   a second, so the buff comes and goes up to a second after the flag.
 
-What who is in a match may not do meanwhile stands in `bars.rs` alone: the registrar asks there
+What who is in a match may not do meanwhile stands in `bars.rs`: the registrar asks there
 before the handler of such a request (`r.bars_request`). `refdata.is_arena(layer)` says whether a
-place is in the Battle Arena.
+place is in the Battle Arena. Only what a flag forbids stands in `flags.rs`: who carries one
+neither attacks nor casts, and who takes or places one does nothing else. The latter is a
+dimension of its state (`flagpole`).
 
 Nothing of a round is stored. A restart of the server ends the matches, and who was in one is back
 where it came from. The worlds are those of the user's data (`docs/shard-export.md`). Without them
@@ -699,6 +701,21 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ```
 
 - The item's `serial` tells it from every other one, also when it changes hands.
+
+### As whom it goes about
+
+A rogue goes about as a monster or as another character, and a warlock as somebody whom every
+client makes up by itself (`server/src/features/buff/disguise.rs`). Only the looks are somebody
+else's: whom it fights, who may strike it and what it earns go by the character it is. The core
+has three calls for it (`Registrar::disguise`):
+
+- `world.disguise(uid)` says that it goes about as somebody else, and whether as a monster.
+- `world.goes_as(uid)` names the model of that monster. Then the character has the speed and the
+  blow of that one, and casts no skill.
+- `world.unmask(uid)` makes it itself again.
+
+What an essence does is registered with `r.item_spent(kind, may, used)`: one of it is used up, and
+the functions get the item itself, which remembers of which monster it was made (`Item::mask`).
 
 ### Its guild
 
@@ -768,7 +785,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
 A line of its journal is a `Task`: kills of monsters or of characters, pieces of what monsters drop
-or of what the use of an item gives, a visit to an NPC, or a trial.
+or of what the use of an item gives, a monster to catch, a visit to an NPC, a trial, or a collection
+of talismans.
 
 To give another quest that asks for one of these:
 
@@ -813,10 +831,12 @@ has (`slain` in `hunt.rs`). The regions are our choice, since the original has t
 All of them but the visits also bring points for a shrine (`shrine_points` of the `Quest`). What
 becomes of these is told above, with the war for the shrines.
 
-An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
-`server/data/quest_takers.tsv` has another level, a country that the character has to be from, or
-the job whose suit it has to wear. The guild that the character is in does not matter, and it may
-take the suit off once it has the quest. Nobody gets one who has 33 already (`MOST` in `journal.rs`).
+The user's files name the level from which on an NPC gives a quest (column 14 of
+`questcontentsdata.txt`). Where they do not, it is ten levels below that of the quest (`EARLY` in
+`read.rs`). For some `server/data/quest_takers.tsv` has another level, a country that the character
+has to be from, or the job whose suit it has to wear. The guild that the character is in does not
+matter, and it may take the suit off once it has the quest. Nobody gets one who has 33 already
+(`MOST` in `journal.rs`).
 
 What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
@@ -865,6 +885,11 @@ everyone who sees the character (0x30DF) and takes something off each hit on it 
 berserk. Two of a party that shares its EXP and its items hit harder still while they are close to
 each other, both in berserk and both with a level (`features/berserk/united.rs`).
 
+The Pharaoh's tombs open one after the other (`tombs.rs`): the first from level 100 on, the first two
+or all three for who finished a certain quest. The gate to them tells the client how many are open
+(`r.greeting`), and the client greys the other ways out. The server sends nobody into a tomb that is
+not open, either (`r.bars_gate`).
+
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
@@ -885,6 +910,11 @@ bring it to the NPC. When the time is up, or one of the two dies, it is gone, an
 catch another. It does not come along to another place. Who has no traps left gets new ones, with
 some quests only once a day of the world.
 
+Some quests want a collection of talismans to be complete in the collection book. Their line names
+it: "Complete the Burning Abyss collection". The book alone keeps what is in it. The quest asks the
+module of the book (`r.collections`) and hears of a collection that is complete (`r.on_collected`).
+A character that has it already is done with the quest as soon as it takes it.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
 is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
@@ -901,10 +931,16 @@ How often a character can do a quest stands in its description, or else in a lin
 (`Quest::times`). The server keeps how often it was done and sends both with every record of the
 quest. Some NPCs offer a quest with other words to a character who has done it before.
 
+Many quests of the Forgotten World can be done again and again, but only once a day
+(`Quest::is_daily`). The server keeps the day on which each was last done, a day of the calendar in
+UTC. Until the next one the NPC says that it is enough for today (`Text::Today`). Who gives such a
+quest up can take it again at once.
+
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
 then it has no item of its own. Where the user's files are wrong about what comes before,
-`quest_takers.tsv` has it (`after`), also how often one has to be done or that one has to be closed.
+`quest_takers.tsv` has it (`after`), also how often one has to be done, that one of several is
+enough, or that one has to be closed.
 
 The player can answer some offers with more than yes and no. `server/data/quest_answers.tsv` has
 what the character says, what the NPC says to that, and which quest it closes to the character. If
@@ -1088,13 +1124,19 @@ Who may go in is in the world's data too (`entry` and `lock` in `server/src/game
 client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
 restart of the server nobody can go back into its old one.
 
+Two NPCs are for those in a copy. One shows the way out, back to where the character came in from
+(`server/src/features/travel/exit.rs`). At the other the leader of a party calls its members in,
+one at a time (`server/src/features/travel/party_call.rs`). `options` in `server/src/placed.rs`
+knows both by their code names, so a world whose data has one of them needs nothing more.
+
 ### A gate that a character opens
 
 `world.add_gate(gate)` sets up a gate anywhere, shows it to whoever sees that place, and gives its
 unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened` in
 `server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
 nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
-may be in a copy of a world.
+may be in a copy of a world. A Dimension Hole (`server/src/features/travel/holes.rs`) opens such a
+copy and such a gate, which goes when the copy closes.
 
 A gate that a module puts up for others, such as those of the shrines, has no `opened`. The module
 says where it leads and who gets through with `r.passage(passage)`, a function from the character

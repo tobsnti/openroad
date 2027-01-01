@@ -17,7 +17,9 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
-use crate::plugins::config::graphics::{FoliageMode, RenderScale};
+use crate::plugins::config::audio::InBackground;
+use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderScale};
+use crate::plugins::config::input::CameraShake;
 use crate::plugins::config::ClientConfig;
 
 use super::options::GameOptions;
@@ -44,6 +46,15 @@ pub enum Extra {
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus; 0 is no cap. `plugins::frame_pacing` applies it live.
     FpsLimit,
+    /// `graphics.edge_smoothing`, kept as a number: 0 off, 1 fxaa, 2 smaa. Live.
+    EdgeSmoothing,
+    /// `graphics.picture.brightness`, a factor on the world's picture; 1 is neutral.
+    /// Read as the value in effect, like the render scale. Live, as the next two.
+    PictureBrightness,
+    /// `graphics.picture.contrast`.
+    PictureContrast,
+    /// `graphics.picture.saturation`.
+    PictureSaturation,
     /// `graphics.foliage.mode`, kept as a number: 0 off, 1 native, 2 pack, 3
     /// both.
     FoliageMode,
@@ -51,18 +62,42 @@ pub enum Extra {
     FoliageDensity,
     /// `graphics.foliage.view_distance` in world units; 0 never culls.
     FoliageSightRange,
+    /// `input.camera_sensitivity`: how far a drag turns the camera, 1 as in the
+    /// original.
+    CameraSensitivity,
+    /// `input.camera_invert_y`, kept as 0 or 1.
+    CameraInvertY,
+    /// `input.camera_farthest` in world units.
+    CameraFarthest,
+    /// `input.camera_shake`, kept as a number: 0 off, 1 weak, 2 full.
+    CameraShake,
+    /// `audio.in_background`, kept as a number: 0 full, 1 quiet, 2 mute.
+    SoundInBackground,
+    /// `audio.call_sounds`: the sound of a whisper, and calls heard in the
+    /// background. A switch.
+    CallSounds,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 8] = [
+    pub const ALL: [Extra; 18] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
         Extra::DynamicResolution,
         Extra::FpsLimit,
+        Extra::EdgeSmoothing,
+        Extra::PictureBrightness,
+        Extra::PictureContrast,
+        Extra::PictureSaturation,
         Extra::FoliageMode,
         Extra::FoliageDensity,
         Extra::FoliageSightRange,
+        Extra::CameraSensitivity,
+        Extra::CameraInvertY,
+        Extra::CameraFarthest,
+        Extra::CameraShake,
+        Extra::SoundInBackground,
+        Extra::CallSounds,
     ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
@@ -73,9 +108,19 @@ impl Extra {
             Extra::RenderScale => "graphics.render_scale",
             Extra::DynamicResolution => "graphics.dynamic_resolution.enabled",
             Extra::FpsLimit => "window_settings.fps_limit",
+            Extra::EdgeSmoothing => "graphics.edge_smoothing",
+            Extra::PictureBrightness => "graphics.picture.brightness",
+            Extra::PictureContrast => "graphics.picture.contrast",
+            Extra::PictureSaturation => "graphics.picture.saturation",
             Extra::FoliageMode => "graphics.foliage.mode",
             Extra::FoliageDensity => "graphics.foliage.density",
             Extra::FoliageSightRange => "graphics.foliage.view_distance",
+            Extra::CameraSensitivity => "input.camera_sensitivity",
+            Extra::CameraInvertY => "input.camera_invert_y",
+            Extra::CameraFarthest => "input.camera_farthest",
+            Extra::CameraShake => "input.camera_shake",
+            Extra::SoundInBackground => "audio.in_background",
+            Extra::CallSounds => "audio.call_sounds",
         }
     }
 
@@ -91,6 +136,11 @@ impl Extra {
             Extra::DynamicResolution => &[0.0, 1.0],
             // the rates displays run at `[U]`: the original has no cap to copy
             Extra::FpsLimit => &[0.0, 30.0, 60.0, 120.0, 144.0, 240.0],
+            Extra::EdgeSmoothing => &[0.0, 1.0, 2.0],
+            // tenths over the whole range the config allows, neutral in the middle
+            Extra::PictureBrightness | Extra::PictureContrast | Extra::PictureSaturation => {
+                &[0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+            }
             Extra::FoliageMode => &[0.0, 1.0, 2.0, 3.0],
             // 1.0 is the authored baseline, so the scale is centred on it
             Extra::FoliageDensity => &[0.5, 1.0, 1.5, 2.0],
@@ -98,6 +148,13 @@ impl Extra {
             // (`camera.rs`: 40..400); 0 never culls, which is what shipped
             // before #366 and is kept reachable
             Extra::FoliageSightRange => &[0.0, 150.0, 300.0, 600.0],
+            // the original's speed in the middle
+            Extra::CameraSensitivity => &[0.5, 0.75, 1.0, 1.5, 2.0],
+            Extra::CameraInvertY => &[0.0, 1.0],
+            // from the original's end to ours (`config::input`)
+            Extra::CameraFarthest => &[150.0, 200.0, 300.0, 400.0],
+            Extra::CameraShake | Extra::SoundInBackground => &[0.0, 1.0, 2.0],
+            Extra::CallSounds => &[0.0, 1.0],
         }
     }
 
@@ -110,16 +167,32 @@ impl Extra {
             Extra::CautionSound
             | Extra::RenderScale
             | Extra::DynamicResolution
+            | Extra::EdgeSmoothing
+            | Extra::PictureBrightness
+            | Extra::PictureContrast
+            | Extra::PictureSaturation
             | Extra::FoliageMode
             | Extra::FoliageDensity
-            | Extra::FoliageSightRange => "",
+            | Extra::FoliageSightRange
+            | Extra::CameraSensitivity
+            | Extra::CameraInvertY
+            | Extra::CameraFarthest
+            | Extra::CameraShake
+            | Extra::SoundInBackground
+            | Extra::CallSounds => "",
         }
     }
 
     /// Whether the value is a yes or a no, which a row writes as On or Off
     /// rather than as a number.
     pub fn is_switch(self) -> bool {
-        matches!(self, Extra::CautionSound | Extra::DynamicResolution)
+        matches!(
+            self,
+            Extra::CautionSound
+                | Extra::DynamicResolution
+                | Extra::CameraInvertY
+                | Extra::CallSounds
+        )
     }
 
     /// The value in effect.
@@ -136,6 +209,14 @@ impl Extra {
                 }
             }
             Extra::FpsLimit => config.window_settings.fps_limit,
+            Extra::EdgeSmoothing => match config.graphics.edge_smoothing {
+                EdgeSmoothing::Off => 0.0,
+                EdgeSmoothing::Fxaa => 1.0,
+                EdgeSmoothing::Smaa => 2.0,
+            },
+            Extra::PictureBrightness => config.graphics.picture.usable().brightness,
+            Extra::PictureContrast => config.graphics.picture.usable().contrast,
+            Extra::PictureSaturation => config.graphics.picture.usable().saturation,
             Extra::FoliageMode => match config.graphics.foliage.mode {
                 FoliageMode::Off => 0.0,
                 FoliageMode::Native => 1.0,
@@ -144,6 +225,20 @@ impl Extra {
             },
             Extra::FoliageDensity => config.graphics.foliage.density,
             Extra::FoliageSightRange => config.graphics.foliage.view_distance,
+            Extra::CameraSensitivity => config.input.camera_sensitivity,
+            Extra::CameraInvertY => f32::from(u8::from(config.input.camera_invert_y)),
+            Extra::CameraFarthest => config.input.camera_farthest,
+            Extra::CameraShake => match config.input.camera_shake {
+                CameraShake::Off => 0.0,
+                CameraShake::Weak => 1.0,
+                CameraShake::Full => 2.0,
+            },
+            Extra::SoundInBackground => match config.audio.in_background {
+                InBackground::Full => 0.0,
+                InBackground::Quiet => 1.0,
+                InBackground::Mute => 2.0,
+            },
+            Extra::CallSounds => f32::from(u8::from(config.audio.call_sounds)),
         }
     }
 
@@ -154,6 +249,16 @@ impl Extra {
             Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
             Extra::DynamicResolution => config.graphics.dynamic_resolution.enabled = value >= 0.5,
             Extra::FpsLimit => config.window_settings.fps_limit = value,
+            Extra::EdgeSmoothing => {
+                config.graphics.edge_smoothing = match value as usize {
+                    0 => EdgeSmoothing::Off,
+                    1 => EdgeSmoothing::Fxaa,
+                    _ => EdgeSmoothing::Smaa,
+                }
+            }
+            Extra::PictureBrightness => config.graphics.picture.brightness = value,
+            Extra::PictureContrast => config.graphics.picture.contrast = value,
+            Extra::PictureSaturation => config.graphics.picture.saturation = value,
             Extra::FoliageMode => {
                 config.graphics.foliage.mode = match value as usize {
                     0 => FoliageMode::Off,
@@ -164,6 +269,24 @@ impl Extra {
             }
             Extra::FoliageDensity => config.graphics.foliage.density = value,
             Extra::FoliageSightRange => config.graphics.foliage.view_distance = value,
+            Extra::CameraSensitivity => config.input.camera_sensitivity = value,
+            Extra::CameraInvertY => config.input.camera_invert_y = value > 0.0,
+            Extra::CameraFarthest => config.input.camera_farthest = value,
+            Extra::CameraShake => {
+                config.input.camera_shake = match value as usize {
+                    0 => CameraShake::Off,
+                    1 => CameraShake::Weak,
+                    _ => CameraShake::Full,
+                }
+            }
+            Extra::SoundInBackground => {
+                config.audio.in_background = match value as usize {
+                    0 => InBackground::Full,
+                    1 => InBackground::Quiet,
+                    _ => InBackground::Mute,
+                }
+            }
+            Extra::CallSounds => config.audio.call_sounds = value > 0.0,
         }
     }
 

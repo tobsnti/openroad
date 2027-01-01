@@ -2,6 +2,7 @@ use std::f32::consts::PI;
 use std::time::Duration;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
 use bevy::image::ImageLoaderSettings;
 use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
@@ -10,6 +11,7 @@ use bevy_asset_loader::prelude::{ConfigureLoadingState, LoadingStateAppExt, Load
 
 use crate::assets::m::block_splat_material::TerrainAmbientRatioPlugin;
 use crate::assets::m::block_splat_material::TerrainBlockSplatMaterial;
+use crate::plugins::camera::CameraLayers;
 use crate::plugins::config::graphics::TerrainPipeline;
 use crate::plugins::map::assets::{MapsAssets, TileAssets};
 use crate::plugins::map::objects::*;
@@ -30,6 +32,7 @@ pub mod foliage;
 mod fortress_flags;
 pub mod objects;
 mod sun_shadow;
+pub mod surroundings;
 pub mod terrain;
 pub mod view_range;
 pub mod water_hq_material;
@@ -353,7 +356,7 @@ pub fn setup_lighting(
     // Shadows come from config (`graphics.shadows`), scoped down: few, short
     // cascades laid around the character (`sun_shadow`, which keeps them on
     // the zoom) — huge distances spread the map thin (see the
-    // `ShadowSettings::distance` doc). PBR-mode only: vanilla disables the
+    // `ShadowSettings::distance` doc). Vanilla disables the
     // Sun's shadow maps outright (`environment::apply_render_mode`), so this
     // cascade config is simply inert there. Only its bounds move — the cascade
     // COUNT is never changed at runtime because growing `bounds.len()` on a live
@@ -365,25 +368,22 @@ pub fn setup_lighting(
     commands.insert_resource(DirectionalLightShadowMap {
         size: (shadows.map_size.max(512).next_power_of_two()) as usize,
     });
-    let is_pbr = render_mode == crate::plugins::config::graphics::RenderMode::Pbr;
     commands.spawn((
         DirectionalLight {
             // Vanilla mode wants no directional light and no shadow-cascade
             // pass at all, not just a rescoped one — see
             // `environment::apply_render_mode`, which flips both live on a
             // mode change (hotkey N).
-            shadow_maps_enabled: is_pbr && shadows.enabled,
-            illuminance: if is_pbr {
-                light_consts::lux::AMBIENT_DAYLIGHT
-            } else {
-                0.0
-            },
+            shadow_maps_enabled: render_mode.casts_shadows() && shadows.enabled,
+            illuminance: crate::plugins::environment::sun_illuminance(render_mode),
             ..default()
         },
         sun_shadow::cascades(shadows.cascades.clamp(1, 4), shadows.distance, rig.distance),
         Transform::from_rotation(Quat::from_rotation_x(-PI / 4.)),
         crate::plugins::environment::sun_visibility(render_mode),
         crate::plugins::environment::Sun,
+        // it shines on the character of the creation as on the world
+        RenderLayers::from_layers(&[CameraLayers::Main.into(), CameraLayers::Creation.into()]),
         Name::from("Sun"),
     ));
 }

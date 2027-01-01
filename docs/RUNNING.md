@@ -148,9 +148,9 @@ picks one from your GPU and your machine at startup and logs the choice
 | preset | for | what it gives up |
 |---|---|---|
 | `minimal` | the oldest supported GPUs (GeForce 600/700, Radeon HD 7000, Intel HD Graphics 500-era) on a dual-core with 4 GB | 5x5 regions streamed (1920 view), 3D at 50% resolution, model and ground textures at a quarter, trees and grass end at 800 and half of them are left out, smaller props culled sooner, no rim light or metallic sheen, 4 dungeon lights, and everything `low` gives up |
-| `low` | old discrete cards, or any GPU on a dual-core or 4 GB machine | 7x7 regions streamed (2880 view), short fog, no MSAA/FXAA/bloom, low water, 3D at 75% resolution, trees and grass end at 1200 and 30% of them are left out, model and ground textures at half resolution, distant terrain at a quarter and a sixteenth of its triangles, no rim light or metallic sheen, departed areas freed after 10 s |
+| `low` | old discrete cards, or any GPU on a dual-core or 4 GB machine | 7x7 regions streamed (2880 view), short fog, no MSAA, edge smoothing or bloom, low water, 3D at 75% resolution, trees and grass end at 1200 and 30% of them are left out, model and ground textures at half resolution, distant terrain at a quarter and a sixteenth of its triangles, no rim light or metallic sheen, departed areas freed after 10 s |
 | `medium` | integrated GPUs | 3840 view, no MSAA/bloom, low water, trees and grass end at 2000, coarser distant terrain |
-| `high` | discrete GPUs | nothing of the original look: single-sampled with FXAA, as the original presents (4x MSAA is `ultra`'s) |
+| `high` | discrete GPUs | nothing of the original look: single-sampled, as the original presents, with a smoothing pass over it (4x MSAA is `ultra`'s) |
 | `ultra` | strong machines, never picked automatically | draws further than the original (7680, 11x11 regions) |
 
 `auto` reads the GPU's type, and its name for the generations in the first row:
@@ -175,6 +175,25 @@ choice made there is saved in `user_settings.yaml` and wins over
 `config.yaml`, the same as the original's own options file. The keys a preset controls are
 commented out in `config.example.yaml`, with notes on what each costs.
 
+How the client looks is a second choice, next to how much the machine can carry:
+
+```yaml
+style: original   # or modern, the default
+```
+
+`modern` is our own look: rim light, tonemapping, SMAA instead of FXAA on
+`high` and `ultra`, snow that settles, windows that fade. `original` takes these additions away and draws the text with the UI face of
+your own `Media.pk2`. Each style is a list of keys
+(`client/src/plugins/config/styles/`), and a key you set in `config.yaml` wins over
+it. A `config.yaml` copied from an older example sets several of these keys itself
+(`rim.enabled`, `sheen.shine_pow`, `weather`, `fireworks`, `window_fades`,
+`toast_original_warning_color`, `hide_statup_when_empty`, `show_masteries`,
+`soft_transitions`, `in_background`, `call_sounds`, `pitch_spread`,
+`ambience_fades`, `own_cues`, `pk2_faces`): delete those lines, or the style cannot
+change them. The options window's Video tab has the same choice as the row
+"Style (openroad)"; it is saved in `user_settings.yaml` and wins over `config.yaml`.
+Both take effect at the next start.
+
 Every preset also runs a sharpening pass over the 3D view. It gives back the
 drawing that edge smoothing and a reduced render resolution take away, so it is
 strongest in `low`. The original client has no such pass, so if you want the
@@ -196,6 +215,18 @@ graphics:
 On a card with 1-2 GB of memory, `graphics.texture_detail: half` (or
 `quarter`) uploads model and ground textures one (or two) mip levels down; the
 HUD stays sharp. It needs a restart.
+
+`graphics.edge_smoothing` is `"off"`, `fxaa` or `smaa`; it replaces the key `fxaa`, which
+an older `config.yaml` may still have and which does nothing now.
+
+`graphics.picture` sets the brightness, contrast and saturation of the world, 0.5 to
+1.5 each; the windows and the HUD keep their colours. The Video options have a row for
+each, and they apply at once.
+
+The client waits for the display (VSync, `window_settings.present_mode`) and draws 30
+frames per second in the background. A `config.yaml` copied from an older example sets
+`present_mode: immediate` and `unfocused_fps_limit: 0` itself: delete those lines to get
+this.
 
 The view settings apply while the game runs. So do `window_settings.fps_limit` and
 `unfocused_fps_limit`, which cap the frame rate. An uncapped old laptop runs hot
@@ -260,8 +291,7 @@ Until a size is chosen, the pane shows the size the window has.
 
 | Symptom | Cause |
 |---|---|
-| Exits immediately, message about a PK2 key | no `pk2:` block in `config.yaml` and no `SRO_PK2_KEY`/`SRO_PK2_SALT` |
-| `failed to open archive …` | one of the five PK2 files is missing from the folder it resolved to |
+| A small window "OpenRoad cannot start" | `config.yaml`, one of the five PK2 files or the key is missing or does not fit; the window says which, where it looked and what to do |
 | Loading screen forever, log says `Path not found: …/assets/fonts/…` | started from a directory that has no `assets/` — `cd` into the unzipped folder |
 | `internal error: entered unreachable code` | a `config.yaml` from an older version; start again from `config.example.yaml` |
 | Starts, but a few frames per second | no working Vulkan driver, so rendering fell back to the CPU |
@@ -271,6 +301,11 @@ Until a size is chosen, the pane shows the size the window has.
 The client writes what it resolved to the log on startup — the PK2 directory and
 the cutscene it picked are both printed there, which is usually enough to tell a
 path problem from a data problem.
+
+### Pictures of the game
+
+Print Screen saves what you see as a JPEG in `screenshots/`, next to `config.yaml`,
+named by the time in UTC. A line in the system messages says where it is.
 
 ### When the client crashes
 

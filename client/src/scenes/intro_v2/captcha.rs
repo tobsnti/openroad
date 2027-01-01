@@ -373,8 +373,10 @@ pub fn focus_captcha_input(
 /// mechanism: `bevy_ui_widgets`' button already handles Enter when the *button*
 /// holds focus, so the only gap is Enter while the caret is in the edit row,
 /// which is where a code is actually typed. It goes through `Activate` on the
-/// real Confirm button so the send, the sound and the "window stays up until
-/// the server answers" rule all stay in the one observer the mouse uses.
+/// real Confirm button so the send and the "window stays up until the server
+/// answers" rule stay in the one observer the mouse uses. It makes no click:
+/// the original's code box confirms on Enter without pressing its button
+/// [F OpenVSRO, e404152d5].
 ///
 /// The guard is the focus itself: only a caret sitting in `CaptchaInput`
 /// submits, so Enter on some other focused widget still does that widget's own
@@ -469,8 +471,8 @@ mod test {
     }
 
     /// Enter in the code field activates the *real* Confirm button, so the
-    /// send, the sound and "the window stays up until the server answers" all
-    /// stay in the one observer the mouse uses.
+    /// send and "the window stays up until the server answers" stay in the one
+    /// observer the mouse uses.
     #[test]
     fn enter_in_the_code_field_activates_the_confirm_button() {
         let (mut app, _input, confirm) = enter_app();
@@ -687,27 +689,29 @@ mod test {
         assert_eq!(wrong_attempt_line("%d out of %d", &rejection), "6 out of 1");
     }
 
-    /// Confirm clicks once, as every button does through `UiSound`, by the
-    /// mouse and by Enter in the code field. It used to spawn its own click
-    /// next to that one.
+    /// Confirm clicks once by the mouse, as every button does through
+    /// `UiSound` (it used to spawn its own click next to that one), and not by
+    /// Enter in the code field, which presses no button (`sro_ui::sound`).
     #[test]
-    fn confirming_clicks_once() {
+    fn confirming_clicks_once_by_the_mouse_and_not_by_enter() {
         use bevy::ecs::message::Messages;
+        use bevy::ui_widgets::{Button, ButtonPlugin};
         use sro_ui::sound::{UiSound, UiSoundPlugin};
 
         use crate::net::connection::{GatewayConnection, SilkroadConnection};
+        use crate::plugins::hud::window_smoke::click;
 
         let mut app = App::new();
-        app.add_plugins(UiSoundPlugin)
+        app.add_plugins((ButtonPlugin, UiSoundPlugin))
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<InputFocus>()
             .add_systems(Update, (focus_captcha_input, confirm_captcha_on_enter));
-        // what `wire_captcha` leaves on the field and the button
+        // what the window and `wire_captcha` leave on the field and the button
         app.world_mut()
             .spawn((CaptchaInput, EditableText::new("abc")));
         let confirm = app
             .world_mut()
-            .spawn(CaptchaConfirmButton)
+            .spawn((Button, CaptchaConfirmButton))
             .observe(send_the_code)
             .id();
         // a live gateway, so the code is sent and the observer runs to its end
@@ -721,12 +725,11 @@ mod test {
             let spawned = world.query::<&AudioPlayer>().iter(world).count();
             asked + spawned
         };
-        app.world_mut().trigger(Activate { entity: confirm });
-        app.world_mut().flush();
+        click(&mut app, confirm);
         assert_eq!(clicks(&mut app), 1, "by the mouse");
 
         press_enter(&mut app);
-        assert_eq!(clicks(&mut app), 1, "by Enter in the code field");
+        assert_eq!(clicks(&mut app), 0, "by Enter in the code field");
     }
 
     /// Our layout file builds without the player's data: section `MainBox`

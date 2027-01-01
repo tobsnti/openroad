@@ -23,9 +23,8 @@ use super::{CosEntity, CosOwner};
 ///
 /// It is the runtime placeholder, not merely a window default: the info page
 /// defaults its name plate to it (`docs/re/systems/pet-growth-cos.md` §4), and
-/// the string is referenced from `FUN_008aa340`
-/// (`docs/re/net/inbound/pet-cos.md` §0x30C9) — the handler that also processes
-/// renames.
+/// the string is referenced from the `0x30C9` handler
+/// (`docs/re/net/inbound/pet-cos.md` §0x30C9), which also processes renames.
 pub const COS_NO_NAME_KEY: &str = "UIIT_STT_COSNEWUI_TITLE";
 
 /// What to call a pet: the name its owner gave it, else the localized
@@ -75,8 +74,8 @@ pub fn spawn_cos_entity(
     let row = char_data.get(&(params.ref_id as i32))?;
     // A pet is a *named* thing, so an unnamed one reads "No name" rather than
     // falling back to its species. The kinds that cannot be named carry no name
-    // field on the wire at all (`FUN_009a1900` gates it on `kind in {2,3}`), so
-    // they keep the localized model name.
+    // field on the wire at all (the original reads it for `kind in {2,3}` only),
+    // so they keep the localized model name.
     // The pet of a suit comes without its name, and is called by its species
     // [F OpenVSRO, e404152d5].
     let has_name = params.kind.is_pet() && params.suit.is_none();

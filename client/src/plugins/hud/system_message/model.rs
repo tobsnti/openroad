@@ -17,6 +17,8 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
+use crate::plugins::settings::options::MessageFilter;
+
 /// How many lines are kept [F OpenVSRO, e404152d5].
 pub const SYSTEM_MESSAGE_HISTORY_CAP: usize = 100;
 
@@ -72,6 +74,13 @@ impl SystemMessageClass {
 pub struct SystemMessageLine {
     pub class: Option<SystemMessageClass>,
     pub text: String,
+}
+
+impl SystemMessageLine {
+    /// Whether the filter lets it into the window.
+    pub fn passes(&self, filter: &MessageFilter) -> bool {
+        self.class.is_none_or(|class| filter.0[class as usize])
+    }
 }
 
 /// The scrollback. A resource for the same reason chat's is: the feed systems

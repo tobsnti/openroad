@@ -1,6 +1,5 @@
 use std::f32::consts::PI;
 
-use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::math::{EulerRot, Quat};
@@ -9,6 +8,7 @@ use serde_derive::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::util::mesh::mirrored;
+use crate::util::region::{region_id, REGION_SIZE};
 
 #[derive(TypePath, Asset, Serialize, Deserialize, Default, Debug, Clone)]
 pub struct CharSelectScene {
@@ -20,12 +20,13 @@ pub struct CharSelectScene {
     char_end_turn: f32,
     row_camera: Vec<FlightKey>,
     region_camera: Vec<FlightKey>,
-    create_camera_transforms: Vec<CameraKeyframe>,
     /// The table with its map, and what only lies on it.
     pub region_props: Vec<StageModel>,
     pub region_lizard: StageModel,
     pub region_china: StageIdol,
     pub region_europe: StageIdol,
+    pub creation_china: CreationPlace,
+    pub creation_europe: CreationPlace,
 }
 
 /// A model of the stage: its place in the region of `cam_base`, and its turn
@@ -42,6 +43,25 @@ pub struct StageModel {
 pub struct StageIdol {
     pub idol: StageModel,
     look_at: Vec3,
+}
+
+/// Where the world is seen from while a character is made.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+pub struct CreationPlace {
+    region: (u8, u8),
+    point: Vec3,
+}
+
+impl CreationPlace {
+    pub fn region(&self) -> u16 {
+        region_id(self.region.0, self.region.1)
+    }
+
+    /// The place in SRO space, which mirrors X.
+    pub fn sro(&self) -> Vec3 {
+        let corner = Vec3::new(self.region.0.into(), 0.0, self.region.1.into()) * REGION_SIZE;
+        (corner + self.point) * Vec3::new(-1.0, 1.0, 1.0)
+    }
 }
 
 /// Where the camera looks, from what side, and how far it stands off. The angles
@@ -125,6 +145,11 @@ impl CharSelectScene {
     pub fn cam_base(&self) -> Vec3 {
         self.cam_base * Vec3::new(1920.0, 0.0, 1920.0)
     }
+    /// The region the lineup stands in.
+    pub fn stage_region(&self) -> u16 {
+        region_id(self.cam_base.x as u8, self.cam_base.z as u8)
+    }
+
     pub fn char_start_offset(&self) -> Vec3 {
         self.char_start_offset
     }
@@ -180,16 +205,6 @@ impl CharSelectScene {
     pub fn region_flight(&self, origin: Vec3) -> Vec<FlightKey> {
         self.flight(&self.region_camera, origin)
     }
-
-    /// Held camera pose of the character-creation stage: the last (typically
-    /// only) keyframe of `create_camera_transforms`. A single keyframe cannot
-    /// form a tween, so creation sets this pose directly instead of replaying
-    /// the char-select fly-in.
-    pub fn create_camera_pose(&self, origin: Vec3) -> Option<(Vec3, Quat)> {
-        self.create_camera_transforms
-            .last()
-            .map(|kf| (kf.translation(origin), kf.rotation_without_y_offset()))
-    }
 }
 
 #[cfg(test)]
@@ -239,6 +254,16 @@ mod tests {
             assert!(ahead.length() < 3.0, "{ahead}");
             assert!(ahead.normalize().dot(*camera.forward()) > 0.8, "{ahead}");
         }
+    }
+
+    #[test]
+    fn each_people_has_its_own_place_for_the_creation() {
+        let scene = shipped();
+        assert_eq!(scene.stage_region(), 0x6951);
+        assert_eq!(scene.creation_china.region(), 0x62A8);
+        assert_eq!(scene.creation_europe.region(), 0x694F);
+        let place = scene.creation_europe.sro();
+        assert_eq!(place, Vec3::new(-152_015.0, 140.0, 203_060.0));
     }
 
     #[test]

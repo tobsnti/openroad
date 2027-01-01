@@ -69,8 +69,8 @@ pub fn mouse_slot_key(mut pressed: MessageReader<KeyActionPressed>) -> bool {
     pressed.read().any(|press| press.is(MOUSE_SLOT_KEY))
 }
 
-/// The button of the mouse's slot went down: the right one, or the wheel where
-/// the right one turns the camera.
+/// The button of the mouse's slot went down: the right one, or a click of the
+/// wheel where the right one turns the camera.
 pub fn mouse_slot_button(
     buttons: Res<ButtonInput<MouseButton>>,
     config: Res<ClientConfig>,

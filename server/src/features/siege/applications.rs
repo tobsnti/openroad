@@ -14,7 +14,7 @@ use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
 use super::{
-    calendar, cave, forge, guards, helpers, holder, holds, kin, leads, structures, taxes,
+    calendar, cave, forge, greeting, guards, helpers, holder, holds, kin, leads, structures, taxes,
     tell_everybody, upgrade, winch,
 };
 use crate::clock::{civil_time, unix_now};
@@ -194,6 +194,20 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
         SiegeAsk::RemoveBarricade { fortress_id } => {
             let done = winch::take_down(world, uid, npc, fortress_id);
             answer(world, session, 23, done);
+        }
+        SiegeAsk::Greeting { fortress_id } => {
+            let greeting = greeting::show(world, uid, npc, fortress_id);
+            answer(world, session, 25, greeting);
+        }
+        SiegeAsk::SetGreeting { fortress_id, text } => {
+            let is_new = greeting::write(world, uid, npc, fortress_id, text);
+            if is_new != Ok(false) {
+                answer(world, session, 26, is_new.map(|_| SiegeDone::GreetingSet));
+            }
+        }
+        SiegeAsk::PointHistory { fortress_id } => {
+            let spent = greeting::points(world, uid, npc, fortress_id);
+            answer(world, session, 27, spent);
         }
         SiegeAsk::Cave { fortress_id } => {
             let done = cave::show(world, uid, npc, fortress_id);

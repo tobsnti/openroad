@@ -99,14 +99,14 @@ fn a_player_is_selected() {
     let mut selected = |unique_id: u32| {
         send(&mut world, ada, SelectEntityRequest { unique_id });
         let told = frames(&mut world, ada);
-        assert_eq!(world.selected(ada) == Some(unique_id), !told.is_empty());
+        assert_eq!(world.selected(ada) == Some(unique_id), told[0].1[0] == 1);
         told
     };
     for (uid, tail) in [(bela, &[1, 5, 4][..]), (own, &[][..])] {
         let answer = [&[1], &uid.to_le_bytes()[..], tail].concat();
         assert_eq!(selected(uid), [(0xB045, answer)]);
     }
-    assert_eq!(selected(cem), []);
+    assert_eq!(selected(cem), [(0xB045, vec![2, 3, 0])]);
 }
 
 /// A player says which job it wears the suit of, and how far it came in that: one that has

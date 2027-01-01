@@ -14,8 +14,9 @@
 //! `docs/re/systems/gameinvite-0x3080-assembly.md` §8.3), the **exchange arm**
 //! (`type` 1), whose continuation now exists: accepting it makes the server
 //! send 0x3085 and `hud::exchange` takes over from there (#99/#36), the
-//! **resurrection arm** (`type` 4), the **guild arm** (`type` 5), the **union
-//! arm** (`type` 6) and the **academy arm** (`type` 9). All answer yes with
+//! **resurrection arm** (`type` 4, and 8 for one in the form of a beast), the
+//! **guild arm** (`type` 5), the **union arm** (`type` 6) and the **academy
+//! arm** (`type` 9). All answer yes with
 //! `01 01`, and no with `01 00`, both `[V]` (§2), but for the party arms, the
 //! guild arm, the union arm and the academy arm, which decline with a code of
 //! their own.
@@ -77,7 +78,7 @@ use packets::agent::guild::GuildJoinAck;
 use packets::agent::ingame::{
     InvitePetition, InviteResponse, PARTY_CREATION_REFUSED, PARTY_JOIN_REFUSED, PETITION_ACADEMY,
     PETITION_EXCHANGE, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION,
-    PETITION_PARTY_INVITATION, PETITION_RESURRECTION, PETITION_UNION,
+    PETITION_PARTY_INVITATION, PETITION_REBIRTH, PETITION_RESURRECTION, PETITION_UNION,
 };
 use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
@@ -111,7 +112,7 @@ use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::net::job::JobAction;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::{plain_text, ClientUiStrings, Tables};
 
 /// `Section = Create` authors the family's interior as `16,40,284,122`; the
 /// shared plate insets are 16/40/16, so the plate is 316x178. Derived rather
@@ -126,6 +127,8 @@ const BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 284.0, 122.0);
 const MESSAGE_Y: f32 = 52.0;
 const MESSAGE_W: f32 = 240.0;
 const MESSAGE_LINE_H: f32 = 14.0;
+/// How many lines stand above the buttons before the box has to grow.
+const LINES_THAT_FIT: usize = 3;
 /// `GDR_SIMPLE_BTN_OK` `72,99,76,24` / `GDR_SIMPLE_BTN_CANCEL` `152,99,76,24`.
 const YES_RECT: (f32, f32, f32, f32) = (72.0, 99.0, 76.0, 24.0);
 const NO_RECT: (f32, f32, f32, f32) = (152.0, 99.0, 76.0, 24.0);
@@ -175,12 +178,6 @@ const PARTY_ASK: (&str, &str) = ("UIIT_STT_PARTY_PROPOSAL_ASK", "Accept party in
 /// file builds (`MSGBOX_ASK`) and the numeric suffix is the line order, which
 /// is what makes this arm three lines; none of the three carries a `%s`, so it
 /// names nobody — the same reason the exchange arm does not.
-///
-/// The one other `MSGBOX_ASK` resurrection body in the data,
-/// `UIIT_MSG_MSGBOX_ASK_REBIRTH_MUTATION` (L2103, beast-form, one row with its
-/// own markup), is **not** used: nothing in the petition distinguishes the two
-/// offers (`setup` is party-only, §1), so picking between them would be
-/// invented.
 const RESURRECTION_LINES: [(&str, &str); 3] = [
     (
         "UIIT_MSG_MSGBOX_ASK_SKL_RESURRECTION_0",
@@ -195,6 +192,13 @@ const RESURRECTION_LINES: [(&str, &str); 3] = [
         "Will you resurrect yourself to continue the adventure?",
     ),
 ];
+/// The same of who is raised in the form of a beast, one row with marks of its own.
+const REBIRTH_ASK: (&str, &str) = (
+    "UIIT_MSG_MSGBOX_ASK_REBIRTH_MUTATION",
+    "Someone is trying to resurrect you in a beast form.<br><br>\
+     This form has a side effect of weak<br>basic attacks and great defense increase<br>\
+     and great reduction of HP and MP.<br><br>Resurrect and restart adventure?",
+);
 /// The question into a guild: who asks, and into which [F OpenVSRO, e404152d5].
 const GUILD_WHO: (&str, &str) = (
     "UIIT_MSG_GUILD_JOIN_REQUEST",
@@ -329,12 +333,17 @@ impl Question {
                 PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION => {
                     (CONFIRMATION, ACCEPT_OR_REFUSE)
                 }
-                PETITION_RESURRECTION | PETITION_GUILD => (AGREEMENT, YES_OR_NO),
+                PETITION_RESURRECTION | PETITION_REBIRTH | PETITION_GUILD => (AGREEMENT, YES_OR_NO),
                 PETITION_UNION => (INTO_A_UNION, YES_OR_NO),
                 _ => (CONFIRMATION, YES_OR_NO),
             },
             _ => (CONFIRMATION, YES_OR_NO),
         }
+    }
+
+    /// Whether another player asks, rather than the player itself.
+    pub fn is_a_call(&self) -> bool {
+        matches!(self, Question::Invite(_) | Question::Friend(_))
     }
 
     /// Whether its box goes by itself. The one about a trade waits for 0x3088.
@@ -408,6 +417,7 @@ fn opens_a_box(petition: u8) -> bool {
             | PETITION_PARTY_INVITATION
             | PETITION_EXCHANGE
             | PETITION_RESURRECTION
+            | PETITION_REBIRTH
             | PETITION_GUILD
             | PETITION_UNION
             | PETITION_ACADEMY
@@ -531,12 +541,11 @@ pub fn next_question(time: Res<Time>, mut questions: Questions) {
     }
 }
 
-/// The rows of `textuisystem.txt` that a question consists of.
-fn rows(lines: &[(&str, &str)], ui: &ClientUiStrings) -> Vec<String> {
-    lines
-        .iter()
-        .map(|(key, fallback)| ui.get_or(key, fallback).to_string())
-        .collect()
+/// The lines of the rows of `textuisystem.txt` that a question consists of.
+fn rows(rows: &[(&str, &str)], ui: &ClientUiStrings) -> Vec<String> {
+    let text = |(key, fallback): &(&str, &str)| plain_text(ui.get_or(key, fallback));
+    let text = rows.iter().map(text).collect::<Vec<_>>().join("\n");
+    text.lines().map(str::to_string).collect()
 }
 
 /// The party arm's body, as the lines the box stacks.
@@ -619,6 +628,7 @@ pub fn sync_petition_dialog(
         Question::Invite(petition) => match petition.petition {
             PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
             PETITION_RESURRECTION => rows(&RESURRECTION_LINES, &ui_strings),
+            PETITION_REBIRTH => rows(&[REBIRTH_ASK], ui_strings),
             PETITION_ACADEMY => {
                 let leader = petition.academy_text.as_deref();
                 academy::invitation(leader.unwrap_or(UNKNOWN_INVITER), ui_strings)
@@ -674,6 +684,9 @@ pub fn sync_petition_dialog(
     let (title, [yes, no]) = asked.head();
     let wider = asked.wider();
     let width = PLATE.0 + wider;
+    // As the original's, which grows to its text as well [F OpenVSRO, e404152d5].
+    let taller = MESSAGE_LINE_H * lines.len().saturating_sub(LINES_THAT_FIT) as f32;
+    let height = PLATE.1 + taller;
     let (bg_x, bg_y, bg_w, bg_h) = BG_RECT;
 
     let text_font = TextFont {
@@ -695,10 +708,10 @@ pub fn sync_petition_dialog(
         ))
         .with_children(|scrim| {
             scrim
-                .spawn((modal_plate_node(width, PLATE.1, hud_scale()),))
+                .spawn((modal_plate_node(width, height, hud_scale()),))
                 .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, width, PLATE.1, hud_scale());
-                    let ground = (bg_x, bg_y, bg_w + wider, bg_h);
+                    spawn_modal_frame(plate, &asset_server, width, height, hud_scale());
+                    let ground = (bg_x, bg_y, bg_w + wider, bg_h + taller);
                     plate.spawn(box_ground(&asset_server, ground, hud_scale()));
 
                     for (index, line) in lines.iter().enumerate() {
@@ -726,7 +739,7 @@ pub fn sync_petition_dialog(
                             Button,
                             Hovered::default(),
                             answer,
-                            plate_node((x + wider / 2.0, y, w, h)),
+                            plate_node((x + wider / 2.0, y + taller, w, h)),
                             ImageNode {
                                 image: asset_server.load(format!("{ART}ifcommon/com_button.ddj")),
                                 image_mode: NodeImageMode::Stretch,
@@ -1194,6 +1207,7 @@ mod test {
         }
         for arm in [
             PETITION_RESURRECTION,
+            PETITION_REBIRTH,
             PETITION_GUILD,
             PETITION_UNION,
             PETITION_ACADEMY,
@@ -1280,9 +1294,9 @@ mod test {
                 "line two".to_string()
             ]
         );
-        // three lines is the geometry's maximum, and the arm names nobody:
+        // the box does not grow for them, and the arm names nobody:
         // none of the three rows carries a %s (unlike the party arm's first).
-        assert_eq!(RESURRECTION_LINES.len(), 3);
+        assert_eq!(RESURRECTION_LINES.len(), LINES_THAT_FIT);
         for (_, fallback) in RESURRECTION_LINES {
             assert!(!fallback.contains("%s"), "{fallback:?}");
         }
@@ -1403,6 +1417,35 @@ mod test {
             app.world().resource::<PendingPetition>().0.is_none(),
             "the answer must clear the pending petition"
         );
+        assert_eq!(open_dialogs(&mut app), 0, "the box stayed open after Yes");
+    }
+
+    /// The question to who is raised in the form of a beast is one row of seven lines, two of
+    /// them empty. The box grows, so that its buttons stand below the last.
+    #[test]
+    fn the_box_grows_with_its_lines() {
+        let mut app = petition_app();
+        app.world_mut()
+            .write_message(petition(PETITION_REBIRTH, None));
+        app.update();
+
+        let px = |value| match value {
+            Val::Px(px) => px,
+            other => panic!("{other:?} is not in pixels"),
+        };
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &Node)>();
+        let last = texts
+            .iter(world)
+            .find(|(text, _)| text.0 == "Resurrect and restart adventure?");
+        let (_, last) = last.expect("the last line of the row");
+        let ends = px(last.top) + px(last.height);
+        let mut buttons = world.query_filtered::<&Node, With<PetitionAnswer>>();
+        let tops: Vec<f32> = buttons.iter(world).map(|node| px(node.top)).collect();
+        assert_eq!(tops.len(), 2);
+        assert!(tops.iter().all(|top| *top >= ends), "{tops:?} {ends}");
+
+        press(&mut app, PetitionAnswer::Accept);
         assert_eq!(open_dialogs(&mut app), 0, "the box stayed open after Yes");
     }
 

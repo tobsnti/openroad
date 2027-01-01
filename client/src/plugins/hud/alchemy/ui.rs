@@ -81,8 +81,10 @@ use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
+use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
 
 /// `GDR_ALCHEMYBOX_DRAG` is `10,0,355,42`: the top 42 units of the window are
@@ -355,11 +357,6 @@ pub(super) const TEXT_FONT_SIZE: f32 = font_index_px(0);
 /// [`PML_TEXT_COLOR`]: the two differ because their backgrounds differ.
 pub(super) const PAGE_TEXT_COLOR: Color = Color::srgb_u8(230, 226, 214);
 
-/// Default position: the registry's `595,262` on the vanilla 1024x768 screen,
-/// expressed as our right/top anchor — `1024 - (595 + 376) = 53`.
-const WINDOW_RIGHT: f32 = 53.0;
-const WINDOW_TOP: f32 = 262.0;
-
 #[derive(Component)]
 pub struct AlchemyWindowRoot;
 
@@ -389,7 +386,7 @@ pub struct AlchemyPageTab {
 #[allow(clippy::too_many_arguments)]
 pub fn sync_alchemy_window(
     state: Res<AlchemyState>,
-    existing: Query<(Entity, &Node), With<AlchemyWindowRoot>>,
+    existing: Query<Entity, With<AlchemyWindowRoot>>,
     inventories: Query<Ref<Inventory>, With<Player>>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -406,12 +403,7 @@ pub fn sync_alchemy_window(
     if !state.is_changed() && !recount {
         return;
     }
-    // a placement rebuilds the window — keep a dragged position
-    let mut anchor = (WINDOW_RIGHT, WINDOW_TOP);
-    for (entity, node) in existing.iter() {
-        if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
-            anchor = (right, top);
-        }
+    for entity in &existing {
         commands.entity(entity).insert(AlchemyClosing);
     }
     if !state.open {
@@ -430,10 +422,15 @@ pub fn sync_alchemy_window(
         camera,
         ui_strings.get_or("UIIT_CTL_ALCHEMYBOX", "Alchemy"),
         (CONTENT_W, CONTENT_H),
-        anchor,
+        default(),
         s,
     );
-    commands.entity(window.root).insert(AlchemyWindowRoot);
+    // At the left like a shop: the materials are dragged out of the bag at the right.
+    commands.entity(window.root).insert((
+        AlchemyWindowRoot,
+        PersistedWindow(WndPosSlot::AlchemyBox),
+        Stand::LeftMiddle,
+    ));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

@@ -1,6 +1,7 @@
 //! The guild's mercenaries: what a scroll calls, how long they stay, and where they are while
 //! their owner is not there.
 
+use packets::agent::cape::CapeRequest;
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::guild::GuildCreateRequest;
 use packets::agent::guild_leadership::GuildMasterTransferRequest;
@@ -21,6 +22,7 @@ use crate::features::testing::{
     character, enter, frames, npc, npc_row, on_store, opcodes, record, row, send, shard, steps,
     teleport, wire, MODEL,
 };
+use crate::outfit;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -214,6 +216,25 @@ fn a_scroll_is_refused_to_who_is_no_master_of_a_guild_of_level_3_or_has_the_wron
     raise_to(&mut world, uid, 3);
     assert_eq!(read(&mut world, hero, EUROPEAN_SLOT), [refused(0x18D2)]);
     assert!(soldiers(&world, uid).is_empty());
+    assert!(read(&mut world, hero, SLOT).len() > 1);
+    assert_eq!(soldiers(&world, uid).len(), 1);
+}
+
+/// Neither while Hero changes its cape or its suit, nor while it wears the cape.
+#[test]
+fn no_soldier_comes_to_who_wears_a_cape_or_is_at_a_change() {
+    let (mut world, [(hero, uid), ..]) = scene(3);
+    outfit::begin(&mut world, uid, outfit::SUIT, |_, _| {});
+    assert_eq!(read(&mut world, hero, SLOT), [refused(0x189D)]);
+    outfit::break_off(&mut world, uid);
+    let change = |world: &mut World, cape| {
+        send(world, hero, CapeRequest { cape });
+        assert_eq!(read(world, hero, SLOT), [refused(0x18AD)]);
+        steps(world, 301);
+    };
+    change(&mut world, 1);
+    assert_eq!(read(&mut world, hero, SLOT), [refused(0x18C8)]);
+    change(&mut world, 0);
     assert!(read(&mut world, hero, SLOT).len() > 1);
     assert_eq!(soldiers(&world, uid).len(), 1);
 }

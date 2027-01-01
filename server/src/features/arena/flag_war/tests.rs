@@ -6,6 +6,8 @@ use packets::agent::cape::CapeRequest;
 use packets::agent::flagwar::{FlagWarNotice, FlagWarOffer, FlagWarRequest, FlagWarUpdate};
 use packets::agent::guild_war::{GuildWarStartRequest, GuildWarTerms};
 use packets::agent::ingame::{CharacterDied, MovementRequest};
+use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
+use packets::agent::prelude::{ItemUseRequest, SelectEntityRequest};
 use packets::Packet;
 
 use super::rounds::{hurry, open, Rounds};
@@ -301,6 +303,50 @@ fn the_team_that_has_the_flag_at_the_end_wins() {
     seconds(&mut world, 60);
     assert_eq!(told(&mut world, *ada), [FlagWarUpdate::Ends]);
     assert_eq!(home(&mut world, *ada), (REGION, 1));
+}
+
+/// While Ada takes the flag, whatever her client asks for is refused. After that she may take off
+/// her sword again.
+#[test]
+fn who_takes_a_flag_does_nothing_else() {
+    let (mut world, [ours, _]) = two_against_two(refdata());
+    let (ada, _) = ours[0];
+    seconds(&mut world, 10);
+    let a = go(&mut world, ada, 992.0, -330.0);
+    let ask = |world: &mut World, request: Packet| {
+        frames(world, ada);
+        send(world, ada, request);
+        frames(world, ada)
+    };
+    let goes = MovementRequest::ToLocation {
+        region: CAVE,
+        x: 992,
+        y: 0,
+        z: -340,
+    };
+    let (slot, type_id) = (13, 0x08EC);
+    let sword = InventoryOperationRequest::Move(InventoryMoveRequest {
+        source: 6,
+        target: 13,
+        amount: 1,
+    });
+    let asked = [
+        (Packet::from(goes), None),
+        (ItemUseRequest::Simple { slot, type_id }.into(), None),
+        (sword.clone().into(), Some((0xB034, vec![2, 0x1D, 0x18]))),
+        (
+            SelectEntityRequest { unique_id: a }.into(),
+            Some((0xB045, vec![2, 0x06, 0x60])),
+        ),
+        (attack(a).into(), Some((0xB074, vec![3, 0, 0x04, 0x40]))),
+    ];
+    click(&mut world, ada, FLAG);
+    for (request, refused) in asked {
+        assert_eq!(ask(&mut world, request), Vec::from_iter(refused));
+    }
+    seconds(&mut world, 5);
+    let taken_off = (0xB034, vec![1, 0, 6, 13, 1, 0, 0]);
+    assert!(ask(&mut world, sword.into()).contains(&taken_off));
 }
 
 /// Who carries a flag has the buff of that within a second, and loses it as soon without one.

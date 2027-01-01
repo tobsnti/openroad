@@ -41,7 +41,9 @@ fn chance(quest: &Quest, monster: u32) -> f32 {
     let mut known = quest.drops.chances.iter();
     known
         .find(|(model, _)| *model == monster)
-        .map_or(CHANCE, |(_, chance)| *chance)
+        .map(|(_, chance)| *chance)
+        .or(quest.drops.others)
+        .unwrap_or(CHANCE)
 }
 
 /// What `monster`, which the character `killer` killed, drops for quests, and for who is next
