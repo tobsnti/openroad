@@ -1082,8 +1082,11 @@ impl Caster {
 
     /// On whom it casts a skill in this case, if that one is there.
     fn target(&self, uid: u32, skill: &Skill, case: Case) -> Option<ActionTarget> {
+        // The server says what it lacks before it looks at whom the skill is for.
+        let lacks = matches!(case, Case::Poor | Case::Misarmed);
         let case = match case {
-            Case::Poor | Case::Misarmed | Case::Resting => skill.whom(),
+            Case::Resting => skill.whom(),
+            _ if lacks => skill.whom(),
             case => case,
         };
         let friend = || self.who(Role::Friend).map(|(uid, _)| uid);
@@ -1094,8 +1097,8 @@ impl Caster {
                 return Some(ActionTarget::Ground { place });
             }
             Case::Own => Some(uid),
-            Case::Friend => friend().filter(|_| !self.dead),
-            Case::Dead => friend().filter(|_| self.dead),
+            Case::Friend => friend().filter(|_| lacks || !self.dead),
+            Case::Dead => friend().filter(|_| lacks || self.dead),
             Case::Foe => self.who(Role::Foe).map(|(uid, _)| uid),
             Case::Monster => self.monsters().first().copied(),
             _ => return Some(ActionTarget::None),
@@ -1138,5 +1141,366 @@ impl Caster {
         let much = other(&weapons[nth]);
         out.extend(much.map(|much| step(home(nth) + 1, OTHER_HAND, much)));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use packets::agent::ingame::{BuffAdd, EntityStateUpdate, LIFE_STATE_ALIVE, LIFE_STATE_DEAD};
+    use packets::agent::inventory::InventoryOperationResponse;
+
+    use super::*;
+
+    const SWORD: Weapon = Weapon {
+        kind: 2,
+        item: 71,
+        shield: Some(251),
+        arrows: None,
+    };
+    const BOW: Weapon = Weapon {
+        kind: 6,
+        item: 215,
+        shield: None,
+        arrows: Some(62),
+    };
+    /// The unique ids of those who stand around in these tests.
+    const CASTER: u32 = 1;
+    const FRIEND: u32 = 2;
+    const FOE: u32 = 3;
+    const MONSTER: u32 = 4;
+
+    fn rules() -> Rules {
+        let school = School {
+            mastery: 257,
+            model: 1907,
+            at: (24744, 280, 19, 1270),
+            weapon: vec![SWORD, BOW],
+        };
+        Rules {
+            level: 110,
+            strength: 6000,
+            intellect: 320,
+            potion: 16,
+            monster: 3954,
+            monsters: 1,
+            school: vec![school],
+        }
+    }
+
+    /// Skill data whose rows have nothing but zeros besides these columns.
+    fn data(rows: &[&[(usize, u32)]]) -> SkillData {
+        let line = |cells: &&[(usize, u32)]| {
+            let mut row = vec!["0".to_owned(); 120];
+            for (column, cell) in cells.iter() {
+                row[*column] = cell.to_string();
+            }
+            row.join("\t")
+        };
+        let lines: Vec<String> = rows.iter().map(line).collect();
+        SkillData::parse_shard(&lines.join("\n")).unwrap()
+    }
+
+    /// A skill that rests for a minute and costs 10 MP times its id.
+    fn skill(id: u32, on: &[Case]) -> Skill {
+        Skill {
+            id,
+            mp: 10 * id,
+            rests: Duration::from_secs(60),
+            aims: !on.is_empty(),
+            on: on.to_vec(),
+            ..Skill::default()
+        }
+    }
+
+    /// What the bots share if their school has these skills and everybody is there.
+    fn skills(known: &[Skill]) -> Arc<Skills> {
+        let mut skills = Skills::new(&rules(), &SkillData(HashMap::new()));
+        skills.known = vec![known.to_vec()];
+        let (region, x, _, z) = rules().school[0].at;
+        let mut seen = skills.seen();
+        for (role, uid) in ROLES.into_iter().zip([CASTER, FRIEND, FOE]) {
+            seen.players.insert(name(&role.user(257)), (uid, 100));
+        }
+        seen.monsters = vec![(MONSTER, place(region, x.into(), z.into()))];
+        drop(seen);
+        Arc::new(skills)
+    }
+
+    #[test]
+    fn who_casts_has_the_highest_rank_that_its_level_allows() {
+        let row = |id, group, rank, activity, mastery, level, tab| {
+            [
+                (1, id),
+                (2, group),
+                (7, rank),
+                (8, activity),
+                (34, mastery),
+                (36, level),
+                (57, tab),
+            ]
+        };
+        let rows = [
+            row(10, 1, 1, 2, 257, 1, 0),
+            row(11, 1, 2, 2, 257, 110, 0),
+            row(12, 1, 3, 2, 257, 111, 0),
+            row(20, 2, 1, 0, 257, 1, 0),
+            row(30, 3, 1, 2, 257, 1, 255),
+            row(40, 4, 1, 2, 258, 1, 0),
+            row(50, 5, 1, 1, 257, 1, 0),
+        ];
+        let rows: Vec<&[(usize, u32)]> = rows.iter().map(|row| &row[..]).collect();
+        let known = known(&data(&rows), 257, 110);
+        let ids: Vec<u32> = known.iter().map(|skill| skill.id).collect();
+        assert_eq!(ids, [11, 50]);
+    }
+
+    #[test]
+    fn a_blow_has_to_work_on_monsters_and_foes_and_on_nobody_else() {
+        // It wants a target, a sword and 60 MP and rests for 5 s.
+        let row = [
+            (1, 9),
+            (14, 5000),
+            (22, 1),
+            (29, 1),
+            (30, 1),
+            (50, 2),
+            (51, 255),
+            (53, 60),
+        ];
+        let blow = Skill::of(&data(&[&row]).0[&9]);
+        let due = |case: Case| (case, blow.due(case));
+        let cases = blow.cases(&[SWORD, BOW]).into_iter().map(due);
+        let all = [
+            (Case::Poor, Some(0x3004)),
+            (Case::Misarmed, Some(0x300D)),
+            (Case::Nobody, Some(0x3006)),
+            (Case::Own, Some(0x3006)),
+            (Case::Friend, Some(0x3006)),
+            (Case::Monster, None),
+            (Case::Foe, None),
+            (Case::Resting, Some(0x3005)),
+        ];
+        assert_eq!(cases.collect::<Vec<_>>(), all);
+        // Without another weapon it is never cast with the wrong one.
+        assert!(!blow.cases(&[SWORD]).contains(&Case::Misarmed));
+    }
+
+    #[test]
+    fn a_try_counts_once_the_server_has_answered() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let asked = Cast::new(start, 0, Case::Own, ActionTarget::None);
+        assert_eq!(asked.verdict(after(3_999)), None);
+        assert_eq!(asked.verdict(after(4_000)), Some(Verdict::Silent));
+        let refused = Cast {
+            refused: Some(WRONG_TARGET),
+            ..asked.clone()
+        };
+        assert_eq!(refused.verdict(start), Some(Verdict::Refused(0x3006)));
+        let found = Found {
+            hurt: 7,
+            ..Found::default()
+        };
+        let over = Cast {
+            begun: true,
+            ended: Some(after(5_000)),
+            found,
+            ..asked
+        };
+        assert_eq!(over.verdict(after(5_799)), None);
+        assert_eq!(over.verdict(after(5_800)), Some(Verdict::Works(found)));
+        assert!(Verdict::Works(found).is(None));
+        assert!(!Verdict::Works(Found::default()).is(None));
+    }
+
+    #[test]
+    fn a_bot_lays_away_what_it_holds_before_it_takes_another_weapon() {
+        let mut caster = Caster::new(skills(&[]), 0);
+        let steps = |moves: VecDeque<InventoryMoveRequest>| -> Vec<(u8, u8, u16)> {
+            let step = |one: InventoryMoveRequest| (one.source, one.target, one.amount);
+            moves.into_iter().map(step).collect()
+        };
+        assert_eq!(steps(caster.change(0)), [(13, 6, 1), (14, 7, 1)]);
+        caster.holds = Some(0);
+        let to_the_bow = [(7, 14, 1), (6, 13, 1), (15, 6, 1), (16, 7, 250)];
+        assert_eq!(steps(caster.change(1)), to_the_bow);
+        (caster.holds, caster.arrows) = (Some(1), 240);
+        assert_eq!(steps(caster.change(0))[0], (7, 16, 240));
+    }
+
+    #[test]
+    fn the_world_has_three_characters_for_a_school_and_its_monsters() {
+        let people = rules().people(&SkillData(HashMap::new()));
+        let people: HashMap<String, Value> = people.into_iter().collect();
+        assert_eq!(rules().crowd(), (3, "skill".to_owned()));
+        for end in ["a", "b", "c"] {
+            let user = format!("skill257{end}");
+            assert_eq!(people[&format!("konto_{user}")]["name"], user);
+            let figure = &people[&format!("charakter_{user}")];
+            assert_eq!(figure["name"], format!("Skill257{end}"));
+        }
+        assert_eq!(people["mobs"].as_array().map(Vec::len), Some(1));
+        let bag = people["charakter_skill257a"]["tasche"].as_array().unwrap();
+        let slots: Vec<(&Value, &Value)> = bag.iter().map(|it| (&it["fach"], &it["ref"])).collect();
+        let all = [(4, 16), (0, 71), (1, 251), (2, 215), (3, 62)];
+        assert_eq!(slots.len(), all.len());
+        assert!(slots
+            .iter()
+            .zip(all)
+            .all(|((slot, it), one)| **slot == one.0 && **it == one.1));
+    }
+
+    /// A server that keeps to the data, and what it knows of who casts.
+    #[derive(Default)]
+    struct Server {
+        mp: u32,
+        /// Where what it holds lay in the bag.
+        weapon: u8,
+        rests: HashMap<u32, Instant>,
+        friend_is_dead: bool,
+    }
+
+    impl Server {
+        fn bars(&self) -> Packet {
+            let bars = EntityBarsUpdate {
+                unique_id: CASTER,
+                source: 0,
+                flag: 2,
+                hp: None,
+                mp: Some(self.mp),
+                unknown16: None,
+                bad_status: None,
+                bad_status_levels: Vec::new(),
+            };
+            bars.into()
+        }
+
+        fn friend(&mut self, value: u8) -> Packet {
+            self.friend_is_dead = value == LIFE_STATE_DEAD;
+            let state = EntityStateUpdate {
+                unique_id: FRIEND,
+                kind: STATE_KIND_LIFE,
+                value,
+                unk_u8_00: None,
+            };
+            state.into()
+        }
+
+        fn answers(&mut self, now: Instant, skills: &[Skill], asked: Packet) -> Vec<Packet> {
+            match asked {
+                Packet::InventoryOperationRequest(InventoryOperationRequest::Move(step)) => {
+                    if step.target == HAND {
+                        self.weapon = step.source;
+                    }
+                    let moved = InventoryOperationResponse {
+                        result: 1,
+                        operation: None,
+                        error: None,
+                    };
+                    vec![moved.into()]
+                }
+                Packet::ItemUseRequest(_) => {
+                    self.mp = 100;
+                    vec![self.bars()]
+                }
+                Packet::ObjectActionRequest(ObjectActionRequest::Execute(
+                    ActionCommand::CastSkill {
+                        ref_skill_id,
+                        target,
+                    },
+                )) => {
+                    let skill = skills.iter().find(|skill| skill.id == ref_skill_id);
+                    self.casts(now, skill.unwrap(), target)
+                }
+                _ => Vec::new(),
+            }
+        }
+
+        fn casts(&mut self, now: Instant, skill: &Skill, target: ActionTarget) -> Vec<Packet> {
+            let case = match target {
+                ActionTarget::None => Case::Nobody,
+                ActionTarget::Ground { .. } => Case::Ground,
+                ActionTarget::Entity { unique_id } => match unique_id {
+                    CASTER => Case::Own,
+                    FRIEND if self.friend_is_dead => Case::Dead,
+                    FRIEND => Case::Friend,
+                    FOE => Case::Foe,
+                    _ => Case::Monster,
+                },
+            };
+            let weapon = if self.weapon == home(0) { SWORD } else { BOW };
+            let lacks = [
+                (
+                    self.rests.get(&skill.id).is_some_and(|until| now < *until),
+                    RESTS,
+                ),
+                (!skill.fits(&weapon), WRONG_WEAPON),
+                (self.mp < skill.mp, NO_MP),
+            ];
+            let lacks = lacks.into_iter().find(|(is, _)| *is).map(|(_, code)| code);
+            if let Some(error) = lacks.or(skill.due(case)) {
+                return vec![ObjectActionUpdate::Failure { error }.into()];
+            }
+            self.mp -= skill.mp;
+            self.rests.insert(skill.id, now + skill.rests);
+            let buff = BuffAdd {
+                unique_id: CASTER,
+                ref_skill_id: skill.id,
+                buff_instance_id: 0,
+                skill_fields: Bytes::new(),
+            };
+            let mut out = vec![
+                ObjectActionResponse::Started { queue_len: 1 }.into(),
+                buff.into(),
+                self.bars(),
+            ];
+            if case == Case::Dead {
+                out.push(self.friend(LIFE_STATE_ALIVE));
+            }
+            out.push(ObjectActionResponse::Ended { queue_len: 0 }.into());
+            out
+        }
+    }
+
+    #[test]
+    fn a_school_goes_through_every_case_of_its_skills() {
+        let all = [
+            Skill {
+                weapons: vec![SWORD.kind],
+                ..skill(1, &[Case::Monster, Case::Foe])
+            },
+            Skill {
+                weapons: vec![BOW.kind],
+                ..skill(2, &[Case::Monster])
+            },
+            skill(3, &[Case::Own, Case::Friend]),
+            skill(4, &[]),
+            skill(5, &[Case::Ground]),
+            skill(6, &[Case::Dead]),
+        ];
+        let skills = skills(&all);
+        let (mut caster, mut server) = (Caster::new(Arc::clone(&skills), 0), Server::default());
+        let mut now = Instant::now();
+        // Ten minutes, of which it stands still for its cape in the first 20 seconds.
+        for beat in 0..12_000 {
+            now += Duration::from_millis(50);
+            let asked = caster.next(now, CASTER, beat > 400, true);
+            let mut heard = asked.map_or(Vec::new(), |it| server.answers(now, &all, it));
+            if skills.seen().doomed.pop().is_some() {
+                heard.push(server.friend(LIFE_STATE_DEAD));
+            }
+            heard
+                .iter()
+                .for_each(|packet| caster.hears(now, CASTER, packet));
+        }
+        let came = skills.came.lock().unwrap();
+        for (at, skill) in all.iter().enumerate() {
+            for case in skill.cases(&[SWORD, BOW]) {
+                let verdict = came.get(&(0, at, case));
+                let right = verdict.is_some_and(|verdict| verdict.is(skill.due(case)));
+                assert!(right, "{} {case:?}: {verdict:?}", skill.id);
+            }
+        }
+        assert!(skills.troubles.lock().unwrap().is_empty());
     }
 }
