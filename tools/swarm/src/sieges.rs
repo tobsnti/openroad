@@ -291,10 +291,12 @@ impl Sieges {
                 fortress_id,
                 structures,
             } if fortress_id == rules.fortress => {
+                // Where nothing is built, it names nothing.
+                let places = rules.all().map(|its| (its.place, false));
                 let stand = structures
                     .iter()
                     .map(|one| (one.place, one.state == 0 && one.hp > 0));
-                known.stands = stand.collect();
+                known.stands = places.chain(stand).collect();
             }
             _ => {}
         }
