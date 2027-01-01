@@ -14,8 +14,8 @@
 //!
 //! Sources today are the player's [`ActiveBuffs`] component, the
 //! [`Stunned`]/[`Frozen`] status components, its [`AcademyPoints`], what its
-//! items set for a time ([`ItemEffects`]) and what the [`Missions`] of the server
-//! give — item-granted buffs have no item-use pipeline yet.
+//! items set for a time ([`ItemEffects`]), what the [`Missions`] of the server
+//! give and its [`WorldWaits`] — item-granted buffs have no item-use pipeline yet.
 //!
 //! Two visuals here are openroad conventions with no counterpart in the data:
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
@@ -37,6 +37,7 @@ use self::question::Question;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::FontAssets;
+use crate::features::forgotten_world::wait::{self, WorldWaits};
 use crate::features::missions::Missions;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
@@ -112,6 +113,8 @@ pub enum GaugeSource {
     ItemEffect(u32),
     /// What a mission of the whole server gives for a time (0x34F2), by its number.
     MissionReward(u32),
+    /// The wait until the player may go into other worlds of this group (0x320C).
+    WorldWait(u32),
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -145,6 +148,8 @@ pub struct BoardSignature {
     item_effects: Vec<u32>,
     /// By their numbers, those that run.
     mission_rewards: Vec<u32>,
+    /// By the groups of the worlds, those that run.
+    world_waits: Vec<u32>,
     /// Whether the numbers stand under the gauges.
     times: bool,
 }
@@ -194,13 +199,14 @@ pub fn update_magic_state_board(
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
-    (trade, consignment, points, tables, effects, missions, time): (
+    (trade, consignment, points, tables, effects, missions, waits, time): (
         Res<OwnTrade>,
         Res<Consignment>,
         Res<AcademyPoints>,
         Res<Tables>,
         Res<ItemEffects>,
         Res<Missions>,
+        Res<WorldWaits>,
         Res<Time>,
     ),
     roots: Query<Entity, With<MagicStateBoardRoot>>,
@@ -230,6 +236,7 @@ pub fn update_magic_state_board(
         academy: points.0.iter().map(|points| points.from).collect(),
         item_effects: effects.running(time.elapsed()).collect(),
         mission_rewards: missions.running(time.elapsed()).collect(),
+        world_waits: waits.running(time.elapsed()).collect(),
         times: config.is_none_or(|config| config.hud.buff_time),
     };
     let root = roots.single().ok();
@@ -285,6 +292,9 @@ pub fn update_magic_state_board(
     for &number in &current.mission_rewards {
         let icon = Some(MISSION_ICON.into());
         slots.push((icon, GaugeSource::MissionReward(number)));
+    }
+    for &group in &current.world_waits {
+        slots.push((wait::icon(&tables, group), GaugeSource::WorldWait(group)));
     }
     let blessings = slots.len();
     if current.stunned {
@@ -483,7 +493,7 @@ pub fn update_state_gauges(
     (consignment, trade): (Res<Consignment>, Res<OwnTrade>),
     points: Res<AcademyPoints>,
     ailments: Res<OwnAilments>,
-    (effects, missions): (Res<ItemEffects>, Res<Missions>),
+    (effects, missions, waits): (Res<ItemEffects>, Res<Missions>, Res<WorldWaits>),
     time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
     mut times: Query<(&TimeLeft, &mut Text)>,
@@ -524,6 +534,9 @@ pub fn update_state_gauges(
             GaugeSource::MissionReward(number) => missions
                 .reward(*number)
                 .map(|reward| (reward.part_left(now), Some(reward.left(now).as_secs_f32()))),
+            GaugeSource::WorldWait(group) => waits
+                .get(*group)
+                .map(|wait| (wait.part_left(now), Some(wait.left(now).as_secs_f32()))),
             // Empty rather than full: a permanently-full bar would read as
             // "just applied, forever".
             GaugeSource::SafeTrade => None,

@@ -11,6 +11,7 @@ use crate::assets::bms::navmesh::BmsNavMesh;
 use crate::assets::bms::BmsAsset;
 use crate::assets::nvm::{NvmAsset, JMXVNVM};
 use crate::plugins::map::terrain::{TerrainNavMeshData, REGION_SIZE};
+use crate::plugins::net::entities::Door;
 use crate::plugins::player::structure::SiegeStructure;
 use sro_nav::{ray_hits_aabb, ray_triangle_intersection, to_local, Circle, NavMeshes, Step, Walk};
 
@@ -104,6 +105,8 @@ pub struct NavMeshRaycast<'w, 's> {
     dungeon: Option<Res<'w, ActiveDungeonNav>>,
     /// The structures of fortresses. The mesh of one is on its body, a child of it.
     structures: Query<'w, 's, &'static SiegeStructure>,
+    /// The same for the doors of a world.
+    doors: Query<'w, 's, (), With<Door>>,
     owners: Query<'w, 's, &'static ChildOf>,
 }
 
@@ -281,9 +284,11 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
     }
 
     fn is_shut(&self, object: Entity) -> bool {
-        let owner = self.owners.get(object).map(ChildOf::parent);
-        let structure = owner.and_then(|owner| self.structures.get(owner));
-        structure.is_ok_and(SiegeStructure::is_shut)
+        let Ok(owner) = self.owners.get(object).map(ChildOf::parent) else {
+            return false;
+        };
+        let structure = self.structures.get(owner);
+        structure.is_ok_and(SiegeStructure::is_shut) || self.doors.contains(owner)
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {
@@ -1492,6 +1497,20 @@ pub(super) mod tests {
             let left = run_step(&mut app, inside, outside.xz(), on_it);
             assert!(matches!(left, NavStep::Moved { .. }));
         }
+    }
+
+    /// The body of a door is there only while it is shut.
+    #[test]
+    fn the_body_of_a_door_keeps_people_out() {
+        let (mut app, object) = app_with_terrain_and_deck(100.0, 100.0);
+        let (zone, is_open) = (236, false);
+        let door = app.world_mut().spawn(Door { zone, is_open }).id();
+        app.world_mut().entity_mut(object).insert(ChildOf(door));
+
+        let outside = Vec3::new(-130.0, 100.0, 100.0);
+        let inside = Vec2::new(-110.0, 100.0);
+        let entered = run_step(&mut app, outside, inside, NavLocation::Terrain);
+        assert!(matches!(entered, NavStep::Blocked));
     }
 
     /// A deck authored just *below* the ground it meets still wins once the
