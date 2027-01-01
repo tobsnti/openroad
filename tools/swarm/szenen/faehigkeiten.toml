@@ -11,7 +11,9 @@ z = 1350
 level = 110
 # So much that nobody falls in half an hour: the weapons are of the first degree.
 strength = 6000
-intellect = 1500
+# 27,700 MP, of which 220 come back every four seconds; the dearest skill takes 26,916. A potion gives a quarter of them.
+intellect = 320
+potion = 16
 # Much HP and weak blows.
 monster = 3954
 monsters = 3

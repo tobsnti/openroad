@@ -18,11 +18,12 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use packets::agent::cape::{Cape, CapeRequest, CapeResponse};
 use packets::agent::ingame::{
-    ActionCommand, ActionKind, ActionTarget, EntityBarsUpdate, InviteResponse, LinkInstance,
-    ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PartyCreationRequest, SkillEnd,
+    ActionCommand, ActionKind, ActionTarget, EntityBarsUpdate, HitPosition, InviteResponse,
+    LinkInstance, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, SkillEnd,
     BARS_SOURCE_REGEN, STATE_KIND_LIFE,
 };
-use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
+use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest, ItemUseRequest};
+use packets::agent::party::PartyCreationRequest;
 use packets::Packet;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -50,8 +51,12 @@ const ANY: u8 = 255;
 const HAND: u8 = 6;
 const OTHER_HAND: u8 = 7;
 const BAG: u8 = 13;
-/// How many arrows or bolts lie in the bag: a full stack.
+/// How many arrows or bolts and how many potions lie in the bag: full stacks.
 const ARROWS: u16 = 250;
+const POTIONS: u16 = 1000;
+/// What kind of item such a potion is, as who drinks it says, and how long the next one waits.
+const POTION: u16 = 0x10EC;
+const SIPS: Duration = Duration::from_millis(4300);
 /// How near to its school a monster is one of its own. The schools stand farther apart.
 const NEAR: f64 = 75.0;
 /// How long a bot waits between two requests, for the first answer to one, and for the end of
@@ -75,9 +80,13 @@ const JOINS: Duration = Duration::from_secs(2);
 pub struct Rules {
     /// The level of all characters and of the masteries.
     pub level: u8,
-    /// So much that nobody dies of it and that the MP come back soon.
+    /// So much that nobody dies of it.
     pub strength: u16,
+    /// So little that the MP, of which they have none at first, come back slowly, and yet
+    /// enough for the dearest skill.
     pub intellect: u16,
+    /// What gives who casts a share of its MP at once, by its row in the item data.
+    pub potion: u32,
     /// What stands beside each of those who cast, by its row in the character data, and how
     /// many of them.
     pub monster: u32,
@@ -178,7 +187,7 @@ impl Rules {
                         let skills = known(data, school.mastery, self.level);
                         let skills: Vec<u32> = skills.iter().map(|skill| skill.id).collect();
                         json!({
-                            "steht": stands(0, 0), "tasche": bag(&school.weapon),
+                            "steht": stands(0, 0), "tasche": bag(&school.weapon, self.potion),
                             "meisterschaften": [{"id": school.mastery, "stufe": self.level}],
                             "faehigkeiten": skills,
                         })
@@ -207,14 +216,15 @@ impl Rules {
 }
 
 /// The slot of the bag where weapon `nth` lies while the bot does not hold it. What goes into the
-/// other hand lies in the next one.
+/// other hand lies in the next one, and behind the last weapon lie the potions.
 fn home(nth: usize) -> u8 {
     BAG + 2 * nth as u8
 }
 
-/// The bag with all weapons.
-fn bag(weapons: &[Weapon]) -> Vec<Value> {
-    let mut out = Vec::new();
+/// The bag with all weapons and the potions.
+fn bag(weapons: &[Weapon], potion: u32) -> Vec<Value> {
+    let slot = home(weapons.len()) - BAG;
+    let mut out = vec![json!({"fach": slot, "ref": potion, "anzahl": POTIONS})];
     for (nth, weapon) in weapons.iter().enumerate() {
         let slot = home(nth) - BAG;
         out.push(json!({"fach": slot, "ref": weapon.item, "plus": 0}));
@@ -264,6 +274,8 @@ enum Case {
     Friend,
     Monster,
     Foe,
+    /// On a place on the ground.
+    Ground,
     /// Again as soon as it is over.
     Resting,
     /// On the friend after it died.
@@ -271,11 +283,12 @@ enum Case {
 }
 
 /// Whom a skill may be for, the best target of it first.
-const WHOM: [Case; 5] = [
+const WHOM: [Case; 6] = [
     Case::Monster,
     Case::Own,
     Case::Friend,
     Case::Foe,
+    Case::Ground,
     Case::Dead,
 ];
 
@@ -305,6 +318,7 @@ impl Skill {
             (Case::Friend, friend && !row.targets_dead()),
             (Case::Monster, foe && row.is_for(false)),
             (Case::Foe, foe && row.is_for(true)),
+            (Case::Ground, row.carries("tele") || row.carries("tel2")),
             (Case::Dead, row.targets_dead()),
         ];
         Skill {
@@ -349,6 +363,7 @@ impl Skill {
             (Case::Friend, self.aims),
             (Case::Monster, self.aims),
             (Case::Foe, self.aims),
+            (Case::Ground, self.on.contains(&Case::Ground)),
             (Case::Resting, again),
             (Case::Dead, self.on.contains(&Case::Dead)),
         ];
@@ -457,6 +472,7 @@ impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Verdict::Works(found) => write!(f, "{found}"),
+            Verdict::Refused(0) => write!(f, "comes to nothing"),
             Verdict::Refused(code) => write!(f, "refused {code:04X}"),
             Verdict::Silent => write!(f, "no answer"),
         }
@@ -699,11 +715,11 @@ impl Pupil {
         }
     }
 
-    /// What it does now, if the scene has begun.
+    /// What it does now. Until everybody is there who casts only tries what it lacks the MP for.
     pub fn act(&mut self, now: Instant, signal: Option<Instant>) -> Vec<Packet> {
         let mut out = std::mem::take(&mut self.answers);
         let begun = signal.is_some_and(|signal| signal <= now);
-        let Some(uid) = self.uid.filter(|_| begun && self.lives) else {
+        let Some(uid) = self.uid.filter(|_| self.lives) else {
             return out;
         };
         self.buffs.retain(|(until, ref_skill_id)| {
@@ -724,7 +740,7 @@ impl Pupil {
         }
         if let Some(caster) = &mut self.caster {
             let bare = self.buffs.is_empty();
-            out.extend(caster.next(now, uid, self.wears, bare));
+            out.extend(caster.next(now, uid, self.wears && begun, bare));
             if caster.is_busy() {
                 return out;
             }
@@ -758,8 +774,9 @@ struct Caster {
     /// From when on a skill can be cast again.
     ready: HashMap<usize, Instant>,
     cast: Option<Cast>,
-    /// When it may ask for the next thing.
+    /// When it may ask for the next thing, and when it may drink again.
     pause: Option<Instant>,
+    sips: Option<Instant>,
     /// Which weapon it holds, and how many arrows are left.
     holds: Option<usize>,
     arrows: u16,
@@ -794,6 +811,7 @@ impl Caster {
             ready: HashMap::new(),
             cast: None,
             pause: None,
+            sips: None,
             holds: None,
             arrows: ARROWS,
             moves: VecDeque::new(),
@@ -889,6 +907,11 @@ impl Caster {
             {
                 cast.found.sees(kind);
             }
+            Packet::SkillEnd(SkillEnd::Failure { error, instance })
+                if cast.instance == Some(*instance) =>
+            {
+                cast.refused = Some(*error);
+            }
             Packet::BuffAdd(buff) => {
                 let on = Some(buff.unique_id);
                 let aimed = matches!(&cast.target,
@@ -959,7 +982,14 @@ impl Caster {
         }
         let Some((at, case, weapon, target)) = self.plan(now, uid, dressed) else {
             self.dooms(now);
-            return None;
+            let lacks =
+                |task: &Task| task.case != Case::Poor && self.mp < self.skill(task.skill).mp;
+            let drinks = dressed && !waits(self.sips) && self.tasks.iter().any(lacks);
+            return drinks.then(|| {
+                self.sips = Some(now + SIPS);
+                let (slot, type_id) = (home(self.school().weapon.len()), POTION);
+                ItemUseRequest::Simple { slot, type_id }.into()
+            });
         };
         if self.holds != Some(weapon) {
             self.moves = self.change(weapon);
@@ -1058,6 +1088,11 @@ impl Caster {
         };
         let friend = || self.who(Role::Friend).map(|(uid, _)| uid);
         let unique_id = match case {
+            Case::Ground => {
+                let (region, x, y, z) = self.school().at;
+                let place = HitPosition { region, x, y, z };
+                return Some(ActionTarget::Ground { place });
+            }
             Case::Own => Some(uid),
             Case::Friend => friend().filter(|_| !self.dead),
             Case::Dead => friend().filter(|_| self.dead),
