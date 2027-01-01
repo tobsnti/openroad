@@ -3,6 +3,27 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2027-01-01 · [#642](https://github.com/tobsnti/openroad/pull/642) Gates that hold, talks that stay open, and windows that fit
+
+- **Forgotten World:** after a visit, a sign among your buffs shows how long you have to wait for the next one. The client knows
+  the doors inside: shut, they stand in the way, open, they are gone. Our own server does not send any yet.
+- **Fortresses:** the gates and hearts of Hotan and Bijeokdan stop attackers until they fall. Whoever builds a barricade or a
+  command post first sees, pale on every free place, what would stand there, and picks one with a click. Not right yet: Hotan
+  cannot be taken, because on its bridges the edge of the wall below stops everybody some steps before each gate.
+- **Fights:** "Resist" stands over a target that shakes off a curse. A skill that needs a target and has none is answered at
+  once.
+- **Talks:** a talk with an NPC stays open also from behind a lantern or a wall, and a click on the ground ends it. While you
+  change into a suit or a cape, no mount and no pet answers its scroll, and the scroll is kept.
+- **Trade and stall:** the button reads "Approve" once you have confirmed your side, and "waiting" only comes after you have
+  approved. In a stall the count beside the price is plain text.
+- **Chat and party:** your own line stands in the chat when you call to everybody. In the suit of a trader, hunter or thief you
+  are yourself again on the party list, on the map and in the chat. A party that cannot be put up says why.
+- **Windows:** text that is too wide gets smaller instead of running over the edge, and all of it fits into a small window. The
+  system menu opens in the middle, a stall beside the bag. The large world map shows no lines between its tiles, and the times
+  of your buffs no longer run into each other. An invitation says how the party shares and who may invite.
+- **Bots:** they buy, sell, repair and store, and reckon what they should be left with. Others cast every skill of the thirteen
+  masteries and list what works and what does not.
+
 ## 2027-01-01 · [#628](https://github.com/tobsnti/openroad/pull/628) The Forgotten World, masks to hide behind, and a client that helps you play
 
 - **Forgotten World:** a dimension hole opens a gate beside you. Click it to read for which levels it is and how hard, and step
