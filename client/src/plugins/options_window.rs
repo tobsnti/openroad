@@ -829,14 +829,14 @@ mod test {
     /// with H **per pane**: video `:167`, input `:110` and game `:91` are
     /// 313, audio `:148` is 219 and camera `:129` is 212. The shell used to
     /// apply 313 to all five, leaving the camera pane +101 too tall. Audio is
-    /// the data's 219 and the one group of ours, camera the data's 212 and two
-    /// rows.
+    /// the data's 219 and ours, one group down to 268 and two rows of 22, camera
+    /// the data's 212 and two rows.
     #[test]
     fn each_options_pane_uses_its_own_ifoption_height() {
         assert_eq!(OptionsTab::Video.pane_height(), 313.0);
         assert_eq!(OptionsTab::Input.pane_height(), 313.0);
         assert_eq!(OptionsTab::Game.pane_height(), 313.0);
-        assert_eq!(OptionsTab::Audio.pane_height(), 219.0 + 64.0);
+        assert_eq!(OptionsTab::Audio.pane_height(), 268.0 + 44.0);
         assert_eq!(OptionsTab::Camera.pane_height(), 212.0 + 66.0);
     }
 

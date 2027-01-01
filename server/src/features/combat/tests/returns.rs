@@ -15,6 +15,7 @@ use crate::features::testing::fight::{
     against, attack, lair, learn_aid, learn_one, over, MANGNYANG,
 };
 use crate::features::testing::{frames, horse_row, send, HORSE};
+use crate::refdata::RefData;
 use crate::world::{SessionId, World};
 
 /// SKILL_EU_WARLOCK_SOULA_RETURN_A_01, here for every hit and without its weapon.
@@ -163,8 +164,7 @@ fn a_character_dies_of_its_own_hits_by_a_monster_or_a_foe_in_free_battle() {
 }
 
 /// Characters in `capes`, of whom the last has cast the mask `line` on the one before.
-fn masked(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>) {
-    let mut refdata = levels();
+fn masked(mut refdata: RefData, line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>) {
     refdata.add_characters(&horse_row()).unwrap();
     let mask = learn_aid(&mut refdata, line, false);
     let (mut world, all) = crowd(refdata, &[mask], capes);
@@ -181,7 +181,7 @@ fn masked(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>) {
 #[test]
 fn a_monster_that_strikes_the_bearer_of_a_mask_is_stunned() {
     let stuns = |line: &str, before: fn(&mut World, u32)| {
-        let (mut world, all) = masked(line, &[0, 0]);
+        let (mut world, all) = masked(lair(MANGNYANG, "0"), line, &[0, 0]);
         let bearer = all[0].1;
         before(&mut world, bearer);
         bite(&mut world, bearer, 40.0, false);
@@ -201,7 +201,7 @@ fn a_monster_that_strikes_the_bearer_of_a_mask_is_stunned() {
 /// Its attack is over with that.
 #[test]
 fn a_character_that_strikes_the_bearer_of_a_mask_strikes_no_more() {
-    let (mut world, all) = masked(MASK, &[RED, BLUE, BLUE]);
+    let (mut world, all) = masked(levels(), MASK, &[RED, BLUE, BLUE]);
     let ((s, uid), (_, bearer)) = (all[0], all[1]);
     frames(&mut world, s);
     send(&mut world, s, attack(bearer));

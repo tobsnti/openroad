@@ -24,7 +24,7 @@ at dispatch and decoded in `packets/src/agent/entity_spawn.rs`
 (`parse_group_spawn`, `parse_single_spawn` for 0x3015) with the bounds-checked reader in
 `packets/src/agent/spawn_reader.rs`, because a record's shape depends on the client's
 itemdata/characterdata tables (the same reason `CharacterDataBody` (0x3013) is a
-raw passthrough — see [`net-character-data-0x3013.md`](net-character-data-0x3013.md)).
+raw passthrough, see the top of `packets/src/agent/ingame.rs`).
 The batch consumer is `on_group_spawn` / `on_single_spawn` in
 `client/src/scenes/game_scene.rs`.
 

@@ -12,10 +12,10 @@ use crate::refdata::RefData;
 use crate::tick::STEPS_PER_SECOND;
 
 /// SKILL_EU_ROG_STEALTHA_CHANGE_A_01 and SKILL_EU_ROG_STEALTHA_CHANGE_B_01, without their
-/// weapon.
+/// weapon, and the second for 26 MP instead of 261: the characters here have 239.
 const SCORN: &str = "9366 586 1 2 0 500 30000 106 27 dura 3000 hitm lnks 16 200 1 1";
 const GROSS_SCORN: &str =
-    "9371 587 1 2 0 500 40000 106 261 dura 4000 hitm efr 1 2 100 3 0 8 lnks 16 200 1 1";
+    "9371 587 1 2 0 500 40000 106 26 dura 4000 hitm efr 1 2 100 3 0 8 lnks 16 200 1 1";
 
 /// The two, each for a character of the foes.
 fn scorns() -> (RefData, [u32; 2]) {

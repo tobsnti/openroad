@@ -188,6 +188,7 @@ mod tests {
     use crate::plugins::hud::npc_dialog::model::DialogPage;
     use crate::plugins::hud::siege::test::hear;
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
+    use crate::plugins::net::entities::NetworkId;
 
     /// The manager of a fortress says that its first war is to come.
     fn talk(attack_applied: u8) -> App {
@@ -199,7 +200,7 @@ mod tests {
             ("NEXT", NEXT),
         ];
         plant_tree(&mut app, WINDOW_FILE, &controls);
-        let npc = app.world_mut().spawn_empty().id();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
         app.insert_resource(SelectedEntity(Some(npc)));
         app.insert_resource(NpcDialogState::Open {
             npc,
