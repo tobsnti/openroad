@@ -62,9 +62,10 @@ swarm welt --bots 320 --vorlage level20.json > world.json
 swarm run --welt world.json --bots 320 --scene szenen/arena.toml --admin <BENCH_ADMIN of the server> --hold 1800
 ```
 Once the program prints `bereit`, write `arena random` to the server's admin socket, and a few seconds later `arena random now`. The scenes that come with the program are `szenen/arena.toml` (alone), `szenen/arena_party.toml` (parties of eight) and `szenen/flaggenkrieg.toml` (Capture the Flag); each says what to write.
-- The characters need level 20 and a weapon, so the template has, for instance, `"level": 20` and `"ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_03_A", "plus": 0}]`.
+- The characters need level 20, and the points, the weapon and the clothing that go with it: with only a sword a bot has 291 life, and in a match for points it falls to the monsters before it strikes once. So the template has, for instance, `"level": 20, "str": 96, "int": 39` and in `"ausruestung"` a row for each piece, such as `{"platz": 6, "codename": "ITEM_CH_SWORD_03_B", "plus": 0}`: places 0 to 5 are head, chest, shoulders, hands, legs and feet, 6 is the weapon and 7 the shield.
 - The program asks the admin socket every second who fights in which match and what stands there. From that each bot knows what to do: to every flag that a team wants goes the one of the team who is nearest to it, who carries a flag takes it to a flagpole of the team, and the others go where the teams meet and strike whom they find. While the gate of the team is shut they look for its key and strike the monsters that have it. Who falls asks to come back.
 - The server walks a character straight on only, so `src/ways.toml` has for each of the seven maps the points between which the way is free. Who does not get on goes around by another point.
+- What the bots check: every step of these scenes waits for the packet of the server that belongs to it, from the opening of the round over the way into the arena and the reward to the way home. What did not come stands under `not done`. That does not say that anybody fought: bots that cannot leave their start place finish the scene too. So look as well, in every match, whether somebody lost life and whether somebody carried a flag (`players` at the admin socket) and whether there were points (the server's packets, `OPENROAD_WIRE_LOG`).
 
 ## Jobs
 Traders take goods from one market to the other and back, over and over, thieves lie in wait for them, and hunters go with them (`szenen/karawane.toml`):
@@ -126,3 +127,9 @@ A server on the same machine (a development build, 33.3 ms steps, 12 047 monster
 - The server's step took 0.10 ms at the median and 0.2 to 0.5 ms at the 99th percentile, at most 1.7 ms, of 33.3 ms; its step thread was 0 to 1 % busy. About 210 packets a second came in at the bots.
 - The swarm process held 9 MB and used less than 1 % of a core. Memory of the server is not given: under memory pressure the system compresses it, and the resident size then says little.
 Larger numbers (100, 300 bots) are not measured yet.
+
+The Battle Arena (`szenen/arena.toml`) on 2027-01-01, server 6caaa4c1c, with the game's whole world: 16 bots of level 20 with only a sword, in two matches of four against four at a time.
+- All 16 came from registering to the way home. They were told their reward 285 s after they had come in, and 15 s later they were home.
+- The match for flags was played in full. Five times a flag came to a flagpole, five bots carried one, 31 fell, and it ended 1015 to 16. The winners had 5 Arena Coins and 9 400 skill experience each, the others 1 and 1 410.
+- The match for points ended 0 to 0: the monsters killed every bot before it struck once, 103 times in all.
+- The server's step took 0.2 to 1.2 ms in the mean and up to 9.8 ms at the 99th percentile, of 33.3 ms. The longest took 631 ms, once. The machine built and tested other things at the time; whether that was the cause is not known.
