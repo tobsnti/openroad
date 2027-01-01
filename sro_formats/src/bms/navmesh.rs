@@ -264,11 +264,10 @@ impl BmsNavMesh {
 
     /// The zones that one comes into over `edge`, each with the cell that one comes to: a zone of
     /// cells from beside it, and the zone that the edge itself names, which is only a line, in
-    /// the directions that its byte has. A mesh that names no zone is one itself, the first.
+    /// the directions that its byte has.
     pub fn ways_in(&self, edge: &NavEdge) -> impl Iterator<Item = (u8, &NavCell)> {
-        let whole = self.events.is_empty().then_some(0);
         let cells = [edge.src_cell, edge.dst_cell].map(|cell| self.cells.get(usize::from(cell)));
-        let [one, other] = cells.map(|cell| cell.and_then(|cell| cell.zone().or(whole)));
+        let [one, other] = cells.map(|cell| cell.and_then(|cell| self.zone_of(cell)));
         let sides = [one, other].into_iter().zip(cells);
         let sides = sides.filter(move |_| one != other);
         // 0x40 is the way to the cell with the higher number, 0x80 the way back [F OpenVSRO,
