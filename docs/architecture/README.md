@@ -29,7 +29,8 @@ you see the repository for the first time.
      [`formats/`](../formats/README.md) what the bytes mean.
 
 5. Before the first change: [`AGENTS.md`](../../AGENTS.md) has the commands and the rules in
-   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green.
+   short, [`CONTRIBUTING.md`](../../CONTRIBUTING.md) what must be green, and
+   [Quality](07-quality.md) which check shows what.
 
 ## The decisions behind it
 

@@ -32,6 +32,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   client draws the world: the way of a frame, light, shadows, effects, shaders
 - [`architecture/06-data.md`](architecture/06-data.md) — what is in which file of the game, and
   who reads it
+- [`architecture/07-quality.md`](architecture/07-quality.md) — how we know that it works: the
+  gate, the tests, what they need and what they cannot see
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned
