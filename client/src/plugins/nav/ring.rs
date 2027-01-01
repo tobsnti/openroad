@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use super::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
 use crate::plugins::cos::CosEntity;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::net::entities::{Gate, RemoteEntity};
 
 /// World-space edge length of the ring [F OpenVSRO, e404152d5].
 const SIZE: f32 = 12.0;
@@ -67,11 +67,14 @@ pub fn spawn_ring(
 }
 
 /// Lays the ring where it is, in grey for the goal of a walk, red for monsters and pets, blue
-/// for players and green for all others [F OpenVSRO, e404152d5].
+/// for players and green for all others. A gate has none [F OpenVSRO, e404152d5].
 pub fn lay_ring(
     selected: Res<SelectedEntity>,
     mut ring: ResMut<Ring>,
-    bodies: Query<(&Transform, Option<&RemoteEntity>, Has<CosEntity>), Without<RingDecal>>,
+    bodies: Query<
+        (&Transform, Option<&RemoteEntity>, Has<CosEntity>),
+        (Without<RingDecal>, Without<Gate>),
+    >,
     mut rings: Query<(
         &RingDecal,
         &mut Transform,
@@ -121,6 +124,7 @@ pub fn lay_ring(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::entity_spawn::Pass;
     use packets::agent::pet::CosKind;
 
     use super::*;
@@ -181,6 +185,16 @@ mod tests {
             app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
             assert_eq!(lies(&mut app), Some(there));
         }
+
+        let gate = Gate {
+            pass: Pass::EVERYBODY,
+            opened_with: 0,
+        };
+        let gate = (RemoteEntity::Npc, gate, at(6.0));
+        let gate = app.world_mut().spawn(gate).id();
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(gate);
+        assert_eq!(lies(&mut app), None);
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(own);
 
         app.insert_resource(Ring::Goal(Vec3::X * 9.0));
         assert_eq!(lies(&mut app), Some((9.0, 1)));

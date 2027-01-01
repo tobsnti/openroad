@@ -84,6 +84,11 @@ Jangan 1024/768 = 4/3.
 region is the map to show (e.g. Jangan = x 166..170, z 96..99). No other
 town concept exists in the client.
 
+The fortresses are rows 1001 to 1003. They carry 0 in column 20 and count all
+the same: who is in one sees its map, and has no button to the map of the world
+there [F OpenVSRO, e404152d5]. `k` of the height comes from `logical_h`; only
+for the fortress of Jangan does it differ from that of the width.
+
 ## World map tiles
 
 `interface/worldmap/map/map_world_<x>x<z>.ddj`, 128×128 px, one per
