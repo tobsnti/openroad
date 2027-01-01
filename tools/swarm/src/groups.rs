@@ -31,8 +31,9 @@ use crate::ablauf::{frame, refusal, Board, Frame, SETUP, WITHIN};
 use crate::fight::ask;
 
 /// What a bot reads of its party: who asks to come in (0x706D), the list (0x3065) and its changes
-/// (0x3864), the answer to an invitation (0xB062), those of the board (0xB069, 0xB06B, 0xB06C, 0xB06D), whom it strikes (0xB070),
-/// the experience it gains (0x3056), and what it (0xB034) or another gets (0x3068).
+/// (0x3864), the answer to an invitation (0xB062), those of the board (0xB069, 0xB06B, 0xB06C,
+/// 0xB06D), whom it strikes (0xB070), the experience it gains (0x3056), and what it (0xB034) or
+/// another gets (0x3068).
 const HEARD: [u16; 12] = [
     0x706D, 0x3065, 0x3864, 0xB062, 0xB069, 0xB06B, 0xB06C, 0xB06D, 0xB070, 0x3056, 0xB034, 0x3068,
 ];

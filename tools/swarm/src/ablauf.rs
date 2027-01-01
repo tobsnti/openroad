@@ -8,9 +8,9 @@
 //! or no such bot. A refusal is the request's opcode plus 0x4000 with a 2 and a
 //! code, as everywhere in the protocol; what says "done" is named per step,
 //! since the server answers a founding itself but an invitation only by telling
-//! the party who came, and then it has to be the bot that was asked. Steps name other bots by their distance in the order of
-//! the accounts; the unique ids and names are in one table that all bots share
-//! ([`Board`]). Asked into a party, an academy, a guild, a union or a war a bot says yes, to any
+//! the party who came, and then it has to be the bot that was asked. Steps name
+//! other bots by their distance in the order of the accounts; the unique ids
+//! and names are in one table that all bots share ([`Board`]). Asked into a party, an academy, a guild, a union or a war a bot says yes, to any
 //! other question no. What else a bot does in a party is in [`crate::groups`], in an academy in
 //! [`crate::academies`], in a guild in [`crate::guilds`].
 
