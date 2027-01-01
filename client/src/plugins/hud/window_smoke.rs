@@ -977,6 +977,14 @@ const HOLDS: [(&str, Change, Change); 10] = [
     ),
 ];
 
+/// A message that nobody reads goes with the next fixed step. Each frame here is longer than one.
+fn hands_app() -> App {
+    let frame = std::time::Duration::from_millis(20);
+    let mut app = hud_app();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+    app
+}
+
 /// A few frames on, whether the hands are free.
 fn free_after_a_while(app: &mut App) -> bool {
     for _ in 0..3 {
@@ -990,7 +998,7 @@ fn free_after_a_while(app: &mut App) -> bool {
 #[test]
 fn the_hands_are_busy_from_its_begin_to_its_end() {
     for (what, begin, end) in HOLDS {
-        let mut app = hud_app();
+        let mut app = hands_app();
         let carried_out = |app: &mut App| {
             app.world_mut()
                 .write_message(ActionOrder(ACTION_COMMAND_FREE_PVP));
@@ -1014,7 +1022,7 @@ fn busy_hands_open_nothing_else() {
             // They would close.
             continue;
         }
-        let mut app = hud_app();
+        let mut app = hands_app();
         let opened = |app: &mut App| {
             app.world_mut().write_message(ToggleStallNetwork);
             key(app, KeyCode::KeyY, ButtonState::Pressed);
