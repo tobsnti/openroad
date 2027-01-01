@@ -32,9 +32,6 @@ pub const PARTY_ROWS: usize = 8;
 #[derive(Resource, Default, Debug)]
 pub struct PartyWindowState {
     pub open: bool,
-    /// The member whose row context menu is open, if any — the payload of the
-    /// page's claim on the shared popup (see `hud::context_menu::ContextMenuOwner`).
-    pub context_member: Option<u32>,
 }
 
 /// The `KeyParty` shortcut, `P` unless the player rebound it.

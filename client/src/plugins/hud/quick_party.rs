@@ -1027,8 +1027,7 @@ fn open_member_menu(
     // `pick_quick_party_menu_row` only runs while *this* board owns it — so
     // without this line the menu spawned but no pick ever fired, and the two
     // wire verbs behind it (`0x7063` banish, `0x7061` leave) were unreachable
-    // from the board. The roster window's own menu sets its owner the same way
-    // (`party/ui.rs`).
+    // from the board.
     *owner = ContextMenuOwner::QuickParty;
     state.context_member = row.member_id;
 

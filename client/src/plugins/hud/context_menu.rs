@@ -96,7 +96,6 @@ pub enum ContextMenuOwner {
     None,
     Target,
     QuickParty,
-    PartyRoster,
 }
 
 /// The row's index in the list the menu was built from — the caller maps it
