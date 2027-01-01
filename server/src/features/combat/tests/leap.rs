@@ -10,7 +10,8 @@ use packets::Packet;
 use super::super::ailment::bring;
 use super::states::ROOT;
 use crate::features::testing::fight::{
-    against, armed, attack, cast, lair, learn, learn_for, learn_one, over, refused, MANGNYANG,
+    against, armed, attack, cast, fizzles, lair, learn, learn_for, learn_one, over, refused,
+    MANGNYANG,
 };
 use crate::features::testing::{character, send, shard, steps, REGION};
 use crate::ground::Ground;
@@ -190,15 +191,29 @@ fn everybody_who_sees_him_sees_where_he_charges() {
     assert!(goes(&mut world, other, hero, 1).0.is_some());
 }
 
-/// A run is refused without a place, a charge if there is a wall between, and every leap to who
-/// holds one.
+/// A run or a charge without where to go is taken and ends without a code, and so does a blow at
+/// nobody [F OpenVSRO, e404152d5].
+#[test]
+fn a_leap_to_nowhere_only_begins_and_ends() {
+    let (mut world, s, hero, _) = ready(lair(MANGNYANG, "0"), 919.0);
+    let blow = ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::None));
+    for asked in [cast(114), cast(10619), cast(8479), blow] {
+        assert!(fizzles(&mut world, s, asked.clone()), "{asked:?}");
+    }
+    let at = world.player(hero).unwrap().character.position;
+    assert_eq!((at.x, at.z), (919.0, 1419.0));
+}
+
+/// A run is refused if it is to go to a monster, a charge if there is a wall between, and every
+/// leap to who holds one.
 #[test]
 fn a_leap_is_refused() {
     let mut refdata = lair(MANGNYANG, "0");
     let wall = [0.0, 1920.0].map(|z| Vec2::new(949.0, z));
     refdata.ground = Ground::flat(REGION, 0.0, vec![wall.into()]);
     let (mut world, s, hero, mob) = ready(refdata, 919.0);
-    assert_eq!(refused(&mut world, s, cast(114)), Some(0x3006));
+    let to_it = casts(114, ActionTarget::Entity { unique_id: mob });
+    assert_eq!(refused(&mut world, s, to_it), Some(0x3006));
     assert_eq!(refused(&mut world, s, charge(mob)), Some(0x3010));
 
     send(&mut world, s, cast(99));
