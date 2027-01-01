@@ -704,7 +704,8 @@ hud:
   low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
-  # a modern display. 1.0 gives the original's own pixel sizes.
+  # a modern display. 1.0 gives the original's own pixel sizes. In a
+  # small window it is less: 800x600 of the original's pixels always fit.
   hud_scale: 1.5
   party:
     # Interpolate member HP/MP from nearby spawned entities instead of the
