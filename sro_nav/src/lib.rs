@@ -23,7 +23,7 @@ const HEIGHT_PROBE_RANGE: f32 = 500.0;
 /// [`Walk::objects_block`]).
 pub const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
 /// How far above the mover's feet a walkable surface may sit and still be
-/// stepped onto (see [`pick_step_height`]). Lets a mover climb
+/// stepped onto (see [`prefer_height`]). Lets a mover climb
 /// stairs/step objects (whose next tread is a little above), while a full
 /// storey up (an overhead bridge deck, ~[`OBJECT_BLOCK_Y_BAND`]) stays out of
 /// reach so the mover keeps to the ground running underneath it.
@@ -220,16 +220,20 @@ impl<M: NavMeshes> Walk<'_, M> {
             },
             ObjectCrossing::Exits { edge: (v0, v1) } => {
                 let step = self.step_after_transfer(from, to_xz, Some((object, (v0, v1))));
-                let Step::Moved {
-                    location: Location::Terrain,
-                    ..
-                } = step
-                else {
+                let Step::Moved { position, location } = step else {
                     return step;
                 };
-                // From the edge on the mover is on the land.
-                let left = v0.lerp(v1, edge_param(from.xz(), to_xz, v0.xz(), v1.xz()));
-                if self.objects_block(left, to_xz, Some(object)) {
+                let is_held = match location {
+                    // What is shut may begin before the edge, as the barricades at the stairs of
+                    // Jangan's fortress do [V PK2].
+                    Location::OnObject { object } => self.is_shut_at(object, position),
+                    // From the edge on the mover is on the land.
+                    _ => {
+                        let left = v0.lerp(v1, edge_param(from.xz(), to_xz, v0.xz(), v1.xz()));
+                        self.objects_block(left, to_xz, Some(object))
+                    }
+                };
+                if is_held {
                     return Step::Blocked;
                 }
                 step
@@ -672,6 +676,13 @@ impl<M: NavMeshes> Walk<'_, M> {
         false
     }
 
+    /// Whether the object is [shut](NavMeshes::shut) at the place.
+    fn is_shut_at(&self, object: M::Object, at: Vec3) -> bool {
+        let surface = self.object_surface(object, at.xz(), at.y);
+        let zone = surface.and_then(|(_, zone)| zone);
+        zone.is_some_and(|zone| (self.0.shut(object) >> zone) & 1 != 0)
+    }
+
     /// Height of one specific object's walkable surface under `world_xz`.
     fn object_surface_height(
         &self,
@@ -679,6 +690,17 @@ impl<M: NavMeshes> Walk<'_, M> {
         world_xz: Vec2,
         reference_y: f32,
     ) -> Option<f32> {
+        let (height, _) = self.object_surface(object, world_xz, reference_y)?;
+        Some(height)
+    }
+
+    /// The same with the zone of the mesh that is there.
+    fn object_surface(
+        &self,
+        object: M::Object,
+        world_xz: Vec2,
+        reference_y: f32,
+    ) -> Option<(f32, Option<u8>)> {
         let (transform, meshes) = self.0.object(object)?;
 
         let probe_origin = Vec3::new(world_xz.x, reference_y + HEIGHT_PROBE_RANGE, world_xz.y);
@@ -686,7 +708,7 @@ impl<M: NavMeshes> Walk<'_, M> {
         let local_origin = inverse.transform_point3(probe_origin);
         let local_dir = inverse.transform_vector3(Vec3::NEG_Y);
 
-        let mut best: Option<f32> = None;
+        let mut best: Option<(f32, Option<u8>)> = None;
         for nav in meshes {
             let pad = Vec3::splat(5.0);
             if !ray_hits_aabb(
@@ -704,7 +726,9 @@ impl<M: NavMeshes> Walk<'_, M> {
                     continue;
                 };
                 let height = transform.transform_point3(local_origin + local_dir * t).y;
-                best = Some(pick_step_height(best, height, reference_y));
+                if best.is_none_or(|(best, _)| prefer_height(best, height, reference_y)) {
+                    best = Some((height, nav.zone_of(cell)));
+                }
             }
         }
         best
@@ -1002,14 +1026,6 @@ fn prefer_height(current: f32, candidate: f32, reference_y: f32) -> bool {
         (true, false) => true,
         (false, true) => false,
         (false, false) => (candidate - reference_y).abs() < (current - reference_y).abs(),
-    }
-}
-
-/// [`prefer_height`] folded over an running best.
-fn pick_step_height(current: Option<f32>, candidate: f32, reference_y: f32) -> f32 {
-    match current {
-        Some(current) if !prefer_height(current, candidate, reference_y) => current,
-        _ => candidate,
     }
 }
 
