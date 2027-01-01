@@ -28,6 +28,7 @@ use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::scroll_holds;
 use crate::held::{held_item, report_unknown, report_unwritable};
+use crate::outfit;
 use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
@@ -113,6 +114,10 @@ impl Pet {
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
 const FIGHTS: u16 = 0x1878;
+/// Said of a growth pet alone: for a grab pet the original leaves its first code
+/// [F OpenVSRO, e404152d5: CGItemCOSSummoner::UseSummonOrScroll].
+const CHANGES: u16 = 0x18AD;
+const CANNOT_BE_USED: u16 = 0x183E;
 pub(super) const LEVEL_TOO_LOW: u16 = 0x186C;
 const PET_LEVEL_TOO_HIGH: u16 = 0x18A5;
 /// It is dead, or its rent is over.
@@ -132,7 +137,9 @@ pub(super) fn may_call(world: &World, uid: u32, item: Item) -> Result<(), u16> {
     let sits = matches!(motion(world, uid), Motion::Sits | Motion::Changes);
     let known = world.state::<Pets>().0.get(item.serial);
     let model = model(world, item);
+    let grows = model.is_some_and(|(_, kind, _)| kind == CosKind::GrowthPet);
     let too_high = model.is_some_and(|(_, _, data)| data.level > level);
+    let changes = outfit::changes(world, uid);
     let one_is_out = model.is_some_and(|(_, kind, _)| {
         let mut companions = world.companions_of(uid);
         companions.any(|(_, companion)| companion.kind == kind && companion.hp > 0)
@@ -142,6 +149,8 @@ pub(super) fn may_call(world: &World, uid: u32, item: Item) -> Result<(), u16> {
         (sits, NOT_NOW),
         (combat::fights(world, uid), FIGHTS),
         (combat::casts(world, uid), NOT_NOW),
+        (changes && grows, CHANGES),
+        (changes, CANNOT_BE_USED),
         (level < LEAST_LEVEL, LEVEL_TOO_LOW),
         (model.is_none(), NOT_NOW),
         (too_high, PET_LEVEL_TOO_HIGH),
