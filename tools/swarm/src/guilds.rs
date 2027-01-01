@@ -588,8 +588,9 @@ fn turns(guild: &mut GuildData, member_id: u32, change: GuildMemberChange) {
 #[cfg(test)]
 mod tests {
     use packets::agent::guild::{
-        GuildChange, GuildCreatedData, GuildDataBegin, GuildDataBody, GuildDataEnd, GuildDonateAck,
-        GuildKickAck, GuildPermissionUpdateAck, GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER, GUILD_LEFT,
+        GuildChange, GuildCreatedData, GuildDataBegin, GuildDataBody, GuildDataEnd,
+        GuildDisbandAck, GuildDonateAck, GuildKickAck, GuildPermissionUpdateAck,
+        GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER, GUILD_LEFT,
     };
     use packets::agent::guild_union::UnionGuild;
     use packets::agent::guild_war::{GuildWarPrizeAck, GuildWarRewardAck};
