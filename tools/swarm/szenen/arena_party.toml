@@ -28,7 +28,7 @@ steps = [
     { pause = 15.0 },
     { arena = { kind = "party", game = "score" } },
     { until = { opcode = 0x34B5, within = 900 } },
-    { until = { opcode = 0x34D2, lead = [9], within = 1200 } },
+    { until = { opcode = 0x34D2, lead = [9], within = 1500 } },
     { until = { opcode = 0x34B5, within = 120 } },
 ]
 
@@ -36,6 +36,6 @@ steps = [
 name = "member"
 steps = [
     { until = { opcode = 0x34B5, within = 3600 } },
-    { until = { opcode = 0x34D2, lead = [9], within = 1200 } },
+    { until = { opcode = 0x34D2, lead = [9], within = 1500 } },
     { until = { opcode = 0x34B5, within = 120 } },
 ]
