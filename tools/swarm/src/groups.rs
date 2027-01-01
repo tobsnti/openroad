@@ -1,4 +1,4 @@
-//! What a bot does in a party beyond founding one, asking others in and leaving: it comes into one
+//! What a bot does in a party beyond founding one: it asks others in and leaves, comes into one
 //! through the board of parties that look for members, throws out, leads after another, and gets
 //! its share of the experience and of what is picked up.
 //!
@@ -15,13 +15,13 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use packets::agent::ingame::{
-    ActionCommand, ActionTarget, ObjectActionRequest, ObjectActionUpdate,
+    ActionCommand, ActionTarget, ObjectActionRequest, ObjectActionUpdate, PartyInviteRequest,
 };
 use packets::agent::inventory::InventoryOperationResult;
 use packets::agent::party::{
-    PartyKickRequest, PartyMatchCreationRequest, PartyMatchDeleteRequest, PartyMatchJoinRequest,
-    PartyMatchJoinResponse, PartyMatchListPage, PartyMatchListRequest, PartyMemberCore,
-    PartyUpdate, PARTY_PURPOSE_HUNTING,
+    PartyKickRequest, PartyLeave, PartyMatchCreationRequest, PartyMatchDeleteRequest,
+    PartyMatchJoinRequest, PartyMatchJoinResponse, PartyMatchListPage, PartyMatchListRequest,
+    PartyMemberCore, PartyUpdate, PARTY_PURPOSE_HUNTING,
 };
 use packets::Packet;
 use serde::Deserialize;
@@ -31,10 +31,10 @@ use crate::ablauf::{frame, refusal, Board, Frame, SETUP, WITHIN};
 use crate::fight::ask;
 
 /// What a bot reads of its party: who asks to come in (0x706D), the list (0x3065) and its changes
-/// (0x3864), the answers of the board (0xB069, 0xB06B, 0xB06C, 0xB06D), whom it strikes (0xB070),
+/// (0x3864), the answer to an invitation (0xB062), those of the board (0xB069, 0xB06B, 0xB06C, 0xB06D), whom it strikes (0xB070),
 /// the experience it gains (0x3056), and what it (0xB034) or another gets (0x3068).
-const HEARD: [u16; 11] = [
-    0x706D, 0x3065, 0x3864, 0xB069, 0xB06B, 0xB06C, 0xB06D, 0xB070, 0x3056, 0xB034, 0x3068,
+const HEARD: [u16; 12] = [
+    0x706D, 0x3065, 0x3864, 0xB062, 0xB069, 0xB06B, 0xB06C, 0xB06D, 0xB070, 0x3056, 0xB034, 0x3068,
 ];
 
 /// How long a bot waits before it asks for the same again.
@@ -57,6 +57,9 @@ const ASKED: u16 = 0x2C1F;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PartyStep {
+    /// Asks that bot in. A bot that is asked says yes.
+    Invite(isize),
+    Leave,
     /// Puts an entry with this title on the board. Who applies comes in.
     Post(String),
     /// Takes its entry down.
@@ -253,6 +256,14 @@ impl Group {
         self.before = self.fell.len();
         self.doing = Some(step.clone());
         let goes = match step {
+            PartyStep::Invite(k) => match self.board.after(self.me, *k) {
+                Some((Some(unique_id), _)) => sends(PartyInviteRequest { unique_id }),
+                _ => Goes::Not("no such bot".to_owned()),
+            },
+            PartyStep::Leave => {
+                self.out = None;
+                sends(PartyLeave)
+            }
             PartyStep::Post(title) => sends(PartyMatchCreationRequest {
                 party_number: 0,
                 unknown: 0,
@@ -354,7 +365,8 @@ impl Group {
         match step {
             PartyStep::Post(_) | PartyStep::TakeDown => false,
             PartyStep::Apply(k) => self.accepted && self.is_so(&PartyStep::Leads(*k)),
-            PartyStep::Holds(0) => self.out.is_some(),
+            PartyStep::Invite(k) => self.id(*k).is_some(),
+            PartyStep::Leave | PartyStep::Holds(0) => self.out.is_some(),
             PartyStep::Holds(count) => self.members.len() == *count,
             PartyStep::Leads(k) => self.leader.is_some() && self.leader == self.id(*k),
             PartyStep::Expel(_) => self.target.map(|id| (id, EXPELLED)) == self.went,
@@ -438,6 +450,9 @@ impl Group {
             (Packet::PartyDistribution(got), _) => {
                 self.got.insert(got.join_id);
                 WAITS
+            }
+            (Packet::PartyInviteResponse(answer), Some(PartyStep::Invite(_))) => {
+                answer.error_code.map_or(WAITS, refused)
             }
             (Packet::PartyMatchCreationResponse(answer), Some(PartyStep::Post(title))) => {
                 match answer.entry {
@@ -667,6 +682,20 @@ mod tests {
         assert_eq!(hears(&mut last, update(3, 13)), Goes::Done);
         assert_eq!(last.begin(now, &PartyStep::Holds(3)), WAITS);
         assert_eq!(last.gives_up().as_deref(), Some("0 in the party"));
+    }
+
+    #[test]
+    fn who_asks_in_or_leaves_is_done_when_that_very_bot_comes_or_goes() {
+        let [mut lead, _, _] = bots();
+        let now = Instant::now();
+        hears(&mut lead, party(1));
+        let asks = sends(PartyInviteRequest { unique_id: 3 });
+        assert_eq!(lead.begin(now, &PartyStep::Invite(2)), asks);
+        assert_eq!(hears(&mut lead, update(2, 12)), WAITS, "another came");
+        assert_eq!(hears(&mut lead, update(2, 13)), Goes::Done);
+        assert_eq!(lead.begin(now, &PartyStep::Leave), sends(PartyLeave));
+        assert_eq!(hears(&mut lead, update(3, 12)), WAITS, "another went");
+        assert_eq!(hears(&mut lead, update(3, 11)), Goes::Done);
     }
 
     #[test]

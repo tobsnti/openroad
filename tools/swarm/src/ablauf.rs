@@ -8,7 +8,7 @@
 //! or no such bot. A refusal is the request's opcode plus 0x4000 with a 2 and a
 //! code, as everywhere in the protocol; what says "done" is named per step,
 //! since the server answers a founding itself but an invitation only by telling
-//! the party who came. Steps name other bots by their distance in the order of
+//! the party who came, and then it has to be the bot that was asked. Steps name other bots by their distance in the order of
 //! the accounts; the unique ids and names are in one table that all bots share
 //! ([`Board`]). Asked into a party, an academy, a guild, a union or a war a bot says yes, to any
 //! other question no. What else a bot does in a party is in [`crate::groups`], in an academy in
@@ -24,11 +24,11 @@ use packets::agent::barena::{ArenaGame, ArenaKind, ArenaRequest};
 use packets::agent::chat::{chat_type, ChatRequest};
 use packets::agent::flagwar::FlagWarRequest;
 use packets::agent::ingame::{
-    InviteResponse, PartyInviteRequest, PARTY_SETUP_EXP_SHARED, PARTY_SETUP_ITEM_SHARED,
-    PETITION_ACADEMY, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION,
-    PETITION_PARTY_INVITATION, PETITION_UNION,
+    InviteResponse, PARTY_SETUP_EXP_SHARED, PARTY_SETUP_ITEM_SHARED, PETITION_ACADEMY,
+    PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
+    PETITION_UNION,
 };
-use packets::agent::party::{PartyCreationRequest, PartyLeave};
+use packets::agent::party::PartyCreationRequest;
 use packets::Packet;
 use serde::Deserialize;
 
@@ -44,12 +44,8 @@ const OWN_ID: u16 = 0x3020;
 const PETITION: u16 = 0x3080;
 /// What says that a request went through: an opcode and the first bytes it may
 /// lead with, [`ANY`] for every packet of the opcode. The founder hears 0xB060
-/// with a 1, a party that somebody came 0x3864 type 2, who leaves 0x3864 type 1
-/// (no party is left) or 3 (one went), who talks 0xB025 with a 1
-/// (`server/src/features/party/roster.rs`, `server/src/features/chat/mod.rs`).
+/// with a 1, who talks 0xB025 with a 1 (`server/src/features/chat/mod.rs`).
 const FOUNDED: Done = (0xB060, &[1]);
-const CAME: Done = (0x3864, &[2]);
-const LEFT: Done = (0x3864, &[1, 3]);
 const SAID: Done = (0xB025, &[1]);
 const ANY: &[u8] = &[];
 /// Who registers for a round hears yes and no in one notice: a 0, or why it may not
@@ -405,7 +401,9 @@ impl Runner {
                 return out;
             }
             Step::Wait(opcode) | Step::Until { opcode, .. } => ((*opcode, ANY), None),
-            Step::Party(_) | Step::Academy(_) | Step::Guild(_) => (GROUP, None),
+            Step::Invite(_) | Step::Leave | Step::Party(_) | Step::Academy(_) | Step::Guild(_) => {
+                (GROUP, None)
+            }
             Step::Exp(experience) => {
                 let own = self.board.after(self.me, 0).and_then(|(id, _)| id);
                 let own = own.ok_or_else(|| "not in the world".to_owned());
@@ -441,6 +439,8 @@ impl Runner {
             refusal,
         });
         let goes = match asked {
+            Step::Invite(k) => self.group.begin(now, &PartyStep::Invite(*k as isize)),
+            Step::Leave => self.group.begin(now, &PartyStep::Leave),
             Step::Party(step) => self.group.begin(now, step),
             Step::Academy(step) => self.academy.begin(step),
             Step::Guild(step) => self.guild.begin(step),
@@ -471,11 +471,6 @@ impl Runner {
                 let (unique_id, setup) = (who(*k)?.0?, SETUP);
                 return Some((PartyCreationRequest { unique_id, setup }.into(), FOUNDED));
             }
-            Step::Invite(k) => {
-                let unique_id = who(*k)?.0?;
-                return Some((PartyInviteRequest { unique_id }.into(), CAME));
-            }
-            Step::Leave => return Some((PartyLeave.into(), LEFT)),
             Step::Arena { kind, game } => {
                 let (kind, game, members) = (*kind, *game, Vec::new());
                 let request = ArenaRequest::Register {
@@ -522,7 +517,7 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use packets::agent::academy::AcademyLeaveRequest;
-    use packets::agent::ingame::PETITION_EXCHANGE;
+    use packets::agent::ingame::{PartyInviteRequest, PETITION_EXCHANGE};
 
     use super::*;
 
