@@ -22,6 +22,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   levels, and where something new goes
 - [`architecture/03-runtime.md`](architecture/03-runtime.md) — what happens between client and
   server at a login, a blow, a purchase and a teleport
+- [`architecture/04-server.md`](architecture/04-server.md) — the inside of the server: its
+  threads, a step of the world, how a feature hangs in, what is stored
 
 ## Running and tooling
 - [`RUNNING.md`](RUNNING.md) — running a downloaded build: unblocking the unsigned

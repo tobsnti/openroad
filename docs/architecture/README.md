@@ -15,7 +15,8 @@ you see the repository for the first time.
    purchase and a teleport.
 
 4. Then the side you want to work on:
-   - the server: [`server-features.md`](../server-features.md) shows how a feature is built,
+   - the server: [Server](04-server.md) shows what is inside,
+     [`server-features.md`](../server-features.md) how a feature is built, and
      [`server-database.md`](../server-database.md) how to run it on a database;
    - the client: [`client-features.md`](../client-features.md), and
      [`ui-windows.md`](../ui-windows.md) for its windows;
