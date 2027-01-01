@@ -133,7 +133,7 @@ pub struct Admin {
 }
 
 impl Admin {
-    fn ask(&self, command: &str) -> Result<Value, String> {
+    pub fn ask(&self, command: &str) -> Result<Value, String> {
         ask(self.socket.as_deref().ok_or("no admin socket")?, command)
     }
 

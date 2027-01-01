@@ -23,10 +23,10 @@ pub type At = [f64; 3];
 
 /// How near a foe has to be for a bot to strike it, and how much higher or lower it may be:
 /// the maps have walls between what is above and what is below.
-const NEAR: f64 = 100.0;
-const LEVEL: f64 = 40.0;
+pub const NEAR: f64 = 100.0;
+pub const LEVEL: f64 = 40.0;
 /// How near to a place a bot is there. The server lets it touch a flag from here.
-const REACHED: f64 = 15.0;
+pub const REACHED: f64 = 15.0;
 /// How many times in a row a bot sets out from one place before it tries another way.
 const TRIES: usize = 2;
 
@@ -263,10 +263,11 @@ impl Match {
     }
 }
 
-/// One of the `[[map]]` in `ways.toml`.
-#[derive(Deserialize)]
-struct Map {
+/// One of the `[[map]]` in `ways.toml`, or the ways of a fortress.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Map {
     /// By its number in the server's `gameworlddata.txt`.
+    #[serde(default)]
     world: u32,
     /// Whether monsters are there.
     #[serde(default)]
@@ -291,6 +292,13 @@ impl Map {
     fn is_of(&self, team: u32, at: At) -> bool {
         let own = team as usize;
         apart(self.at(own), at) < apart(self.at(1 - own), at)
+    }
+
+    /// How far `place` is from the nearest link.
+    pub fn off(&self, place: At) -> f64 {
+        let links = self.links.iter();
+        let off = links.map(|[a, b]| apart(foot(self.at(*a), self.at(*b), place), place));
+        off.fold(f64::MAX, f64::min)
     }
 
     /// The way from `from` to `to`: how long it is, and where it goes first.
@@ -332,7 +340,7 @@ impl Map {
 
     /// What who is at `from` does to get to `to`, where it does `then`. The server walks it the
     /// last, straight part of the way for that.
-    fn leads(&self, walk: &mut Walk, from: At, to: At, then: Does) -> Does {
+    pub fn leads(&self, walk: &mut Walk, from: At, to: At, then: Does) -> Does {
         if apart(from, to) <= REACHED {
             *walk = Walk::default();
             return then;
@@ -360,7 +368,7 @@ impl Map {
         }
     }
 
-    fn request(&self, [x, y, z]: At) -> MovementRequest {
+    pub fn request(&self, [x, y, z]: At) -> MovementRequest {
         let size = f64::from(REGION_SIZE);
         let (inside, ..) = self.points[0];
         let region = if is_dungeon(inside) {

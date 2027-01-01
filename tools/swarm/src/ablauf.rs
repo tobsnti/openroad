@@ -36,6 +36,7 @@ use crate::academies::{AcademyStep, Membership};
 use crate::groups::{Admin, Goes, Group, PartyStep, WAITS};
 use crate::guilds::{Guild, GuildStep};
 use crate::scene::{picks, Scene};
+use crate::sieges::{Siege, SiegeStep, Sieges};
 
 /// Leads with the bot's own unique id; it comes right after the world
 /// (`server/src/features/travel/loading.rs`).
@@ -138,6 +139,7 @@ pub enum Step {
     Party(PartyStep),
     Academy(AcademyStep),
     Guild(GuildStep),
+    Siege(SiegeStep),
     /// The admin socket gives the bot so much experience.
     Exp(u32),
     /// The step is done when the server refuses it with this code.
@@ -180,7 +182,7 @@ impl Step {
     pub fn needs_admin(&self) -> bool {
         match self {
             Step::Party(PartyStep::Shares) | Step::Academy(AcademyStep::Found(_)) => true,
-            Step::Exp(_) => true,
+            Step::Exp(_) | Step::Siege(_) => true,
             Step::Guild(step) => step.needs_admin(),
             Step::Refused { step, .. } => step.needs_admin(),
             _ => false,
@@ -194,6 +196,7 @@ pub struct Board {
     who: Mutex<Vec<(Option<u32>, String)>>,
     counts: Mutex<BTreeMap<(usize, usize), Count>>,
     pub admin: Admin,
+    pub siege: Sieges,
 }
 
 /// The times of the steps that were done, and how often each other end came.
@@ -234,7 +237,18 @@ impl Board {
             who: Mutex::new(vec![(None, String::new()); bots]),
             counts: Mutex::default(),
             admin: Admin::default(),
+            siege: Sieges::default(),
         }
+    }
+
+    pub fn bots(&self) -> usize {
+        self.who.lock().expect("who").len()
+    }
+
+    /// The bot with the character of this name.
+    pub fn named(&self, name: &str) -> Option<usize> {
+        let who = self.who.lock().expect("who");
+        who.iter().position(|(_, its)| its == name)
     }
 
     /// The bot has a character of this name.
@@ -285,6 +299,7 @@ pub struct Runner {
     group: Group,
     academy: Membership,
     guild: Guild,
+    siege: Siege,
 }
 
 /// The answer that `step`, taken at `since`, waits for: what says it is done,
@@ -318,7 +333,13 @@ impl Runner {
             group: Group::new(me, board),
             academy: Membership::new(me, board),
             guild: Guild::new(me, board),
+            siege: Siege::new(me, board),
         }
+    }
+
+    /// Whom the bot strikes in a war for a fortress, each with how far it is.
+    pub fn foes(&self) -> Option<Vec<(u32, f64)>> {
+        self.siege.foes()
     }
 
     /// A packet came in: the answer it waits for, its own unique id or a question.
@@ -345,7 +366,8 @@ impl Runner {
         let party = self.group.hear(now, opcode, data);
         let academy = self.academy.hear(now, opcode, data);
         let guild = self.guild.hear(opcode, data);
-        self.goes(now, [party, academy, guild]);
+        let siege = self.siege.hear(now, opcode, data);
+        self.goes(now, [party, academy, guild, siege]);
         match (opcode, data) {
             (OWN_ID, [a, b, c, d, ..]) => {
                 let id = u32::from_le_bytes([*a, *b, *c, *d]);
@@ -368,7 +390,11 @@ impl Runner {
     /// The frames it sends now: its answers, then the next step of its role,
     /// whose clock runs from `signal` on.
     pub fn act(&mut self, now: Instant, scene: &Scene, signal: Option<Instant>) -> Vec<Frame> {
-        let goes = [self.group.again(now), self.academy.again(now)];
+        let goes = [
+            self.group.again(now),
+            self.academy.again(now),
+            self.siege.again(now),
+        ];
         self.goes(now, goes);
         let mut out = std::mem::take(&mut self.answers);
         let (Some(index), Some(signal)) = (self.role, signal) else {
@@ -384,6 +410,7 @@ impl Runner {
             let why = self.group.gives_up();
             let why = why.or_else(|| self.academy.gives_up());
             let why = why.or_else(|| self.guild.gives_up());
+            let why = why.or_else(|| self.siege.gives_up());
             self.settle(now, Err(why.unwrap_or_else(|| "no answer".to_owned())));
         }
         if now < due {
@@ -405,7 +432,7 @@ impl Runner {
                 return out;
             }
             Step::Wait(opcode) | Step::Until { opcode, .. } => ((*opcode, ANY), None),
-            Step::Party(_) | Step::Academy(_) | Step::Guild(_) => (GROUP, None),
+            Step::Party(_) | Step::Academy(_) | Step::Guild(_) | Step::Siege(_) => (GROUP, None),
             Step::Exp(experience) => {
                 let own = self.board.after(self.me, 0).and_then(|(id, _)| id);
                 let own = own.ok_or_else(|| "not in the world".to_owned());
@@ -429,6 +456,7 @@ impl Runner {
             Step::Until { lead, within, .. } => (lead.clone(), Duration::from_secs_f64(*within)),
             Step::Party(step) => (Vec::new(), step.within()),
             Step::Guild(step) => (Vec::new(), step.within()),
+            Step::Siege(step) => (Vec::new(), step.within()),
             _ => (Vec::new(), WITHIN),
         };
         self.waits = Some(Waiting {
@@ -444,6 +472,7 @@ impl Runner {
             Step::Party(step) => self.group.begin(now, step),
             Step::Academy(step) => self.academy.begin(step),
             Step::Guild(step) => self.guild.begin(step),
+            Step::Siege(step) => self.siege.begin(now, *step),
             _ => WAITS,
         };
         self.goes(now, [goes]);
@@ -451,7 +480,7 @@ impl Runner {
         out
     }
 
-    /// The step in its party, in its academy or in its guild goes on, or ends.
+    /// The step in its party, in its academy, in its guild or in a siege goes on, or ends.
     fn goes(&mut self, now: Instant, goes: impl IntoIterator<Item = Goes>) {
         for goes in goes {
             match goes {

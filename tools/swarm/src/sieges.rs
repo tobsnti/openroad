@@ -1,0 +1,882 @@
+//! Bots that take a fortress (`[siege]` of a scene): the first guild holds it, the others come from
+//! the town, go in through a gate before it, and strike down one structure after another until the
+//! heart falls and the fortress is theirs.
+//!
+//! Idea: they do it with the packets of a player alone. Where everybody is comes from the admin
+//! socket, as for the matches ([`crate::matches`]); what stands comes from what the server tells
+//! who is in the fortress. Each place where a bot did not get on is in the account at the end, so
+//! that a wall that the original does not have shows by where it is.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use packets::agent::ingame::{GetUpRequest, TeleportRequest};
+use packets::agent::siege::SiegeUpdate;
+use packets::agent::siege_request::{SiegeAsk, SiegeRequest, SiegeResponse, SiegeReturnRequest};
+use packets::region::{region_id, REGION_SIZE};
+use packets::Packet;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::ablauf::{refusal, Board, Count, WITHIN};
+use crate::fight::{ask, place};
+use crate::groups::{refused, sends, Goes, WAITS};
+use crate::matches::{apart, foot, nearest, At, Does, Map, Walk, LEVEL, NEAR, REACHED};
+
+/// How often a bot looks where it is and what it does next. Where everybody is, is a second old.
+const LOOKS: Duration = Duration::from_secs(2);
+/// A war puts everybody out who does not hold the fortress 5 seconds after it began.
+const OUSTED: Duration = Duration::from_secs(8);
+/// For so long nobody gets in who was put out when the fortress fell.
+const SHUT: Duration = Duration::from_secs(305);
+/// For so long nobody can strike the heart after the last tower fell.
+const SEALED: Duration = Duration::from_secs(181);
+/// How near to the building at the gate a bot asks it to let it in.
+const ASKS_IN: f64 = 200.0;
+/// How far from the middle of a structure its walls may still hold a bot.
+const WALLS: f64 = 150.0;
+/// How long a dead bot lies there.
+const LIES: Duration = Duration::from_secs(4);
+
+/// The `[siege]` of a scene.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Rules {
+    /// By its number in the server's `siegefortress.txt`.
+    pub fortress: u32,
+    /// So many bots are a guild, the first of them its master. The first guild holds the fortress.
+    pub guild: usize,
+    /// The model of the NPC that takes the applications for the war.
+    pub official: u32,
+    pub doors: Vec<Door>,
+    /// What is struck down, one after the other. The last one is the heart.
+    pub targets: Vec<Target>,
+    /// What else nobody gets through while it stands.
+    #[serde(default)]
+    pub barricades: Vec<Target>,
+    /// The ways from the town to the gates, and those in the fortress.
+    pub ways: Vec<Map>,
+}
+
+/// A building before the fortress that leads into it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Door {
+    /// Its model, a row of `teleportbuilding.txt`.
+    pub model: u32,
+    /// Where it leads, a number in `teleportdata.txt`.
+    pub to: u32,
+    /// Where who comes to it arrives: a region and x, y and z in it.
+    pub at: (u16, f64, f64, f64),
+}
+
+/// A structure, by its number in `eventzonedata.txt`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Target {
+    pub place: u32,
+    pub name: String,
+    pub at: (u16, f64, f64, f64),
+}
+
+/// One step of a bot in a siege.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SiegeStep {
+    /// The admin socket gives the fortress to the guild of the bot.
+    Holds,
+    /// The bot goes into the fortress once its guild holds it (0x705D).
+    Returns,
+    /// The master goes to the NPC that takes the applications, and applies for the attack.
+    Applies,
+    /// The admin socket sets the bot down before the first gate. For a fortress that is too far
+    /// from the town to walk there.
+    SetDown,
+    /// The bot goes to the nearest gate before the fortress.
+    Goes,
+    /// Once all others are ready for it, a war of so many minutes begins.
+    Begins(u32),
+    /// The bot is in the war until another guild has the fortress.
+    War,
+}
+
+impl SiegeStep {
+    pub fn within(self) -> Duration {
+        match self {
+            SiegeStep::Returns | SiegeStep::Goes => Duration::from_secs(900),
+            SiegeStep::Applies => Duration::from_secs(300),
+            SiegeStep::Begins(_) => Duration::from_secs(1800),
+            SiegeStep::War => Duration::from_secs(4 * 3600),
+            _ => WITHIN,
+        }
+    }
+}
+
+fn at((region, x, y, z): (u16, f64, f64, f64)) -> At {
+    let [x, z] = place(region, x, z);
+    [x, y, z]
+}
+
+impl Rules {
+    pub fn check(&self) -> Result<(), String> {
+        let is_whole = self.guild > 0 && !self.doors.is_empty() && !self.targets.is_empty();
+        let has_ways = !self.ways.is_empty();
+        if is_whole && has_ways {
+            Ok(())
+        } else {
+            Err("siege: a guild, a door, a target and a way or more".to_owned())
+        }
+    }
+
+    fn heart(&self) -> At {
+        at(self.targets[self.targets.len() - 1].at)
+    }
+
+    /// Whether `place` is in the fortress: its heart is nearer than every gate before it.
+    fn is_inside(&self, place: At) -> bool {
+        let heart = apart(place, self.heart());
+        let mut doors = self.doors.iter();
+        doors.all(|door| heart < apart(place, at(door.at)))
+    }
+
+    /// The ways that pass nearest to `place`.
+    fn ways(&self, place: At) -> &Map {
+        nearest(self.ways.iter(), |map| map.off(place)).expect("a siege has ways")
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Target> {
+        self.targets.iter().chain(&self.barricades)
+    }
+}
+
+/// What a bot does in the war, one line each in the account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Deed {
+    Enters,
+    Returns,
+    Dies,
+}
+
+/// Where a bot did not get on: a region, the ten units of x and z in it, and where it went.
+type Halt = (u16, i32, i32, String);
+
+/// The war for the fortress, as all bots of the scene know it together.
+#[derive(Default)]
+pub struct Sieges {
+    pub rules: Option<Rules>,
+    known: Mutex<Known>,
+}
+
+#[derive(Default)]
+struct Known {
+    /// The NPCs by their models, and the characters by their unique ids.
+    npcs: HashMap<u32, (u32, At)>,
+    players: HashMap<u32, At>,
+    /// The buildings before the fortress by their models.
+    doors: HashMap<u32, (u32, At)>,
+    /// The unique ids of the structures by their places, and whether they stand.
+    uids: HashMap<u32, u32>,
+    stands: HashMap<u32, bool>,
+    /// The bots that are ready for the war.
+    ready: BTreeSet<usize>,
+    began: Option<Instant>,
+    /// When the last tower fell.
+    bare: Option<Instant>,
+    /// When another guild took the fortress, and the name of its master.
+    taken: Option<(Instant, String)>,
+    ended: bool,
+    fell: BTreeMap<u32, Duration>,
+    deeds: BTreeMap<Deed, Count>,
+    halts: BTreeMap<Halt, (usize, BTreeSet<usize>)>,
+    walls: usize,
+    /// Who went through what stands: how often, by its place.
+    through: BTreeMap<u32, usize>,
+}
+
+/// A character or an NPC in an answer of the admin socket.
+#[derive(Deserialize)]
+struct Row {
+    uid: u32,
+    #[serde(rename = "ref", default)]
+    model: u32,
+    region: u16,
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+impl Sieges {
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.known.lock().expect("what is known of the siege")
+    }
+
+    /// Asks the admin socket every second where everybody is.
+    pub fn watch(&self, socket: &str) -> Result<(), String> {
+        let rows = |command: &str| rows(command, ask(socket, command)?);
+        let npcs = rows("npcs")?.into_iter();
+        self.known().npcs = npcs
+            .map(|npc| (npc.model, (npc.uid, at((npc.region, npc.x, npc.y, npc.z)))))
+            .collect();
+        loop {
+            let players = rows("players")?.into_iter();
+            let players = players.map(|one| (one.uid, at((one.region, one.x, one.y, one.z))));
+            self.moves(players.collect());
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// Everybody is where `players` says now, and has gone there from where it was.
+    fn moves(&self, players: HashMap<u32, At>) {
+        let Some(rules) = &self.rules else {
+            return;
+        };
+        let mut known = self.known();
+        for target in rules.all() {
+            if known.stands.get(&target.place) != Some(&true) {
+                continue;
+            }
+            let passed = players.iter().filter(|(uid, now)| {
+                let was = known.players.get(uid);
+                was.is_some_and(|was| passes(*was, **now, at(target.at)))
+            });
+            let passed = passed.count();
+            if passed > 0 {
+                *known.through.entry(target.place).or_default() += passed;
+            }
+        }
+        known.players = players;
+    }
+
+    /// What the server told one bot about the fortress.
+    fn hears(&self, now: Instant, update: SiegeUpdate) {
+        let Some(rules) = &self.rules else {
+            return;
+        };
+        let mut known = self.known();
+        match update {
+            SiegeUpdate::WarBegins => {
+                known.began.get_or_insert(now);
+            }
+            SiegeUpdate::WarEnds => known.ended = known.began.is_some(),
+            SiegeUpdate::Taken {
+                fortress_id,
+                master,
+                ..
+            } if fortress_id == rules.fortress && known.began.is_some() => {
+                if known.taken.is_none() {
+                    let heart = rules.targets[rules.targets.len() - 1].place;
+                    known.falls(now, heart);
+                    known.taken = Some((now, master));
+                }
+            }
+            SiegeUpdate::SealBroken { fortress_id } if fortress_id == rules.fortress => {
+                known.bare.get_or_insert(now);
+            }
+            SiegeUpdate::StructureChanged {
+                fortress_id,
+                uid,
+                place,
+                state,
+                ..
+            } if fortress_id == rules.fortress => {
+                known.uids.insert(place, uid);
+                known.stands.insert(place, state == 0);
+                if state & 1 != 0 {
+                    known.falls(now, place);
+                }
+            }
+            SiegeUpdate::Structures {
+                fortress_id,
+                structures,
+            } if fortress_id == rules.fortress => {
+                let stand = structures
+                    .iter()
+                    .map(|one| (one.place, one.state == 0 && one.hp > 0));
+                known.stands = stand.collect();
+            }
+            _ => {}
+        }
+    }
+
+    /// Looks in a spawn packet for the buildings and the structures of the siege.
+    fn sees(&self, data: &[u8]) {
+        let Some(rules) = &self.rules else {
+            return;
+        };
+        let doors = rules.doors.iter().filter_map(|door| {
+            let (uid, its) = building(data, door.model, door.at.0)?;
+            Some((door.model, (uid, its)))
+        });
+        let doors: Vec<(u32, (u32, At))> = doors.collect();
+        let uids = rules
+            .all()
+            .filter_map(|its| Some((its.place, structure(data, its)?)));
+        let uids: Vec<(u32, u32)> = uids.collect();
+        if !doors.is_empty() || !uids.is_empty() {
+            let mut known = self.known();
+            known.doors.extend(doors);
+            known.uids.extend(uids);
+        }
+    }
+
+    /// The account of the siege. Whether another guild took the fortress, and nobody went through
+    /// what stood; true without a siege.
+    pub fn print(&self, board: &Board) -> bool {
+        let Some(rules) = &self.rules else {
+            return true;
+        };
+        let (known, id) = (self.known(), rules.fortress);
+        let name = |place: u32| {
+            let its = rules.all().find(|its| its.place == place);
+            its.map_or_else(|| place.to_string(), |its| format!("{} {place}", its.name))
+        };
+        for (deed, count) in &known.deeds {
+            println!("siege {id} {deed:?}: {count}");
+        }
+        for ((region, x, z, whither), (times, bots)) in &known.halts {
+            println!(
+                "siege {id} halt: region {region} x {x} z {z}, on the way to {whither}: \
+                 {times} times, bots {bots:?}"
+            );
+        }
+        println!("siege {id}: {} times a wall stopped a bot", known.walls);
+        for (place, times) in &known.through {
+            println!("siege {id} WENT THROUGH {}: {times} times", name(*place));
+        }
+        let mut fell: Vec<(&u32, &Duration)> = known.fell.iter().collect();
+        fell.sort_by_key(|(_, after)| **after);
+        let line = fell.iter().fold(String::new(), |mut line, (place, after)| {
+            let _ = write!(line, " {} after {} s,", name(**place), after.as_secs());
+            line
+        });
+        println!("siege {id} fell:{line} of {}", rules.targets.len());
+        let taken = known.taken.as_ref().zip(known.began);
+        match taken {
+            Some(((when, master), began)) => {
+                let guild = board.named(master).map(|bot| bot / rules.guild);
+                let after = when.saturating_duration_since(began).as_secs();
+                println!("siege {id}: TAKEN by guild {guild:?} ({master}) after {after} s");
+            }
+            None if known.began.is_some() => println!("siege {id}: NOT TAKEN"),
+            None => println!("siege {id}: NOT TAKEN, the war did not begin"),
+        }
+        taken.is_some() && known.through.is_empty()
+    }
+}
+
+impl Known {
+    fn falls(&mut self, now: Instant, place: u32) {
+        let after = self.began.map(|began| now.saturating_duration_since(began));
+        self.fell.entry(place).or_insert(after.unwrap_or_default());
+    }
+
+    fn has(&mut self, deed: Deed, how: Result<Duration, String>) {
+        self.deeds.entry(deed).or_default().add(how);
+    }
+
+    fn halts(&mut self, bot: usize, from: At, whither: &str) {
+        let size = f64::from(REGION_SIZE);
+        let region = region_id((from[0] / size) as u8, (from[2] / size) as u8);
+        let tens = |units: f64| (units % size / 10.0) as i32 * 10;
+        let halt = (region, tens(from[0]), tens(from[2]), whither.to_owned());
+        let (times, bots) = self.halts.entry(halt).or_default();
+        *times += 1;
+        bots.insert(bot);
+    }
+}
+
+fn rows(command: &str, mut answer: Value) -> Result<Vec<Row>, String> {
+    serde_json::from_value(answer[command].take()).map_err(|e| format!("{command}: {e}"))
+}
+
+/// Whether who went from `was` to `now` in a second came past the middle of what is at `place`.
+fn passes(was: At, now: At, place: At) -> bool {
+    let long = apart(was, now);
+    let on = foot(was, now, place);
+    let is_step = (20.0..250.0).contains(&long);
+    let is_between = apart(was, on) > 8.0 && apart(now, on) > 8.0;
+    is_step && is_between && apart(on, place) < 10.0 && (on[1] - place[1]).abs() < LEVEL
+}
+
+fn number(data: &[u8], from: usize) -> Option<u32> {
+    let four = data.get(from..from + 4)?;
+    Some(u32::from_le_bytes(four.try_into().ok()?))
+}
+
+fn short(data: &[u8], from: usize) -> Option<u16> {
+    let two = data.get(from..from + 2)?;
+    Some(u16::from_le_bytes(two.try_into().ok()?))
+}
+
+fn float(data: &[u8], from: usize) -> Option<f64> {
+    number(data, from).map(|bits| f64::from(f32::from_bits(bits)))
+}
+
+/// A region and x, y and z in it, as an entity has them in a spawn packet.
+fn spot(data: &[u8], from: usize) -> Option<(u16, f64, f64, f64)> {
+    let of = |nth: usize| float(data, from + 2 + 4 * nth);
+    Some((short(data, from)?, of(0)?, of(1)?, of(2)?))
+}
+
+/// The unique id and the place of the building of the `model` in a spawn packet: its model, its
+/// id, and where it is.
+fn building(data: &[u8], model: u32, region: u16) -> Option<(u32, At)> {
+    (0..data.len()).find_map(|from| {
+        let is_it = number(data, from)? == model && near(short(data, from + 8)?, region);
+        let its = || Some((number(data, from + 4)?, at(spot(data, from + 8)?)));
+        is_it.then(its).flatten()
+    })
+}
+
+/// Whether two regions are one or next to each other.
+fn near(a: u16, b: u16) -> bool {
+    let [[x, z], [u, v]] = [a, b].map(|region| region.to_le_bytes());
+    x.abs_diff(u) <= 1 && z.abs_diff(v) <= 1
+}
+
+/// The unique id of a structure in a spawn packet: its model, its HP, its place, its state, its
+/// id, and where it is.
+fn structure(data: &[u8], its: &Target) -> Option<u32> {
+    (8..data.len()).find_map(|from| {
+        let (region, x, _, z) = its.at;
+        let is_it = number(data, from)? == its.place && short(data, from + 10)? == region;
+        let (_, east, _, north) = is_it.then(|| spot(data, from + 10)).flatten()?;
+        let is_there = (east - x).abs() < 2.0 && (north - z).abs() < 2.0;
+        is_there.then(|| number(data, from + 6)).flatten()
+    })
+}
+
+/// One bot in the siege.
+pub struct Siege {
+    me: usize,
+    board: Arc<Board>,
+    doing: Option<SiegeStep>,
+    walk: Walk,
+    /// When it looks again.
+    again: Option<Instant>,
+    /// Since when it is dead.
+    died: Option<Instant>,
+    /// Where it set out from last, for where and for what.
+    sent: Option<(At, At, String)>,
+    /// When it asked to be let in, and whether it has been inside since.
+    asked: Option<Instant>,
+    /// When it asked to come into the fortress of its guild.
+    returned: Option<Instant>,
+    /// Whom it strikes, each with how far it is.
+    foes: Vec<(u32, f64)>,
+}
+
+impl Siege {
+    pub fn new(me: usize, board: &Arc<Board>) -> Siege {
+        Siege {
+            me,
+            board: Arc::clone(board),
+            doing: None,
+            walk: Walk::default(),
+            again: None,
+            died: None,
+            sent: None,
+            asked: None,
+            returned: None,
+            foes: Vec::new(),
+        }
+    }
+
+    /// Whom the bot strikes, `None` while no war tells it.
+    pub fn foes(&self) -> Option<Vec<(u32, f64)>> {
+        (self.doing == Some(SiegeStep::War)).then(|| self.foes.clone())
+    }
+
+    /// The bot takes `step` on.
+    pub fn begin(&mut self, now: Instant, step: SiegeStep) -> Goes {
+        self.doing = Some(step);
+        self.again = None;
+        self.sent = None;
+        let goes = self.asks(now, step).unwrap_or_else(Goes::Not);
+        self.ends(goes)
+    }
+
+    fn asks(&mut self, now: Instant, step: SiegeStep) -> Result<Goes, String> {
+        let board = Arc::clone(&self.board);
+        let rules = board
+            .siege
+            .rules
+            .as_ref()
+            .ok_or("the scene has no [siege]")?;
+        let fortress_id = rules.fortress;
+        match step {
+            SiegeStep::Holds => {
+                let own = self.uid().ok_or("not in the world")?;
+                let command = format!("fortress {fortress_id} {own}");
+                let answer = self.board.admin.ask(&command)?;
+                match answer["error"].as_str() {
+                    Some(why) => Err(why.to_owned()),
+                    None => Ok(Goes::Done),
+                }
+            }
+            SiegeStep::SetDown => {
+                let own = self.uid().ok_or("not in the world")?;
+                let (region, x, y, z) = rules.doors[0].at;
+                // Not all in one place.
+                let aside = (self.me % 8) as f64 * 6.0;
+                let command = format!("teleport {own} {region} {} {y} {z}", x + aside);
+                let answer = self.board.admin.ask(&command)?;
+                let why = answer["error"].as_str();
+                why.map_or(Ok(Goes::Done), |why| Err(why.to_owned()))
+            }
+            SiegeStep::War => {
+                board.siege.known().ready.insert(self.me);
+                Ok(WAITS)
+            }
+            _ => Ok(WAITS),
+        }
+    }
+
+    /// A step that is over is not taken any more.
+    fn ends(&mut self, goes: Goes) -> Goes {
+        if !matches!(goes, Goes::On(_)) {
+            self.doing = None;
+            self.foes.clear();
+        }
+        goes
+    }
+
+    fn uid(&self) -> Option<u32> {
+        self.board.who(self.me)?.0
+    }
+
+    /// A packet came in.
+    pub fn hear(&mut self, now: Instant, opcode: u16, data: &[u8]) -> Goes {
+        if self.board.siege.rules.is_none() {
+            return WAITS;
+        }
+        match opcode {
+            0x3015 | 0x3019 => self.board.siege.sees(data),
+            0x3011 => {
+                if self.doing == Some(SiegeStep::War) {
+                    self.board.siege.known().has(Deed::Dies, Ok(Duration::ZERO));
+                }
+                self.died.get_or_insert(now);
+            }
+            0x3020 => self.died = None,
+            0xB023 if number(data, 0) == self.uid() && self.sent.is_some() => {
+                self.board.siege.known().walls += 1;
+            }
+            0x385F => {
+                let read = Packet::deserialize(opcode, Bytes::copy_from_slice(data));
+                if let Ok(Packet::SiegeUpdate(update)) = read {
+                    let begins = matches!(self.doing, Some(SiegeStep::Begins(_)));
+                    let is_begun = begins && update == SiegeUpdate::WarBegins;
+                    self.board.siege.hears(now, update);
+                    if is_begun {
+                        return self.ends(Goes::Done);
+                    }
+                }
+            }
+            0xB05E if self.doing == Some(SiegeStep::Applies) => {
+                let read = Packet::deserialize(opcode, Bytes::copy_from_slice(data));
+                let goes = match read {
+                    Ok(Packet::SiegeResponse(SiegeResponse::Done(_))) => Goes::Done,
+                    Ok(Packet::SiegeResponse(SiegeResponse::Refused { error_code, .. })) => {
+                        refused(error_code)
+                    }
+                    _ => Goes::Not("another answer".to_owned()),
+                };
+                return self.ends(goes);
+            }
+            0xB05D => {
+                if let [2, lo, hi, ..] = data {
+                    let code = u16::from_le_bytes([*lo, *hi]);
+                    self.has(Deed::Returns, Err(refusal(code)));
+                }
+            }
+            0xB05A => {
+                if let [2, lo, hi, ..] = data {
+                    let code = u16::from_le_bytes([*lo, *hi]);
+                    // 1 is no refusal: who gets in is told so too.
+                    if code != 1 && self.asked.take().is_some() {
+                        self.has(Deed::Enters, Err(refusal(code)));
+                    }
+                }
+            }
+            _ => {}
+        }
+        WAITS
+    }
+
+    fn has(&self, deed: Deed, how: Result<Duration, String>) {
+        self.board.siege.known().has(deed, how);
+    }
+
+    /// What it does now, as far as its step asks for more than one answer.
+    pub fn again(&mut self, now: Instant) -> Goes {
+        let Some(step) = self.doing.filter(|_| self.again.is_none_or(|at| at <= now)) else {
+            return WAITS;
+        };
+        self.again = Some(now + LOOKS);
+        if let Some(since) = self.died {
+            self.foes.clear();
+            self.sent = None;
+            // It asks again after a while, should it still lie there.
+            if now >= since + LIES {
+                self.died = Some(now);
+                return sends(GetUpRequest::return_to_town());
+            }
+            return WAITS;
+        }
+        let board = Arc::clone(&self.board);
+        let Some(rules) = &board.siege.rules else {
+            return WAITS;
+        };
+        let own = self.uid();
+        let here = own.and_then(|uid| board.siege.known().players.get(&uid).copied());
+        let Some(here) = here else {
+            return WAITS;
+        };
+        self.counts_halt(here);
+        let goes = match step {
+            SiegeStep::Goes => self.comes_to_gate(rules, here),
+            SiegeStep::Returns if rules.is_inside(here) => {
+                self.comes_in(now);
+                Goes::Done
+            }
+            SiegeStep::Returns => self.goes_home(now, rules, LOOKS * 4),
+            SiegeStep::Applies => self.applies(rules, here),
+            SiegeStep::Begins(minutes) => self.begins(rules, minutes),
+            SiegeStep::War => self.wars(now, rules, here),
+            _ => WAITS,
+        };
+        self.ends(goes)
+    }
+
+    /// It set out from where it still is.
+    fn counts_halt(&mut self, here: At) {
+        let Some((from, to, whither)) = self.sent.take() else {
+            return;
+        };
+        if apart(from, here) < 1.0 && apart(here, to) > REACHED {
+            self.board.siege.known().halts(self.me, here, &whither);
+        }
+    }
+
+    /// It is in the fortress: how long that took since it asked.
+    fn comes_in(&mut self, now: Instant) {
+        let took = |since: Instant| Ok(now.saturating_duration_since(since));
+        if let Some(since) = self.asked.take() {
+            self.has(Deed::Enters, took(since));
+        }
+        if let Some(since) = self.returned.take() {
+            self.has(Deed::Returns, took(since));
+        }
+    }
+
+    /// The first bot begins the war when the others are ready for it.
+    fn begins(&mut self, rules: &Rules, minutes: u32) -> Goes {
+        let bots = self.board.bots();
+        let ready = self.board.siege.known().ready.len();
+        if ready + 1 < bots {
+            return WAITS;
+        }
+        // The server says that it began to everybody (0x385F).
+        self.again = Some(Instant::now() + Duration::from_secs(30));
+        let _ = rules;
+        match self.board.admin.ask(&format!("war {minutes}")) {
+            Ok(answer) => match answer["error"].as_str() {
+                Some(why) => Goes::Not(why.to_owned()),
+                None => WAITS,
+            },
+            Err(why) => Goes::Not(why),
+        }
+    }
+
+    /// To the NPC that takes the applications, and there it asks once.
+    fn applies(&mut self, rules: &Rules, here: At) -> Goes {
+        let official = self.board.siege.known().npcs.get(&rules.official).copied();
+        let Some((target, its)) = official else {
+            return Goes::Not(format!("no NPC {}", rules.official));
+        };
+        if apart(here, its) > 2.0 * REACHED {
+            return self.goes(rules, here, its, "the official");
+        }
+        self.again = Some(Instant::now() + WITHIN);
+        let (fortress_id, side) = (rules.fortress, 0);
+        let ask = SiegeAsk::Apply { fortress_id, side };
+        sends(SiegeRequest { target, ask })
+    }
+
+    /// To the nearest gate before the fortress.
+    fn comes_to_gate(&mut self, rules: &Rules, here: At) -> Goes {
+        let Some(door) = nearest(rules.doors.iter(), |door| apart(here, at(door.at))) else {
+            return WAITS;
+        };
+        let to = at(door.at);
+        if apart(here, to) <= 4.0 * REACHED {
+            return Goes::Done;
+        }
+        self.goes(rules, here, to, &format!("the gate {}", door.model))
+    }
+
+    /// It goes on to `to`, and straight to it on the last part of the way.
+    fn goes(&mut self, rules: &Rules, here: At, to: At, whither: &str) -> Goes {
+        let map = rules.ways(here);
+        let straight = Does::Goes(map.request(to));
+        match map.leads(&mut self.walk, here, to, straight) {
+            Does::Goes(request) => {
+                self.sent = Some((here, to, whither.to_owned()));
+                sends(request)
+            }
+            _ => WAITS,
+        }
+    }
+
+    fn wars(&mut self, now: Instant, rules: &Rules, here: At) -> Goes {
+        self.foes.clear();
+        let board = Arc::clone(&self.board);
+        let guild = self.me / rules.guild;
+        let (began, ended, taken) = {
+            let known = board.siege.known();
+            (known.began, known.ended, known.taken.clone())
+        };
+        if ended {
+            return Goes::Not("the war ended and nobody took it".to_owned());
+        }
+        if let Some((when, _)) = taken {
+            // So much longer it stands there, for what the server says to all behind it.
+            return if now >= when + OUSTED {
+                Goes::Done
+            } else {
+                WAITS
+            };
+        }
+        if rules.is_inside(here) {
+            self.comes_in(now);
+            return self.storms(now, rules, here, guild);
+        }
+        if guild == 0 {
+            return self.goes_home(now, rules, SHUT);
+        }
+        let is_open = began.is_some_and(|began| now >= began + OUSTED);
+        if !is_open {
+            return WAITS;
+        }
+        self.goes_in(now, rules, here)
+    }
+
+    /// Who holds the fortress gets back into it once in ten minutes. It asks every `each`.
+    fn goes_home(&mut self, now: Instant, rules: &Rules, each: Duration) -> Goes {
+        if self.returned.is_some_and(|since| now < since + each) {
+            return WAITS;
+        }
+        self.returned = Some(now);
+        let fortress_id = rules.fortress;
+        sends(SiegeReturnRequest { fortress_id })
+    }
+
+    /// Before the fortress: to the building at the nearest gate, which lets it in.
+    fn goes_in(&mut self, now: Instant, rules: &Rules, here: At) -> Goes {
+        let Some(door) = nearest(rules.doors.iter(), |door| apart(here, at(door.at))) else {
+            return WAITS;
+        };
+        let whither = format!("the gate {}", door.model);
+        let known = self.board.siege.known().doors.get(&door.model).copied();
+        let Some((npc_unique_id, its)) = known else {
+            return self.goes(rules, here, at(door.at), &whither);
+        };
+        if apart(here, its) > ASKS_IN {
+            let arrives = at(door.at);
+            if apart(here, arrives) > 4.0 * REACHED && apart(here, arrives) < apart(here, its) {
+                return self.goes(rules, here, arrives, &whither);
+            }
+            self.sent = Some((here, its, whither));
+            return sends(rules.ways(here).request(its));
+        }
+        if self
+            .asked
+            .is_some_and(|since| now < since + Duration::from_secs(10))
+        {
+            return WAITS;
+        }
+        if self.asked.replace(now).is_some() {
+            self.has(Deed::Enters, Err("no answer".to_owned()));
+        }
+        sends(TeleportRequest {
+            npc_unique_id,
+            kind: 2,
+            destination_id: Some(door.to),
+            extra: None,
+        })
+    }
+
+    /// In the fortress: it strikes who is near and no friend, or what stands on its way, and the
+    /// guild that holds the fortress waits for them there.
+    fn storms(&mut self, now: Instant, rules: &Rules, here: At, guild: usize) -> Goes {
+        let near = self.near(rules, here, guild);
+        if !near.is_empty() {
+            self.walk = Walk::default();
+            self.foes = near;
+            return WAITS;
+        }
+        let known = self.board.siege.known();
+        let stands = |its: &&Target| known.stands.get(&its.place) != Some(&false);
+        let (heart, others) = rules.targets.split_last().expect("a siege has targets");
+        let target = others.iter().find(stands);
+        let is_sealed = known.bare.is_some_and(|since| now < since + SEALED);
+        let target = target.unwrap_or(heart);
+        let uid = known.uids.get(&target.place).copied();
+        drop(known);
+        let (to, whither) = (at(target.at), format!("{} {}", target.name, target.place));
+        let map = rules.ways(here);
+        // The server walks the last part of the way to who is struck.
+        let strikes = Does::Strikes(uid.map(|uid| (uid, apart(here, to))).into_iter().collect());
+        match map.leads(&mut self.walk, here, to, strikes) {
+            Does::Goes(request) => {
+                self.sent = Some((here, to, whither));
+                sends(request)
+            }
+            Does::Strikes(foes) if guild != 0 && foes.is_empty() => {
+                // It has not seen it yet: nearer.
+                self.sent = Some((here, to, whither));
+                sends(map.request(to))
+            }
+            Does::Strikes(foes) if guild != 0 => {
+                let is_heart = target.place == heart.place;
+                if !(is_heart && is_sealed) {
+                    self.foes = foes;
+                }
+                if apart(here, to) > WALLS {
+                    self.sent = Some((here, to, format!("{whither}, which it strikes")));
+                }
+                WAITS
+            }
+            _ => WAITS,
+        }
+    }
+
+    /// The bots of the other guilds that are near.
+    fn near(&self, rules: &Rules, here: At, guild: usize) -> Vec<(u32, f64)> {
+        let bots = 0..self.board.bots();
+        let others = bots.filter(|bot| bot / rules.guild != guild);
+        let others = others.filter(|bot| *bot / rules.guild == 0 || guild == 0);
+        let uids: Vec<u32> = others.filter_map(|bot| self.board.who(bot)?.0).collect();
+        let known = self.board.siege.known();
+        let there = uids
+            .into_iter()
+            .filter_map(|uid| Some((uid, *known.players.get(&uid)?)));
+        let there = there.filter(|(_, at)| (at[1] - here[1]).abs() <= LEVEL);
+        let there = there.map(|(uid, at)| (uid, apart(at, here)));
+        there.filter(|(_, far)| *far <= NEAR).collect()
+    }
+
+    /// The time of its step is up: what it waited for.
+    pub fn gives_up(&mut self) -> Option<String> {
+        let step = self.doing.take()?;
+        self.foes.clear();
+        let known = self.board.siege.known();
+        Some(match step {
+            SiegeStep::Begins(_) => format!("{} bots were ready", known.ready.len()),
+            SiegeStep::Goes => "it did not get there".to_owned(),
+            SiegeStep::War => "the war goes on".to_owned(),
+            _ => "no answer".to_owned(),
+        })
+    }
+}
