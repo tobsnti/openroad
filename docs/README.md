@@ -128,6 +128,11 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0019 | Layers: worlds that lie over each other (proposed) |
 | 0020 | Connections are tasks on a few threads, tokio at the sockets only (proposed) |
 | 0021 | Positional sound and the distance curve (proposed) |
+| 0022 | The server reads the player's game files at its start |
+| 0023 | Client and server walk by the same rules |
+| 0024 | No request of a client may end the server |
+| 0025 | Crates have levels, and the shared ones do without Bevy |
+| 0026 | The client reads the archives directly, and a gap in them stops nothing |
 | 0040 | Scenes are states, and leaving one cleans up |
 | 0041 | Packets become messages |
 | 0042 | Net systems run without the HUD |

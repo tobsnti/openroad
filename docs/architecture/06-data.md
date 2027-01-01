@@ -50,7 +50,7 @@ that are in no archive lie next to the others.
 name is written, large or small. `SroAssetPlugin` in `client/src/plugins/assets/sro.rs` gives each
 archive to Bevy under its name. So `data://` and a path is an asset like any other, and nothing is
 unpacked. A picture or a sound that the archive does not have becomes a placeholder, and the log
-says which (`client/src/plugins/assets/fallback_reader.rs`).
+says which ([ADR 0026](../adrs/adr-0026-the-client-reads-the-archives-directly.md)).
 
 ## From a number to what one sees
 
@@ -110,7 +110,8 @@ its name in one place. A short example is `sro_textdata/src/quotation.rs`.
 
 ### The folder of the server
 
-`OPENROAD_TEXTDATA_DIR` names it. It is made from the player's files:
+`OPENROAD_TEXTDATA_DIR` names it. It is made from the player's files
+([ADR 0022](../adrs/adr-0022-the-server-reads-the-players-files.md)):
 
 ```sh
 cargo run -p tools --bin pk2_unpack -- --pk2 <folder>/Media.pk2 --out <new folder> \

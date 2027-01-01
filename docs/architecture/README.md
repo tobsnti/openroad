@@ -48,6 +48,8 @@ question was, what was decided, what it costs and what was turned down. These ca
 | [0016](../adrs/adr-0016-feature-modules.md) | A feature is a folder that hangs itself in, and uses others only through their `api` |
 | [0017](../adrs/adr-0017-wire-identity.md) | One table says everything about a packet, and its direction is a type |
 | [0018](../adrs/adr-0018-persistence.md) | One transaction for each action, and the server stops rather than go on without it |
+| [0022](../adrs/adr-0022-the-server-reads-the-players-files.md) | The server takes the numbers of the game from the player's files, with the client's types |
+| [0025](../adrs/adr-0025-crates-have-levels.md) | A crate uses only its own level and those below, and the shared ones do without Bevy |
 
 ## How these pages are kept
 
