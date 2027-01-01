@@ -51,7 +51,7 @@ const WINDOW_FILE: &str = "ifgrantmagicattributewnd.txt";
 const TITLE: (&str, &str) = ("UIIT_STT_ALCHEMYBOX_ENCHANT_MAGIC_PARAM", "Att.Grant");
 const GUIDE: (&str, &str) = (
     "UIIT_STT_AVATAR_MAGICOPTION_GUIDE",
-    "Insert avatar item and choose the magic option you wish to grant.",
+    "Put in an avatar item and pick\nthe magic option for it.",
 );
 const SIZE: (f32, f32) = (272.0, 395.0);
 
@@ -429,7 +429,7 @@ pub fn read_answer(
         }
         log.tell(tables.ui_strings.get_or(
             "UIIT_MSG_AVATAR_MAGICOPTION_ADD",
-            "Magic option has been added.",
+            "The magic option is added.",
         ));
     }
 }

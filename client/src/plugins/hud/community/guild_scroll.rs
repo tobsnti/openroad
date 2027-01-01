@@ -19,11 +19,11 @@ pub const RECALL: (u32, u32, u32, u32) = (3, 3, 12, 3);
 /// Those of the scrolls that register a crest or delete one.
 pub const CREST: (u32, u32, u32, u32) = (3, 3, 12, 2);
 
-const RECALL_ASK: (&str, &str) = ("UIIT_MSG_GUILD_RECALL", "Recall all guild members now?");
+const RECALL_ASK: (&str, &str) = ("UIIT_MSG_GUILD_RECALL", "Call the whole guild to you now?");
 const RECALL_USED: Row = Row(
     Shown::Confirmation,
     "UIIT_MSG_GUILD_RECALL_CONFIRM",
-    "Recall has been requested to all guild members.",
+    "All guild members got your call.",
 );
 
 /// What a scroll does.
@@ -294,9 +294,9 @@ mod tests {
         let mut app = app(CALLS);
         uses(&mut app, CALLS);
         assert_eq!(sent(&mut app), []);
-        assert_eq!(says_yes(&mut app), "Recall all guild members now?");
+        assert_eq!(says_yes(&mut app), "Call the whole guild to you now?");
         assert_eq!(sent(&mut app), [(0x704C, vec![13, 0x6C, 0x1E])]);
-        let used = "Recall has been requested to all guild members.";
+        let used = "All guild members got your call.";
         assert_eq!(told(&mut app), [used]);
     }
 
@@ -306,13 +306,13 @@ mod tests {
         uses(&mut app, DELETES);
         assert_eq!(says_yes(&mut app), "Delete union emblem?");
         assert_eq!(sent(&mut app), []);
-        assert_eq!(lines(&app), ["No union emblem to be deleted."]);
+        assert_eq!(lines(&app), ["There is no union emblem to delete."]);
 
         has_a_crest(&mut app);
         uses(&mut app, DELETES);
         says_yes(&mut app);
         assert_eq!(sent(&mut app), [(0x704C, vec![13, 0x6C, 0x16])]);
-        assert_eq!(told(&mut app), ["Union emblem has been deleted."]);
+        assert_eq!(told(&mut app), ["The union emblem is gone."]);
     }
 
     #[test]

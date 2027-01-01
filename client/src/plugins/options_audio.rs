@@ -164,15 +164,15 @@ impl AudioChannel {
         let help = match self {
             AudioChannel::Bgm => (
                 "UIIT_STT_AUDIO_TTDESC_01",
-                "Can select the background music, remove the sound, and turn the volume.",
+                "Sets the volume of the music or turns it off.",
             ),
             AudioChannel::Effect => (
                 "UIIT_STT_AUDIO_TTDESC_02",
-                "Can select the FX sound, remove the sound, and turn the volume.",
+                "Sets the volume of the effects or turns them off.",
             ),
             AudioChannel::Environment => (
                 "UIIT_STT_AUDIO_TTDESC_03",
-                "Can select the environment sound, remove the sound, and turn the volume.",
+                "Sets the volume of the surroundings or turns them off.",
             ),
             AudioChannel::Master => return None,
         };

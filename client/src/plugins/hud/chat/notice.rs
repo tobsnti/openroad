@@ -181,32 +181,28 @@ mod tests {
         let texts = ClientUiStrings::from_rows(&[
             (
                 "UIIT_MSG_APPEAR_TIGER_GIRL",
-                "Tiger Girl has appeared on Tiger Mountain.",
+                "Tiger Girl is on Tiger Mountain.",
             ),
             (
                 "UIIT_MSG_ANYONE_DEAD_TIGER_GIRL",
-                "[%s] killed Tiger girl from Tiger Mountain.",
+                "[%s] defeated Tiger Girl on Tiger Mountain.",
             ),
             (
                 "UIIT_MSG_DEAD_TIGER_GIRL",
-                "Tiger Girl has disappeared from Tiger Mountain.",
+                "Tiger Girl has left Tiger Mountain.",
             ),
         ]);
         let tiger = ("SN_MOB_CH_TIGERWOMAN", "Tiger Girl");
         let shaitan = ("SN_MOB_RM_TAHOMET", "Demon Shaitan");
         let ivy = ("SN_MOB_AM_IVY", "Captain Ivy");
         for ((key, name), killer, line) in [
-            (tiger, None, "Tiger Girl has appeared on Tiger Mountain."),
+            (tiger, None, "Tiger Girl is on Tiger Mountain."),
             (
                 tiger,
                 Some("Hero"),
-                "[Hero] killed Tiger girl from Tiger Mountain.",
+                "[Hero] defeated Tiger Girl on Tiger Mountain.",
             ),
-            (
-                tiger,
-                Some("???"),
-                "Tiger Girl has disappeared from Tiger Mountain.",
-            ),
+            (tiger, Some("???"), "Tiger Girl has left Tiger Mountain."),
             (shaitan, Some("???"), "[Demon Shaitan] has disappeared."),
             (ivy, None, "[Captain Ivy] has appeared."),
             (ivy, Some("Hero"), "[Hero] has killed [Captain Ivy]."),

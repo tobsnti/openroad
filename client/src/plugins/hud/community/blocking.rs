@@ -69,11 +69,11 @@ fn about(list: BlockList) -> (&'static str, &'static str) {
     match list {
         BlockList::Whispers => (
             "UIIT_STT_CHATING_SHUT_SAVE_SERVER",
-            "Block whisper (Stored on server)",
+            "No whispers (kept on the server)",
         ),
         BlockList::Chat => (
             "UIIT_STT_CHATING_SHUT_SAVE_PC",
-            "Block all chat (Stored on PC)",
+            "No chat at all (kept on this PC)",
         ),
     }
 }

@@ -816,10 +816,7 @@ pub fn refresh_quick_party_lock(
             ..default()
         };
         let text = |key, fallback| tables.ui_strings.get_or(key, fallback);
-        let purpose = text(
-            "UIIT_STT_QUICKPARTY_MOVE",
-            "Change Quick Party Window Sequence",
-        );
+        let purpose = text("UIIT_STT_QUICKPARTY_MOVE", "Reorder the quick party window");
         let condition = text("UIIT_STT_QUICKPARTY_MOVE_STATE", "Current Condition : %s");
         let condition = condition.replacen("%s", text(key, fallback), 1);
         let lines = [purpose.to_string(), condition].map(|line| TipLine {

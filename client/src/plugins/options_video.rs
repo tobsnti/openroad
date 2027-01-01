@@ -663,67 +663,63 @@ const ROW_TOOLTIPS: [(u16, &str, &str); 13] = [
     (
         1,
         "UIIT_STT_VIDIO_TTDESC_04",
-        "Able to control the degree of shadow details.",
+        "Sets how fine the shadows are.",
     ),
     (
         2,
         "UIIT_STT_VIDIO_TTDESC_05",
-        "As the number of the game background increases, farther background can be seen.",
+        "A higher number shows the background from further away.",
     ),
     (
         3,
         "UIIT_STT_VIDIO_TTDESC_06",
-        "As the number of the character vision increases, farther characters, monsters can be seen.",
+        "A higher number shows characters and monsters from further away.",
     ),
     (
         4,
         "UIIT_STT_VIDIO_TTDESC_07",
-        "Water Reflection displays object reflections on water surface.",
+        "Water Reflection shows objects mirrored in the water.",
     ),
     (
         5,
         "UIIT_STT_VIDIO_TTDESC_08",
-        "Water Detail is the degree of water effect.",
+        "Water Detail sets how rich the water looks.",
     ),
     (
         6,
         "UIIT_STT_VIDIO_TTDESC_09",
-        "Metallic Sheen is the display of metallic effects on metallic materials such as armors and weapons.",
+        "Metallic Sheen makes metal such as armor and weapons shine.",
     ),
     (
         7,
         "UIIT_STT_VIDIO_TTDESC_10",
-        "Light Effect is indicating an effect of light when(Sun/Torch) is shown.",
+        "Light Effect shows the light of the sun and of torches.",
     ),
-    (
-        8,
-        "UIIT_STT_VIDIO_TTDESC_15",
-        "Compensates rough outlines to produce more natural-looking objects.",
-    ),
+    (8, "UIIT_STT_VIDIO_TTDESC_15", "Smooths jagged edges."),
     (
         9,
         "UIIT_STT_VIDIO_TTDESC_11",
-        "Texture detail is the degree of texture detail.",
+        "Texture detail sets how fine the textures are.",
     ),
     (
         10,
         "UIIT_STT_VIDIO_TTDESC_12",
-        "Lens Flare is expressing shining condition like a camera looking towards the sun.",
+        "Lens Flare shows the light a camera catches when it looks at the sun.",
     ),
     (
         11,
         "UIIT_STT_VIDIO_TTDESC_13",
-        "Bloom Effect is known as blur effect which has a condition of mixing colors moderately so it looks blurry",
+        "Bloom Effect lets bright colors glow softly into what is around them",
     ),
     (
         12,
         "UIIT_STT_VIDIO_TTDESC_14",
-        "Dynamic Animation is a technique of expressing better animation of fabrics, texture, and hair.",
+        "Dynamic Animation moves cloth and hair more naturally.",
     ),
     (
         13,
         "UIIT_STT_VIDIO_TTDESC_16",
-        "Toggles skill effects to improve performance.",
+        "Turns skill effects on or off. Off is faster.",
     ),
 ];
 
@@ -794,10 +790,7 @@ pub(crate) fn spawn_video_pane(
     // `UIIT_STT_VIDIO_TTDESC_02` (textuisystem :969).
     attach_tooltip(
         &mut brightness,
-        ui_strings.get_or(
-            "UIIT_STT_VIDIO_TTDESC_02",
-            "Able to control the game's brightness.",
-        ),
+        ui_strings.get_or("UIIT_STT_VIDIO_TTDESC_02", "Sets how bright the game is."),
     );
 
     // Graphic 1 / Graphic 2: tabs over the detail list (the 1px overlap with
@@ -1564,10 +1557,7 @@ fn spawn_resolution_control(
     // `UIIT_STT_VIDIO_TTDESC_01` (textuisystem :968).
     attach_tooltip(
         &mut value,
-        ui_strings.get_or(
-            "UIIT_STT_VIDIO_TTDESC_01",
-            "Able to control the game's resolution.",
-        ),
+        ui_strings.get_or("UIIT_STT_VIDIO_TTDESC_01", "Sets the game's resolution."),
     );
 }
 

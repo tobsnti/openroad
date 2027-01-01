@@ -24,12 +24,12 @@ const QUESTION: [UiText; 2] = [
     ),
     (
         "UIIT_MSG_MSGBOX_SETREBIRTH_ASKCERTIFY",
-        "Will you designate the place to be returned /resurrected?",
+        "Return and resurrect here from now on?",
     ),
 ];
 const KEPT: UiText = (
     "UIIT_MSG_STATE_REBIRTH_POINT_APPOINT",
-    "Resurrection spawn point has changed.",
+    "Your resurrection point is now here.",
 );
 
 /// What a line about the return point does.
@@ -53,10 +53,7 @@ impl ReturnPointLine {
 
     pub fn label(self) -> UiText {
         match self {
-            Self::Keep => (
-                "UIIT_CTL_RECALL_POSITION",
-                "Designate as return/recall point",
-            ),
+            Self::Keep => ("UIIT_CTL_RECALL_POSITION", "Set your return point here"),
             Self::GoThere => (
                 "UIIT_CTL_TELEPORT_TO_RESURRECT_POS",
                 "Teleport to return point.",

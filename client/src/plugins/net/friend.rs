@@ -27,12 +27,9 @@ type Row = (&'static str, &'static str);
 
 /// The row the data has for the chat. The original's box says "accepted" under
 /// both names, and one line has no room for that.
-const ADDED: Row = (
-    "UIIT_MSG_CHAT_FRIEND_INVITE",
-    "Added [%s] to your friend list.",
-);
-const CAME: Row = ("UIIT_MSG_FRIEND_CONNECT", "Friend [%s]has logged on.");
-const LEFT: Row = ("UIIT_MSG_FRIEND_DISCONNECT", "Friend [%s]has logged off.");
+const ADDED: Row = ("UIIT_MSG_CHAT_FRIEND_INVITE", "[%s] is now your friend.");
+const CAME: Row = ("UIIT_MSG_FRIEND_CONNECT", "Your friend [%s] is online.");
+const LEFT: Row = ("UIIT_MSG_FRIEND_DISCONNECT", "Your friend [%s] is offline.");
 
 /// The commands that ask somebody by name to become a friend (0x7302),
 /// textuisystem L681, L682 and L691. The original's client acts on the first two
@@ -206,34 +203,30 @@ pub fn on_friend_remove_response(mut reader: MessageReader<FriendRemoveResponse>
 /// The original's text for a code of 0xB302, or `None` for one it has none for.
 fn refusal(response: &FriendAddResponse) -> Option<Row> {
     let row = match response.code {
-        0x6408 => (
-            "UIIT_MSG_FRIENDERR_FULLLIST",
-            "You can't add anymore friends.",
-        ),
+        0x6408 => ("UIIT_MSG_FRIENDERR_FULLLIST", "Your friends list is full."),
         0x6409 => (
             "UIIT_MSG_FRIENDERR_ALREADYFRIEND",
-            "The other player is already on the friend list.",
+            "That player is already your friend.",
         ),
         0x640D => (
             "UIIT_MSG_FRIENDERR_UNKNOWNUSER",
-            "Cannot  proceed to add friend because the other player is not a subscriber or \
-             disconnected to the server.",
+            "That player does not exist or is offline.",
         ),
         0x640E => (
             "UIIT_MSG_FRIEND_SYSPROGRESS",
-            "You have already proposed to add friend.",
+            "You already asked this player.",
         ),
         0x640F => (
             "UIIT_MSG_FRIENDERR_TARGETLISTFULL",
-            "The other player is unable to add anymore friends.",
+            "That player's friends list is full.",
         ),
         FRIEND_DECLINED if response.answer != Some(FRIEND_EXPIRED) => (
             "UIIT_MSG_FRIENDERR_REFUSAL",
-            "The other player has refused your proposal to make friends.",
+            "Your friend request was turned down.",
         ),
         0x640A | FRIEND_DECLINED => (
             "UIIT_MSG_FRIEND_SYSCANCEL",
-            "The friend registration canceled because the other player didn't respond.",
+            "Your friend request got no answer.",
         ),
         _ => return None,
     };
@@ -406,9 +399,9 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "Friend [Ann]has logged off.",
-                "Friend [Ann]has logged on.",
-                "Added [Bex] to your friend list.",
+                "Your friend [Ann] is offline.",
+                "Your friend [Ann] is online.",
+                "[Bex] is now your friend.",
             ]
         );
         let notices: Vec<String> = app
@@ -417,12 +410,11 @@ mod tests {
             .drain()
             .map(|toast| toast.text)
             .collect();
-        let unanswered =
-            "The friend registration canceled because the other player didn't respond.";
+        let unanswered = "Your friend request got no answer.";
         assert_eq!(
             notices,
             [
-                "The other player has refused your proposal to make friends.",
+                "Your friend request was turned down.",
                 unanswered,
                 unanswered,
             ]

@@ -117,7 +117,7 @@ const REFRESH_REST: u64 = 2;
 const NOT_FOUND: Row = Row(
     Shown::Line,
     "UIIT_STT_TC_MACHING_REFERENCE_ERROR",
-    "No Academy has been found that matches the search condition.",
+    "No Academy matches your search.",
 );
 
 const WAITS: (&str, &str) = (

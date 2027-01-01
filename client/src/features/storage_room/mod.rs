@@ -24,11 +24,11 @@ const SIZE: (f32, f32) = (400.0, 144.0);
 const TITLE: (&str, &str) = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
 const MORE_BAG: (&str, &str) = (
     "UIIT_STT_STORAGE_EXPANSION_INVENTORY_ADDITION_ITEM_USE",
-    "Inventory will be expended to 32 rooms permanently. Do you want to use it now?",
+    "Your bag grows to 32 slots for good. Use it now?",
 );
 const MORE_STORAGE: (&str, &str) = (
     "UIIT_STT_STORAGE_EXPANSION_WAREHOUSE_ADDITION_ITEM_USE",
-    "Personal Storage will be expended to 30 rooms permanently. Do you want to use it now?",
+    "Your storage grows to 30 slots for good. Use it now?",
 );
 
 // The controls of the section, by their `ID`.

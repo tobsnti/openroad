@@ -19,7 +19,7 @@ const CONTENT_SIZE: (f32, f32) = (468.0, 246.0);
 const TITLE: UiText = ("UIIT_STT_ARENA_JOIN_WINDOW", "Arena Registration");
 const CONFIRMATION: UiText = (
     "UIIT_MSG_ARENA_JOIN_WINDOW_CONFIRMATION",
-    "Do you want to enter [%s-%s]?",
+    "Enter [%s-%s] now?",
 );
 
 /// Those of the two lists. The games and what is said of them always fit.
@@ -171,12 +171,11 @@ fn description(game: ArenaGame) -> UiText {
     match game {
         ArenaGame::Score => (
             "UIIT_MSG_ARENA_JOIN_WINDOW_DESCRIPTION_SCORE",
-            "Earn points in a limited time by killing players and monsters. The team with the most \
-             points wins the match.",
+            "Kill players and monsters for points before the time is up. More points win the match.",
         ),
         ArenaGame::Flag => (
             "UIIT_MSG_ARENA_JOIN_WINDOW_DESCRIPTION_FLAG",
-            "Place the flag in your team's flagpole. The team with the most points wins.",
+            "Bring the flag to your team's pole. More points win.",
         ),
     }
 }

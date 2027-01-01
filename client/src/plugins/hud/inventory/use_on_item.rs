@@ -70,15 +70,15 @@ pub struct UseOnItemPrompt {
 // Why a target is refused, as a row of textuisystem and its English text.
 const WRONG_OBJECT: (&str, &str) = (
     "UIIT_MSG_COSPETERR_CANT_USE_WRONGOBJECT",
-    "The item cannot be used on wrong object.",
+    "The item does not work on this.",
 );
 const NOT_NOW: (&str, &str) = (
     "UIIT_MSG_COSPETERR_CANT_USEITEM",
-    "The item cannot be used at the moment.",
+    "You can't use this item right now.",
 );
 const NOT_WHILE_WORN: (&str, &str) = (
     "UIIT_MSG_NASRUN_WEAR_EXTENSION_ITEM_NOT_USE",
-    "You cannot use this while you are wearing it.",
+    "Take it off before you use it.",
 );
 
 /// Why the armed item is not for what lies in `target_slot`, if it is not: one is for a devil's

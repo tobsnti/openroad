@@ -193,19 +193,19 @@ pub fn login_error_text(code: u8) -> Option<(&'static str, &'static str)> {
         1 | 2 => return None,
         3 => (
             "UIO_MSG_ERROR_OVERLAP",
-            "This user is already connected. The user may still be connected because of an error that forced the game to close. Please try again in 5 minutes.",
+            "This account is already online, maybe because the game crashed. Try again in 5 minutes.",
         ),
         4 | 6 | 7 | 8 | 9 => (
             "UIO_MSG_ERROR_SEVER_CONNECT",
-            "Failed to connect to server.",
+            "No connection to the server.",
         ),
         5 => (
             "UIO_MSG_ERROR_SERVER_BUSY_CONNECT_IMPOSSIBILE",
-            "The server is full, please try again later.",
+            "The server is full. Come back later.",
         ),
         0xA => (
             "UIO_MSG_ERROR_CONTENT_FAIL_INSUFFICIENT_IP",
-            "Cannot connect to the server because access to the current IP has exceeded its limit.",
+            "Too many connections come from your IP.",
         ),
         0xB => (
             "UIIO_CLIENT_START_CONTENT_FAIL_BILLING_FAILED",
@@ -213,25 +213,25 @@ pub fn login_error_text(code: u8) -> Option<(&'static str, &'static str)> {
         ),
         0xC => (
             "UIIO_CLIENT_START_CONTENT_FAIL_BILLING_RELATED",
-            "Billing server error occurred.  Cannot establish connection.",
+            "The billing server has a problem, so you can't connect.",
         ),
         0xD => (
             "UIIO_SMERR_ADULT_ONLY_SERVER",
-            "Only adults over the age of 18 are allowed to connect to the server.",
+            "This server is only for players over 18.",
         ),
         0xE => (
             "UIIO_SMERR_TEENOVER_ONLY_SERVER",
-            "Only users over the age of 12 are allowed to connect to the server.",
+            "This server is only for players over 12.",
         ),
         0xF => (
             "UITT_TEENSERVER_ERRMGS_ADULT",
-            "Adults over the age of 18 are not allowed to connect to the Teen server.",
+            "The Teen server is not for players over 18.",
         ),
         // The pump has no arm past 0xF: an unnamed code falls through to the
         // generic connect failure, the same default `lobby_error_text` uses.
         _ => (
             "UIO_MSG_ERROR_SEVER_CONNECT",
-            "Failed to connect to server.",
+            "No connection to the server.",
         ),
     })
 }

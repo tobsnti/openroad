@@ -40,8 +40,7 @@ use crate::plugins::textdata::Tables;
 /// opened." — the original formats exactly this key with the name the 0xB250
 /// in-use arm carries (`textuisystem.txt:1423`).
 pub const IN_USE_KEY: &str = "UIIT_MSG_GUILD_WAREHOUSE_USE";
-pub const IN_USE_FALLBACK: &str =
-    "At the moment guild member %s is using guild storage, so it cannot be opened.";
+pub const IN_USE_FALLBACK: &str = "%s is at the guild storage right now, so you have to wait.";
 
 /// The server has the storage open for this character already.
 const STORAGE_OPEN_ALREADY: u16 = 0x4C47;
@@ -436,8 +435,7 @@ mod tests {
         answer(&mut app, in_use);
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<&str> = log.iter().map(|line| line.text.as_str()).collect();
-        let line =
-            "At the moment guild member Grunt is using guild storage, so it cannot be opened.";
+        let line = "Grunt is at the guild storage right now, so you have to wait.";
         assert_eq!(lines, [line]);
     }
 

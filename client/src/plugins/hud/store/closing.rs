@@ -18,8 +18,7 @@ const SALE_OVER: u16 = 0x0C0A;
 
 const QUESTION: &[UiText] = &[(
     "UIIT_MSG_SPECIALTY_TRADESHOP_WINDOW",
-    "You cannot purchase bargain priced special goods for 10 minutes if you choose to close the \
-     shop window.",
+    "If you close this shop, you can't buy bargain goods for 10 minutes.",
 )];
 
 /// The bargain goods in the open store.

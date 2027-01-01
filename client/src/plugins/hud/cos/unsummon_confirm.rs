@@ -21,12 +21,9 @@ use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
 const QUESTION: &[UiText] = &[
     (
         "UIIT_MSG_COS_CLEAN_CONFIRM1",
-        "If transport is destroyed, all goods will be dropped on the ground.",
+        "If you destroy the transport, its goods fall to the ground.",
     ),
-    (
-        "UIIT_MSG_COS_CLEAN_CONFIRM2",
-        "Will you destroy the selected transport?",
-    ),
+    ("UIIT_MSG_COS_CLEAN_CONFIRM2", "Destroy this transport?"),
 ];
 
 /// The pending destructive unsummon, or `None` when no question is up.

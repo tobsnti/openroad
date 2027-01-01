@@ -178,13 +178,13 @@ const BUTTON_DDJ: &str = "media://interface/alchemy/alcm_button_01.ddj";
 /// guard that keeps a one-slot request off the wire (see `on_fuse_button`).
 const FUSE_INCOMPLETE: (&str, &str) = (
     "UIIT_MSG_REINFORCERR_NO_ITEM_LOADED",
-    "Cannot reinforce without the specified item.",
+    "The item needed to reinforce is missing.",
 );
 /// `UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY` (`:2149`) — the archive's "not right
 /// now", used when there is no agent connection to send on.
 const FUSE_UNAVAILABLE: (&str, &str) = (
     "UIIT_MSG_REINFORCERR_CANNOT_USE_ALCHEMY",
-    "You are not under the state to use alchemy.",
+    "You can't use alchemy right now.",
 );
 
 /// The page's own backdrop, named by its host control's `DDJ` field. Each one's
@@ -232,17 +232,15 @@ fn page_description(page: AlchemyPage) -> (&'static str, &'static str) {
     match page {
         AlchemyPage::EquipEnhance => (
             "UIIT_STT_ALCHEMYBOX_REINFORCE_TEXT",
-            "Equipment Enhance: when equipment and elixir are combined, the equipment is \
-             usually strengthened with + options. Warning: all used items will disappear.",
+            "Equipment Enhance: an elixir usually makes a piece of equipment stronger, shown as + on it. Warning: everything you put in is used up.",
         ),
         AlchemyPage::AttGrant => (
             "UIIT_STT_ALCHEMYBOX_REINFORCE_ATTR_TEXT",
-            "Att.Grant: using specific alchemy items will grant attributes or change basic \
-             stats of your equipment.",
+            "Att.Grant   Some alchemy items add attributes to your equipment or change its basic stats.",
         ),
         AlchemyPage::Elementation => (
             "UIIT_STT_ALCHEMYBOX_MATERIAL_PROCESSING_TEXT",
-            "Material Processing: this is alchemy that will disjoint or fuse an item.",
+            "Material Processing  Takes items apart or fuses them.",
         ),
     }
 }

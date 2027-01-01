@@ -199,7 +199,7 @@ mod tests {
     /// `docs/re/ui/hud-system-message.md` §4.4b, at their textuisystem lines.
     const GAIN_EXP: &str = "[%I64d]Experience Points gained."; // :1986
     const GAIN_GOLD: &str = "[%d]gold gained."; // :1989
-    const GAIN_GOLD_DROP: &str = "Dropped [%s] amount of gold on the ground."; // :1996
+    const GAIN_GOLD_DROP: &str = "You dropped [%s] gold."; // :1996
 
     #[test]
     fn format_template_fills_the_original_printf_specifiers() {
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(format_template(GAIN_GOLD, &["250"]), "[250]gold gained.");
         assert_eq!(
             format_template(GAIN_GOLD_DROP, &["1,024"]),
-            "Dropped [1,024] amount of gold on the ground."
+            "You dropped [1,024] gold."
         );
     }
 
@@ -218,7 +218,7 @@ mod tests {
     /// be byte-identical.
     #[test]
     fn format_template_leaves_specifier_free_templates_alone() {
-        let frozen = "You are under frozen status."; // :1612 shape
+        let frozen = "You are frozen."; // :1612 shape
         assert_eq!(format_template(frozen, &[]), frozen);
         assert_eq!(format_template(frozen, &["ignored"]), frozen);
     }

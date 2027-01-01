@@ -10,38 +10,33 @@ pub fn question(action: &AcademyAction, ui: &ClientUiStrings) -> Vec<String> {
     let (key, english, name) = match action {
         AcademyAction::Found { .. } => (
             "UIIT_MSG_TC_TRAININGCAMP_OPEN",
-            "Fee of 100,000 gold is needed to establish an Academy.<br>\
-             Would you like to establish an Academy?",
+            "An Academy costs 100,000 gold.<br>Found one?",
             "",
         ),
         AcademyAction::Disband => (
             "UIIT_STT_TC_DISSOLUTION",
-            "Disbanding Academy will reset all your honor points and honor grade.<br>\
-             Are you sure you want to disband Academy?",
+            "You lose all your honor points and your honor grade.<br>Disband the Academy anyway?",
             "",
         ),
         AcademyAction::Expel(name) => (
             "UIIT_STT_TC_BAN_TRAININGCAMP",
-            "When you ban an apprentice, you will receive ban penalty(excluding guardian \
-             assistant). Still ban [%s]?",
+            "Banning an apprentice brings you a penalty (banning an assistant does not). Ban [%s] anyway?",
             name.as_str(),
         ),
         AcademyAction::Leave => (
             "UIIT_STT_TC_OUT_TRAININGCAMP",
-            "When you leave the Academy, you will receive secession penalty. Still leave the \
-             Academy?",
+            "Leaving the Academy brings you a penalty. Leave anyway?",
             "",
         ),
         AcademyAction::Graduate(_) => ("UIIT_STT_TC_GRADUATION", "Graduate from Academy?", ""),
         AcademyAction::HaveGraduate(name) => (
             "UIIT_MSG_TC_GRADUATION_COMPULSION",
-            "Apprentices(excluding Guardian Assistants) will not be rewarded when you force \
-             graduation.<br>Do you still want to force graduate [%s]?",
+            "An Apprentice gets no reward for a forced graduation (an Assistant does).<br>Make [%s] graduate anyway?",
             name.as_str(),
         ),
         AcademyAction::ShareSavings => (
             "UIIT_CTL_TC_PASS_BUFF",
-            "Transfer cumulated experience points to Guardian?",
+            "Give your saved experience points to the Guardian?",
             "",
         ),
         AcademyAction::Invite(_) | AcademyAction::EditNotice { .. } => return Vec::new(),
@@ -53,7 +48,7 @@ pub fn question(action: &AcademyAction, ui: &ClientUiStrings) -> Vec<String> {
 pub fn invitation(leader: &str, ui: &ClientUiStrings) -> Vec<String> {
     let row = ui.get_or(
         "UIIT_STT_TC_JOIN_REQUEST",
-        "[%s] has requested for Academy registration.<br>Approve?",
+        "[%s] wants to join the Academy.<br>Let them in?",
     );
     lines(row, leader)
 }
@@ -82,10 +77,7 @@ mod tests {
         );
         assert_eq!(
             invitation("Master", &ui),
-            [
-                "[Master] has requested for Academy registration.",
-                "Approve?"
-            ]
+            ["[Master] wants to join the Academy.", "Approve?"]
         );
     }
 }

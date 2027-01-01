@@ -65,23 +65,23 @@ const CAPTION_PX: f32 = 11.0;
 
 const FALLEN_LINE: (&str, &str) = (
     "UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_1",
-    "the character is now paralyzed.",
+    "Your character can't move now.",
 );
 const CHOOSE_LINE: (&str, &str) = (
     "UIIT_MSG_MSGBOX_ASK_SELF_REBIRTH_2",
-    "Choose a method to resurrect yourself.",
+    "How do you want to come back to life?",
 );
 const PRESENT_POINT_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_STANDING_BUTTON",
-    "Resurrect at the present point.",
+    "Resurrect right here",
 );
 const WAIT_FOR_HELP_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_HELP_BUTTON",
-    "Waiting for other player's help.",
+    "Wait for someone's help",
 );
 const SPECIFIED_POINT_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_POINT_BUTTON",
-    "Resurrect at the specified point.",
+    "Resurrect at your return point",
 );
 const CAMP_LABEL: (&str, &str) = ("UIIT_MSG_FLAGWAR_GO_TO_REVIVAL", "Resurrect at your camp.");
 
@@ -98,24 +98,24 @@ const WAR_EXTRA: i32 = 64;
 const WAR_LINES: [(&str, &str); 2] = [
     (
         "UIIT_MSG_FORT_REVIVE_PENALTY_TEXT_01",
-        "Resurrection is only allowed for 15 seconds after death, ",
+        "You can resurrect 15 seconds after your death, ",
     ),
     (
         "UIIT_MSG_FORT_REVIVE_PENALTY_TEXT_02",
-        "and is automatically made after three minutes.",
+        "and after three minutes it happens by itself.",
     ),
 ];
 const HOLDER_LINE: (&str, &str) = (
     "UIIT_MSG_FORT_REVIVE_TEXT_03",
-    "Resurrection is realized in front of Gate of Resurrection inside the fortress when selecting a point.",
+    "The point takes you to the Gate of Resurrection inside the fortress.",
 );
 const DEFENDER_LINE: (&str, &str) = (
     "UIIT_MSG_FORT_REVIVE_TEXT_04",
-    "Resurrection is realized in front of Gate of Fortress inside the fortress when selecting a point.",
+    "The point takes you to the Gate of Fortress inside the fortress.",
 );
 const ATTACKER_LINE: (&str, &str) = (
     "UIIT_MSG_FORT_REVIVE_TEXT_NEW_01",
-    "Resurrection is realized at command post tent. If command post tent is not selected, you will resurrect at in front of Gate of Fortress.",
+    "You come back at the command post tent. If you pick no tent, you come back before the Gate of Fortress.",
 );
 
 /// Local-player death flag. Set by `combat::on_entity_state_update` on a 0x30BF
@@ -441,15 +441,15 @@ mod tests {
         let strings = ClientUiStrings::default();
         assert_eq!(
             strings.get_or(PRESENT_POINT_LABEL.0, PRESENT_POINT_LABEL.1),
-            "Resurrect at the present point."
+            "Resurrect right here"
         );
         assert_eq!(
             strings.get_or(WAIT_FOR_HELP_LABEL.0, WAIT_FOR_HELP_LABEL.1),
-            "Waiting for other player's help."
+            "Wait for someone's help"
         );
         assert_eq!(
             strings.get_or(SPECIFIED_POINT_LABEL.0, SPECIFIED_POINT_LABEL.1),
-            "Resurrect at the specified point."
+            "Resurrect at your return point"
         );
     }
 
@@ -480,9 +480,9 @@ mod tests {
     /// [F OpenVSRO, e404152d5: CIFMessageBox, CGInterface::OnMessageBoxResult]
     #[test]
     fn an_answer_closes_the_box_and_a_way_up_goes_to_the_server() {
-        let specified = "Resurrect at the specified point.";
-        let present = "Resurrect at the present point.";
-        let help = "Waiting for other player's help.";
+        let specified = "Resurrect at your return point";
+        let present = "Resurrect right here";
+        let help = "Wait for someone's help";
         let get_up = |option: u8| vec![(0x3053u16, vec![option])];
         for (cause, highest_level, button, caption, want) in [
             (CharacterDied::MONSTER, 11, LEFT, specified, get_up(1)),
@@ -563,7 +563,7 @@ mod tests {
         let counts = |left: u32| (true, format!("{left} seconds till resurrection."));
         assert_eq!(button(&mut app, 0), counts(15));
         assert_eq!(button(&mut app, 14), counts(1));
-        let specified = "Resurrect at the specified point.".to_string();
+        let specified = "Resurrect at your return point".to_string();
         assert_eq!(button(&mut app, 1).1, specified);
         assert_eq!(button(&mut app, 0), (false, specified));
     }

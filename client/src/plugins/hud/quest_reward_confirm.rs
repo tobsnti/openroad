@@ -206,7 +206,7 @@ pub fn sync_quest_reward_confirm(
                     plate.spawn((
                         Text::new(
                             ui_strings
-                                .get_or("UIIT_STT_QUESTREWARD_MSG02", "Will you take this reward?")
+                                .get_or("UIIT_STT_QUESTREWARD_MSG02", "Take this reward?")
                                 .to_string(),
                         ),
                         text_font.clone(),

@@ -180,11 +180,11 @@ const MOUSE_ROWS: [(bool, &str, &str); 2] = [
 const MOUSE_TOOLTIPS: [(&str, &str); 2] = [
     (
         "UIIT_STT_INPUT_TTDESC_02",
-        "Right button is used as hot key and can change the view point with wheel button.",
+        "The right button is a hot key, the wheel button turns the view.",
     ),
     (
         "UIIT_STT_INPUT_TTDESC_01",
-        "Use the wheel as hot key and change view point with right button.",
+        "The wheel is a hot key, the right button turns the view.",
     ),
 ];
 

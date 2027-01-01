@@ -163,16 +163,13 @@ const YES_OR_NO: Captions = [("UIIT_CTL_YES", "Yes"), ("UIIT_CTL_NO", "No")];
 const ACCEPT_OR_REFUSE: Captions = [("UIIT_STT_ACCEPT", "Accept"), ("UIIT_STT_REFUSE", "Refuse")];
 /// L2074 `[%s] sent you  party invite.` (the double space is the data's) and
 /// L2075 `Accept party invitation?`.
-const PARTY_WHO: (&str, &str) = ("UIIT_STT_PARTY_SOMEUSER", "[%s] sent you  party invite.");
+const PARTY_WHO: (&str, &str) = ("UIIT_STT_PARTY_SOMEUSER", "[%s] invites you to a party.");
 /// The exchange arm's single line, L1713 `UIIT_MSG_DEAL_ASK`. Unlike the party
 /// strings it carries **no `%s`** — the original names nobody in this box, and
 /// the whole exchange family has no invitee-side key that does (the `%s` twin
 /// `UIIT_MSG_DEAL_ASKING` L1714 is the *inviter's* pending line). So this arm
 /// is one line, not two, and no name is invented into it.
-const DEAL_ASK: (&str, &str) = (
-    "UIIT_MSG_DEAL_ASK",
-    "Applied for the exchange. Will you accept it?",
-);
+const DEAL_ASK: (&str, &str) = ("UIIT_MSG_DEAL_ASK", "You got an offer to trade. Take it?");
 const PARTY_ASK: (&str, &str) = ("UIIT_STT_PARTY_PROPOSAL_ASK", "Accept party invitation?");
 /// The resurrection arm's body, L2100-L2102. The key family names the box this
 /// file builds (`MSGBOX_ASK`) and the numeric suffix is the line order, which
@@ -181,74 +178,62 @@ const PARTY_ASK: (&str, &str) = ("UIIT_STT_PARTY_PROPOSAL_ASK", "Accept party in
 const RESURRECTION_LINES: [(&str, &str); 3] = [
     (
         "UIIT_MSG_MSGBOX_ASK_SKL_RESURRECTION_0",
-        "A warm light is hovering around your body.",
+        "Warm light surrounds you.",
     ),
     (
         "UIIT_MSG_MSGBOX_ASK_SKL_RESURRECTION_1",
-        "You feel the soul entering your body once again.",
+        "Your soul comes back to you.",
     ),
     (
         "UIIT_MSG_MSGBOX_ASK_SKL_RESURRECTION_2",
-        "Will you resurrect yourself to continue the adventure?",
+        "Come back to life and go on?",
     ),
 ];
 /// The same of who is raised in the form of a beast, one row with marks of its own.
 const REBIRTH_ASK: (&str, &str) = (
     "UIIT_MSG_MSGBOX_ASK_REBIRTH_MUTATION",
-    "Someone is trying to resurrect you in a beast form.<br><br>\
-     This form has a side effect of weak<br>basic attacks and great defense increase<br>\
-     and great reduction of HP and MP.<br><br>Resurrect and restart adventure?",
+    "Someone wants to bring you back as a beast.<br><br>A beast has weak basic attacks,<br>a much higher defense<br>and far less HP and MP.<br><br>Come back to life and go on?",
 );
 /// The question into a guild: who asks, and into which [F OpenVSRO, e404152d5].
 const GUILD_WHO: (&str, &str) = (
     "UIIT_MSG_GUILD_JOIN_REQUEST",
-    "[%s]has applied for your guild.",
+    "[%s] wants to join your guild.",
 );
-const GUILD_ASK: (&str, &str) = (
-    "UIIT_MSG_GUILD_QUESTION_JOIN",
-    "Do you want to join [%s]guild?",
-);
+const GUILD_ASK: (&str, &str) = ("UIIT_MSG_GUILD_QUESTION_JOIN", "Join the guild [%s]?");
 /// The question into a union, by the guild of who asks [F OpenVSRO, e404152d5].
 const UNION_ASK: (&str, &str) = (
     "UIIT_MSG_QUESTION_GUILD_RESPECT_ALLY_JOIN",
-    "The leader of [%s] guild proposed an alliance with you. Do you accept?",
+    "The master of the guild [%s] offers you an alliance. Take it?",
 );
 /// The question to become a friend, L2709/L2710. The original puts the asker's
 /// name in front of the first row, in these quotes `[F OpenVSRO, e404152d5]`.
-const FRIEND_WHO: (&str, &str) = (
-    "UIIT_MSG_FRIEND_REQUEST_01",
-    "proposed to make friends with you.",
-);
+const FRIEND_WHO: (&str, &str) = ("UIIT_MSG_FRIEND_REQUEST_01", "wants to be your friend.");
 const FRIEND_ASK: (&str, &str) = ("UIIT_MSG_FRIEND_REQUEST_02", "Will you accept it?");
 /// L2705.
 const UNFRIEND_ASK: (&str, &str) = (
     "UIIT_MSG_FRIEND_IDDELET",
-    "Will you delete [%s] in the friends list?",
+    "Take [%s] off your friends list?",
 );
-const UNBLOCK_ASK: (&str, &str) = (
-    "UIIT_STT_BLOCKMAN_DELETE_WND",
-    "Delete [%s] from the block list?",
-);
+const UNBLOCK_ASK: (&str, &str) = ("UIIT_STT_BLOCKMAN_DELETE_WND", "Stop blocking [%s]?");
 /// L2749.
-const DELETE_LETTER_ASK: (&str, &str) =
-    ("UIIT_MSG_LETTER_LETTERDELETE", "Will you delete the note?");
+const DELETE_LETTER_ASK: (&str, &str) = ("UIIT_MSG_LETTER_LETTERDELETE", "Throw this note away?");
 /// What the original asks before a pet gets its name [F OpenVSRO, e404152d5].
 const NAME_PET_LINES: [(&str, &str); 2] = [
     ("UIIT_MSG_COSPET_CHOOSE_NAME", "Confirm pet's name?"),
     (
         "UIIT_MSG_COSPET_NOTREVISION_NAME",
-        "Cannot change pet's name any more.",
+        "This pet's name can't change again.",
     ),
 ];
 /// What the original asks before a quest is given up, one that can be taken again and
 /// one that cannot [F OpenVSRO, e404152d5].
 const ABANDON_ASK: (&str, &str) = (
     "UIIT_MSG_QUEST_GIVEUP_WINDOW_2",
-    "Even though you choose not to do this, you can do it later. Do you want to quit?",
+    "You can take this quest again later. Give it up?",
 );
 const ABANDON_FOR_GOOD_ASK: (&str, &str) = (
     "UIIT_MSG_QUEST_GIVEUP_WINDOW_1",
-    "If you abandon this quest, you can't do it again later. Do you really want to quit?",
+    "You can't take this quest again later. Give it up anyway?",
 );
 /// The share-mode pairs the petition's `setup` byte selects, L502-L505.
 const EXP_SHARE: (&str, &str) = ("UIIT_STT_PARTY_EXP_SHARE", "Exp Auto Share");
@@ -1605,10 +1590,7 @@ mod test {
     fn a_question_into_a_guild_names_it_and_closes_when_it_ran_out() {
         assert_eq!(
             guild_body("Ann", "Dawn", &ClientUiStrings::default()),
-            [
-                "[Ann]has applied for your guild.",
-                "Do you want to join [Dawn]guild?"
-            ]
+            ["[Ann] wants to join your guild.", "Join the guild [Dawn]?"]
         );
 
         let mut app = petition_app();
@@ -1743,10 +1725,7 @@ mod test {
     fn a_friends_question_and_its_answer() {
         assert_eq!(
             friend_body("Ann", &ClientUiStrings::default()),
-            [
-                "'Ann' proposed to make friends with you.",
-                "Will you accept it?"
-            ]
+            ["'Ann' wants to be your friend.", "Will you accept it?"]
         );
         for (yes, answer) in [(true, 1), (false, 0)] {
             let sent = FriendAnswerRequest {

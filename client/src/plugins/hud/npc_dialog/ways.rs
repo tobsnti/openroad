@@ -11,20 +11,19 @@ use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::{CharacterRef, Gate, NetworkEntities};
 use crate::plugins::textdata::Tables;
 
-const LAST_PLACE: (&str, &str) = ("SN_TALK_COMMON_INS_WADDUNGOT", "Move to the last location.");
+const LAST_PLACE: (&str, &str) = ("SN_TALK_COMMON_INS_WADDUNGOT", "Go to your last place.");
 const TO_REGION: (&str, &str) = ("UIIT_CTL_TELEPORT_FREE_RESULT", "Teleport to [%s]area.");
 const UNKNOWN: (&str, &str) = ("UIIT_CTL_GUILD_DONOTKNOW", "Unconfirmed");
 
 const WHERE_TO: (&str, &str) = (
     "UIIT_STT_GOD_TELTOPRT_GATE_1",
-    "The currently generated dimension is the Forgotten World.",
+    "This dimension is the Forgotten World.",
 );
 const LEVELS: (&str, &str) = ("UIIT_STT_GOD_LV_EXTENT", "Level : %s");
 const GRADE: (&str, &str) = ("UIIT_STT_GOD_CLASS", "Grade : %s");
 const ADVICE: (&str, &str) = (
     "UIIT_STT_GOD_TELTOPRT_GATE_2",
-    "Please note that you must defeat a certain monster or all monsters in order to generate the \
-     special monsters to progress the plot or open up a blocked passageway.",
+    "Some special monsters and blocked ways only open once you defeat a certain monster, or all of them.",
 );
 
 /// The gate that last said where it leads, and its ways.
@@ -161,8 +160,8 @@ mod tests {
         let lines = lines.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
         // the greeting is first
         let (lines, said): (Vec<_>, Vec<_>) = lines.skip(1).unzip();
-        let into = "The currently generated dimension is the Forgotten World.\n\n\
-                    Level : 35 - 50\nGrade : \u{2606}\u{2606}";
+        let into =
+            "This dimension is the Forgotten World.\n\nLevel : 35 - 50\nGrade : \u{2606}\u{2606}";
         let way = "1. Teleport to [Togui Village]area.";
         assert_eq!(said, [into, ADVICE.1, way, "2. End conversation."]);
 

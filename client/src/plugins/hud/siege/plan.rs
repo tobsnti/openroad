@@ -105,15 +105,15 @@ const TOWER_KINDS: [UiText; 4] = [
 
 const ASK_BUILD: UiText = (
     "UIIT_MSG_FORT_BATTLEAIDE_CONSTRUCTION_WINDOW_IMPROVE",
-    "Do you want to construct [%s]?<br>[%s] gold and [%d] GP are demanded for construction.",
+    "Build [%s]?<br>It costs [%s] gold and [%d] GP.",
 );
 const ASK_REPAIR: UiText = (
     "UIIT_MSG_FORT_BATTLEAIDE_REPAIR_WINDOW_IMPROVE",
-    "Do you want to repair [%s]?<br>[%s] gold is demanded for repair.",
+    "Repair [%s]?<br>It costs [%s] gold.",
 );
 const ASK_BUILD_UP: UiText = (
     "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_WINDOW_IMPROVE",
-    "Do you want to upgrade [%s]?<br>[%s] gold and [%d] GP are demanded for upgrade.",
+    "Upgrade [%s]?<br>It costs [%s] gold and [%d] GP.",
 );
 
 const fn fence(from: f32, to: f32) -> Rect {
@@ -271,7 +271,7 @@ impl<'a> Structure<'a> {
         if minutes > 0 {
             let (key, english) = (
                 "UIIT_STT_FORT_BATTLEAIDE_UPGRADE_TIME",
-                "Allowed after %d hours and %d minutes",
+                "In %d hours and %d minutes",
             );
             let row = ui(key, english).replacen("%d", &(minutes / 60).to_string(), 1);
             text += &format!("\n\n{}", row.replacen("%d", &(minutes % 60).to_string(), 1));
@@ -884,19 +884,13 @@ mod tests {
         let lines = ["Heart", "Normal", "1 step", "0", "1000/1000", ""];
         assert_eq!(shown(&mut app), lines);
         let said = |lines: [&str; 2]| lines.map(str::to_owned).to_vec();
-        let asks = said([
-            "Do you want to upgrade [Heart]?",
-            "[10,000] gold and [1000] GP are demanded for upgrade.",
-        ]);
+        let asks = said(["Upgrade [Heart]?", "It costs [10,000] gold and [1000] GP."]);
         let work = (BUILD_UP, built_up(HEART.0, 0), asks);
         assert_eq!(offered(&mut app), [work]);
 
         press(&mut app, "Camp");
         assert_eq!(shown(&mut app), ["Camp", "", "", "", "", ""]);
-        let asks = said([
-            "Do you want to construct [Camp]?",
-            "[5,000] gold and [500] GP are demanded for construction.",
-        ]);
+        let asks = said(["Build [Camp]?", "It costs [5,000] gold and [500] GP."]);
         let work = (BUILD, built_up(CAMP.0, 0), asks);
         assert_eq!(offered(&mut app), [work]);
 
@@ -907,10 +901,7 @@ mod tests {
             fortress_id: 1,
             place: HEART.0,
         };
-        let asks = said([
-            "Do you want to repair [Heart]?",
-            "[1,200] gold is demanded for repair.",
-        ]);
+        let asks = said(["Repair [Heart]?", "It costs [1,200] gold."]);
         assert_eq!(offered(&mut app), [(REPAIR, ask, asks)]);
         list(&mut app, [0, 1000]);
         assert_eq!(shown(&mut app)[1], "Destroyed");
@@ -953,10 +944,7 @@ mod tests {
         assert_eq!(picture(1000).as_deref(), Some("media://icon/etc/s101.ddj"));
         assert_eq!(picture(999).as_deref(), Some("media://icon/etc/s101_r.ddj"));
         assert_eq!(picture(0).as_deref(), Some("media://icon/etc/s101_d.ddj"));
-        let tip = "Heart\nPresent status : Normal\nUpgraded : 1 step\nDurability : 1000/1000\n\
-                   Defense power : 0\n\nNext level condition\nRequired level 40\n\
-                   Upgrade cost 10,000 Gold\nUpgrading GP 1000 GP\n\n\
-                   Allowed after 1 hours and 30 minutes";
+        let tip = "Heart\nPresent status : Normal\nUpgraded : 1 step\nDurability : 1000/1000\nDefense power : 0\n\nNext level condition\nRequired level 40\nUpgrade cost 10,000 Gold\nUpgrading GP 1000 GP\n\nIn 1 hours and 30 minutes";
         assert_eq!(heart(1000).tip(&tables, 90), tip);
     }
 

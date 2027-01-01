@@ -37,13 +37,11 @@ const LEFT_OUT: [i32; 3] = [2, 22, 20];
 
 const DEPOSIT_COMES_TO: (&str, &str) = (
     "UIIT_MSG_OPEN_MARKET_ENTER",
-    "The deposit comes to [%d] Gold.  The deposit for unsold items are not refundable. \
-     Will you register the item(s)?",
+    "The deposit is [%d] gold. You don't get it back for unsold items. Register the items?",
 );
 const CAUTION: (&str, &str) = (
     "UIIT_MSG_OPEN_MARKET_WARNING",
-    "(Caution) Unsold items or unsettled Gold amounts will be deleted in 28 days from the date \
-     registered.",
+    "(Caution) After 28 days unsold items and gold you did not collect are deleted.",
 );
 const NOT_TICKED: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_CHECKBOX_ERROR",
@@ -51,21 +49,19 @@ const NOT_TICKED: (&str, &str) = (
 );
 const TAKE_BACK_ONE: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_ENTER_CANCEL",
-    "Will you cancel the registration for [%s]? Upon cancellation, the deposit will not be \
-     refunded. Are you sure you want to cancel the registration?",
+    "Take [%s] off the list? You don't get the deposit back.",
 );
 const TAKE_BACK_ALL: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_ENTER_CANCEL_ALL",
-    "Will you cancel the registration for all items? Upon cancellation, the deposit will not be \
-     refunded. Are you sure you want to cancel the registration?",
+    "Take all items off the list? You don't get the deposit back.",
 );
 const NOT_LEAVE_ONE: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_TEMP_ENTER_CANCEL",
-    "Will you remove [%s] from the registration pending list?",
+    "Take [%s] off the waiting list?",
 );
 const NOT_LEAVE_ALL: (&str, &str) = (
     "UIIT_STT_OPEN_MARKET_TEMP_ENTER_CANCEL_ALL",
-    "Will you remove all items from the registration pending list?",
+    "Take all items off the waiting list?",
 );
 
 const TICK_ON: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";

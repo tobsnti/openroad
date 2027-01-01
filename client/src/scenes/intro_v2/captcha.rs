@@ -279,7 +279,7 @@ pub fn follow_the_challenge(
     }
     let notice = tables.ui_strings.get_plain_or(
         NOTICE_KEY,
-        "To prevent auto creation,\nplease enter the number/text as it appears.",
+        "To show that you are not a program,\ntype the numbers or letters you see.",
     );
     screen.set_if_neq(CaptchaScreen { notice });
     windows.open(CaptchaWindow::ID);
@@ -324,10 +324,8 @@ pub fn on_captcha_confirm_response(
                 commands.remove_resource::<CaptchaImageV2>();
             }
             Some(wrong_attempt) => {
-                let template = ui_strings.get_plain_or(
-                    ATTEMPTS_KEY,
-                    "Image code entry has failed %d out of %d times.",
-                );
+                let template =
+                    ui_strings.get_plain_or(ATTEMPTS_KEY, "Wrong image code, try %d of %d.");
                 info_text_writer.write(InfoTextV2Update(wrong_attempt_line(
                     &template,
                     wrong_attempt,
@@ -633,7 +631,7 @@ mod test {
     /// columns with the English text last.
     const TEXTUISYSTEM_ROWS: &str = concat!(
         "1\tUIIT_STT_GLOBAL_AUTHENTICATION_NOTICE\t\t\t\t\t\t\t\t",
-        "<sml2>To prevent auto creation,<br>please enter the number/text as it appears.</sml2>\r\n",
+        "<sml2>To show that you are not a program,<br>type the numbers or letters you see.</sml2>\r\n",
     );
 
     #[test]
@@ -642,7 +640,7 @@ mod test {
 
         assert_eq!(
             plain_text(strings.get(NOTICE_KEY).expect("notice row")),
-            "To prevent auto creation,\nplease enter the number/text as it appears."
+            "To show that you are not a program,\ntype the numbers or letters you see."
         );
     }
 
@@ -668,11 +666,8 @@ mod test {
         };
 
         assert_eq!(
-            wrong_attempt_line(
-                "Image code entry has failed %d out of %d times.",
-                &rejection
-            ),
-            "Image code entry has failed 6 out of 1 times."
+            wrong_attempt_line("Wrong image code, try %d of %d.", &rejection),
+            "Wrong image code, try 6 of 1."
         );
     }
 

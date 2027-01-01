@@ -785,7 +785,7 @@ fn on_repair_button(
                 op: RepairOp::All,
                 message: ui_strings.get_plain_or(
                     "UIIT_MSG_MSGBOX_REPAIR_ITEM",
-                    "Repair all equipment in the inventory and weaponry slots.",
+                    "Repair everything you wear and carry.",
                 ),
                 cost,
             });

@@ -11,10 +11,7 @@ use crate::plugins::net::siege::FortressWar;
 use crate::plugins::textdata::Tables;
 
 const KILLS: (&str, &str) = ("UIIT_STT_FORT_PK_NUM_01", "Current PK number: %d");
-const DEATHS: (&str, &str) = (
-    "UIIT_STT_FORT_PK_NUM_02",
-    "Current number subject to PK: %d",
-);
+const DEATHS: (&str, &str) = ("UIIT_STT_FORT_PK_NUM_02", "Current deaths: %d");
 
 /// The icon of the rank in the window of the player.
 #[derive(Component)]
@@ -109,11 +106,7 @@ pub(super) mod test {
             (icon.get::<Visibility>().copied(), tip)
         };
         assert_eq!(seen(1, 0), (Some(Visibility::Hidden), None));
-        let said = [
-            "Soldier",
-            "Current PK number: 3",
-            "Current number subject to PK: 1",
-        ];
+        let said = ["Soldier", "Current PK number: 3", "Current deaths: 1"];
         let said = said.map(|line| TipLine {
             text: TipText::Plain(line.to_owned()),
             color: None,

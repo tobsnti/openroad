@@ -231,7 +231,7 @@ pub fn sync_drop_confirm(
     let warning = ui_strings
         .get_or(
             "UIIT_MSG_DROP_WARNING_1",
-            "If you drop this item anyone will be able to grab it.",
+            "Once dropped, anyone can take this item.",
         )
         .to_string();
 

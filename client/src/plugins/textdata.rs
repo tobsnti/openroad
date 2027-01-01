@@ -1869,9 +1869,9 @@ mod tests {
     /// original's `CIFPML` control and carries markup; the second does not.
     const TEXTUISYSTEM_ROWS: &str = concat!(
         "1\tUIIT_STT_GLOBAL_AUTHENTICATION_NOTICE\t\t\t\t\t\t\t\t",
-        "<sml2>To prevent auto creation,<br>please enter the number/text as it appears.</sml2>\r\n",
+        "<sml2>To show that you are not a program,<br>type the numbers or letters you see.</sml2>\r\n",
         "1\tUIIT_MSG_LOGOUT_REMAIN_TIME\t\t\t\t\t\t\t\t",
-        "It will take %d seconds to close the game.\r\n",
+        "The game closes in %d seconds.\r\n",
     );
 
     fn strings() -> ClientUiStrings {
@@ -1887,7 +1887,7 @@ mod tests {
     fn get_plain_or_resolves_markup_rows() {
         assert_eq!(
             strings().get_plain_or("UIIT_STT_GLOBAL_AUTHENTICATION_NOTICE", "fallback"),
-            "To prevent auto creation,\nplease enter the number/text as it appears."
+            "To show that you are not a program,\ntype the numbers or letters you see."
         );
     }
 
@@ -1899,7 +1899,7 @@ mod tests {
         let strings = strings();
         assert_eq!(
             strings.get_plain_or("UIIT_MSG_LOGOUT_REMAIN_TIME", "fallback"),
-            "It will take %d seconds to close the game."
+            "The game closes in %d seconds."
         );
         assert_eq!(
             strings.get_plain_or("NO_SUCH_KEY", "verbatim <fallback"),

@@ -89,17 +89,17 @@ const RACE: [Area; 2] = [(181.0, 125.0, 78.0, 12.0), (264.0, 121.0, 58.0, 20.0)]
 const NO_TITLE: Row = Row(
     Shown::Line,
     "UIIT_STT_TC_MACHING_TITLE_ERROR",
-    "Title of Academy registration has not been entered.",
+    "Enter a title for the Academy's entry.",
 );
 const APPRENTICES_FULL: Row = Row(
     Shown::Notice,
     "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
-    "You have exceeded maximum number of Apprentice.",
+    "There is no room for another Apprentice.",
 );
 const GUARDIANS_FULL: Row = Row(
     Shown::Notice,
     "UIIT_MSG_TC_ERROR_SECOND_GUARDIAN_COUNT_OVER",
-    "You have exceeded maximum number of Assistants Guardian.",
+    "There is no room for another Assistant Guardian.",
 );
 
 /// On the box in which the leader writes. It has [`Picked`] whom the entry looks for.
@@ -212,7 +212,7 @@ pub fn ask_leader(
         };
         let words = boxes.text(
             "UIIT_STT_TC_JOIN_REQUEST",
-            "[%s] has requested for Academy registration.<br>Approve?",
+            "[%s] wants to join the Academy.<br>Let them in?",
         );
         let words = format_template(&plain_text(&words), &[&who.name]);
         let level = format!("{}({})", who.level, who.highest_level);

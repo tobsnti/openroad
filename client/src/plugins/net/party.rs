@@ -57,8 +57,8 @@ pub(crate) type Text = (&'static str, &'static str);
 const BROKEN: Text = ("UIIT_MSG_PARTY_BROKEN", "The party is dismissed.");
 const JOINED: Text = ("UIIT_MSG_PARTY_JOIN", "[%s] joined the party.");
 const DISCONNECTED: Text = ("UIIT_MSG_PARTY_LOGOUT", "[%s] has been disconnected.");
-const LEFT: Text = ("UIIT_MSG_PARTY_SECEDE", "[%s] has left the party.");
-const EXPELLED: Text = ("UIIT_MSG_PARTY_BOOTED", "[%s] is banned from the party.");
+const LEFT: Text = ("UIIT_MSG_PARTY_SECEDE", "[%s] is out of the party.");
+const EXPELLED: Text = ("UIIT_MSG_PARTY_BOOTED", "The party has banned [%s].");
 const NEW_LEADER: Text = (
     "UIIT_MSG_PARTY_HOST_ROLE_DELEGATED",
     "[%s] leads the party now.",
@@ -67,7 +67,7 @@ const NEW_LEADER: Text = (
 /// CInterfaceNetSender::SendPartyInviteRequest].
 const ASKED: Text = (
     "UIIT_STT_PARTY_PROPOSAL_PENDING",
-    "[%s] is requesting to party.",
+    "You asked [%s] to join the party.",
 );
 
 /// The party the local player is in. Empty when there is no party.

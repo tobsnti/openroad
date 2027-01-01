@@ -63,7 +63,7 @@ pub fn reenable_connect_button(
 /// (`textuisystem.txt:97`), and its shipped English for a player without the
 /// data.
 const GATEWAY_ENDED_KEY: &str = "UILM_MSG_SERVICE_GATEWAY_CONNECT";
-const GATEWAY_ENDED_FALLBACK: &str = "Connection to the server has ended. Please try again later.";
+const GATEWAY_ENDED_FALLBACK: &str = "The server has closed the connection. Try again later.";
 
 /// Our own words: no `textuisystem.txt` row asks for a server —
 /// `UIIT_STT_SERVER_SELECT` (`:5337`) is an unfilled `0`.
@@ -203,7 +203,7 @@ pub fn on_gateway_login_response(
 
         if let Some(wrong_attempt) = &err.wrong_attempt {
             let msg = format!(
-                "Password entry has failed {} out of {} times.",
+                "Wrong password, try {} of {}.",
                 wrong_attempt.cur_attempts, wrong_attempt.max_attempts
             );
             info_text_writer.write(InfoTextV2Update(msg));
@@ -318,7 +318,7 @@ pub fn poll_agent_login(
             Err(err) => {
                 error!("failed to connect to agent server: {}", err);
                 info_text_writer.write(InfoTextV2Update(format!(
-                    "Failed to connect to server: {err}"
+                    "the server can't be reached: {err}"
                 )));
                 continue;
             }

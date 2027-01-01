@@ -95,7 +95,7 @@ pub fn draw_question(
     let root = (SaleOfAllBox, gone_with, Name::from("Sale Of All"));
     let words = (
         "UIIT_MSG_SPECIALTY_ALLSELL_WINDOW",
-        "Sell all special goods in the inventory of transportation?",
+        "Sell all the special goods on your transport?",
     );
     let Some([yes, no]) = ask(&mut boxes, root, WIDTH, &[words]) else {
         return;

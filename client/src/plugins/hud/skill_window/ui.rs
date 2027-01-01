@@ -2221,12 +2221,12 @@ pub fn update_skill_tooltip(
                 }
                 GaugeSource::SafeTrade => {
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
-                    let text = ui_strings.get_or(key, "Safe trade is in progress.");
+                    let text = ui_strings.get_or(key, "A safe trade is running.");
                     (text.to_string(), f32::NAN, None)
                 }
                 GaugeSource::BargainWait => {
                     let key = "UIIT_STT_ICON_SPECIALITY_TIME";
-                    let text = ui_strings.get_or(key, "Repurchase Time For Bargain Goods");
+                    let text = ui_strings.get_or(key, "Wait before the next bargain");
                     let left = trade.bargain_wait(time.elapsed()).unwrap_or_default();
                     (text.to_string(), left.as_secs_f32(), None)
                 }

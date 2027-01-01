@@ -187,12 +187,12 @@ pub fn on_stuck_distance_warning(
         let (key, fallback, metres) = match msg.reason {
             STUCK_REASON_TRADE_CART => (
                 "UIIT_MSG_COSERR_TOO_FAR_FROM_TRADECART",
-                "A character cannot move if he is %d m away from his transport.",
+                "You can't go more than %d m from your transport.",
                 "100",
             ),
             STUCK_REASON_QUEST_MONSTER => (
                 "UIIT_MSG_QUEST_ERR_TOO_FAR_FROM_MONSTER",
-                "You cannot move if you are %d m away from captured monster.",
+                "You can't go more than %d m from the captured monster.",
                 "30",
             ),
             _ => continue,
