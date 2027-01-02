@@ -90,8 +90,8 @@ How to set up the client is in [`RUNNING.md`](../RUNNING.md), what becomes of th
   ([ADR 0002](../adrs/adr-0002-pk2-access-and-v1188-basis.md)).
 - **One process serves one world.** Gateway, agent and world run together, and a world is not
   spread over machines ([ADR 0015](../adrs/adr-0015-server-runtime.md)).
-- **Nobody has run the server on Windows yet.** It is meant to work there, with the commands
-  typed into the console (`BENCH_ADMIN=-`) because its socket is for Unix alone. The client runs
+- **The server compiles for Windows, but nobody has run it there yet.** Its commands are typed
+  into the console there (`BENCH_ADMIN=-`), because its socket is for Unix alone. The client runs
   on Linux, macOS and Windows.
 - **Its connections are not secret.** The client sends the password in clear text unless
   `network_settings.outbound_encryption` is on, and the server reaches its database without
