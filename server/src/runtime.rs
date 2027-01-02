@@ -86,6 +86,12 @@ const LOGINS: usize = 4;
 /// time would otherwise not hear its clients any more.
 const LATE_SHARE: Duration = Duration::from_millis(8);
 
+/// The world makes up for the steps it missed as fast as it can, but only for
+/// those of this time, as the original's does [F OpenVSRO, e404152d5]. It never
+/// takes the others. Or its players would see it race, for minutes when a
+/// Windows machine wakes up in the morning.
+const MADE_UP: Duration = Duration::from_secs(1);
+
 /// Connections one address may have on a listener, so that it cannot take all
 /// the places [S]: four full parties of eight behind one line, twice, because a
 /// line that broke leaves its old connections behind until [`AGENT_IDLE`] has
@@ -412,7 +418,7 @@ fn simulate(
             world.step_in_parts(|part| pulse.is_at(At::Step(Some(part))));
             pulse.stepped(world.steps());
             online.store(world.online(), Ordering::Relaxed);
-            due += STEP;
+            due += STEP.max((started - due).saturating_sub(MADE_UP));
             let line = busy
                 .as_mut()
                 .and_then(|b| b.stepped(started, Instant::now(), &world));
