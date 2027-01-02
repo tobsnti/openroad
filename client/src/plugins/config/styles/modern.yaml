@@ -57,6 +57,9 @@ hud:
   hide_statup_when_empty: true
   party:
     show_masteries: true
+chat:
+  # a quiet chat window leaves only its lines
+  idle_fade: true
 input:
   # the wheel lets the camera go this far
   camera_farthest: 400.0

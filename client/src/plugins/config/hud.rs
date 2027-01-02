@@ -79,17 +79,14 @@ pub struct HudSettings {
     /// Off falls back to the derived layout (skillgroup.txt rows + mastery
     /// levels), kept as the escape hatch while the native grid soaks.
     pub skill_window_native_grid: bool,
-    /// Vitals percentage at or below which the mini-info's animated low-HP/MP
-    /// warning overlays (`ifplayerminiinfo.txt` ids 77/78) light up. The
-    /// original ships the whole animation in data but no threshold,
-    /// so this is a knob, not a constant; `0` (the
-    /// default) keeps the overlays off entirely.
+    /// Vitals percentage under which the mini-info's animated low-HP/MP
+    /// warning overlays (`ifplayerminiinfo.txt` ids 77/78) light up, 30 as in the
+    /// original; `0` switches the warning off. The original starts without it
+    /// [F OpenVSRO, e404152d5], but a warning that has to be found first warns nobody.
     pub low_vitals_caution_percent: u8,
     /// Beep (`UI / SND_WARNING`) when HP or MP falls to
-    /// [`Self::low_vitals_caution_percent`], once per drop. That threshold is
-    /// `0` by default and switches the warning off entirely; this switch only
-    /// turns off the sound, for whoever wants the overlays. The original's
-    /// default is [U].
+    /// [`Self::low_vitals_caution_percent`], once per drop. This
+    /// switch only turns off the sound, for whoever wants the overlays.
     pub low_vitals_caution_sound: bool,
     /// Seconds the name of a part of the world stays up when the player comes
     /// into it, 3 in the original [F OpenVSRO, e404152d5]; `0` disables it.
@@ -191,7 +188,7 @@ impl Default for HudSettings {
     fn default() -> Self {
         Self {
             skill_window_native_grid: true,
-            low_vitals_caution_percent: 0,
+            low_vitals_caution_percent: 30,
             low_vitals_caution_sound: true,
             region_banner_seconds: 3.0,
             toast_seconds: 7.0,

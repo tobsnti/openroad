@@ -49,7 +49,7 @@
 //! not an options one; documented rather than faked here.
 //!
 //! The two warnings 2019/2020 are `Backing::Extra`. The original has a box for
-//! each and a level of its own that is not in its data; here both rows step the
+//! each and one fixed level, 30 % [F OpenVSRO, e404152d5]; here both rows step the
 //! one `hud.low_vitals_caution_percent` that the overlays of HP and MP read (off,
 //! then 10 to 50 %), and `settings::extras` keeps the choice. A deviation
 //! (ADR 0009): the player picks the level instead of the game, and HP and MP

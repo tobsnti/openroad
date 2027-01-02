@@ -189,7 +189,7 @@ it. A `config.yaml` copied from an older example sets several of these keys itse
 (`rim.enabled`, `sheen.shine_pow`, `weather`, `fireworks`, `window_fades`,
 `toast_original_warning_color`, `hide_statup_when_empty`, `show_masteries`,
 `soft_transitions`, `in_background`, `call_sounds`, `pitch_spread`,
-`ambience_fades`, `own_cues`, `pk2_faces`): delete those lines, or the style cannot
+`ambience_fades`, `own_cues`, `pk2_faces`, `idle_fade`): delete those lines, or the style cannot
 change them. The options window's Video tab has the same choice as the row
 "Style (openroad)"; it is saved in `user_settings.yaml` and wins over `config.yaml`.
 Both take effect at the next start.

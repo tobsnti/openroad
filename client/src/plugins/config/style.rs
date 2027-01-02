@@ -198,6 +198,8 @@ mod tests {
             assert!(config.hud.window_snap, "{name}");
             assert!(config.hud.raise_on_click, "{name}");
             assert!(config.hud.sharp_pictures, "{name}");
+            assert!(config.chat.idle_fade, "{name}");
+            assert_eq!(config.hud.low_vitals_caution_percent, 30, "{name}");
             assert!(!config.hud.toast_original_warning_color, "{name}");
             assert!(config.hud.hide_statup_when_empty, "{name}");
             assert!(config.hud.party.show_masteries, "{name}");
@@ -280,6 +282,9 @@ mod tests {
         assert!(!config.hud.window_snap);
         assert!(!config.hud.raise_on_click);
         assert!(!config.hud.sharp_pictures);
+        assert!(!config.chat.idle_fade);
+        // the level is the original's
+        assert_eq!(config.hud.low_vitals_caution_percent, 30);
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);

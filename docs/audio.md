@@ -173,7 +173,7 @@ once, and the nearest have the voices (`MAX_ANIMATION_SOUNDS`). The decision and
 | Zone without music | not known | the track that plays goes on | silence would look like a fault | none |
 | Ambience | not known | at the ear | the table gives a zone, not a place | none |
 | Wall without a sound | silent | the blow is heard | not given in the code (`hit_sounds.rs`) | none |
-| Low-HP/MP beep | its trigger is not in the data | at `hud.low_vitals_caution_percent` (0, the default, is off) | a setting, not a number of our own | `hud.low_vitals_caution_sound` |
+| Low-HP/MP beep | under 30 %, once the player switches it on [F OpenVSRO, e404152d5] | under `hud.low_vitals_caution_percent` (30; 0 is off) | a warning that has to be found first warns nobody | `hud.low_vitals_caution_sound` |
 
 ## Tests
 
