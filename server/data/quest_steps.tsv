@@ -1,0 +1,45 @@
+# What the quests of quests.tsv that lead the character step by step ask for, a row for each step in
+# the order of the steps. Only one of them is open at a time, and the journal shows no later one.
+#
+# line: the number of the step's line in the journal. After a `>` the number of its text, where it is
+#   another: steps of the same line change its text.
+# npc: whom the character goes to. `-` for the hunt for the monsters that quests.tsv has for the
+#   quest; the text of its line says how many.
+# shows: what the character has to have with it, and keeps. What can be worn it has to wear.
+# takes: what the NPC takes of the character's own things. Both have a `/` between the items and a
+#   `=` before how many pieces there are, if it is not one.
+# pays: what the character gets for the step, with a `/` between `gold=`, `exp=` and the items. Of
+#   items with a `|` between them it gets the one that suits it. What the last step pays is the
+#   reward of the quest, if the user's files have none.
+# says: the numbers of what the NPC says, as in quests.tsv. It can end with an answer.
+# no_room: what it says if the bag is too full for what it pays. told: what the player reads
+#   afterwards.
+# meanwhile: what NPCs say until the step is done, each as `npc=numbers`, with a `/` between them.
+#   One of them can be the NPC of the step: it says so while the character lacks what it wants.
+# `-` for nothing.
+#
+# quest	line	npc	shows	takes	pays	says	no_room	told	meanwhile
+QTUTORIAL_CH	1>1	NPC_CH_GENARAL	-	-	-	1>2>3>4>5>0>6>7	-	-	-
+QTUTORIAL_CH	1>2	NPC_CH_ARMOR	-	-	ITEM_CH_M_CLOTHES_01_AA_A|ITEM_CH_W_CLOTHES_01_AA_A|ITEM_CH_M_LIGHT_01_AA_A|ITEM_CH_W_LIGHT_01_AA_A|ITEM_CH_M_HEAVY_01_AA_A|ITEM_CH_W_HEAVY_01_AA_A	8>9>10>11	48	-	NPC_CH_GENARAL=12
+QTUTORIAL_CH	1>1	NPC_CH_GENARAL	-	-	-	13>14>15>0>16	-	-	-
+QTUTORIAL_CH	1>3	NPC_CH_ACCESSORY	-	-	ITEM_CH_RING_01_A	17>9>18>19	49	-	NPC_CH_GENARAL=22
+QTUTORIAL_CH	1>3	NPC_CH_ACCESSORY	ITEM_CH_RING_01_A	-	-	21	-	-	NPC_CH_ACCESSORY=20/NPC_CH_GENARAL=22
+QTUTORIAL_CH	1>1	NPC_CH_GENARAL	-	-	gold=200	23>24>25>0>26>27	-	-	-
+QTUTORIAL_CH	1>4	NPC_CH_GENARAL	-	ITEM_ETC_HP_POTION_01	-	29>30>31>0>32>33	-	-	NPC_CH_GENARAL=46>0>28/NPC_CH_POTION=45
+QTUTORIAL_CH	1>5	-	-	-	exp=350/ITEM_QTUTORIAL_EU_2_01	-	-	-	NPC_CH_GENARAL=34
+QTUTORIAL_EU	1	NPC_EU_ADVICE	-	-	exp=60	3>0>4	-	5	-
+QTUTORIAL_EU	2	NPC_EU_ARMOR	-	-	ITEM_EU_M_CLOTHES_01_AA_A|ITEM_EU_W_CLOTHES_01_AA_A|ITEM_EU_M_LIGHT_01_AA_A|ITEM_EU_W_LIGHT_01_AA_A|ITEM_EU_M_HEAVY_01_AA_A|ITEM_EU_W_HEAVY_01_AA_A	7>8>9>10>11>0>12>62>64	13	14	NPC_EU_ADVICE=6
+QTUTORIAL_EU	3	NPC_EU_ACCESSORY	-	-	gold=200/ITEM_EU_RING_01_A	17>18>19>20>21>0>22	23	24	NPC_EU_ADVICE=16/NPC_EU_ARMOR=15
+QTUTORIAL_EU	4	NPC_EU_POTION	-	-	-	27>28>29>30>31	-	33	NPC_EU_ADVICE=26/NPC_EU_ACCESSORY=25
+QTUTORIAL_EU	4	NPC_EU_POTION	ITEM_ETC_HP_POTION_01	-	exp=60	32	-	34	NPC_EU_POTION=65/NPC_EU_ADVICE=26/NPC_EU_ACCESSORY=25
+QTUTORIAL_EU	5	NPC_EU_SMITH	-	ITEM_ETC_HP_POTION_01	exp=60/ITEM_QTUTORIAL_EU_01	37>38>39>40>41>67>68	69	42	NPC_EU_SMITH=66/NPC_EU_POTION=35/NPC_EU_ADVICE=36
+QTUTORIAL_EU	6	NPC_EU_ADVICE	-	-	-	44>45>46>0>63	-	48	NPC_EU_SMITH=43
+QTUTORIAL_EU	7	-	-	-	exp=350/ITEM_QTUTORIAL_EU_2_01	-	-	-	NPC_EU_ADVICE=50
+QTUTORIAL_EU_2	1	NPC_EU_ADVICE2	-	-	exp=60	3>0>4	-	5	-
+QTUTORIAL_EU_2	2	NPC_EU_ARMOR	-	-	ITEM_EU_M_CLOTHES_01_AA_A|ITEM_EU_W_CLOTHES_01_AA_A|ITEM_EU_M_LIGHT_01_AA_A|ITEM_EU_W_LIGHT_01_AA_A|ITEM_EU_M_HEAVY_01_AA_A|ITEM_EU_W_HEAVY_01_AA_A	7>8>9>10>11>0>12>62>64	13	14	NPC_EU_ADVICE2=6
+QTUTORIAL_EU_2	3	NPC_EU_ACCESSORY	-	-	gold=200/ITEM_EU_RING_01_A	17>18>19>20>21>0>22	23	24	NPC_EU_ADVICE2=16/NPC_EU_ARMOR=15
+QTUTORIAL_EU_2	4	NPC_EU_POTION	-	-	-	27>28>29>30>31	-	33	NPC_EU_ADVICE2=26/NPC_EU_ACCESSORY=25
+QTUTORIAL_EU_2	4	NPC_EU_POTION	ITEM_ETC_HP_POTION_01	-	exp=60	32	-	34	NPC_EU_POTION=65/NPC_EU_ADVICE2=26/NPC_EU_ACCESSORY=25
+QTUTORIAL_EU_2	5	NPC_EU_SMITH	-	ITEM_ETC_HP_POTION_01	exp=60/ITEM_QTUTORIAL_EU_01	37>38>39>40>41>67>68	69	42	NPC_EU_SMITH=66/NPC_EU_POTION=35/NPC_EU_ADVICE2=36
+QTUTORIAL_EU_2	6	NPC_EU_ADVICE2	-	-	-	44>45>46>0>63	-	48	NPC_EU_SMITH=43
+QTUTORIAL_EU_2	7	-	-	-	exp=350/ITEM_QTUTORIAL_EU_2_01	-	-	-	NPC_EU_ADVICE2=50

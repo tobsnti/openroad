@@ -124,18 +124,32 @@ pub(super) fn give_here(world: &mut World, uid: u32, id: u32) {
     give(world, uid, uid, id, &items.unwrap_or_default());
 }
 
+/// The character `uid` gets the `gold` and the experience and skill experience `earned`, from
+/// `origin`.
+pub(super) fn earn(world: &mut World, uid: u32, origin: u32, gold: u64, earned: [u32; 2]) {
+    let [exp, skill_exp] = earned;
+    if exp > 0 || skill_exp > 0 {
+        gain(world, uid, origin, exp, skill_exp);
+    }
+    let Some(player) = world.player_mut(uid).filter(|_| gold > 0) else {
+        return;
+    };
+    player.character.gold += gold;
+    tell_gold(world, uid, 1);
+}
+
 /// The character `uid` gets the `items` and all else that the quest `id` gives, from `origin`. The
 /// quest is over with that, and what the character has for it is gone.
 fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
     let Some(quest) = quest(world, id) else {
         return;
     };
-    let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
+    let (gold, earned) = (quest.gold, [quest.exp, quest.skill_exp]);
     let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
     let (berserk_level, blue) = (quest.berserk_level, quest.blue);
     let told = quest
         .visits()
-        .filter(|way| way.npc == quest.payer)
+        .filter(|way| quest.steps.is_empty() && quest.payers.contains(&way.npc))
         .find_map(|way| way.told.last())
         .cloned();
     let things = things(world, uid, id);
@@ -147,17 +161,7 @@ fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
         };
         let _ = give_item(world, uid, item);
     }
-    if exp > 0 || skill_exp > 0 {
-        gain(world, uid, origin, exp, skill_exp);
-    }
-    let Some(player) = world.player_mut(uid) else {
-        return;
-    };
-    player.character.gold += gold;
-    let session = player.session;
-    if gold > 0 {
-        tell_gold(world, uid, 1);
-    }
+    earn(world, uid, origin, gold, earned);
     if skill_points > 0 {
         gain_skill_points(world, uid, skill_points, 1);
     }
@@ -168,6 +172,9 @@ fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
         world.gave_berserk_level(uid, berserk_level);
     }
     journal::finish(world, uid, id);
+    let Some(session) = world.session_of(uid) else {
+        return;
+    };
     let over = QuestNotice {
         text: QUEST_FINISHED.to_owned(),
     };

@@ -340,11 +340,13 @@ pub(super) fn carry_out(world: &mut World, uid: u32, exchanges: &[Exchange]) {
         c.bag.push(Item { slot, ..item });
         values::tell(world, uid);
         tell_speeds(world, uid, item);
+        world.items_changed(uid, item.ref_id, item.count.into());
     }
     for (item, slot) in put_on {
         let c = &mut world.player_mut(uid).expect("checked by change").character;
         c.equipment.push(Item { slot, ..item });
         tell_speeds(world, uid, item);
+        world.items_changed(uid, item.ref_id, -i32::from(item.count));
     }
     values::tell(world, uid);
 }

@@ -14,6 +14,9 @@
 #   the bag, with a / between those of which one is enough. `-` where the files are right.
 #
 # quest	level	country	suit	after
+QTUTORIAL_CH	-	0	-	-
+QTUTORIAL_EU	-	1	-	<QTUTORIAL_EU_2
+QTUTORIAL_EU_2	-	1	-	<QTUTORIAL_EU
 QNO_WC_SOLDIER_EA2_3	13	-	-	-
 QNO_EU_EASTEU_14_1	6	-	-	-
 QNO_CA_GORIA_6	29	-	-	-

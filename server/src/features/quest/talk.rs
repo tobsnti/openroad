@@ -60,38 +60,51 @@ pub(super) enum Left {
     Way,
 }
 
+/// Whether the character `uid`, which does not have `quest` now, can have it. It needs the level for
+/// it, is of its country, wears its suit and has what it wants to see, and can do it again or for
+/// the first time, once those that come before are done. Of two quests that must each come before
+/// the other it can have only one. A trial needs its worlds, too, and must not begin in another,
+/// and some quests are only given in a part of the day.
+pub(super) fn can_have(world: &World, uid: u32, quest: &Quest) -> bool {
+    let Some(player) = world.player(uid) else {
+        return false;
+    };
+    let character = &player.character;
+    let journal = world.state::<Journals>().0.get(character.id);
+    let times = |id| journal.map_or(0, |journal| journal.times(id));
+    let left = quest.times == 0 || times(quest.id) < quest.times.into();
+    let done = |(id, often): (&u32, &u32)| times(*id) >= *often;
+    let next = quest.after.iter().all(|one| one.iter().any(done));
+    let lost = |id: &u32| journal.is_some_and(|journal| journal.lost.contains(id));
+    let runs = |id: &u32| journal.is_some_and(|journal| journal.taken.contains_key(id));
+    let during = quest.during.iter().all(runs);
+    let next = next && during && quest.instead.iter().all(lost);
+    let is_rival = |id: u32| super::quest(world, id).is_some_and(|it| it.until.contains(&quest.id));
+    let first = |id: &u32| times(*id) == 0 && !(runs(id) && is_rival(*id));
+    let next = next && quest.until.iter().all(first);
+    let holds = |one: &Vec<u32>| {
+        let mut items = one.iter();
+        items.any(|item| journal::pieces(&character.bag, *item) > 0)
+    };
+    let next = next && quest.holds.iter().all(holds);
+    let country = world.refdata().country(character.ref_id);
+    let fits = character.level >= quest.from && [None, country].contains(&quest.country);
+    let worn = worn_suit(world.refdata(), character);
+    let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
+    let begins =
+        |(_, trial)| trial::has_worlds(world, trial) && trial::begun_by(world, quest.id).is_none();
+    let can = left && next && !runs(&quest.id) && !lost(&quest.id) && fits && dressed;
+    can && quest.trial().is_none_or(begins) && hours::is_given(world, quest)
+}
+
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
-/// anything. It gives a quest to who has the level for it, is of its country, wears its suit and
-/// has what it wants to see, and can do it again or for the first time, once those that come before
-/// are done. A trial needs its worlds, too, and must not begin in another, and some quests are only
-/// given in a part of the day.
-/// Without what it is to be brought it has nothing to say.
+/// anything. Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
     let bag = &character.bag;
     let alone = !turns::suits(world, uid, quest);
     let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
-        let times = |id| journal.map_or(0, |journal| journal.times(id));
-        let left = quest.times == 0 || times(quest.id) < quest.times.into();
-        let done = |(id, often): (&u32, &u32)| times(*id) >= *often;
-        let next = quest.after.iter().all(|one| one.iter().any(done));
-        let lost = |id: &u32| journal.is_some_and(|journal| journal.lost.contains(id));
-        let runs = |id: &u32| journal.is_some_and(|journal| journal.taken.contains_key(id));
-        let during = quest.during.iter().all(runs);
-        let next = next && during && quest.instead.iter().all(lost);
-        let next = next && quest.until.iter().all(|id| times(*id) == 0);
-        let holds = |one: &Vec<u32>| one.iter().any(|item| journal::pieces(bag, *item) > 0);
-        let next = next && quest.holds.iter().all(holds);
-        let country = world.refdata().country(character.ref_id);
-        let fits = character.level >= quest.from && [None, country].contains(&quest.country);
-        let worn = worn_suit(world.refdata(), character);
-        let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
-        let begins = |(_, trial)| {
-            trial::has_worlds(world, trial) && trial::begun_by(world, quest.id).is_none()
-        };
-        let can = left && next && !lost(&quest.id) && fits && dressed;
-        let can = can && quest.trial().is_none_or(begins) && hours::is_given(world, quest);
         let today = |journal: &Journal| journal.did_today(quest.id);
         let waits = quest.is_daily() && journal.is_some_and(today);
         let offer = match alone && quest.is_hunt() {
@@ -99,11 +112,11 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
             true => Matter::Alone,
             false if waits => Matter::Today,
             false => Matter::Offer {
-                again: times(quest.id) > 0,
+                again: journal.is_some_and(|journal| journal.times(quest.id) > 0),
             },
         };
         let more = || more(world, journal?, bag, quest);
-        let has = || more().or(can.then_some(offer));
+        let has = || more().or(can_have(world, uid, quest).then_some(offer));
         return (quest.npc == Some(npc)).then(has).flatten();
     };
     if !quest.steps.is_empty() {
@@ -135,10 +148,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
             }),
         }
     };
-    let here: Vec<Matter> = goals()
-        .filter_map(here)
-        .filter(|_| !is_payer)
-        .collect();
+    let here: Vec<Matter> = goals().filter_map(here).filter(|_| !is_payer).collect();
     let open = here
         .iter()
         .find(|matter| matches!(matter, Matter::Visit { .. }));

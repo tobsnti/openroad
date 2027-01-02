@@ -943,11 +943,11 @@ impl Registrar {
     }
 
     /// Calls `hook` when the character `uid` has `more` of the item `ref_id` in
-    /// its bag, or fewer where `more` is negative: it picked it up, sold it,
-    /// bought it back, or moved it into its storage or out of it. Its client is
-    /// told of the item after that. What another character gets or gives, and
-    /// what is bought, thrown away or used, calls no hook yet: none of it can be
-    /// an item for a quest (TypeIDs 3, 3, 9).
+    /// its bag, or fewer where `more` is negative: it picked it up, bought or sold
+    /// it, put it on or took it off, or moved it into its storage or out of it. Its
+    /// client is told of the item after that. What another character gets or gives,
+    /// and what is thrown away or used, calls no hook yet: none of it can be what
+    /// a quest counts (TypeIDs 3, 3, 9).
     pub fn on_items(&mut self, hook: fn(&mut World, uid: u32, ref_id: u32, more: i32)) {
         self.items.push(hook);
     }

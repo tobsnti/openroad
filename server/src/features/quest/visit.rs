@@ -3,9 +3,10 @@
 
 use packets::agent::quest::QuestNotice;
 
-use super::gather::hand_in;
+use super::gather::{hand_in, lose};
 use super::journal::{self, DONE};
 use super::talk::{self, Matter};
+use super::{reward, steps};
 use crate::features::inventory::api::give;
 use crate::quests::{Quest, Stack, Supply, Visit};
 use crate::store::Item;
@@ -71,7 +72,8 @@ pub(super) fn refill(world: &mut World, uid: u32, id: u32) {
 }
 
 /// The character `uid` heard all that the NPC has to say for the quest `id`. The NPC
-/// takes what it is brought, which makes room for what it gives, and the talk ends.
+/// takes what it is brought, which makes room for what it gives, and pays for the way, and the
+/// talk ends.
 pub(super) fn arrive(world: &mut World, uid: u32, id: u32) {
     let Some((quest, Matter::Visit { goal, last })) = talk::matter_with(world, uid, id) else {
         return crate::talk::dismiss(world, uid);
@@ -81,16 +83,23 @@ pub(super) fn arrive(world: &mut World, uid: u32, id: u32) {
         way.gives.clear();
     }
     let takes: Vec<u32> = way.takes.iter().map(|(item, _)| *item).collect();
-    let room = world.player(uid).map_or(0, |player| {
-        let bag = player.character.bag.iter();
-        let taken = bag.filter(|held| takes.contains(&held.ref_id));
-        player.character.free_slots().count() + taken.count()
-    });
-    if room < way.gives.len() {
+    let (Some(npc), Some(player)) = (crate::talk::partner(world, uid), world.player(uid)) else {
+        return;
+    };
+    let character = &player.character;
+    way.gives
+        .extend(steps::chosen(world.refdata(), character, &way.pays));
+    let taken = character.bag.iter();
+    let taken = taken.filter(|held| takes.contains(&held.ref_id)).count();
+    if character.free_slots().count() + taken < way.gives.len() {
         return talk::last_word(world, uid, way.no_room.pop());
     }
     hand_in(world, uid, &takes);
+    for (item, count) in way.wants {
+        lose(world, uid, item, count.into());
+    }
     hand_over(world, uid, &way.gives);
+    reward::earn(world, uid, npc, way.pays.gold, [way.pays.exp, 0]);
     journal::advance(world, uid, id, |_, deeds| {
         deeds.insert(goal, 1);
     });

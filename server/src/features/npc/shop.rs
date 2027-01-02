@@ -115,6 +115,7 @@ fn buy(
     c.bag.extend(bought);
     tell_gold(world, uid, 0);
     world.take_tax(store, tax);
+    world.items_changed(uid, good.item, quantity.into());
     for (pay, due) in dues {
         pay(world, uid, due);
     }

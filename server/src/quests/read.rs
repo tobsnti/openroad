@@ -551,7 +551,9 @@ impl Tables<'_> {
                 }
             }
             let meanwhile = parts(meanwhile, '/').map(|one| {
-                let (npc, said) = one.split_once('=').ok_or_else(|| format!("who says {one}"))?;
+                let (npc, said) = one
+                    .split_once('=')
+                    .ok_or_else(|| format!("who says {one}"))?;
                 Ok((self.model(npc)?, self.speech(code, said)?))
             });
             steps.push(Step {

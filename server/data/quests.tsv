@@ -2,8 +2,9 @@
 # open about them. Everything else about a quest is read from these texts (server/src/quests/read.rs).
 #
 # `-` stands for what the texts say.
-# npc: who gives the quest, where neither its code name nor its text names the NPC. After a `>`
-#   who pays for it, where that is another one that its description does not name.
+# npc: who gives the quest, where neither its code name nor its text names the NPC, and `0` for one
+#   that comes to the character by itself. After a `>` who pays for it, where that is another one
+#   that its description does not name, with a `/` between those that all do.
 # monsters: who is hunted, or drops what the quest asks for, where its description calls them
 #   something else than the client does, or others elsewhere have the same name. A `/` stands
 #   between them as it does there, and a `+` between those that count for the same line. Where a
@@ -21,6 +22,22 @@
 #   what it hands over with the quest, where the reward has other words for that.
 #
 # quest	npc	monsters	texts
+QTUTORIAL_CH	0>NPC_CH_GENARAL	MOB_CH_MANGNYANG	0,0,0,0,0,50,35>36>37>0>38,44,0,0
+QTUTORIAL_EU	NPC_EU_ADVICE	MOB_EU_MOVOI+MOB_EU_MOVOI_CLON	1,1,70,71,0,54,51>61>52>0>53,49,0,0
+QTUTORIAL_EU_2	NPC_EU_ADVICE2	MOB_EU_MOVOI+MOB_EU_MOVOI_CLON	1,1,70,71,0,54,51>61>52>0>53,49,0,0
+QEV_ALL_BASIC_0	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_1	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_2	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_3	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_4	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_5	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_6	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_7	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_8	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_9	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_10	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_11	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
+QEV_ALL_BASIC_12	0>NPC_EU_POTION/NPC_CA_POTION/NPC_CH_POTION/NPC_WC_POTION/NPC_KT_POTION	-	0,0,0,0,0,2,1,0,3,0
 QNO_CH_SMITH_1	-	-	1,1,2,3,4,0,8,9,0,0
 QNO_CH_CHEF_1	-	-	-
 QNO_CH_PRIEST_1	-	MOB_CH_TOMBSTONE+MOB_CH_TOMBSTONE_CLON	1,1,2,3,4,5,7,8,0,0
