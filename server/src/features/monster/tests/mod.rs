@@ -4,6 +4,7 @@ mod life;
 mod raid;
 mod recovery;
 mod seek;
+mod trigger;
 mod unique;
 mod walls;
 

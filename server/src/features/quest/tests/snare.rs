@@ -10,7 +10,7 @@ use crate::sight;
 use crate::skill_object::SkillObject;
 use crate::store::Position;
 
-const WEASEL: u32 = 1937;
+pub(super) const WEASEL: u32 = 1937;
 const POTION: u32 = 4;
 
 /// What the net casts: a trap of the user's data, SKILL_QNO_CH_HWAN_1_4_04_01, here for
@@ -38,7 +38,11 @@ pub(super) const ITEM: [(usize, &str); 10] = [
 fn trapper(skin: u8, rag: u8) -> (World, (SessionId, u32), u32) {
     let net = NET.replace("\t2\t", &format!("\t{skin}\t"));
     let net = net.replace("=28", &format!("={rag}"));
-    let mut refdata = with_givers(given_tool(&net));
+    with_snares(with_givers(given_tool(&net)))
+}
+
+/// The same with the tool of the `refdata`, which lies on the ground like the net.
+pub(super) fn with_snares(mut refdata: RefData) -> (World, (SessionId, u32), u32) {
     refdata.add_items(&row(161, &ITEM)).unwrap();
     fight::learn(&mut refdata, LIES);
     let cast = ["Hero", "Friend"].map(|name| character(name, 350.0, 1419.0));
@@ -48,7 +52,7 @@ fn trapper(skin: u8, rag: u8) -> (World, (SessionId, u32), u32) {
 }
 
 /// A monster of the `model` comes up `away` from the character `uid`.
-fn comes(world: &mut World, uid: u32, model: u32, away: f32) -> u32 {
+pub(super) fn comes(world: &mut World, uid: u32, model: u32, away: f32) -> u32 {
     let mut place = world.player(uid).unwrap().character.position;
     place.x += away;
     let monster = world.place_monster(model, place).unwrap();
@@ -63,7 +67,7 @@ fn nets(world: &World) -> Vec<Position> {
 }
 
 /// What the client of `session` is sent until every net has looked around it.
-fn seen(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+pub(super) fn seen(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     steps(world, 10);
     frames(world, session)
 }

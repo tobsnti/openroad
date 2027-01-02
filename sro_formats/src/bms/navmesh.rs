@@ -88,6 +88,14 @@ impl NavCell {
     }
 }
 
+/// The place that the zone `name` of a floor is. Behind the place's own name it has how that is
+/// turned: `structure_pos_ht_gate_01_r90` [V PK2].
+pub fn place_of_zone(name: &str) -> &str {
+    let turned = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let own = turned.strip_suffix("_r").or(turned.strip_suffix("_R"));
+    own.unwrap_or(name)
+}
+
 /// The zone that an event byte leads into: its lowest six bits are the zone, 0x40 is the way in
 /// and 0x80 the way out [F OpenVSRO, e404152d5].
 pub fn zone_into(event_zone: Option<u8>) -> Option<u8> {
@@ -262,15 +270,32 @@ impl BmsNavMesh {
             .map(|id| self.edge(id))
     }
 
-    /// The zones that one comes into over `edge` from beside them, each with the cell of it that
-    /// is there. A mesh that names no zone is one itself, the first.
+    /// The zones that one comes into over `edge`, each with the cell that one comes to: a zone of
+    /// cells from beside it, and the zone that the edge itself names, which is only a line, in
+    /// the directions that its byte has.
     pub fn ways_in(&self, edge: &NavEdge) -> impl Iterator<Item = (u8, &NavCell)> {
-        let whole = self.events.is_empty().then_some(0);
         let cells = [edge.src_cell, edge.dst_cell].map(|cell| self.cells.get(usize::from(cell)));
-        let [one, other] = cells.map(|cell| cell.and_then(|cell| cell.zone().or(whole)));
+        let [one, other] = cells.map(|cell| cell.and_then(|cell| self.zone_of(cell)));
         let sides = [one, other].into_iter().zip(cells);
         let sides = sides.filter(move |_| one != other);
-        sides.filter_map(|(zone, cell)| Some((zone?, cell?)))
+        // 0x40 is the way to the cell with the higher number, 0x80 the way back [F OpenVSRO,
+        // e404152d5].
+        let byte = edge.event_zone.unwrap_or(0);
+        let [low, high] = match cells {
+            [src, dst] if edge.src_cell > edge.dst_cell => [dst, src],
+            cells => cells,
+        };
+        let own = [(0x40, high), (0x80, low)].into_iter();
+        let own = own.map(move |(way, cell)| ((byte & way != 0).then_some(byte & 0x3F), cell));
+        let ways = sides.chain(own);
+        ways.filter_map(|(zone, cell)| Some((zone?, cell?)))
+    }
+
+    /// The zones that are the place `name`, a bit for each.
+    pub fn zones_of_place(&self, name: &str) -> u64 {
+        let is_it = |zone: &String| place_of_zone(zone).eq_ignore_ascii_case(name);
+        let zones = (0..64).zip(&self.events).filter(|(_, zone)| is_it(zone));
+        zones.fold(0, |all, (bit, _)| all | 1 << bit)
     }
 
     /// The zone that the cell is in. A mesh that names no zone is one itself, the first.
@@ -302,4 +327,16 @@ fn parse_edges<T: Buf + BufExt>(cursor: &mut T, nav_flag: u32) -> Vec<NavEdge> {
         });
     }
     edges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_names_a_place_and_how_it_is_turned() {
+        for name in ["structure_pos_ht_gate_01_r90", "structure_pos_ht_gate_01"] {
+            assert_eq!(place_of_zone(name), "structure_pos_ht_gate_01");
+        }
+    }
 }

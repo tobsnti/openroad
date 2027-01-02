@@ -149,6 +149,22 @@ fn a_transport_that_is_out_is_in_the_way() {
     assert_eq!(may_enter(&world, uid, copy), Err(0x1C10));
 }
 
+/// Hero's connection breaks while he is in a copy. He comes back into the game where he went in
+/// from, and may go in again.
+#[test]
+fn who_loses_the_connection_in_a_copy_may_go_back_in() {
+    let (mut world, s, uid) = entered(worlds(Entry::default()));
+    let before = his(&mut world, uid).position;
+    let [copy, other] = both(&mut world);
+    go_in(&mut world, uid, copy);
+    arrive(&mut world, s);
+    world.disconnect(s);
+    let (_, uid) = enter(&mut world, "Hero");
+    assert_eq!(his(&mut world, uid).position, before);
+    assert_eq!(may_enter(&world, uid, copy), Ok(()));
+    assert_eq!(may_enter(&world, uid, other), Err(0x1C32));
+}
+
 /// As long as a copy is open, who was in it may go back, and does not wait any longer for
 /// that. The next copy has its number, but is another.
 #[test]

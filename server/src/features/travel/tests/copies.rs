@@ -6,6 +6,7 @@ use crate::features::testing::{arrive, character, frames, opcodes, shard, steps,
 use crate::features::travel::api::start_teleport;
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
+use crate::placed::{Dropped, GroundItem};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
@@ -128,6 +129,30 @@ fn a_copy_that_nobody_is_in_goes_after_a_while() {
     assert_eq!(monsters(&world, copy), 1);
     seconds(&mut world, 2);
     assert_eq!(monsters(&world, copy), 0);
+}
+
+/// What lies on the ground in a copy goes with it, but not what lies at that place outside.
+#[test]
+fn what_is_left_in_a_copy_goes_with_it() {
+    let (mut world, [(_, hero), _]) = two();
+    let outside = world.player(hero).unwrap().character.position;
+    let copy = open(&mut world, 63, 60_000, 60_000).unwrap();
+    for position in [outside, outside.in_layer(copy)] {
+        world.place_ground_item(GroundItem {
+            what: Dropped::Gold {
+                ref_id: 1,
+                amount: 5,
+            },
+            position,
+            owner: None,
+            dropper: hero,
+            decays: u64::MAX,
+        });
+    }
+    close(&mut world, copy);
+    seconds(&mut world, 1);
+    let left = world.ground_items().map(|(_, item)| item.position.layer);
+    assert_eq!(left.collect::<Vec<_>>(), [Layer::SHARED]);
 }
 
 /// Who still loads the copy has its place there.

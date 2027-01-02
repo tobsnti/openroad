@@ -35,6 +35,13 @@ static LEFT: Table = Table {
     unique: &[],
 };
 
+static REFILLED: Table = Table {
+    name: "quest_refills",
+    key: 2,
+    columns: &["character_id", "quest_id", "day"],
+    unique: &[],
+};
+
 impl Record for Journal {
     fn add_rows(&self, character: u32, rows: &mut Rows) {
         for (quest, goals) in &self.taken {
@@ -63,6 +70,10 @@ impl Record for Journal {
         for (quest, minutes) in &self.left {
             let row = vec![character.into(), (*quest).into(), (*minutes).into()];
             rows.add(&LEFT, row);
+        }
+        for (quest, day) in &self.refilled {
+            let row = vec![character.into(), (*quest).into(), (*day).into()];
+            rows.add(&REFILLED, row);
         }
     }
 }
@@ -93,6 +104,11 @@ impl Persist for Journals {
             let mut row = Reader::new(&LEFT, &row);
             let journal = journals.entry(row.take()?).or_default();
             journal.left.insert(row.take()?, row.take()?);
+        }
+        for row in store.read(&REFILLED, &[])? {
+            let mut row = Reader::new(&REFILLED, &row);
+            let journal = journals.entry(row.take()?).or_default();
+            journal.refilled.insert(row.take()?, row.take()?);
         }
         Ok(Self(journals.into_iter().collect()))
     }

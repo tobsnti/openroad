@@ -105,9 +105,11 @@ const CONTENT_H: f32 = COMPOSED_H - TITLE_STRIP;
 /// sits at `x=0`, so page-local `x` needs no shift).
 /// `GDR_ALCHEMYBOX_PML_TEXT` `39,97,300,48`.
 const PML_RECT: (f32, f32, f32, f32) = (39.0, 97.0 - TITLE_STRIP, 300.0, 48.0);
-/// The longest text fills the block with four lines, and the last of them would lie on
-/// the torn edge of the parchment: the text sits this much higher (ours).
+/// The longest text has four lines in our wider face, and the last of them would lie on the
+/// torn edge of the parchment: the text sits this much higher, and is a pixel smaller than the
+/// other texts (ours).
 const PML_RISE: f32 = 4.0;
+const PML_FONT_SIZE: f32 = TEXT_FONT_SIZE - 1.0;
 /// Origin of the page host all three pages share. Its **height** is the page's
 /// own ([`AlchemyPage::host_height`]), so this carries only the origin and the
 /// tallest extent.
@@ -539,10 +541,10 @@ pub fn sync_alchemy_window(
             }),
             TextFont {
                 font: fonts.two.clone().into(),
-                font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, s)),
+                font_size: FontSize::Px(text_px(PML_FONT_SIZE, s)),
                 ..default()
             },
-            LineHeight::Px(text_px(TEXT_FONT_SIZE, s)),
+            LineHeight::Px(text_px(PML_FONT_SIZE, s)),
             TextColor(PML_TEXT_COLOR),
             TextLayout::justify(Justify::Left),
             abs_node(

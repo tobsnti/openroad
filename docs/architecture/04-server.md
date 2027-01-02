@@ -36,6 +36,11 @@ flowchart LR
   a connection, or a function to run.
 - **Store.** One thread does the orders of the world, one after the other
   (`server/src/persist/mod.rs`). The world does not wait for it.
+- **Output.** One thread writes what the others report to standard error
+  (`server/src/output.rs`). They do not wait for it: it stands still while somebody marks text in
+  a Windows console.
+- **Watchdog.** One thread looks every second whether the world still takes its steps
+  (`server/src/watchdog.rs`).
 
 A connection to the gateway never gets into the world. Its requests are answered where they arrive
 (`server/src/gateway.rs`). Only a login asks the store for the account and the world for a ticket.
@@ -48,6 +53,9 @@ connections there may be is in [`capacity.md`](../capacity.md).
 | Frames of a client, for the world | `INBOUND` in `server/src/runtime.rs` | its connection ends |
 | Frames for a client | `CAPACITY` in `server/src/outbox.rs` | its connection is cut off |
 | Orders for the store | `QUEUE` in `server/src/persist/mod.rs` | the world waits, for `PATIENCE` at most, then the process ends |
+
+A client that sends more than any player is cut off too, before its frames are decoded
+(`server/src/budget.rs`).
 
 ## The loop of the world
 
@@ -182,6 +190,7 @@ server cannot use ends it with a message that names it.
 |---|---|
 | Bytes that do not check, a client that sends too much or does not read, a panic in its task | this connection |
 | A panic in the thread of the world or of the store | the process ([ADR 0024](../adrs/adr-0024-no-request-ends-the-server.md)) |
+| The world takes no step for 60 s | the process; after 10 s the watchdog says what the world is doing |
 | The store fails | the process, with the exit code `STORE_FAILED` |
 
 ## Where to find what in `server/src/`
@@ -189,7 +198,7 @@ server cannot use ends it with a message that names it.
 | Subject | Files |
 |---|---|
 | The world and its order | `world.rs`, `tick.rs`, `players.rs`, `registrar/`, `filter.rs` |
-| Connections | `runtime.rs`, `transport.rs`, `outbox.rs`, `gateway.rs`, `wirelog.rs` |
+| Connections | `runtime.rs`, `transport.rs`, `budget.rs`, `outbox.rs`, `gateway.rs`, `wirelog.rs` |
 | Places and sight | `walk.rs`, `ground.rs`, `layer.rs`, `gameworld.rs`, `sight.rs`, `shown.rs` |
 | What stands in the world | `placed.rs`, `nest.rs`, `monster.rs`, `companion.rs`, `mount.rs`, `skill_object.rs` |
 | The values of a character | `values.rs`, `boosts.rs`, `blue.rs`, `sets.rs`, `durability.rs`, `casting.rs`, `waits.rs` |

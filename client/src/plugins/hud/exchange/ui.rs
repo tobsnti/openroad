@@ -41,7 +41,7 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use packets::agent::character_data::InventoryItem;
 use packets::agent::exchange::{
     ExchangeApproveRequest, ExchangeConfirmRequest, ExchangeExitRequest,
 };
@@ -54,7 +54,7 @@ use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node, art_piece, text_line, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
@@ -489,10 +489,6 @@ fn spawn_pane(
             .find(|item| usize::from(item.slot) == index)
             .copied();
         let row = item.and_then(|item| tables.item_data.get(&(item.ref_id as i32)));
-        let opt_level = match item.map(|item| &item.data) {
-            Some(ItemTypeData::Equipment(equipment)) => equipment.opt_level,
-            _ => 0,
-        };
         cell.with_children(|slot| {
             slot.spawn((
                 over_slot(),
@@ -505,20 +501,7 @@ fn spawn_pane(
             ));
             slot.spawn(SlotEdge::of(row, item));
             slot.spawn(StackCount(shown.count.and_then(|n| u16::try_from(n).ok())));
-            if opt_level > 0 {
-                slot.spawn((
-                    Text::new(format!("+{opt_level}")),
-                    text_font(font_index_px(1)),
-                    TextColor(BUTTON_TEXT),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        right: Val::Px(2.0 * s),
-                        top: Val::Px(1.0 * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            }
+            slot.spawn(SlotPlus::of(item));
         });
     }
 

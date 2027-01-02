@@ -5,21 +5,19 @@
 //! time moves only in [`World::step`]. Nothing else holds game state, so
 //! nothing needs a lock, and a test can drive it frame by frame.
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use packets::agent::character_data::ItemClass;
 use packets::agent::ingame::{GROUP_DESPAWN, GROUP_SPAWN};
 use packets::agent::prelude::{
-    GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd, MovementPositionUpdate,
-    MovementResponse, SingleEntityDespawn,
+    ChatUpdate, GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd,
+    MovementPositionUpdate, MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
 use packets::login::BanInfo;
 use packets::Packet;
-use rand_core::{OsRng, RngCore};
 
 use crate::layer::Layer;
 use crate::monster::{self, Monster};
@@ -34,6 +32,7 @@ use crate::shown::Shown;
 use crate::sight::{self, Region, Square};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store};
 use crate::tick::{Part, Stage, STEPS_PER_SECOND};
+use crate::ticket::{Ticket, Tickets};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
 
@@ -137,12 +136,6 @@ pub enum Phase {
     Closed,
 }
 
-/// What the gateway hands over for one login: whose it is, under which name.
-pub(crate) struct Ticket {
-    pub account: AccountId,
-    pub username: String,
-}
-
 /// Why an account is not let in ([`World::admit`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum NotAdmitted {
@@ -162,10 +155,13 @@ struct Session {
     selected: Option<u32>,
 }
 
-/// The original client sends the agent login right after the handshake, 0.05
-/// to 0.4 s after its gateway login [V capture, original client]. A session
-/// that has not logged in after 30 s is gone, and its connection is closed.
-const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
+/// How long a client has for its login [S]: a ticket of the gateway is good for
+/// 30 s, and a session that has not logged in 30 s after it connected is closed.
+/// Of 264 logins of the original client half were done 0.04 s after the
+/// gateway's answer. The slowest took 7.7 s, nearly all of it to connect
+/// [V capture, original client]. That is close to the 10 s for which the
+/// original's tickets are good [F OpenVSRO, e404152d5].
+pub(crate) const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
 
 pub struct World {
     registrar: Arc<Registrar>,
@@ -196,7 +192,7 @@ pub struct World {
     /// The NPCs, monsters, companions, gate buildings and items on the ground of
     /// each square, for sight.
     placed_in: BTreeMap<Square, Vec<u32>>,
-    tickets: HashMap<u32, Ticket>,
+    tickets: Tickets,
     last_session: u32,
     last_uid: u32,
     step: u64,
@@ -237,7 +233,7 @@ impl World {
             walking: BTreeSet::new(),
             ground: BTreeMap::new(),
             placed_in: BTreeMap::new(),
-            tickets: HashMap::new(),
+            tickets: Tickets::default(),
             last_session: 0,
             last_uid: 0,
             step: 0,
@@ -268,6 +264,7 @@ impl World {
         self.gates.retain(|_, gate| gate.position.layer != layer);
         self.ground.retain(|_, item| item.position.layer != layer);
         self.placed_in.retain(|square, _| square.layer() != layer);
+        self.refdata.ground.close(layer);
     }
 
     /// An NPC of the model `ref_id` stands at `position` from now on, for whoever sees that
@@ -597,7 +594,7 @@ impl World {
     }
 
     /// Let `account` in after the gateway checked its password: the returned
-    /// token is good for one login as `username`.
+    /// token is good for one login as `username`, for [`LOGIN_STEPS`].
     pub fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
         if let Some(ban) = self.login_barred(account) {
             return Err(NotAdmitted::Banned(ban));
@@ -609,13 +606,7 @@ impl World {
             account,
             username: username.to_owned(),
         };
-        loop {
-            let token = OsRng.next_u32();
-            if let Entry::Vacant(slot) = self.tickets.entry(token) {
-                slot.insert(ticket);
-                return Ok(token);
-            }
-        }
+        Ok(self.tickets.issue(ticket, self.step))
     }
 
     pub fn connect(&mut self) -> SessionId {
@@ -768,6 +759,18 @@ impl World {
         }
     }
 
+    /// The NPC, monster or character `uid` says a text of the players' own files, by its `key`.
+    /// Whoever sees the speaker reads it in the chat and over its head [F OpenVSRO, e404152d5:
+    /// CGObjChar::SendProxyChat].
+    pub(crate) fn says(&mut self, uid: u32, key: &str) {
+        let hearers = self.observers(uid);
+        let line = ChatUpdate::Npc {
+            sender_id: uid,
+            message: key.to_owned(),
+        };
+        self.broadcast(&hearers, Packet::ChatUpdate(line));
+    }
+
     fn push(&mut self, session: SessionId, opcode: u16, body: Bytes) {
         if self.clients.push(session, Frame { opcode, body }).is_err() {
             self.events.push(Event::Overflowed(session));
@@ -840,13 +843,14 @@ impl World {
     }
 
     /// The entities `session`'s client was shown that are NPCs, monsters,
-    /// companions, gate buildings, items or what skills left on the ground.
+    /// companions, gate buildings, doors, items or what skills left on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
                 || self.companion(*uid).is_some()
                 || self.skill_object(*uid).is_some()
+                || self.door(*uid).is_some()
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };
@@ -1042,7 +1046,7 @@ impl World {
     }
 
     pub(crate) fn take_ticket(&mut self, token: u32) -> Option<Ticket> {
-        self.tickets.remove(&token)
+        self.tickets.take(token, self.step)
     }
 
     /// The characters of `session`'s account as the store has them, in the
@@ -1259,6 +1263,14 @@ impl World {
     /// does again.
     pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
         self.refdata.shut_structure(id, is_shut);
+    }
+
+    /// Nobody in `layer` comes onto the object `name` of the map any more, or everybody does
+    /// again ([`Ground::shut`]).
+    ///
+    /// [`Ground::shut`]: crate::ground::Ground::shut
+    pub(crate) fn shut_object(&mut self, layer: Layer, name: &str, is_shut: bool) {
+        self.refdata.ground.shut(layer, name, is_shut);
     }
 
     /// Steps since the world started.

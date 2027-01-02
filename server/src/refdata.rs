@@ -53,6 +53,7 @@ use crate::nest::{self, Nest, OwnCast, Tactics, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 use crate::store::{Item, Position};
+use crate::trigger::{self, Trigger};
 
 /// The tables of the stores, as the client's store window reads them: NPC to
 /// shop group, group to store, store to tab groups, tabs, goods, packages and
@@ -778,6 +779,11 @@ pub struct RefData {
     pub(crate) helper_places: HashMap<String, RefGameWorldNpc>,
     /// The worlds of which there are copies, by their ids.
     pub(crate) worlds: HashMap<u16, GameWorld>,
+    /// What happens in each world when something else does, by the world's id.
+    pub(crate) triggers: HashMap<u16, Vec<Trigger>>,
+    /// Those of [`trigger::FILES`] that the user's data lacks. Without one of them nothing would
+    /// ever open a door, so then all stand open.
+    pub missing_triggers: Vec<&'static str>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
     /// e404152d5].
     pub regions: Vec<u16>,
@@ -805,6 +811,9 @@ pub struct RefData {
     guard_tactics: HashMap<String, Tactics>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// The doors that worlds open and shut: of each the number of its zone in
+    /// `eventzonedata.txt`, and its name, which the object of the map has that is where it is.
+    pub(crate) doors: Vec<(u32, String)>,
     /// The arenas, by the game and by how many characters a team may have in them.
     pub(crate) arenas: HashMap<(ArenaGame, u8), Arena>,
     /// What each structure there is built up to, by its model.
@@ -846,6 +855,8 @@ impl Default for RefData {
             levels: LevelData::default(),
             nests: Vec::new(),
             worlds: HashMap::new(),
+            triggers: HashMap::new(),
+            missing_triggers: Vec::new(),
             regions: Vec::new(),
             kinds: HashMap::new(),
             battlefields: HashSet::new(),
@@ -862,6 +873,7 @@ impl Default for RefData {
             fortress_caves: Table::default(),
             guard_tactics: HashMap::new(),
             siege_places: Vec::new(),
+            doors: Vec::new(),
             arenas: HashMap::new(),
             siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
@@ -900,6 +912,7 @@ impl RefData {
     /// ([`QUEST_FILES`]), the three
     /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the
     /// nests ([`NEST_FILES`]), of the worlds with copies ([`gameworld::read`]), of what
+    /// happens in them ([`trigger::read`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
     /// weather ([`RefClimate`]), of what the special traders pay ([`ItemQuotation`]) and of what
     /// a war for the fortresses brings ([`WarRewards`]).
@@ -1006,6 +1019,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
+        data.add_doors(&siege[0]).map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
         data.add_worlds([
             exported(RefGameWorld::FILES[0]),
@@ -1026,6 +1040,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
+        data.add_triggers(exported).map_err(std::io::Error::other)?;
         data.add_shapes(exported).map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
         data.add_resists(exported).map_err(std::io::Error::other)?;
@@ -2053,6 +2068,28 @@ impl RefData {
         Ok(())
     }
 
+    /// What happens in the worlds, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. The rows of the monsters come before
+    /// ([`RefData::add_characters`]).
+    pub fn add_triggers<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
+        let model = |name: &str| {
+            let mut models = self.monsters.keys().copied();
+            models.find(|model| self.code_name(*model) == Some(name))
+        };
+        let missing = trigger::FILES
+            .into_iter()
+            .filter(|file| text(file).is_empty());
+        self.missing_triggers = missing.collect();
+        self.triggers = trigger::read(text, model)?;
+        Ok(())
+    }
+
+    /// What happens in `layer` when something else does. The world that all share is the first.
+    pub(crate) fn triggers_in(&self, layer: Layer) -> &[Trigger] {
+        let world = layer.world().unwrap_or(1);
+        self.triggers.get(&world).map_or(&[], Vec::as_slice)
+    }
+
     /// What monsters drop, from the exported tables: `text` gives the text of a
     /// file, which is empty for one that is missing. The rows of the items come
     /// before ([`RefData::add_items`]).
@@ -2361,11 +2398,24 @@ impl RefData {
         self.row(ref_id)?.structure_costs()
     }
 
+    /// The doors that worlds open and shut, from `eventzonedata.txt`.
+    pub(crate) fn add_doors(&mut self, zones: &str) -> Result<(), LoadError> {
+        let zones = Table::<EventZone>::parse(zones)?.into_rows();
+        let doors = zones.into_iter().filter(|zone| zone.kind == "OBJECT");
+        self.doors = doors.map(|zone| (zone.id, zone.name)).collect();
+        Ok(())
+    }
+
+    /// The land that `region` is of, as `refregion.txt` names it.
+    pub(crate) fn land(&self, region: u16) -> Option<&str> {
+        self.lands.get(&region).map(String::as_str)
+    }
+
     /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
     /// does again ([`Ground::shut`]).
     pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
         if let Some(place) = self.siege_places.iter().find(|place| place.id == id) {
-            self.ground.shut(&place.name, is_shut);
+            self.ground.shut(Layer::SHARED, &place.name, is_shut);
         }
     }
 

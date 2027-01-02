@@ -29,6 +29,9 @@ pub(crate) const NEST_FILES: [&str; 4] = [
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nest {
+    /// The numbers of its row and of its hive in the tables, 0 without them.
+    pub id: u32,
+    pub hive_id: u32,
     /// The model of its NPC or of its monsters.
     pub ref_id: u32,
     pub position: Position,
@@ -179,6 +182,8 @@ impl Nest {
     /// after the delay of most nests (4,282 of 12,110) [V Shard].
     fn new(ref_id: u32, position: Position) -> Nest {
         Nest {
+            id: 0,
+            hive_id: 0,
             ref_id,
             position,
             count: 1,
@@ -292,6 +297,7 @@ impl Tables {
         let crowd = self.hives.get(row.hive).filter(|hive| hive.by_players == 1);
         let hive = self.hives.get(row.hive).filter(|hive| hive.count > 0);
         let champions = self.tactics.get(tactics.champion);
+        (nest.id, nest.hive_id) = (row.id, row.hive);
         nest.position.heading = row.heading;
         nest.count = row.count;
         nest.spread = row.spawn_radius as f32;

@@ -11,7 +11,7 @@ use crate::features::testing::client::select;
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{arrive, depart};
 use crate::placed::Dropped;
-use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE};
+use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE, SHEARS, STONE};
 use crate::sight;
 use crate::store::{Item, BAG_START};
 use crate::walk::distance;
@@ -256,6 +256,25 @@ fn a_tool_can_call_monsters() {
     assert!(wolves(&world).is_empty());
 }
 
+/// The shears get the hero a rag, but none while it has one, and a rag calls the wolf with the
+/// skin. Who has rags left gets new shears all the same.
+#[test]
+fn a_tool_can_get_the_hero_another() {
+    let (mut world, s, uid) = skinner(SHEARS, &[(TOOL, 2)]);
+    uses(&mut world, s);
+    steps(&mut world, 11 * STEPS_PER_SECOND);
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (RAG, 1)]);
+    assert_eq!(uses(&mut world, s), refused(cannot()));
+
+    fill(&mut world, uid, &[(RAG, 2)]);
+    uses(&mut world, s);
+    let skin = (uid, Item::one(0, SKIN));
+    assert_eq!(world.more_drops(uid, wolves(&world)[0]), [skin]);
+    assert_eq!(bag(&world, uid), [(RAG, 1)]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("12")]);
+}
+
 /// It does so only for who has none left, and if there is room for it.
 #[test]
 fn an_npc_hands_over_its_tool_once_more() {
@@ -273,6 +292,44 @@ fn an_npc_hands_over_its_tool_once_more() {
     choose(&mut world, s, 0);
     assert_eq!(opcodes(&choose(&mut world, s, 0)), [0xB034, 0xB04B]);
     assert_eq!(bag(&world, uid), [(TOOL, 1)]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
+}
+
+/// The stones turn into the two skins of the wolves that the hero kills, if there is room for
+/// them. They cannot be used.
+#[test]
+fn a_kill_can_turn_a_tool_into_a_piece() {
+    let (mut world, s, uid) = skinner(STONE, &[(TOOL, 3)]);
+    assert_eq!(uses(&mut world, s), refused(cannot()));
+    kill(&mut world, s, uid, 1936);
+    assert_eq!(bag(&world, uid), [(TOOL, 3)]);
+
+    let slots = world.player(uid).unwrap().character.free_slots().count();
+    let mut full = vec![(POTION, 1); slots + 1];
+    full[0] = (TOOL, 3);
+    fill(&mut world, uid, &full);
+    assert!(kill(&mut world, s, uid, WOLF).contains(&notice("11")));
+    assert_eq!(bag(&world, uid), full);
+
+    fill(&mut world, uid, &[(TOOL, 3)]);
+    for _ in 0..3 {
+        kill(&mut world, s, uid, WOLF);
+    }
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (SKIN, 2)]);
+}
+
+/// The soldier has no horn himself, and says so until the hero has one.
+#[test]
+fn an_npc_can_say_where_there_is_a_tool() {
+    let horn = HORN.replace("_01\t", "_01=0\t").replace("\t13\t", "\t-\t");
+    let (mut world, s, uid) = skinner(&horn, &[]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("12")]);
+    assert_eq!(opcodes(&choose(&mut world, s, 0)), [0xB04B]);
+    assert_eq!(bag(&world, uid), []);
+
+    fill(&mut world, uid, &[(TOOL, 1)]);
     talk(&mut world, s);
     assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
 }

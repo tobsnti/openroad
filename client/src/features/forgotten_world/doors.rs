@@ -2,13 +2,14 @@
 //! [F OpenVSRO, e404152d5: CIEventRuntimeObj].
 //!
 //! Idea: a shut door has a body, an open one has none. So nobody sees an open one, and nobody
-//! runs against it.
+//! runs against it. In a ship the floor itself holds people back where the door is ([`ShutPlace`]).
 
 use bevy::prelude::*;
 use packets::agent::structure::{StructureChange, StructureUpdate};
 
 use crate::commands::SpawnedFromResource;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::nav::ShutPlace;
 use crate::plugins::net::entities::{Door, NetworkEntities};
 use crate::plugins::textdata::Tables;
 use crate::util::mesh::needs_winding_reversal;
@@ -24,6 +25,20 @@ pub(super) fn hear(
         if let Some(mut door) = door.and_then(|door| doors.get_mut(door).ok()) {
             door.is_open = is_open;
         }
+    }
+}
+
+pub(super) fn bar(
+    doors: Query<(Entity, &Door), Changed<Door>>,
+    tables: Res<Tables>,
+    mut commands: Commands,
+) {
+    for (entity, door) in &doors {
+        let mut entity = commands.entity(entity);
+        match tables.event_zones.get(door.zone) {
+            Some(zone) if !door.is_open => entity.insert(ShutPlace(zone.name.clone())),
+            _ => entity.try_remove::<ShutPlace>(),
+        };
     }
 }
 
@@ -114,7 +129,7 @@ mod tests {
                 ..default()
             })
             .add_message::<StructureUpdate>()
-            .add_systems(Update, (hear, show).chain());
+            .add_systems(Update, (hear, bar, show).chain());
         let (zone, is_open) = (ZONE, false);
         let door = (Door { zone, is_open }, mirrored(Transform::IDENTITY));
         let door = app.world_mut().spawn((NetworkId(DOOR), door)).id();
@@ -123,10 +138,12 @@ mod tests {
         let model = &app.world().get::<UnloadedResource>(door).unwrap().0;
         assert_eq!(model.path().unwrap().to_string(), "data://res/Dun/gate.bsr");
         assert!(app.world().get::<MirroredResource>(door).is_some());
+        assert_eq!(app.world().get::<ShutPlace>(door).unwrap().0, "POS_GATE");
 
         // The body is not there yet.
         turns(&mut app, true);
         assert!(app.world().get::<UnloadedResource>(door).is_none());
+        assert!(app.world().get::<ShutPlace>(door).is_none());
 
         turns(&mut app, false);
         let mut shut = app.world_mut().entity_mut(door);

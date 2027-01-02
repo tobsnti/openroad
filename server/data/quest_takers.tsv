@@ -9,10 +9,16 @@
 # after: the quests that come before it instead of those of the user's files, with a + between
 #   them, a / between those of which one is enough, and after a = how often the character has to
 #   have done one, if that is not once. A ! is before one that has to be closed to it: it gave that
-#   up, or closed it with an answer (quest_answers.tsv). `-` where the files are right.
+#   up, or closed it with an answer (quest_answers.tsv). A ~ is before one that has to run. `-`
+#   where the files are right.
 #
 # quest	level	country	suit	after
 QNO_WC_SOLDIER_EA2_3	13	-	-	-
+QNO_EU_EASTEU_14_1	6	-	-	-
+QNO_CA_GORIA_6	29	-	-	-
+QNO_EU_EASTEU_2	-	-	-	~QNO_EU_EASTEU_1
+QNO_EU_EASTEU_3	-	-	-	QNO_EU_EASTEU_2+~QNO_EU_EASTEU_1
+QNO_EU_IVY_2	-	-	-	~QNO_EU_IVY_1
 QNO_CH_HWAN_1_1	95	0	-	-
 QNO_CH_HWAN_1_2	95	-	-	-
 QNO_CH_HWAN_1_3	95	-	-	-
