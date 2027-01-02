@@ -1158,6 +1158,13 @@ Who may go in is in the world's data too (`entry` and `lock` in `server/src/game
 client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
 restart of the server nobody can go back into its old one.
 
+Some worlds take nobody without a party, as the tombs of the Pharaohs do (`in_party` in `entry`).
+Nobody is called there. Whoever leads the party goes through the gate first, which opens a copy,
+and the others follow on their own. `server/src/features/travel/party_worlds.rs` finds the copy for
+each of them, counts how often a character went in on that day, and sends home whoever is in no
+party any more. A gate that leads to a teleport point in such a world needs nothing else. Each copy
+has its own gate buildings and nests, and the same nests sleep in the world that all share.
+
 Two NPCs are for those in a copy. One shows the way out, back to where the character came in from
 (`server/src/features/travel/exit.rs`). At the other the leader of a party calls its members in,
 one at a time (`server/src/features/travel/party_call.rs`). `options` in `server/src/placed.rs`

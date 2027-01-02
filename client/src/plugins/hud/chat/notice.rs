@@ -44,6 +44,7 @@ pub fn on_notice_update(
                 continue;
             }
             NoticeUpdate::TextAt { place, .. } => Some(*place),
+            NoticeUpdate::WorldChosen { .. } => Some(LINE),
             _ => None,
         };
         let Some(text) = text_of(&tables, notice) else {
@@ -98,13 +99,27 @@ fn text_of(tables: &Tables, notice: &NoticeUpdate) -> Option<String> {
                 .replacen("%s", &side_name(strings, side)?, 1);
             Some(text.replacen("%s", &shrine_name(tables, *shrine)?, 1))
         }
+        NoticeUpdate::WorldChosen { world } => {
+            let tomb = tables.text_names.name(tomb_name(*world)?)?;
+            let text = strings.get("UIIT_MSG_EGYPT_TOMB_ENTRANCE_CONDITION_ERROR_04")?;
+            Some(text.replacen("%s", tomb, 1))
+        }
         NoticeUpdate::Text { key } | NoticeUpdate::TextAt { key, .. } => {
             let text = strings.get(key).or_else(|| tables.text_names.name(key));
             text.map(str::to_string)
         }
-        NoticeUpdate::ShrineSide { .. }
-        | NoticeUpdate::WorldChosen { .. }
-        | NoticeUpdate::Raw { .. } => None,
+        NoticeUpdate::ShrineSide { .. } | NoticeUpdate::Raw { .. } => None,
+    }
+}
+
+/// The key of the name of a tomb of the Pharaohs, by its number in `gameworlddata.txt`. The
+/// original has no name for another world here.
+fn tomb_name(world: u16) -> Option<&'static str> {
+    match world {
+        57 => Some("SN_ZONE_21836_10"),
+        58 => Some("SN_ZONE_21836_11"),
+        59 => Some("SN_ZONE_21836_12"),
+        _ => None,
     }
 }
 
@@ -212,13 +227,19 @@ mod tests {
     }
 
     /// Of the two captured notices, the first is of a monster that is in no table here, and the
-    /// data here has no text for the second. The third is a code alone. The last two say
-    /// themselves where they go.
+    /// data here has no text for the second. The third is a code alone. The fourth and fifth say
+    /// themselves where they go, and the last, that the leader chose a tomb, is no toast.
     #[test]
     fn a_notice_goes_where_the_original_shows_it() {
         let mut app = App::new();
+        let tomb = [("SN_ZONE_21836_10".to_string(), "tomb".to_string())];
         app.insert_resource(Tables {
-            ui_strings: ClientUiStrings::from_rows(&[("A", "above"), ("B", "below")]),
+            ui_strings: ClientUiStrings::from_rows(&[
+                ("A", "above"),
+                ("B", "below"),
+                ("UIIT_MSG_EGYPT_TOMB_ENTRANCE_CONDITION_ERROR_04", "to %s"),
+            ]),
+            text_names: ClientTextNames::from_table(TextdataNames(tomb.into())),
             ..default()
         })
         .init_resource::<SystemMessageLog>()
@@ -226,12 +247,13 @@ mod tests {
         .add_message::<ShowToast>()
         .add_message::<Refusal>()
         .add_systems(Update, on_notice_update);
-        let bodies: [&[u8]; 5] = [
+        let bodies: [&[u8]; 6] = [
             &[0x05, 0x0C, 0x43, 0x95, 0, 0],
             &[0x18, 0x0C, 2, 3],
             &[0x01, 0x0C],
             &[0x1C, 0x0C, 1, 1, 0, b'A'],
             &[0x1C, 0x0C, 2, 1, 0, b'B'],
+            &[0x1B, 0x0C, 57, 0],
         ];
         for body in bodies {
             let notice = NoticeUpdate::try_from(Bytes::from_static(body)).unwrap();
@@ -241,7 +263,7 @@ mod tests {
 
         let log = app.world().resource::<SystemMessageLog>();
         let lines: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(lines, ["[38211] has appeared.", "below"]);
+        assert_eq!(lines, ["[38211] has appeared.", "below", "to tomb"]);
         let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
         let shown: Vec<_> = toasts.drain().map(|toast| toast.text).collect();
         assert_eq!(shown, ["[38211] has appeared.", "above"]);

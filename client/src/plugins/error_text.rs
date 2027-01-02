@@ -1217,6 +1217,30 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "This is for members only.",
     },
     ErrorRow {
+        code: 0x1C27,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_TOMB_ENTRANCE_CONDITION_ERROR_01",
+        fallback: "You can't go in there again today.",
+    },
+    ErrorRow {
+        code: 0x1C28,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_TOMB_ENTRANCE_CONDITION_ERROR_02",
+        fallback: "The leader of your party is not in there.",
+    },
+    ErrorRow {
+        code: 0x1C29,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INSTANCEDUNGEON_ERROR_MSG_01",
+        fallback: "No more of these dungeons can be open. Try again later.",
+    },
+    ErrorRow {
+        code: 0x1C2A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_TOMB_ENTRANCE_CONDITION_ERROR_05",
+        fallback: "You need a party of two or more to go in there.",
+    },
+    ErrorRow {
         code: 0x1C2B,
         shown: Shown::Line,
         key: "UIIT_MSG_FLAGWAR_GAME_JOB_NOT_ENTER",

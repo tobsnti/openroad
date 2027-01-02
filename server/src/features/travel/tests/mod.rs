@@ -7,6 +7,7 @@ mod holes;
 mod layers;
 mod loading;
 mod party_call;
+mod party_worlds;
 mod recall;
 mod scroll;
 mod teleport;

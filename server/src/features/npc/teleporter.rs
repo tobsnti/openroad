@@ -143,12 +143,6 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         let is_short = c.gold < price.gold;
         (!is_short).then_some((to, price)).ok_or(SHORT_OF_GOLD)
     });
-    let late = match (request.kind, &found) {
-        (3, _) if transport.is_some() => Some(HAS_TRANSPORT),
-        (3, Ok((to, _))) => travel::may_enter(world, uid, to.layer).err(),
-        (5, _) if !newbie => Some(OVER_LEVEL_20),
-        _ => None,
-    };
     let (to, price) = match found {
         Ok(found) => found,
         Err(code) => {
@@ -159,11 +153,22 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     };
     let accepted = TeleportResponse::Status { code: ACCEPTED };
     world.send(session, Packet::TeleportResponse(accepted));
-    if let Some(code) = late {
-        let refused = TeleportResponse::Status { code };
-        world.send(session, Packet::TeleportResponse(refused));
-        return Ok(());
-    }
+    let to = match (request.kind, request.destination_id) {
+        // Last of all, because a copy of a world may open for it.
+        (2, Some(point)) => travel::way_into(world, uid, point, to),
+        (3, _) if transport.is_some() => Err(HAS_TRANSPORT),
+        (3, _) => travel::may_enter(world, uid, to.layer).map(|()| to),
+        (5, _) if !newbie => Err(OVER_LEVEL_20),
+        _ => Ok(to),
+    };
+    let to = match to {
+        Ok(to) => to,
+        Err(code) => {
+            let refused = TeleportResponse::Status { code };
+            world.send(session, Packet::TeleportResponse(refused));
+            return Ok(());
+        }
+    };
     if price.gold > 0 {
         let c = &mut world
             .player_mut(uid)
