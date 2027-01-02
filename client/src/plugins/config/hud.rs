@@ -173,6 +173,9 @@ pub struct HudSettings {
     /// A right click on the world map puts a flag of the player's own on both maps, and a place
     /// in the chat can be clicked (`hud::own_mark`). The original has no such thing.
     pub own_mark: bool,
+    /// Shift and a click on an item of the bag write its name into the chat, and such a name in
+    /// the chat shows the tooltip of the item (`hud::chat::links`). The original has neither.
+    pub item_links: bool,
     /// A window that is let go within 8 pixels of the edge of the screen or of another
     /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
     /// stays where it is, which off gives back.
@@ -223,6 +226,7 @@ impl Default for HudSettings {
             item_plus: true,
             spread_stall_titles: true,
             own_mark: true,
+            item_links: true,
             window_snap: true,
             raise_on_click: true,
             last_hit_told: true,

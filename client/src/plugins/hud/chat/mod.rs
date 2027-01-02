@@ -7,7 +7,7 @@
 
 pub mod blocked;
 pub mod input;
-mod links;
+pub mod links;
 pub mod model;
 pub mod net;
 pub mod notice;

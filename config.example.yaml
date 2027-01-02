@@ -695,6 +695,11 @@ hud:
   # the chat, and a click on such a place, (6433, 1102), puts your flag there.
   # The original has no such thing; false gives that back. A style key.
   # own_mark: true
+  # Shift and a click on an item of the bag write [its name] into the chat input.
+  # A name in such brackets is coloured in the chat and shows the tooltip of the
+  # item. A stack is split by the same click while no chat input is open. The
+  # original has no such thing; false gives that back. A style key.
+  # item_links: true
   # A window that is let go within 8 pixels of the edge of the screen or of
   # another window goes onto it; hold Shift to leave it where it is. The original
   # has no such thing; false gives that back. A style key.
