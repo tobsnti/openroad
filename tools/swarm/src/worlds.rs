@@ -128,6 +128,8 @@ pub enum WorldStep {
     /// It walks through the door, which has to let it.
     Passes(u32),
     Leaves,
+    /// For so many seconds nobody is in the copy that it left. Then that is closed.
+    Empty(u32),
 }
 
 impl WorldStep {
@@ -136,7 +138,8 @@ impl WorldStep {
             WorldStep::Fights(seconds) => Duration::from_secs(u64::from(seconds) + 60),
             WorldStep::Clears(_) => Duration::from_secs(3600),
             WorldStep::Enters | WorldStep::Returns | WorldStep::Calls => Duration::from_secs(180),
-            WorldStep::Together | WorldStep::Leaves => Duration::from_secs(240),
+            WorldStep::Together => Duration::from_secs(240),
+            WorldStep::Leaves | WorldStep::Empty(_) => Duration::from_secs(900),
             WorldStep::Holds(_) | WorldStep::Passes(_) => Duration::from_secs(300),
             WorldStep::Opens => WITHIN,
         }
@@ -147,11 +150,16 @@ impl Rules {
     pub fn check(&self) -> Result<(), String> {
         let sides = self.doors.iter().all(|door| door.sides.len() == 2);
         let links = self.ways.links.iter().flatten();
-        let far = links.copied().max().is_some_and(|point| point >= self.ways.points.len());
+        let far = links
+            .copied()
+            .max()
+            .is_some_and(|point| point >= self.ways.points.len());
         if self.party == 0 || !sides || far || self.ways.points.is_empty() {
-            return Err("world: a party of one or more, two sides for each door, and links \
+            return Err(
+                "world: a party of one or more, two sides for each door, and links \
                         between points that there are"
-                .to_owned());
+                    .to_owned(),
+            );
         }
         Ok(())
     }
@@ -186,6 +194,8 @@ pub struct Worlds {
 struct Known {
     /// By its unique id where a character is, and in which layer.
     players: HashMap<u32, (At, u32)>,
+    /// By the layer when somebody was there last.
+    last: HashMap<u32, Instant>,
     monsters: HashMap<u32, Row>,
     /// How many bosses fell, by the layer.
     fell: BTreeMap<u32, usize>,
@@ -232,6 +242,10 @@ impl Worlds {
         }
         let layers: BTreeSet<u32> = known.players.values().map(|(_, layer)| *layer).collect();
         known.open.retain(|layer, _| layers.contains(layer));
+        let now = Instant::now();
+        known
+            .last
+            .extend(layers.into_iter().map(|layer| (layer, now)));
     }
 
     /// What became of it. Whether all was as it has to be, and every bot `is_through` its steps.
@@ -517,6 +531,15 @@ impl Visitor {
             }
             WorldStep::Together => WAITS,
             WorldStep::Leaves => Goes::Done,
+            WorldStep::Empty(seconds) => {
+                let known = self.board.worlds.known();
+                let last = self.copy.and_then(|copy| known.last.get(&copy).copied());
+                let end = last.map(|last| last + Duration::from_secs(seconds.into()));
+                if end.is_some_and(|end| now < end) {
+                    return WAITS;
+                }
+                Goes::Done
+            }
             _ => Goes::Not("it is not in the world".to_owned()),
         }
     }
@@ -551,6 +574,7 @@ impl Visitor {
             WorldStep::Holds(door) => self.holds(now, rules, here, copy, door),
             WorldStep::Passes(door) => self.passes(now, rules, here, copy, door),
             WorldStep::Leaves => self.asks(now, rules, here, &rules.out),
+            WorldStep::Empty(_) => Goes::Not("it is in the world".to_owned()),
         }
     }
 
@@ -582,7 +606,10 @@ impl Visitor {
         // Not all in one place.
         let x = x + (self.me % 8) as f64 * 6.0;
         self.again = Some(now + COMES);
-        let answer = self.board.admin.ask(&format!("teleport {own} {region} {x} {y} {z}"));
+        let answer = self
+            .board
+            .admin
+            .ask(&format!("teleport {own} {region} {x} {y} {z}"));
         match answer {
             Ok(answer) if answer["error"].is_null() => WAITS,
             Ok(answer) => Goes::Not(answer["error"].to_string()),
@@ -671,7 +698,10 @@ impl Visitor {
 
     fn is_open(&self, copy: u32, door: u32) -> bool {
         let known = self.board.worlds.known();
-        known.open.get(&copy).is_some_and(|open| open.contains(&door))
+        known
+            .open
+            .get(&copy)
+            .is_some_and(|open| open.contains(&door))
     }
 
     /// Whether monsters are near that it strikes: each until it has lost no HP for a while.
@@ -702,9 +732,7 @@ impl Visitor {
             return goes;
         }
         match rules.door(door) {
-            Ok((_, [before, _])) if apart(here, before) > REACHED => {
-                self.goes(rules, here, before)
-            }
+            Ok((_, [before, _])) if apart(here, before) > REACHED => self.goes(rules, here, before),
             Ok(_) => WAITS,
             Err(why) => Goes::Not(why),
         }

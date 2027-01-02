@@ -293,7 +293,11 @@ impl Board {
     /// Whether each bot with a role has done all its steps once. A pause is none.
     pub fn is_through(&self, scene: &Scene) -> bool {
         let counts = self.counts.lock().expect("counts");
-        let done = |role, step| counts.get(&(role, step)).map_or(0, |count| count.done.len());
+        let done = |role, step| {
+            counts
+                .get(&(role, step))
+                .map_or(0, |count| count.done.len())
+        };
         scene.ablauf.iter().enumerate().all(|(role, its)| {
             let bots = (0..self.bots()).filter(|bot| role_of(scene, *bot) == Some(role));
             let bots = bots.count();

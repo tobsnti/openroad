@@ -292,9 +292,7 @@ impl Sieges {
     pub fn watch(&self, socket: &str) -> Result<(), String> {
         let rows = |command: &str| rows(command, ask(socket, command)?);
         let npcs = rows("npcs")?.into_iter();
-        self.known().npcs = npcs
-            .map(|npc| (npc.model, (npc.uid, npc.at())))
-            .collect();
+        self.known().npcs = npcs.map(|npc| (npc.model, (npc.uid, npc.at()))).collect();
         loop {
             let players = rows("players")?.into_iter();
             let players = players.map(|one| (one.uid, one.at()));

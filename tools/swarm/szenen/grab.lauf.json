@@ -1,0 +1,1 @@
+{"bots": 4, "hold": 2700, "welt": ["--per-square", "15", "--vorlage", "{szenen}/grab.json"], "daten": true, "boden": true, "nur_rc": true}
