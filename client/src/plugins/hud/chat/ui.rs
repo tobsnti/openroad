@@ -1027,7 +1027,7 @@ pub fn refresh_chat_list(
     mut item_names: Local<links::ItemNames>,
 ) {
     let ui_strings = &tables.ui_strings;
-    if config.hud.item_links && tables.is_changed() {
+    if config.hud.item_links && (tables.is_changed() || config.is_changed()) {
         *item_names = links::ItemNames::of(&tables);
     }
     let tab_changed = *last_tab != Some(state.active_tab);

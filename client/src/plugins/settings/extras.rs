@@ -49,7 +49,7 @@ macro_rules! helper {
 
 /// A new helper needs its line here and nothing else to have a row on the Setting tab. The
 /// original has none of them, so the words are ours.
-pub static HELPERS: [Helper; 14] = [
+pub static HELPERS: [Helper; 16] = [
     helper!(
         hud.low_life_edge,
         "Red edge at low life",
@@ -79,6 +79,16 @@ pub static HELPERS: [Helper; 14] = [
         chat.idle_fade,
         "Fade the quiet chat",
         "The chat fades while nobody writes. Point at it or press Enter to bring it back."
+    ),
+    helper!(
+        hud.own_mark,
+        "Flag on the map",
+        "A right click on the world map puts your flag there. Places in the chat can be clicked."
+    ),
+    helper!(
+        hud.item_links,
+        "Items in the chat",
+        "Shift and a click on an item write its name into the chat. Point at it there to see more."
     ),
     helper!(
         hud.target_percent,
