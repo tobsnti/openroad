@@ -8,9 +8,10 @@
 //! strip) for monsters with a rarity class and `CIFTargetWindowPlayer` (196x36)
 //! for players, and the close button. One plate is shown at a time. Over them
 //! lie the gem, the HP gauge and the name of `iftw_commonenemy.txt`: the gem
-//! shows the level gap for monsters (`tw_gem_npc`/`tw_gem_player` otherwise),
-//! the gauge live [`EntityVitals`] for monsters (characterdata max, 0x3057
-//! updates) and the static gold `tw_hp_npc` for NPCs. The player plate carries
+//! shows the level gap for monsters (`tw_gem_npc`/`tw_gem_player`/`tw_gem_animal`
+//! otherwise), the gauge live [`EntityVitals`] for monsters and for the COS that
+//! show theirs ([`has_gauge`]; characterdata max, 0x3057 updates) and the static
+//! gold `tw_hp_npc` for NPCs. The player plate carries
 //! no gauge at all — none in `iftw_player.txt`, no trough in its art, and remote
 //! player HP is not on the wire — so it shows none. The special plate's strip
 //! shows a centered `tw_icon_*` + class label (Normal/Champion/Giant/... — the
@@ -41,13 +42,14 @@ use sro_ui::skin::ImageButtonStyle;
 use sro_ui::windows::{UiAppExt, WindowLook, WindowRoot, Windows};
 
 use packets::agent::job::Job;
+use packets::agent::pet::CosKind;
 use packets::agent::prelude::SelectEntityResponse;
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cos::{interacts_as_character, CosEntity};
+use crate::plugins::cos::CosEntity;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::buff_viewer::{BuffViewer, Grid};
@@ -192,6 +194,7 @@ pub struct TargetWindowAssets {
     hp_npc: Handle<Image>,
     gem_npc: Handle<Image>,
     gem_player: Handle<Image>,
+    gem_animal: Handle<Image>,
     /// weak2, weak1, normal, strong1, strong2 (level gap ascending).
     gems: [Handle<Image>; 5],
     /// normal, champion, giant, elite, titan, unique.
@@ -210,6 +213,7 @@ impl TargetWindowAssets {
             hp_npc: tw("tw_hp_npc.ddj"),
             gem_npc: tw("tw_gem_npc.ddj"),
             gem_player: tw("tw_gem_player.ddj"),
+            gem_animal: tw("tw_gem_animal.ddj"),
             gems: [
                 tw("tw_gem_weak2.ddj"),
                 tw("tw_gem_weak1.ddj"),
@@ -302,17 +306,38 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
 /// NPC is unresolved, and it is entangled with the 196-vs-236 frame-width
 /// question. A player in the suit of a job has the plate of
 /// a player here as well, under the page of its own that covers it ([`TwJobPage`]).
-/// A COS takes the player plate for the same reason it takes the player's
-/// interaction path: it is a character to whoever is pointing at it, and the
-/// NPC plate reads as "this thing has a dialog".
-fn plate_for(kind: &RemoteEntity, has_rarity: bool, is_cos: bool) -> &'static str {
-    if interacts_as_character(kind, is_cos) {
-        return PLATE_PLAYER;
+fn plate_for(kind: &RemoteEntity, has_rarity: bool, cos: Option<&CosEntity>) -> &'static str {
+    match has_gauge(kind, cos) {
+        false => PLATE_PLAYER,
+        true if has_rarity => PLATE_SPECIAL,
+        true => PLATE_COMMON,
     }
-    match kind {
-        _ if has_rarity => PLATE_SPECIAL,
-        _ => PLATE_COMMON,
+}
+
+/// Whether the target has a gauge, and with it the plate of an enemy. A player has none, and
+/// neither has a pet or a mercenary, but a mount, a transport and who goes along on a quest do
+/// [F OpenVSRO, 4999d7a2b].
+fn has_gauge(kind: &RemoteEntity, cos: Option<&CosEntity>) -> bool {
+    match cos {
+        Some(cos) => !cos.kind.is_pet() && cos.kind != CosKind::Fellow,
+        None => !matches!(kind, RemoteEntity::Player),
     }
+}
+
+/// The bar on the gauge of a target and how full it is: red for a life, and for an NPC the golden
+/// one, which is always full.
+fn bar_of<'a>(
+    assets: &'a TargetWindowAssets,
+    kind: &RemoteEntity,
+    cos: Option<&CosEntity>,
+    vitals: Option<&EntityVitals>,
+) -> Option<(&'a Handle<Image>, f32)> {
+    let art = match kind {
+        _ if !has_gauge(kind, cos) => return None,
+        RemoteEntity::Npc if cos.is_none() => &assets.hp_npc,
+        _ => &assets.hp,
+    };
+    Some((art, vitals.map_or(1.0, EntityVitals::fill)))
 }
 
 // --- Spawn / cleanup ----------------------------------------------------------
@@ -571,7 +596,7 @@ pub fn update_target_window(
         &RemoteEntity,
         Option<&MonsterRarity>,
         Option<&CharacterRef>,
-        Has<CosEntity>,
+        Option<&CosEntity>,
         Option<&WornSuit>,
     )>,
     mut root: Query<&mut Node, (With<TargetWindowRoot>, Without<TwPlate>)>,
@@ -590,7 +615,7 @@ pub fn update_target_window(
         return;
     };
 
-    let Some((name, kind, rarity, char_ref, is_cos, suit)) =
+    let Some((name, kind, rarity, char_ref, cos, suit)) =
         selected.0.and_then(|entity| targets.get(entity).ok())
     else {
         return;
@@ -602,7 +627,7 @@ pub fn update_target_window(
     // a player in a suit has the taller plate of its page, once the page is built
     let wanted = match suit_of(kind, suit).is_some() && !jobs.is_empty() {
         true => PLATE,
-        false => plate_for(kind, rarity.is_some(), is_cos),
+        false => plate_for(kind, rarity.is_some(), cos),
     };
     let mut size = None;
     for (plate, node, mut visibility) in &mut plates {
@@ -635,9 +660,10 @@ pub fn update_target_window(
         .filter(|_| matches!(kind, RemoteEntity::Monster));
     if let Ok(mut gem) = gems.single_mut() {
         let wanted = match kind {
-            // A COS wears the player gem for the same reason it wears the
-            // player plate: the NPC gem announces a dialog it does not have.
-            _ if interacts_as_character(kind, is_cos) => &assets.gem_player,
+            // The NPC gem announces a dialog, and no COS has one. Theirs is this, with a gauge
+            // and without [F OpenVSRO, 4999d7a2b].
+            _ if cos.is_some() => &assets.gem_animal,
+            RemoteEntity::Player => &assets.gem_player,
             RemoteEntity::Npc => &assets.gem_npc,
             _ => target_level.map_or(&assets.gems[2], |level| {
                 assets.gem(level as i32 - player_vitals.level as i32)
@@ -679,7 +705,7 @@ fn update_target_gauge(
     selected: Res<SelectedEntity>,
     assets: Option<Res<TargetWindowAssets>>,
     config: Option<Res<ClientConfig>>,
-    targets: Query<(&RemoteEntity, Option<&EntityVitals>, Has<CosEntity>)>,
+    targets: Query<(&RemoteEntity, Option<&EntityVitals>, Option<&CosEntity>)>,
     mut tracks: Query<(Entity, &GaugeParts, &mut Visibility), With<TwBarFill>>,
     mut gauges: Query<&mut Glide>,
     kids: Query<&Children>,
@@ -687,24 +713,18 @@ fn update_target_gauge(
     mut commands: Commands,
 ) {
     let target = selected.0.and_then(|target| targets.get(target).ok());
-    let (Some(assets), Some((kind, vitals, is_cos)), Ok((track, parts, mut visibility))) =
+    let (Some(assets), Some((kind, vitals, cos)), Ok((track, parts, mut visibility))) =
         (assets, target, tracks.single_mut())
     else {
         return;
     };
     // The player plate has no gauge at all — no gauge control in
     // `iftw_player.txt`, no trough in the art — and remote player HP is not
-    // on the wire either, so it is hidden rather than drawn full. A COS
-    // follows: its HP is on the wire, but the groove (y 37..41 in
-    // `iftw_commonenemy.txt`) would hang off the 36 px player plate.
-    let shown = !interacts_as_character(kind, is_cos);
-    visibility.set_if_neq(shown_as(shown));
-    if !shown {
+    // on the wire either, so it is hidden rather than drawn full.
+    let bar = bar_of(&assets, kind, cos, vitals);
+    visibility.set_if_neq(shown_as(bar.is_some()));
+    let Some((art, share)) = bar else {
         return;
-    }
-    let art = match kind {
-        RemoteEntity::Npc => &assets.hp_npc,
-        _ => &assets.hp,
     };
     // of the bar and of the pale one under it
     for part in kids.iter_descendants(track) {
@@ -715,7 +735,6 @@ fn update_target_gauge(
         }
     }
     let glides = config.is_some_and(|config| config.hud.gauge_glide);
-    let share = vitals.map_or(1.0, EntityVitals::fill);
     // a life that is told late is no loss either
     let whose = selected.0.filter(|_| vitals.is_some()).map(Entity::to_bits);
     match gauges.get_mut(parts.crop()) {
@@ -1044,7 +1063,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::entity_spawn::Pass;
     use packets::agent::party::PartyMemberCore;
-    use packets::agent::pet::CosKind;
 
     use super::*;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow, StructureKind};
@@ -1065,24 +1083,42 @@ mod tests {
     /// the selection only looked at whether a rarity component was present.
     #[test]
     fn players_get_the_player_plate_and_monsters_keep_theirs() {
-        assert_eq!(plate_for(&RemoteEntity::Player, false, false), PLATE_PLAYER);
+        assert_eq!(plate_for(&RemoteEntity::Player, false, None), PLATE_PLAYER);
         // Rarity is attached to every spawn from a characterdata fallback, so a
         // player carrying one must still not get the monster strip plate.
-        assert_eq!(plate_for(&RemoteEntity::Player, true, false), PLATE_PLAYER);
-        assert_eq!(
-            plate_for(&RemoteEntity::Monster, true, false),
-            PLATE_SPECIAL
-        );
-        assert_eq!(
-            plate_for(&RemoteEntity::Monster, false, false),
-            PLATE_COMMON
-        );
-        // NPCs stay on the enemy plate for now...
-        assert_eq!(plate_for(&RemoteEntity::Npc, false, false), PLATE_COMMON);
-        // ...but a COS spawns as an NPC and is a character to the player, so
-        // it takes the player plate.
-        assert_eq!(plate_for(&RemoteEntity::Npc, false, true), PLATE_PLAYER);
-        assert_eq!(plate_for(&RemoteEntity::Npc, true, true), PLATE_PLAYER);
+        assert_eq!(plate_for(&RemoteEntity::Player, true, None), PLATE_PLAYER);
+        assert_eq!(plate_for(&RemoteEntity::Monster, true, None), PLATE_SPECIAL);
+        assert_eq!(plate_for(&RemoteEntity::Monster, false, None), PLATE_COMMON);
+        // NPCs stay on the enemy plate for now.
+        assert_eq!(plate_for(&RemoteEntity::Npc, false, None), PLATE_COMMON);
+    }
+
+    /// ShinMoo can die on the way, so who leads him sees how much life he has left. A shopkeeper
+    /// keeps the full one of an NPC, and a pet and a mercenary have none.
+    #[test]
+    fn who_goes_along_on_a_quest_shows_its_life() {
+        let (app, ..) = page_app();
+        let assets = app.world().resource::<TargetWindowAssets>();
+        let hurt = EntityVitals {
+            hp: 30,
+            max_hp: 100,
+        };
+        for (kind, plate, bar) in [
+            (CosKind::Follower, PLATE_COMMON, Some((&assets.hp, 0.3))),
+            (CosKind::Assaulter, PLATE_COMMON, Some((&assets.hp, 0.3))),
+            (CosKind::GrowthPet, PLATE_PLAYER, None),
+            (CosKind::GrabPet, PLATE_PLAYER, None),
+            (CosKind::Fellow, PLATE_PLAYER, None),
+        ] {
+            let owner_uid = Some(7);
+            let cos = CosEntity { kind, owner_uid };
+            let cos = Some(&cos);
+            let shown = bar_of(assets, &RemoteEntity::Npc, cos, Some(&hurt));
+            assert_eq!(shown, bar, "{kind:?}");
+            assert_eq!(plate_for(&RemoteEntity::Npc, false, cos), plate);
+        }
+        let shopkeeper = bar_of(assets, &RemoteEntity::Npc, None, None);
+        assert_eq!(shopkeeper, Some((&assets.hp_npc, 1.0)));
     }
 
     /// A monster has its percent on the gauge and a member of the party behind the name; a player

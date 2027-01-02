@@ -59,8 +59,8 @@ pub struct CosEntity {
 /// A COS is an NPC to the pipelines that move and label it, and a character to
 /// the player pointing at it. Reading `RemoteEntity::Npc` alone therefore gave
 /// a pet the talk cursor and opened a shopkeeper dialog on click. The rule lives
-/// here, in one place, because it is asked at three unrelated call sites (cursor,
-/// click, target window) and three copies of `Has<CosEntity>` would drift apart.
+/// here, in one place, because it is asked at two unrelated call sites (cursor,
+/// click) and two copies of `Has<CosEntity>` would drift apart.
 ///
 /// This subsumes the narrower carve-out the click path used to carry, which
 /// exempted only the COS you were *riding* — a pet standing next to you still
