@@ -1612,15 +1612,9 @@ mod test {
         );
         // The rows must stay in flow: an absolutely positioned stack reports a
         // zero content height and layout clamps every scroll back to 0.
-        let row_node = source
-            .split("let mut entity = list.spawn(Node {")
-            .nth(1)
-            .expect("the row spawner is still here")
-            .split("});")
-            .next()
-            .expect("its node literal is still a block");
-        assert!(
-            !row_node.contains("PositionType::Absolute"),
+        assert_eq!(
+            row_node().position_type,
+            PositionType::Relative,
             "the row stack went back to absolute positioning; scrolling is dead"
         );
     }

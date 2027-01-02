@@ -389,8 +389,14 @@ mod tests {
     fn one_search_for_both_fields() {
         let mut app = app();
         let world = app.world_mut();
-        let typed = world.spawn((SearchField, EditableText::new("pot"))).id();
-        let other = world.spawn((SearchField, EditableText::new(""))).id();
+        // a new field still has to put its cursor at the end, which the first frame does
+        let field = |text: &str| {
+            let mut field = EditableText::new(text);
+            field.pending_edits.clear();
+            (SearchField, field)
+        };
+        let typed = world.spawn(field("pot")).id();
+        let other = world.spawn(field("")).id();
         world.insert_resource(InputFocus::from_entity(typed));
         app.update();
         assert_eq!(app.world().resource::<ItemSearch>().0, "pot");

@@ -277,7 +277,9 @@ mod tests {
     fn who_enters_the_world_finds_nothing_new() {
         let (mut app, player, _, dot) = app();
         let enter = |app: &mut App, with: Inventory| {
-            app.world_mut().entity_mut(player).insert(with);
+            let mut player = app.world_mut().entity_mut(player);
+            // what only replaces another is changed, not added
+            player.remove::<Inventory>().insert(with);
             app.update();
             *app.world().get::<Visibility>(dot).unwrap() == Visibility::Inherited
         };
