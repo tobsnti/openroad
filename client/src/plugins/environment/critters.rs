@@ -505,7 +505,8 @@ fn settle(
     if here.is_empty() {
         return;
     }
-    let swarm = &mut here[chance.random_range(0..here.len())];
+    let nth = chance.random_range(0..here.len());
+    let swarm = &mut here[nth];
     let one = Critter::new(swarm.kind, at.with_y(spot.height), chance);
     swarm.all.push(one);
 }
