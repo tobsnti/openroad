@@ -166,8 +166,10 @@ u32   weight          in the top byte, 0..255
 Its colour, unlit, is mixed over the lit first texture by that share; the alpha
 stays that of the first [F OpenVSRO, e404152d5]. A TexAni with `UnkUInt06 == 1`
 moves it and leaves the first one still; `Data/shader/vss0.c` shows both.
-**MultiTexRev** (`0x00010002`, 10 entries: some monsters, the phoenix wings) puts
-the second texture below the first and is not read yet.
+**MultiTexRev** (`0x00010002`, 10 entries: some monsters, the phoenix wings) is the
+same entry with the two the other way round: the second lies below and scrolls
+with the ordinary TexAni, the material's own lies over it and stands still, and
+the alpha is that of the second [F OpenVSRO, e404152d5].
 
 Openroad runtime: the loader keeps always-on ("ambient" set) entries as
 `SroResource::texani_mods` and `second_textures`; spawn resolves them to mesh indices via the
@@ -178,7 +180,8 @@ offset).
 **EnvMap** (tag `0x00040000`, only in the `"ambient"` system set — weapons,
 metal armor; never characters): marks the resource's texture alpha as a
 per-texel environment/sheen mask instead of transparency, so meshes render
-opaque. The payload dword at offset **+24** is a flags field (only values
+opaque. It holds for the material at **+16** alone (-1 = all; 132 of 2,210 name
+one), not for the glowing trim on the same model. The payload dword at offset **+24** is a flags field (only values
 1 and 3 occur across Data.pk2: 815 vs 635 resources):
 
 - **bit 2 set** ⇒ `CRTModEnvMap::Apply` enables alpha test
@@ -237,7 +240,7 @@ multiply** — it darkens in shadow like any surface (not additive glow).
 the name, then scan the set's mod span (up to the next set header — mod
 payloads are variable-length) for the tag with the generic IModData
 header fields validated: Float0 in 0..=1, two small ints, mtrlIdx in
--1..=63, a zero pad dword (`envmap_mod_alpha_test` in
+-1..=63, a zero pad dword (`envmap_mod` in
 `sro_formats/src/bsr/mod.rs`). An earlier first-mod-slot-only census
 counted **1,344** resources (1,339 `res/item`, rest: 2 dun, 1 each
 interface/cos/bldg) — an undercount, since it missed later-mod carriers
@@ -339,10 +342,11 @@ file also carries a **MultiTex** (`0x00010001`) mod, in 117/118 of them on the
 a MultiTex file. So the flag reads as "the transform applies to the MultiTex
 second stage".
 `client/src/assets/bsr/loader.rs` hands it on as `TexAniModEntry::second`, and
-it moves the second texture alone. What is rimmed or glossy (bodies, what they
-wear, monsters) is not drawn with the scrolling material, so it shows neither.
+it moves the second texture alone. Of what is rimmed or glossy (bodies, what they
+wear, monsters) only the see-through parts are drawn with the scrolling material:
+solid ones, like the lava in `redeyeghost.bsr`, show neither texture nor scroll.
 
-**BumpEnv (`0x00040001`) does not reach the sheen path:** `envmap_mod_alpha_test`
+**BumpEnv (`0x00040001`) does not reach the sheen path:** `envmap_mod`
 (`bsr.rs:436-505`) matches only `0x0004_0000`, and none of the 25 BumpEnv
 resources carries a plain EnvMap entry as fallback — Jangan Imperial statues,
 `cj3_lion0[12]`, `interface_idol_*`, `chakji*`, potions lose it.

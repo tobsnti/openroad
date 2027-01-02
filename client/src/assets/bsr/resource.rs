@@ -117,14 +117,16 @@ pub struct TexAniModEntry {
     pub second: bool,
 }
 
-/// A texture over the material's own, see `RawSecondTexture` in `sro_formats`.
+/// A texture over or under the material's own, see `RawSecondTexture` in `sro_formats`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SecondTextureEntry {
     /// Index into the active .bmt material set; `None` = all materials.
     pub mtrl_idx: Option<u32>,
     pub image: Handle<Image>,
-    /// The share of the colour it covers; `None` = by its own alpha.
+    /// The share of the colour the upper one covers; `None` = by the alpha of that.
     pub weight: Option<f32>,
+    /// It lies below the material's own.
+    pub under: bool,
 }
 
 /// A Material ModData entry's blend override: the D3D srcblend/dstblend
@@ -168,6 +170,9 @@ pub struct SroResource {
     /// channel is a sheen mask (weapons, metal armor), not transparency,
     /// so its meshes must use the opaque material variant.
     pub alpha_is_sheen: bool,
+    /// The one material the EnvMap entry is about, an index into the active .bmt material set;
+    /// `None` = all materials. Ask [`Self::is_sheen`].
+    pub sheen_mtrl: Option<u32>,
     /// The EnvMap entry's alpha-test flag: exact-zero alpha texels are
     /// cutouts (the original tests GREATEREQUAL ref 1) while the rest of
     /// the alpha range stays a sheen mask. Set e.g. on glaives whose
@@ -301,6 +306,17 @@ impl SroResource {
         self.materials
             .get(&number)
             .or_else(|| self.materials.get(&0))
+    }
+
+    /// Whether the alpha of the texture of `material` is a sheen mask. The glowing trim of an
+    /// armor hangs on the same model as its metal, and only the metal is meant.
+    pub fn is_sheen(&self, material: &str, set: Option<&JMXVBMT>) -> bool {
+        let named = self.sheen_mtrl.zip(set);
+        self.alpha_is_sheen
+            && named.is_none_or(|(index, set)| {
+                let named = set.materials.get(index as usize);
+                named.is_some_and(|it| it.name.eq_ignore_ascii_case(material))
+            })
     }
 
     /// Index into the animation list for the given animation type, taken

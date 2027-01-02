@@ -327,6 +327,7 @@ mod tests {
     use super::*;
     use crate::assets::bmt::rim::SroRimMaterial;
     use crate::assets::bmt::sheen::SroSheenMaterial;
+    use crate::assets::bmt::uv_scroll::SroUvScrollMaterial;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::siegeplaces::FortressPlaces;
@@ -361,7 +362,8 @@ mod tests {
         app.insert_resource(quarter)
             .init_asset::<StandardMaterial>()
             .init_asset::<SroRimMaterial>()
-            .init_asset::<SroSheenMaterial>();
+            .init_asset::<SroSheenMaterial>()
+            .init_asset::<SroUvScrollMaterial>();
         let mut own = member("Master", true);
         own.fortress_position = 1;
         let mut guild = record();

@@ -19,7 +19,7 @@ use crate::assets::bmt::uv_scroll::{SroUvScrollMaterial, UvScrollExtension};
 
 /// UV scroll (uv/sec) a mesh's material should animate at, from its
 /// resource's TexAni mod. Removed once the material swap happened.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct UvScrollSpeed {
     pub uv_speed: Vec2,
     /// Blend override from the resource's Material mod (waterfall sheets
@@ -33,15 +33,18 @@ pub struct UvScrollSpeed {
 #[derive(Clone)]
 pub struct SecondTexture {
     pub image: Handle<Image>,
-    /// The share of the colour it covers; `None` = by its own alpha.
+    /// The share of the colour the upper one covers; `None` = by the alpha of that.
     pub weight: Option<f32>,
+    /// It lies below the mesh's own, and [`UvScrollSpeed::uv_speed`] moves it.
+    pub under: bool,
     pub uv_speed: Vec2,
 }
 
 impl SecondTexture {
     fn key(&self) -> SecondTextureKey {
         let speed = self.uv_speed.to_array().map(f32::to_bits);
-        (self.image.id(), self.weight.map(f32::to_bits), speed)
+        let weight = self.weight.map(f32::to_bits);
+        (self.image.id(), weight, self.under, speed)
     }
 }
 
@@ -52,7 +55,7 @@ type UvScrollKey = (
     u8,
     Option<SecondTextureKey>,
 );
-type SecondTextureKey = (AssetId<Image>, Option<u32>, [u32; 2]);
+type SecondTextureKey = (AssetId<Image>, Option<u32>, bool, [u32; 2]);
 
 /// Cache key discriminant for the blend override (AlphaMode is not Hash).
 fn alpha_mode_key(mode: Option<AlphaMode>) -> u8 {
@@ -120,9 +123,15 @@ fn apply_uv_scroll_materials(
                 if let Some(alpha_mode) = scroll.alpha_mode {
                     base.alpha_mode = alpha_mode;
                 }
+                let mut second = scroll.second.clone();
+                // The shader lays the second over the first: one that lies below trades places.
+                if let Some(second) = second.as_mut().filter(|second| second.under) {
+                    let own = base.base_color_texture.replace(second.image.clone());
+                    second.image = own.unwrap_or_default();
+                }
                 let handle = scroll_materials.add(ExtendedMaterial {
                     base,
-                    extension: UvScrollExtension::new(scroll.uv_speed, scroll.second.as_ref()),
+                    extension: UvScrollExtension::new(scroll.uv_speed, second.as_ref()),
                 });
                 cache.0.insert(key, handle.id());
                 Some(handle)

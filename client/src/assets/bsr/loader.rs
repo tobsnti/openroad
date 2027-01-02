@@ -172,6 +172,7 @@ impl AssetLoader for BsrLoaderV2 {
                 mtrl_idx: u32::try_from(raw.mtrl_idx).ok(),
                 image: load_context.load(path),
                 weight: raw.weight,
+                under: raw.under,
             });
         }
 
@@ -208,6 +209,7 @@ impl AssetLoader for BsrLoaderV2 {
             attachment_bone,
             attach_info: parsed.attach_info,
             alpha_is_sheen: parsed.alpha_is_sheen,
+            sheen_mtrl: parsed.sheen_mtrl,
             sheen_alpha_test: parsed.sheen_alpha_test,
             primitive_group: parsed.primitive_group,
             primitive_animation_group: parsed.primitive_animation_group,
