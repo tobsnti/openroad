@@ -24,6 +24,7 @@ use bevy::prelude::{
     warn, AlphaMode, AnimationClip, AnimationGraph, Component, Entity, Handle, Mesh, Mesh3d,
     MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
+use bevy::shape::Aabb3d;
 
 use crate::assets::bms::{BmsAsset, LightPicture, MODEL_JOINT};
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
@@ -101,8 +102,8 @@ type MeshPartBundle<M> = (
 // The factor, floor and fade band are config-exposed (`graphics.objects`,
 // [`ObjectLodSettings::part_range`]) because the right values are
 // hardware-dependent — the original client has no per-part LOD to match. The
-// ceiling is the cull distance (`graphics.view`, `ViewRange::static_cull`), so
-// a part's range never outlives what the whole-object cull already hides.
+// ceiling is the cull distance (`graphics.view`, `ViewRange::static_cull`) plus
+// what the part reaches out of its origin ([`PartLod::range`]).
 // Each part keeps its [`PartLod`] inputs, so `view_range::apply_object_lod`
 // can recompute the range when any of these settings change.
 
@@ -140,13 +141,13 @@ fn mesh_visibility_range(
     ctx: &PartLodContext,
 ) -> (VisibilityRange, PartLod) {
     let part = PartLod {
-        extent: (bounding_box.1 - bounding_box.0).max_element().max(0.0),
+        bounds: Aabb3d {
+            min: bounding_box.0.into(),
+            max: bounding_box.1.into(),
+        },
         nature: ctx.nature,
     };
-    (
-        ctx.lod.part_range(part.extent, part.nature, ctx.ceiling),
-        part,
-    )
+    (part.range(&ctx.lod, ctx.ceiling), part)
 }
 
 /// Build the sub-asset path structurally because SRO material names can contain
@@ -1500,9 +1501,10 @@ mod tests {
         };
         let end = |ctx: &PartLodContext| mesh_visibility_range(big_part, ctx).0.end_margin;
 
-        assert_eq!(end(&ctx(0.0, true)).end, ceiling);
+        let to_the_fog = ceiling + Vec3::splat(100.0).length();
+        assert_eq!(end(&ctx(0.0, true)).end, to_the_fog);
         assert_eq!(end(&ctx(2000.0, true)), 1700.0..2000.0);
-        assert_eq!(end(&ctx(2000.0, false)).end, ceiling);
+        assert_eq!(end(&ctx(2000.0, false)).end, to_the_fog);
         // a cap below the near floor wins over the floor
         assert_eq!(end(&ctx(800.0, true)).end, 800.0);
     }

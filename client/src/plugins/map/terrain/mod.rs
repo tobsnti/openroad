@@ -5,7 +5,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::asset::{Assets, Handle, LoadState};
 use bevy::camera::Camera3d;
 use bevy::log::warn;
-use bevy::math::Vec3;
+use bevy::math::{Vec3, Vec3A};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::Name;
 use bevy::prelude::*;
@@ -81,16 +81,26 @@ fn outside_ring(
     t_x < min_x - pad || t_x > max_x + pad || t_z < min_z - pad || t_z > max_z + pad
 }
 
-/// Extra slack past the fog end before a region root is hidden outright:
-/// covers map-object meshes that overhang their region's 1920x1920 footprint
-/// toward the camera (a pixel at fog_end - m is only m/1920 visible through
-/// the fog; half a block of margin makes that ~0).
-const REGION_HIDE_MARGIN: f32 = 160.0;
+/// How far the objects listed in a region stand out of its 1920x1920 footprint
+/// ([`measure_objects`](super::objects::measure_objects)). A hidden region hides them too, so it
+/// has to wait for them: around Jangan it is 553 in the median and up to 4077, for what another
+/// region lists.
+#[derive(Component, Default, Debug, PartialEq)]
+pub struct Overhang(pub f32);
+
+impl Overhang {
+    /// Makes room for a box given in the region's own space (x runs to the negative).
+    pub fn cover(&mut self, lo: Vec3A, hi: Vec3A) {
+        let west = hi.x.max(-REGION_SIZE - lo.x);
+        let north = (hi.z - REGION_SIZE).max(-lo.z);
+        self.0 = self.0.max(west).max(north);
+    }
+}
 
 /// Region-root visibility for region `(t_x, t_z)` given the camera's
 /// SRO-space position: `Hidden` when the nearest point of the region's XZ
-/// footprint lies past `cull` — the cull distance, by default where the fog
-/// is fully opaque (`ViewRange::live_cull`; env profiles only ever pull fog
+/// footprint, grown by its `overhang`, lies past `cull` — the cull distance,
+/// by default where the fog is fully opaque (`ViewRange::live_cull`; env profiles only ever pull fog
 /// closer, never past it — see `envi_fog_range`). Regions stay *loaded* out
 /// to the unload boundary so streaming keeps its fog-covered head start, but
 /// everything fully behind the fog stops being rendered instead of being
@@ -98,11 +108,17 @@ const REGION_HIDE_MARGIN: f32 = 160.0;
 /// 3D >= this XZ distance, so the test is conservative. `None` = the camera
 /// carries no `DistanceFog` (the render-debug panel can remove it) — without
 /// fog there is nothing to hide behind.
-fn region_visibility(cam_sro: Vec3, t_x: i32, t_z: i32, cull: Option<f32>) -> Visibility {
+fn region_visibility(
+    cam_sro: Vec3,
+    t_x: i32,
+    t_z: i32,
+    cull: Option<f32>,
+    overhang: f32,
+) -> Visibility {
     let Some(cull) = cull else {
         return Visibility::default();
     };
-    let hide_dist = cull + REGION_HIDE_MARGIN;
+    let hide_dist = cull + overhang;
     // SRO-space footprint: region x covers world x in [-(t_x+1), -t_x] * REGION_SIZE
     // (world X is mirrored), region z covers [t_z, t_z+1] * REGION_SIZE.
     let x_max = t_x as f32 * -REGION_SIZE;
@@ -228,6 +244,7 @@ impl TerrainId {
 }
 
 #[derive(Component, Reflect)]
+#[require(Overhang)]
 pub struct Terrain(pub(crate) TerrainId);
 
 impl Terrain {
@@ -396,9 +413,16 @@ pub fn load_terrain_dynamically(
     view: Res<crate::plugins::map::view_range::ViewRange>,
     config: Option<Res<crate::plugins::config::ClientConfig>>,
     mut terrain_query: Query<
-        (Entity, &Terrain, &mut Visibility, Option<&PreloadedTerrain>),
+        (
+            Entity,
+            &Terrain,
+            &Overhang,
+            &mut Visibility,
+            Option<&PreloadedTerrain>,
+        ),
         Without<RegionUnloading>,
     >,
+    grown: Query<(), Changed<Overhang>>,
     region_files: Query<(
         Option<&TerrainMeshData>,
         &TerrainLightmapData,
@@ -429,9 +453,9 @@ pub fn load_terrain_dynamically(
         if !camera.is_active || !layers.is_none_or(|layers| layers.intersects(&main_layer)) {
             continue;
         }
-        // Only a moved camera or a changed view range can change the ring or
-        // the region visibility.
-        if !transform.is_changed() && !view.is_changed() {
+        // Only a moved camera, a changed view range or an object that came in
+        // can change the ring or the region visibility.
+        if !transform.is_changed() && !view.is_changed() && grown.is_empty() {
             continue;
         }
         let cull = fog_active.then_some(view.live_cull);
@@ -482,9 +506,8 @@ pub fn load_terrain_dynamically(
                 config.graphics.streaming.region_unloads_per_frame,
             )
         });
-        terrain_query
-            .iter_mut()
-            .for_each(|(entity, terrain, mut visibility, preloaded)| {
+        terrain_query.iter_mut().for_each(
+            |(entity, terrain, overhang, mut visibility, preloaded)| {
                 let (t_x, t_z) = terrain.to_x_z();
                 let t_x = t_x as i32;
                 let t_z = t_z as i32;
@@ -533,10 +556,11 @@ pub fn load_terrain_dynamically(
                     // set_if_neq: an unconditional write would change-flag all
                     // ~81 region subtrees for visibility re-propagation on
                     // every camera move.
-                    visibility.set_if_neq(region_visibility(position, t_x, t_z, cull));
+                    visibility.set_if_neq(region_visibility(position, t_x, t_z, cull, overhang.0));
                     existing_terrains.insert((t_x, t_z), true);
                 }
-            });
+            },
+        );
 
         for x in load_min_x..=load_max_x {
             for z in load_min_z..=load_max_z {
@@ -573,7 +597,7 @@ pub fn load_terrain_dynamically(
                             // outer-ring regions spawn already hidden — they
                             // must not render a stray frame before the next
                             // camera move re-evaluates them
-                            visibility: region_visibility(position, x, z, cull),
+                            visibility: region_visibility(position, x, z, cull, 0.0),
                         })
                         .insert(Name::from(format!("Region {}/{}", x, z)));
                 }
@@ -987,6 +1011,25 @@ pub fn water_patch_mesh() -> Mesh {
 #[cfg(test)]
 mod streaming_tests {
     use super::*;
+
+    /// The eye stands 2,000 east of region (1, 0), whose land is past a fog of 1,900. What it
+    /// lists reaches 300 out of it, so it is drawn for that.
+    #[test]
+    fn a_region_waits_for_what_stands_out_of_it() {
+        let eye = Vec3::new(2000.0 - REGION_SIZE, 0.0, 100.0);
+        let seen = |overhang| region_visibility(eye, 1, 0, Some(1900.0), overhang);
+        assert_eq!(seen(0.0), Visibility::Hidden);
+        assert_eq!(seen(300.0), Visibility::Inherited);
+
+        let mut overhang = Overhang::default();
+        overhang.cover(
+            Vec3A::new(-REGION_SIZE + 5.0, 0.0, 5.0),
+            Vec3A::new(-5.0, 0.0, 9.0),
+        );
+        assert_eq!(overhang, Overhang(0.0), "inside its own land");
+        overhang.cover(Vec3A::new(-100.0, 0.0, -40.0), Vec3A::new(20.0, 0.0, 9.0));
+        assert_eq!(overhang, Overhang(40.0));
+    }
 
     /// A camera at region (10, 10) loads the ring 10 ± the default load ring.
     fn ring() -> ((i32, i32), (i32, i32)) {

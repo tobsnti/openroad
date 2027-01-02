@@ -139,7 +139,10 @@ impl Plugin for MapPlugin {
             .add_plugins(water_options::plugin)
             .add_systems(
                 Update,
-                (cull_fogged_objects, view_range::cull_distant_characters)
+                (
+                    (measure_objects, cull_fogged_objects).chain(),
+                    view_range::cull_distant_characters,
+                )
                     .run_if(in_state(GameState::Game)),
             )
             // `graphics.view` -> `ViewRange` (the live rule: PreUpdate, gated
