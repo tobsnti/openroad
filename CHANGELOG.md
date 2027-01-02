@@ -3,6 +3,20 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2027-01-02 · [#652](https://github.com/tobsnti/openroad/pull/652) The gates of Hotan can be reached, and every row of the party has its button
+
+- **Fortresses:** you can walk over the bridges of Hotan up to its gates, break them and go through. Before, everybody stopped
+  some steps in front of them, as the edge of the wall below counted too. A click into the hole of a fallen gate means the
+  ground there and no longer the gate. On the land of a fortress the map key opens the map of that fortress. A guild that
+  already holds one is told at once that it cannot build a command post in front of another.
+- **Party:** every row has its button: "Banish" for the leader, "Leave" in your own row, and the leader dismisses the party at
+  the top. The menu behind the right mouse button is gone from this window.
+- **Town gates:** a gate that you travel through has no target window and no ring any more, as it has no life.
+- **Windows:** the "+N" on the picture of an item follows one rule in every window, and `hud.item_plus` switches it. The tooltip
+  of an item no longer flashes in the corner of the screen. The headers of the party matching keep apart.
+- **Chat:** in the suit of a trader, hunter or thief your own line shows your alias, as the others read it.
+- **Bots:** their scenes of the guild and of the academy run through to the end.
+
 ## 2027-01-01 · [#642](https://github.com/tobsnti/openroad/pull/642) Gates that hold, talks that stay open, and windows that fit
 
 - **Forgotten World:** after a visit, a sign among your buffs shows how long you have to wait for the next one. The client knows
