@@ -5,18 +5,23 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 
-#[derive(Deserialize, Debug, Clone, Default)]
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
 pub struct ChatSettings {
-    #[serde(default)]
     pub colors: ChatColorSettings,
-    /// Fade the chat chrome out after a few idle seconds.
-    ///
-    /// Non-original: the v1.188 client has no idle fade — it ships a manual
-    /// transparency slider instead. Off by default so the stock
-    /// client matches the original; the locked rule keeps
-    /// non-original behaviour behind a flag.
-    #[serde(default)]
+    /// The frame, the tabs and the buttons of the chat fade after ten quiet seconds
+    /// (`hud::chat::ui::fade_chat_window`); its lines stay. The original has a transparency
+    /// slider instead.
     pub idle_fade: bool,
+}
+
+impl Default for ChatSettings {
+    fn default() -> Self {
+        Self {
+            colors: ChatColorSettings::default(),
+            idle_fade: true,
+        }
+    }
 }
 
 /// AARRGGBB hex per chat channel. The defaults are the original's

@@ -27,10 +27,9 @@ use super::options::GameOptions;
 /// One `config.yaml` value the options window may step.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Extra {
-    /// `hud.low_vitals_caution_percent`: the share of HP or MP at or below which
-    /// the mini-info and the party list warn; 0 is off. The original's own
-    /// level is not in its data, so the player picks one and no step is the
-    /// game's.
+    /// `hud.low_vitals_caution_percent`: the share of HP or MP under which
+    /// the mini-info and the party list warn; 0 is off. The original has
+    /// 30 alone [F OpenVSRO, e404152d5].
     CautionPercent,
     /// `hud.low_vitals_caution_sound`: the beep when HP or MP falls to that
     /// level. A switch: its two steps are off and on.

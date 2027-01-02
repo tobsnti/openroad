@@ -652,8 +652,7 @@ fn play_potion_sound(
 }
 
 /// Whether a gauge has just fallen to the warning: one beep per drop, HP and MP
-/// each on its own. Whether the original repeats it while the value stays low
-/// is [U].
+/// each on its own [F OpenVSRO, e404152d5].
 fn fell(was: [bool; 2], now: [bool; 2]) -> bool {
     (now[0] && !was[0]) || (now[1] && !was[1])
 }
