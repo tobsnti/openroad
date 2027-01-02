@@ -8,8 +8,8 @@
 //! the entity under the pointer, up to the first control with one, so a
 //! control may get, change and lose its tooltip while the pointer rests on
 //! it, as a cell does with its item. The bubble is laid out once hidden, so
-//! its size is known, then placed at the control's lower right, kept on the
-//! screen, and framed. It shows at once: the original's delay is not known,
+//! its size is known, then placed at the control's lower right, or on the
+//! control where there is no room below ([`place`]), and framed. It shows at once: the original's delay is not known,
 //! and no delay is the one value that needs no invented number.
 
 use bevy::prelude::*;
@@ -157,10 +157,18 @@ pub fn line_texts(tooltip: &Tooltip, strings: &dyn crate::strings::UiStrings) ->
 }
 
 /// Where a bubble of `size` stands beside the control `owner` (its min and
-/// max corner), on a screen of `screen`: at the control's lower right, moved
-/// back onto the screen where it would leave it. All in logical pixels.
+/// max corner), on a screen of `screen`: at the control's lower right. With
+/// no room below it stands on the control, left edges in line: pushed up
+/// beside it, it would cover the neighbours, as in the bar at the bottom.
+/// Too tall for that as well, it is moved back onto the screen. All in
+/// logical pixels.
 pub fn place(owner: Rect, size: Vec2, screen: Vec2) -> Vec2 {
-    let at = owner.max;
+    let above = owner.min.y - size.y;
+    let at = if owner.max.y + size.y > screen.y && above >= 0.0 {
+        Vec2::new(owner.min.x, above)
+    } else {
+        owner.max
+    };
     at.min(screen - size).max(Vec2::ZERO)
 }
 
@@ -270,8 +278,9 @@ mod tests {
 
     use super::*;
 
-    /// Beside the control at its lower right; at the screen's edge it moves
-    /// back onto the screen, never off its top or left.
+    /// Beside the control at its lower right, and on it at the lower edge of
+    /// the screen; one too tall for both moves back onto the screen, never
+    /// off its top or left.
     #[test]
     fn a_bubble_stands_beside_its_control_and_on_the_screen() {
         let screen = Vec2::new(1024.0, 768.0);
@@ -279,7 +288,11 @@ mod tests {
         let control = Rect::new(100.0, 100.0, 132.0, 132.0);
         assert_eq!(place(control, size, screen), Vec2::new(132.0, 132.0));
         let corner = Rect::new(950.0, 740.0, 982.0, 760.0);
-        assert_eq!(place(corner, size, screen), Vec2::new(824.0, 708.0));
+        assert_eq!(place(corner, size, screen), Vec2::new(824.0, 680.0));
+        let bar = Rect::new(300.0, 740.0, 400.0, 760.0);
+        assert_eq!(place(bar, size, screen), Vec2::new(300.0, 680.0));
+        let tall = Vec2::new(200.0, 750.0);
+        assert_eq!(place(bar, tall, screen), Vec2::new(400.0, 18.0));
         let huge = Vec2::new(2000.0, 60.0);
         assert_eq!(place(control, huge, screen).x, 0.0);
     }
