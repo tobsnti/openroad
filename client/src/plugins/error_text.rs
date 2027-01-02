@@ -1633,6 +1633,18 @@ const FORTRESS: &[ErrorRow] = &[
         fallback: "Only an undamaged structure can be upgraded.",
     },
     ErrorRow {
+        code: 0x2840,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_FOUND_BLESS_BUFF",
+        fallback: "The fortress has no such blessing.",
+    },
+    ErrorRow {
+        code: 0x2841,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_CANT_ENGAGE_BLESS_BUFF",
+        fallback: "The blessing has no effect on you.",
+    },
+    ErrorRow {
         code: 0x2842,
         shown: Shown::Line,
         key: "UIIT_MSG_FORTRESS_ERR_NOT_FOUND_DUNGEON",

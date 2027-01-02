@@ -300,6 +300,8 @@ pub struct GuildGpHistoryEntry {
     pub reason: u8,
 }
 
+/// The blessing of a fortress.
+pub const GP_FOR_BLESSING: u8 = 0;
 /// A structure of the fortress of the guild was built up.
 pub const GP_FOR_STRUCTURE: u8 = 1;
 /// A helper of the fortress of the guild was hired.

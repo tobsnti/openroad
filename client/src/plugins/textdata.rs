@@ -62,7 +62,7 @@ use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
 use sro_textdata::setitem::SetItems;
 use sro_textdata::siegefortress::{
-    BattleRankTable, ForgeWare, Fortress, FortressCave, FortressFlag,
+    BattleRankTable, ForgeWare, Fortress, FortressBlessing, FortressCave, FortressFlag,
 };
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
@@ -1230,6 +1230,7 @@ pub struct Tables {
     pub event_zones: Table<EventZone>,
     /// What the smiths and the trainers of the fortresses make.
     pub forge_wares: Table<ForgeWare>,
+    pub fortress_blessings: Table<FortressBlessing>,
     pub fortress_caves: Table<FortressCave>,
     pub fortress_flags: Table<FortressFlag>,
     pub fortress_places: FortressPlaces,
@@ -1584,6 +1585,9 @@ impl Tables {
         let forge_wares = table("siegefortressitemforge", || {
             Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
         });
+        let fortress_blessings = table("refsiegeblessbuff", || {
+            Ok(Table::parse(&textdata("refsiegeblessbuff.txt")?)?)
+        });
         let fortress_caves = table("refsiegedungeon", || {
             Ok(Table::parse(&textdata("refsiegedungeon.txt")?)?)
         });
@@ -1664,6 +1668,7 @@ impl Tables {
             effect_sounds: ClientEffectSounds(effect_sounds),
             event_zones: event_zones.unwrap_or_default(),
             forge_wares: forge_wares.unwrap_or_default(),
+            fortress_blessings: fortress_blessings.unwrap_or_default(),
             fortress_caves: fortress_caves.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
             fortress_places: fortress_places.unwrap_or_default(),

@@ -47,7 +47,7 @@ use crate::gameworld::Shrine;
 use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
-use crate::refdata::RefData;
+use crate::refdata::{Buff, RefData};
 use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
 use crate::tick::{Part, Stage};
@@ -174,6 +174,7 @@ pub struct Registrar {
     member_classes: BTreeMap<Group, MemberClass>,
     mercenaries: Option<(Mercenaries, Abilities)>,
     earned_buffs: Vec<EarnedBuffs>,
+    lasting_buffs: Option<LastingBuffs>,
     purses: HashMap<ShopCurrency, Purse>,
 }
 
@@ -224,6 +225,11 @@ type MemberClass = fn(&World, u32) -> u8;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
 type Abilities = fn(&World, u32) -> u8;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
+type LastingBuffs = (
+    fn(&World, u32, u32) -> bool,
+    fn(&World, u32, &Buff) -> Result<(), u16>,
+    fn(&mut World, u32, &Buff),
+);
 type Purse = (
     fn(&World, u32, u64) -> Result<(), u16>,
     fn(&mut World, u32, u64),
@@ -1403,6 +1409,20 @@ impl Registrar {
         self.earned_buffs.push((skills, earned));
     }
 
+    /// Puts buffs on characters that no teleport and no logout ends: `has` says whether the buff
+    /// of a skill is on the character `uid`, `may` whether those that are leave one its place, or
+    /// the code that the client is told. `put` puts it on, and its skill cools down from then on.
+    /// One module does so.
+    pub fn lasting_buffs(
+        &mut self,
+        has: fn(&World, uid: u32, skill: u32) -> bool,
+        may: fn(&World, uid: u32, &Buff) -> Result<(), u16>,
+        put: fn(&mut World, uid: u32, &Buff),
+    ) {
+        let other = self.lasting_buffs.replace((has, may, put));
+        assert!(other.is_none(), "two modules put on buffs that last");
+    }
+
     /// Keeps the `currency` that some goods cost besides gold, such as points: `may` says
     /// whether the character `uid` can pay `cost` of it now, or the code its client is told.
     /// `pay` is called when the gold is paid and the goods are in the bag: it takes `cost` and
@@ -2343,6 +2363,27 @@ impl World {
     /// What [`Registrar::earned_buffs`] was told. For the buffs.
     pub(crate) fn earned_buffs(&self) -> Vec<EarnedBuffs> {
         self.registrar().earned_buffs.clone()
+    }
+
+    /// Whether the buff of `skill` is on the character `uid` ([`Registrar::lasting_buffs`]).
+    pub(crate) fn has_buff(&self, uid: u32, skill: u32) -> bool {
+        let buffs = self.registrar().lasting_buffs;
+        buffs.is_some_and(|(has, ..)| has(self, uid, skill))
+    }
+
+    /// Whether `buff` finds its place on the character `uid`, or the code that its client is told
+    /// ([`Registrar::lasting_buffs`]).
+    pub(crate) fn may_put_buff(&self, uid: u32, buff: &Buff) -> Result<(), u16> {
+        let buffs = self.registrar().lasting_buffs;
+        buffs.map_or(Ok(()), |(_, may, _)| may(self, uid, buff))
+    }
+
+    /// `buff` is on the character `uid` from here, for its whole time in the game
+    /// ([`Registrar::lasting_buffs`]).
+    pub(crate) fn put_buff(&mut self, uid: u32, buff: &Buff) {
+        if let Some((.., put)) = self.registrar().lasting_buffs {
+            put(self, uid, buff);
+        }
     }
 
     /// What [`Registrar::purse`] was told of `currency`, if a module has it. For the stores.

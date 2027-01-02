@@ -1,5 +1,6 @@
 pub mod academy;
 pub mod arena;
+pub mod blessing;
 pub mod cave;
 pub mod flag_war;
 pub mod former_jobs;

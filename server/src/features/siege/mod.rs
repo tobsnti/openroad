@@ -15,6 +15,7 @@
 pub(crate) mod api;
 mod applications;
 mod auras;
+mod blessing;
 mod build;
 mod calendar;
 mod cave;

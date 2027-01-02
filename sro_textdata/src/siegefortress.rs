@@ -133,6 +133,19 @@ pub struct FortressCave {
     pub guild_points: u32,
 }
 
+/// A row of `refsiegeblessbuff.txt`: a buff that the manager of a fortress sells to the guild that
+/// holds it and to its union.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["refsiegeblessbuff.txt"], columns = 6, service)]
+pub struct FortressBlessing {
+    pub id: u32,
+    pub fortress_id: u32,
+    pub skill: u32,
+    /// What it costs: gold of the character, and points of its guild.
+    pub gold: u64,
+    pub guild_points: u32,
+}
+
 /// A row of `siegefortressreward.txt`; the file's own header names the
 /// columns (`FortressCodeName DependentCityRegionCodeName RGx RGy PosX PosY`).
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
@@ -225,6 +238,20 @@ mod tests {
             error.to_string(),
             "siegefortress.txt:1: column 4 is missing"
         );
+    }
+
+    /// From `refsiegeblessbuff.txt`: the speed that the bandits' fortress gives.
+    #[test]
+    fn a_blessing_names_its_fortress_its_skill_and_its_price() {
+        let table = Table::<FortressBlessing>::parse("1\t5\t6\t32091\t120000\t800\r\n").unwrap();
+        let speed = FortressBlessing {
+            id: 5,
+            fortress_id: 6,
+            skill: 32091,
+            gold: 120_000,
+            guild_points: 800,
+        };
+        assert_eq!(table.rows(), [speed]);
     }
 
     /// Transcribed from `textdata/siegefortressbattlerank.txt`.
