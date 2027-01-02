@@ -40,8 +40,9 @@ pub const MARK_COLOR: Color = Color::srgb(0.25, 0.95, 0.9);
 /// How wide and high a sign is, in window units. Ours, a little less than the signs of the quests.
 const SIDE: f32 = 14.0;
 /// Nearer than this the player has arrived, and the minimap shows no sign. In the units of the
-/// readout.
-const ARRIVED: f32 = 30.0;
+/// readout: at the usual zoom the map reaches about 24 of them, so the flag is seen on the last
+/// stretch.
+const ARRIVED: f32 = 8.0;
 
 const MARK_COMMAND: ChatCommand = ChatCommand {
     words: &["/mark"],
@@ -338,7 +339,7 @@ mod tests {
     }
 
     /// 60 to the east is beyond the rim at the usual zoom and on the map at the farthest. Who is
-    /// nearer than 30 sees no sign, in another dungeon neither. The right button takes it away.
+    /// nearer than 8 sees no sign, in another dungeon neither. The right button takes it away.
     #[test]
     fn the_minimap_shows_the_way_until_the_player_is_there() {
         let config = hud_app().world_mut().remove_resource::<ClientConfig>();
@@ -377,7 +378,8 @@ mod tests {
         let east = mark(600.0, None);
         assert_eq!(signs(2, east), [(MarkSign::Arrow, says(east))]);
         assert_eq!(signs(0, east), [(MarkSign::Flag, says(east))]);
-        assert!(signs(0, mark(290.0, None)).is_empty());
+        assert_eq!(signs(2, mark(150.0, None))[0].0, MarkSign::Flag);
+        assert!(signs(0, mark(70.0, None)).is_empty());
         assert!(signs(0, mark(600.0, Some(0x8001))).is_empty());
 
         assert_eq!(signs(2, east).len(), 1);

@@ -320,7 +320,7 @@ character. The server is told nothing of it.
 ### A mark of your own on the map
 
 A right click on the world map puts a flag there, a right click on the flag takes it away. The
-minimap shows it too, or at its rim an arrow that points there, until you are nearer than 30.
+minimap shows it too, or at its rim an arrow that points there, until you are nearer than 8.
 Each character has one mark, and `user_settings.yaml` keeps it. `/mark` writes its place into the
 chat input, or without a mark the place you stand on. Whoever clicks on a place in the chat,
 such as `(6433, 1102)`, gets their own mark there. `hud.own_mark: false` switches it all off.
