@@ -508,6 +508,7 @@ impl Tables<'_> {
             time.map_err(|_| format!("the time {column}"))
         };
         let text = |said: &str| listed(said).map(|said| self.key(code, said)).transpose();
+        let (enter, stays) = enter.split_once('>').unwrap_or((enter, "-"));
         let escort = self.escorts.get(code);
         let again = party.map_or(["-"; 3], |[.., again, full, tomorrow]| {
             [*again, *full, *tomorrow]
@@ -516,6 +517,7 @@ impl Tables<'_> {
             world: listed(world).map_or_else(|| format!("INS_{}", spelled(code)), str::to_owned),
             open: time(open)? * 60_000,
             enter: text(enter)?,
+            stays: text(stays)?,
             suit: text(suit)?,
             cargo: text(cargo)?,
             waits: time(waits)?,
@@ -589,12 +591,15 @@ impl Tables<'_> {
         let &[elsewhere, alone, follows] = &texts[..] else {
             return Err(format!("{} texts of a party", texts.len()));
         };
+        let places = parts(at, '/').map(|at| {
+            let (at, [reach]) = place(at).ok_or_else(|| format!("no place is {at}"))?;
+            Ok((at, reach))
+        });
+        let places: Vec<_> = places.collect::<Result<_, String>>()?;
         let key = listed(key).map(|key| {
             Ok::<_, String>(Key {
                 item: self.item(key)?,
-                place: place(at)
-                    .map(|(at, [reach])| (at, reach))
-                    .ok_or_else(|| format!("no place is {at}"))?,
+                places,
                 elsewhere: text(elsewhere)?,
             })
         });

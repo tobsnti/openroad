@@ -1895,6 +1895,7 @@ fn the_list_says_what_a_trial_is() {
         world: "INS_QNO_CH_SOLDIER_EA1_1".to_owned(),
         open: 120_000,
         enter: Some(text(8)),
+        stays: None,
         suit: Some(text(9)),
         cargo: Some(text(9)),
         waits: 2,
