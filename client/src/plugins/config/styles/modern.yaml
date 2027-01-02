@@ -51,6 +51,8 @@ hud:
   raise_on_click: true
   # an enlarged picture of the interface keeps its edges
   sharp_pictures: true
+  # the edge of the picture turns red while the own life is low
+  low_life_edge: true
   # an amber warning, told apart from the quest update
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend
