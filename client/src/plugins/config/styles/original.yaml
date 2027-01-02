@@ -51,6 +51,8 @@ hud:
   window_snap: false
   # only its title bar brings a window to the front
   raise_on_click: false
+  # the box of the dead says only that the character cannot move
+  last_hit_told: false
   # an enlarged picture of the interface is smoothed
   sharp_pictures: false
   # a low life is told on the panel of the player alone
