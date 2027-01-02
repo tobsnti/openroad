@@ -47,6 +47,9 @@ const AGE: usize = 9_000;
 /// that.
 const WARM_UP: usize = 1_800;
 const MEASURED: usize = 900;
+/// Over how many steps the players come in: everybody regains HP and MP each four seconds from
+/// its own first step on, and on a real server these are not the same for all.
+const COMING: usize = 120;
 
 /// How many of a hundred players do what, where nothing is named. A guess: nobody has counted
 /// them on a real server.
@@ -172,7 +175,9 @@ impl Crowd {
         for (n, character) in characters.iter().enumerate() {
             let home = (spot(&homes[n].0), homes[n].1);
             crowd.enter(character, kinds[n], habits[n], home);
-            if n % 256 == 0 {
+            let come = |n| n * COMING / characters.len();
+            for _ in come(n)..come(n + 1) {
+                crowd.world.step();
                 crowd.hear();
             }
         }
