@@ -14,6 +14,7 @@ use super::ui::{self, QuantityModal, QuantityPrompt, Till};
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::inventory::locks::{ItemLocks, IS_LOCKED};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::textdata::ClientItemData;
 
@@ -68,6 +69,7 @@ pub fn trade_at_once(
     (mut pending, mut trading): (ResMut<PendingStoreOp>, ResMut<Trading>),
     mut sale: ResMut<SaleForGood>,
     mut log: ResMut<SystemMessageLog>,
+    locks: ItemLocks,
     out: NetOut,
 ) {
     for trade in trades.read() {
@@ -85,6 +87,7 @@ pub fn trade_at_once(
                 }
             }
             QuickTrade::Buy(good) => ui::trade(good.clone(), good.max, &out, &mut pending),
+            QuickTrade::Sell(slot) if locks.holds(*slot) => log.tell(IS_LOCKED),
             QuickTrade::Sell(slot) => {
                 let Some(item) = till.item(*slot) else {
                     continue;
@@ -130,6 +133,7 @@ mod tests {
     use crate::net::out::{queued, sent_by};
     use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState, TRADE};
     use crate::plugins::hud::npc_dialog::taxes::test::say_rate;
+    use crate::plugins::hud::player_mini_info::PlayerVitals;
     use crate::plugins::hud::store::goods::tests::{fill, GOOD, PET, TRADER};
     use crate::plugins::hud::store::goods::GoodsPrices;
     use crate::plugins::hud::store::model::StoreOp;
@@ -137,6 +141,7 @@ mod tests {
     use crate::plugins::hud::store::ui::Trade;
     use crate::plugins::net::inventory::Inventory;
     use crate::plugins::player::Player;
+    use crate::plugins::settings::options::GameOptions;
     use crate::plugins::textdata::Tables;
 
     const POTION: u32 = 8;
@@ -164,6 +169,8 @@ mod tests {
         world.init_resource::<Trading>();
         world.init_resource::<SaleForGood>();
         world.init_resource::<SystemMessageLog>();
+        world.init_resource::<GameOptions>();
+        world.init_resource::<PlayerVitals>();
         world.init_resource::<Messages<QuickTrade>>();
         (world, peer)
     }

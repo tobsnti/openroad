@@ -64,9 +64,11 @@ def cloudy(x: float, y: float) -> float:
 
 
 def dust(x: float, y: float) -> tuple:
+    """A veil with strands in it that run from left to right, the way the wind blows."""
     out = min(math.hypot(x - 0.5, y - 0.5) * 2.0, 1.0)
-    thick = 0.65 * cloudy(4.0 * x, 3.0 * y) + 0.35 * cloudy(9.0 * x + 5.0, 7.0 * y)
-    return 1.0, 1.0, 1.0, smooth(1.0, 0.1, out) * (0.3 + 0.7 * smooth(0.15, 0.8, thick))
+    veil = smooth(0.2, 0.8, cloudy(3.0 * x + 7.0, 2.0 * y + 3.0))
+    strand = smooth(0.45, 0.85, cloudy(2.5 * x + 2.0 * y, 10.0 * y))
+    return 1.0, 1.0, 1.0, smooth(1.0, 0.0, out) * (0.1 + 0.3 * veil + 0.6 * strand)
 
 
 def leaf(x: float, y: float) -> tuple:

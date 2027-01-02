@@ -133,14 +133,19 @@ impl SlotPlus {
     }
 }
 
-/// Writes the levels that are new or have changed.
+/// Writes the levels that are new or have changed, and all of them after the config has.
 fn write_slot_pluses(
-    mut pluses: Query<(&SlotPlus, &mut Text, &mut TextFont), Changed<SlotPlus>>,
+    mut pluses: Query<(Ref<SlotPlus>, &mut Text, &mut TextFont)>,
     config: Option<Res<ClientConfig>>,
     fonts: Option<Res<FontAssets>>,
 ) {
+    let stepped = config.as_ref().is_some_and(|config| config.is_changed());
     let on = config.is_none_or(|config| config.hud.item_plus);
-    for (&SlotPlus(level), mut text, mut font) in &mut pluses {
+    for (plus, mut text, mut font) in &mut pluses {
+        if !(stepped || plus.is_changed()) {
+            continue;
+        }
+        let level = plus.0;
         text.0 = match level {
             1.. if on => format!("+{level}"),
             _ => String::new(),
@@ -497,6 +502,10 @@ mod tests {
             let slot = app.world_mut().spawn(SlotPlus(level)).id();
             app.update();
             assert_eq!(app.world().get::<Text>(slot).unwrap().0, shown);
+            // and the options switch it while the slot stands
+            app.world_mut().resource_mut::<ClientConfig>().hud.item_plus = false;
+            app.update();
+            assert_eq!(app.world().get::<Text>(slot).unwrap().0, "");
         }
     }
 

@@ -331,19 +331,16 @@ pub struct PlayerVitals {
 }
 
 impl PlayerVitals {
-    /// `[hp, mp]`: whether each is at or below `percent` of its maximum, the one
-    /// rule of the low-HP/MP warning. `0` switches the warning off.
+    /// `[hp, mp]`: whether each is under `percent` of its maximum and not at 0, the one rule
+    /// of the low-HP/MP warning [F OpenVSRO, e404152d5]. `0` switches the warning off.
     pub fn low(&self, percent: u8) -> [bool; 2] {
         let threshold = percent as f32 / 100.0;
         let below = |cur: u32, max: Option<u32>| -> bool {
-            if threshold <= 0.0 {
-                return false;
-            }
             // Without maxima there is no fraction to compare — do not guess one.
             let Some(max) = max else {
                 return false;
             };
-            max > 0 && (cur as f32 / max as f32) <= threshold
+            cur > 0 && max > 0 && (cur as f32 / max as f32) < threshold
         };
         [below(self.hp, self.max_hp), below(self.mp, self.max_mp)]
     }
@@ -1545,11 +1542,7 @@ pub fn tag_player_meshes_for_portrait(
 
 /// Show and animate the low-HP/MP warning overlays.
 ///
-/// The threshold comes from `hud.low_vitals_caution_percent` and is `0` by
-/// default, i.e. off: the original's trigger is not in the data,
-/// so switching it on is an openroad choice and the number
-/// is the user's, not an invented constant. Everything
-/// else — the 8 frames, the 4x2 sheet, the 100 ms step, the loop — is the
+/// The threshold is `hud.low_vitals_caution_percent`. Everything else — the 8 frames, the 4x2 sheet, the 100 ms step, the loop — is the
 /// original's own `FrameCount`/`WidthCount`/`HeightCount`/`Speed`/`EnableLoop`.
 pub fn update_caution_overlays(
     time: Res<Time>,
@@ -1690,6 +1683,24 @@ mod tests {
         assert_eq!(gauge_text(50, Some(200)), "50 / 200");
         // the server may report cur above max (buffs drop); clamp, don't overflow
         assert_eq!(gauge_fill(300, Some(200)), 1.0);
+    }
+
+    /// The warning is on under the level, and not at it, for the dead or without a maximum.
+    #[test]
+    fn the_warning_is_on_under_its_level_alone() {
+        let low = |hp, max_hp, percent| {
+            let vitals = PlayerVitals {
+                hp,
+                max_hp,
+                ..default()
+            };
+            vitals.low(percent)[0]
+        };
+        assert!(low(24, Some(100), 25));
+        assert!(!low(25, Some(100), 25));
+        assert!(!low(0, Some(100), 25));
+        assert!(!low(24, None, 25));
+        assert!(!low(24, Some(100), 0));
     }
 
     /// The caution overlays' sheet arithmetic is the original's own and closes

@@ -94,18 +94,30 @@ fn show_stands(
     }
 }
 
+/// How many more frames a stall waits for its owner. Both often come in one read, and the owner is
+/// only there once the commands of that frame are applied.
+const OWNER_RETRY_FRAMES: u8 = 4;
+
 /// 0x30B8 — a stall appeared on an entity.
 fn on_stall_created(
     mut created: MessageReader<EntityStallCreate>,
     index: Res<NetworkEntities>,
+    mut waiting: Local<Vec<(EntityStallCreate, u8)>>,
     mut commands: Commands,
 ) {
-    for stall in created.read() {
+    let held = std::mem::take(&mut *waiting);
+    for (stall, frames) in held
+        .into_iter()
+        .chain(created.read().map(|stall| (stall.clone(), 0)))
+    {
         let Some(entity) = index.get(stall.unique_id) else {
+            if frames < OWNER_RETRY_FRAMES {
+                waiting.push((stall, frames + 1));
+            }
             continue;
         };
         commands.entity(entity).insert(StallOwner {
-            title: stall.title.clone(),
+            title: stall.title,
             decoration_id: stall.decoration_id,
         });
     }
@@ -246,6 +258,27 @@ mod test {
         });
         app.update();
         assert!(app.world().get::<StallOwner>(entity).is_none());
+    }
+
+    /// Who opens a stall while he comes into view has it, although it was announced before he was
+    /// there. Nobody gets it who comes later: unique ids are used again.
+    #[test]
+    fn a_stall_waits_a_few_frames_for_its_owner() {
+        for (frames, has_it) in [(0, true), (1, true), (OWNER_RETRY_FRAMES + 1, false)] {
+            let (mut app, _) = app_with_entity(1);
+            app.world_mut().write_message(EntityStallCreate {
+                unique_id: 4242,
+                title: "Cheap elixirs".to_string(),
+                decoration_id: 7,
+            });
+            for _ in 0..=frames {
+                app.update();
+            }
+            let owner = app.world_mut().spawn(NetworkId(4242)).id();
+            app.update();
+            let stall = app.world().get::<StallOwner>(owner);
+            assert_eq!(stall.is_some(), has_it, "{frames} frames later");
+        }
     }
 
     /// A rename with no preceding create is dropped rather than synthesised:

@@ -63,11 +63,13 @@ pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
+pub mod item_search;
 pub mod item_waits;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
 pub mod layout_window;
+pub mod life_edge;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod marked;
@@ -79,6 +81,7 @@ pub mod modal_dialog;
 pub mod nameplates;
 pub mod next_target;
 pub mod npc_dialog;
+pub mod own_mark;
 pub mod page_spin;
 pub mod page_strip;
 pub mod party;
@@ -264,6 +267,10 @@ impl Plugin for HudPlugin {
                 gauge::GaugePlugin,
                 yes_no::YesNoPlugin,
                 marked::MarkedPlugin,
+                // The red at the edge of the picture while the own life is low.
+                life_edge::LifeEdgePlugin,
+                // The player's own flag on both maps.
+                own_mark::OwnMarkPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -300,6 +307,11 @@ impl Plugin for HudPlugin {
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
                 // Puts them on the UI camera and on the layer of their class.
                 crate::core::window_glue::WindowGluePlugin,
+            ),
+            (
+                // What helps the player in more than one window. The groups above are full.
+                // What the player looks for in the bag and the storage.
+                item_search::ItemSearchPlugin,
             ),
         ));
     }

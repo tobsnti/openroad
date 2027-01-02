@@ -79,17 +79,14 @@ pub struct HudSettings {
     /// Off falls back to the derived layout (skillgroup.txt rows + mastery
     /// levels), kept as the escape hatch while the native grid soaks.
     pub skill_window_native_grid: bool,
-    /// Vitals percentage at or below which the mini-info's animated low-HP/MP
-    /// warning overlays (`ifplayerminiinfo.txt` ids 77/78) light up. The
-    /// original ships the whole animation in data but no threshold,
-    /// so this is a knob, not a constant; `0` (the
-    /// default) keeps the overlays off entirely.
+    /// Vitals percentage under which the mini-info's animated low-HP/MP
+    /// warning overlays (`ifplayerminiinfo.txt` ids 77/78) light up, 30 as in the
+    /// original; `0` switches the warning off. The original starts without it
+    /// [F OpenVSRO, e404152d5].
     pub low_vitals_caution_percent: u8,
     /// Beep (`UI / SND_WARNING`) when HP or MP falls to
-    /// [`Self::low_vitals_caution_percent`], once per drop. That threshold is
-    /// `0` by default and switches the warning off entirely; this switch only
-    /// turns off the sound, for whoever wants the overlays. The original's
-    /// default is [U].
+    /// [`Self::low_vitals_caution_percent`], once per drop. This
+    /// switch only turns off the sound, for whoever wants the overlays.
     pub low_vitals_caution_sound: bool,
     /// Seconds the name of a part of the world stays up when the player comes
     /// into it, 3 in the original [F OpenVSRO, e404152d5]; `0` disables it.
@@ -173,16 +170,43 @@ pub struct HudSettings {
     /// The titles of the stalls that cover each other move apart, and farther ones are smaller
     /// (`hud::nameplates`). The original's lie over each other.
     pub spread_stall_titles: bool,
+    /// A right click on the world map puts a flag of the player's own on both maps, and a place
+    /// in the chat can be clicked (`hud::own_mark`). The original has no such thing.
+    pub own_mark: bool,
+    /// Shift and a click on an item of the bag write its name into the chat, and such a name in
+    /// the chat shows the tooltip of the item (`hud::chat::links`). The original has neither.
+    pub item_links: bool,
     /// A window that is let go within 8 pixels of the edge of the screen or of another
     /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
     /// stays where it is, which off gives back.
     pub window_snap: bool,
+    /// Ctrl and a right-click lock an item of the bag, which then cannot be sold, dropped,
+    /// taken apart or put into the stall (`hud::inventory::locks`). The original has no locks.
+    pub item_locks: bool,
     /// A left click anywhere in a window brings it to the front (`hud::window_order`). In
     /// the original only its title bar does, which off gives back.
     pub raise_on_click: bool,
+    /// The box of the dead says what struck last, and how hard (`hud::death`). The original's
+    /// does not.
+    pub last_hit_told: bool,
+    /// A button in the title bar of the bag tidies it (`hud::inventory::tidy`). The original has
+    /// none.
+    pub bag_sort: bool,
+    /// A field in the bag and in the storage: what does not match the words in it is shaded
+    /// (`hud::item_search`). The original has none.
+    pub item_search: bool,
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
+    /// The edge of the picture turns red while less than 30 % of the own life is left
+    /// (`hud::life_edge`). The original has the warning on the panel of the player alone.
+    pub low_life_edge: bool,
+    /// A skill on the underbar is blue while the MP do not reach for it, and dark while the
+    /// character holds another weapon. The original tells it only after the press.
+    pub slot_shows_lack: bool,
+    /// The title of the bag says how many of its places are taken, and a dot lies on what came
+    /// in until the pointer was over it (`hud::inventory::news`). The original has neither.
+    pub bag_news: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -191,7 +215,7 @@ impl Default for HudSettings {
     fn default() -> Self {
         Self {
             skill_window_native_grid: true,
-            low_vitals_caution_percent: 0,
+            low_vitals_caution_percent: 30,
             low_vitals_caution_sound: true,
             region_banner_seconds: 3.0,
             toast_seconds: 7.0,
@@ -207,9 +231,18 @@ impl Default for HudSettings {
             buff_time: true,
             item_plus: true,
             spread_stall_titles: true,
+            own_mark: true,
+            item_links: true,
             window_snap: true,
+            item_locks: true,
             raise_on_click: true,
+            last_hit_told: true,
+            bag_sort: true,
+            item_search: true,
             sharp_pictures: true,
+            low_life_edge: true,
+            slot_shows_lack: true,
+            bag_news: true,
             party: PartySettings::default(),
         }
     }

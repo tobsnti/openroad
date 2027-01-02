@@ -5,10 +5,10 @@ use packets::agent::quest::QuestRewardOffer;
 
 use super::{after, choose, claim, frames, last_word, talk, with_givers};
 use crate::features::testing::{
-    enter, item_log, note_items, on_store, opcodes, unnumbered, wire, NotedItems,
+    enter, item_log, note_items, on_store, opcodes, unnumbered, wire, NotedItems, EUROPEAN, MODEL,
 };
 use crate::persist::rows::Value;
-use crate::quests::tests::{given_a_choice, given_with_potions};
+use crate::quests::tests::{given_a_choice, given_rings, given_with_potions, RINGS};
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -87,6 +87,28 @@ fn a_full_bag_waits_for_the_reward() {
     assert_eq!(choose(&mut world, s, 0), [wire(ready)]);
     let paid = claim(&mut world, s, 5, vec![]);
     assert_eq!(paid.last(), Some(&(0xB515, vec![1])));
+}
+
+/// It needs a free slot only for that one, which has the two blue values of the quest.
+#[test]
+fn the_hero_gets_the_ring_of_its_country() {
+    for (model, ring) in [MODEL, EUROPEAN].into_iter().zip(RINGS) {
+        let (mut world, s, uid) = hunter(given_rings(), 1);
+        world.player_mut(uid).unwrap().character.ref_id = model;
+        talk(&mut world, s);
+        choose(&mut world, s, 0);
+        let paid = claim(&mut world, s, 5, vec![]);
+        assert_eq!(paid.last(), Some(&(0xB515, vec![1])));
+        let bag = world.player(uid).unwrap().character.bag.iter();
+        let rings = bag.filter(|item| RINGS.contains(&item.ref_id));
+        let rings = rings.map(|item| {
+            (
+                item.ref_id,
+                item.blue.iter().map(|blue| blue.option).collect(),
+            )
+        });
+        assert_eq!(Vec::from_iter(rings), [(ring, vec![61, 49])]);
+    }
 }
 
 /// It gets the item, for which it needs a free slot, and nothing for any other answer.

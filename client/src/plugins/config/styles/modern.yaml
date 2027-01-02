@@ -45,18 +45,41 @@ hud:
   item_plus: true
   # the titles of the stalls do not cover each other
   spread_stall_titles: true
+  # a right click on the world map puts a flag there
+  own_mark: true
+  # the names of items in the chat show their tooltip
+  item_links: true
   # a window let go near an edge goes onto it
   window_snap: true
+  # Ctrl and a right-click lock an item
+  item_locks: true
   # a click anywhere in a window brings it to the front
   raise_on_click: true
+  # the box of the dead says what struck last
+  last_hit_told: true
+  # a button tidies the bag
+  bag_sort: true
+  # a field in the bag and the storage finds an item
+  item_search: true
   # an enlarged picture of the interface keeps its edges
   sharp_pictures: true
+  # the edge of the picture turns red while the own life is low
+  low_life_edge: true
+  # a skill that cannot be used now has another colour on its slot
+  slot_shows_lack: true
+  # the bag says how full it is, and a dot marks what came in
+  bag_news: true
   # an amber warning, told apart from the quest update
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend
   hide_statup_when_empty: true
+  # the bars flash under 30 %
+  low_vitals_caution_percent: 30
   party:
     show_masteries: true
+chat:
+  # a quiet chat window leaves only its lines
+  idle_fade: true
 input:
   # the wheel lets the camera go this far
   camera_farthest: 400.0

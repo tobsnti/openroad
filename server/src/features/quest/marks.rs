@@ -124,7 +124,7 @@ fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
         Matter::Running(_)
         | Matter::Refill(Some(_))
         | Matter::Tomorrow(Some(_))
-        | Matter::Visited(_) => QUEST_MARK_OPEN,
+        | Matter::Visited { .. } => QUEST_MARK_OPEN,
         // Where it has more for who did the quest, the mark is that of an offer.
         Matter::Offer { .. }
         | Matter::Alone

@@ -189,10 +189,12 @@ it. A `config.yaml` copied from an older example sets several of these keys itse
 (`rim.enabled`, `sheen.shine_pow`, `weather`, `fireworks`, `window_fades`,
 `toast_original_warning_color`, `hide_statup_when_empty`, `show_masteries`,
 `soft_transitions`, `in_background`, `call_sounds`, `pitch_spread`,
-`ambience_fades`, `own_cues`, `pk2_faces`): delete those lines, or the style cannot
+`ambience_fades`, `own_cues`, `pk2_faces`, `idle_fade`,
+`low_vitals_caution_percent`): delete those lines, or the style cannot
 change them. The options window's Video tab has the same choice as the row
 "Style (openroad)"; it is saved in `user_settings.yaml` and wins over `config.yaml`.
-Both take effect at the next start.
+Both take effect at the next start. The Setting tab switches our helpers one by one and at
+once (list "Helpers"); one you have not touched there follows the style.
 
 Every preset also runs a sharpening pass over the 3D view. It gives back the
 drawing that edge smoothing and a reduced render resolution take away, so it is
@@ -314,6 +316,22 @@ the field of view. Outside the render mode `vanilla`, F makes sharp what is in t
 blurs the rest; F at the sky makes everything sharp again. The camera stays near the character and above the ground.
 Shift+F12 or Escape ends the mode, and so does a hit, a teleport or the death of the
 character. The server is told nothing of it.
+
+### A mark of your own on the map
+
+A right click on the world map puts a flag there, a right click on the flag takes it away. The
+minimap shows it too, or at its rim an arrow that points there, until you are nearer than 8.
+Each character has one mark, and `user_settings.yaml` keeps it. `/mark` writes its place into the
+chat input, or without a mark the place you stand on. Whoever clicks on a place in the chat,
+such as `(6433, 1102)`, gets their own mark there. `hud.own_mark: false` switches it all off.
+
+### Showing an item in the chat
+
+Shift and a click on an item of the bag write its name into the chat input as `[Name]`, where the
+caret is. In the chat such a name is coloured, and the pointer over it shows the tooltip of that
+kind of item; what is special about the one you have, such as its `+N`, is not told. While no chat
+input is open, the same click on a stack splits it, and on any other item opens the input.
+`hud.item_links: false` switches it off.
 
 ### When the client crashes
 

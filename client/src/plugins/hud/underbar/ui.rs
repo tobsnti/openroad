@@ -20,6 +20,7 @@ use sro_ui::bind::WindowSpec;
 use sro_ui::windows::Windows;
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::model::CommunityState;
@@ -31,6 +32,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, Wearer};
 use crate::plugins::hud::inventory::use_on_item::PendingItemUse;
 use crate::plugins::hud::layer;
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::underbar::carry::{Carry, SlotDrag};
@@ -41,6 +43,7 @@ use crate::plugins::hud::underbar::model::{
 };
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
+use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::system_window::SystemMenu;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -309,7 +312,9 @@ fn spawn_bar_content(
         EXP_TEXT_COLOR,
         Justify::Center,
         fonts,
-    );
+    )
+    // for its tooltip (`exp_tip`)
+    .insert(Pickable::default());
 
     // the special "M" slot + the 10 page slots, each a transparent hit area
     // over the socket baked into the bar art (Hovered feeds the skill
@@ -921,6 +926,63 @@ pub fn mark_slots(
     }
 }
 
+/// The least of its MP, in percent, that a skill costs in a whole set of garments
+/// [V original server]. Under it a skill is out of reach. Above it the client cannot tell: it does
+/// not know all that saves MP, and a wrong "no" is worse than none.
+const LEAST_MP_PERCENT: u32 = 80;
+/// The picture of a skill that the MP do not reach for, and of one for another weapon.
+const NO_MP: Color = Color::srgb(0.35, 0.45, 1.0);
+const OTHER_WEAPON: Color = Color::srgb(0.35, 0.35, 0.35);
+
+/// How a skill looks on its slot. The weapon comes first: a potion does not help there.
+fn skill_tint(row: &SkillDataRow, weapon: Option<u8>, mp: u32) -> Color {
+    // who names gear (`reqi`) wants that, whatever the weapon
+    let named = row.required_weapons().filter(|_| !row.carries("reqi"));
+    if let (Some((one, other)), Some(weapon)) = (named, weapon) {
+        if weapon != one && weapon != other {
+            return OTHER_WEAPON;
+        }
+    }
+    match mp < row.mp_cost() * LEAST_MP_PERCENT / 100 {
+        true => NO_MP,
+        false => Color::WHITE,
+    }
+}
+
+/// Colours the skills that cannot be used now, before the player presses in vain
+/// (`hud.slot_shows_lack`). The press still goes out: the server alone decides.
+pub fn show_what_lacks(
+    config: Res<ClientConfig>,
+    quickslots: Res<QuickSlots>,
+    (vitals, weapon, tables): (Res<PlayerVitals>, Res<EquippedWeapon>, Res<Tables>),
+    cells: Query<(&UbSlotCell, &Children)>,
+    special_cells: Query<&Children, With<UbSpecialSlotCell>>,
+    mut icons: Query<&mut ImageNode, With<UbSlotIcon>>,
+) {
+    let cells = cells
+        .iter()
+        .map(|(cell, children)| (quickslots.visible(cell.0), children));
+    let special = special_cells
+        .iter()
+        .map(|children| (quickslots.special, children));
+    for (action, children) in cells.chain(special) {
+        let row = match action {
+            Some(SlotAction::Skill { ref_id }) if config.hud.slot_shows_lack => {
+                tables.skill_data.get(&(ref_id as i32))
+            }
+            _ => None,
+        };
+        let tint = row.map_or(Color::WHITE, |row| skill_tint(row, weapon.class, vitals.mp));
+        for child in children {
+            if let Ok(mut icon) = icons.get_mut(*child) {
+                if icon.color != tint {
+                    icon.color = tint;
+                }
+            }
+        }
+    }
+}
+
 /// Push [`QuickSlots`] + [`PlayerProgress`] into the bar: slot icons, the
 /// arrow ring, page digit and arrow art, EXP/SP texts and fills.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1289,5 +1351,70 @@ mod tests {
             SLOT_XS.len() * crate::plugins::hud::underbar::model::PAGES as usize,
             40
         );
+    }
+
+    /// A skill of a row with these columns, of sword (2) and blade (3), for 100 MP.
+    fn sword_skill(more: &[(usize, String)]) -> super::SkillDataRow {
+        let mut columns = vec!["0".to_string(); 119];
+        for (column, value) in [(1, "7"), (50, "2"), (51, "3"), (53, "100")] {
+            columns[column] = value.to_string();
+        }
+        for (column, value) in more {
+            columns[*column] = value.clone();
+        }
+        crate::assets::textdata::test_row(columns)
+    }
+
+    #[test]
+    fn a_skill_out_of_reach_has_another_colour() {
+        use super::*;
+        let row = sword_skill(&[]);
+        assert_eq!(skill_tint(&row, Some(3), 100), Color::WHITE);
+        // a set of garments could still pay it
+        assert_eq!(skill_tint(&row, Some(3), 80), Color::WHITE);
+        assert_eq!(skill_tint(&row, Some(3), 79), NO_MP);
+        assert_eq!(skill_tint(&row, Some(6), 0), OTHER_WEAPON);
+        assert_eq!(skill_tint(&row, None, 100), Color::WHITE);
+        // gear named by the skill counts instead of the weapon
+        let reqi = b"reqi".iter().fold(0, |name, b| name << 8 | i64::from(*b));
+        let row = sword_skill(&[(69, reqi.to_string())]);
+        assert_eq!(skill_tint(&row, Some(6), 100), Color::WHITE);
+    }
+
+    /// The colour follows the MP, and goes with the skill and with the key.
+    #[test]
+    fn a_slot_shows_what_its_skill_lacks() {
+        use super::*;
+        use crate::assets::textdata::skilldata::SkillData;
+        use crate::plugins::hud::window_smoke::hud_app;
+        use crate::plugins::textdata::ClientSkillData;
+
+        let mut app = hud_app();
+        let skills = SkillData([(7, sword_skill(&[]))].into());
+        app.world_mut().resource_mut::<Tables>().skill_data = ClientSkillData::from_data(skills);
+        let mut colour = |action: SlotAction, mp: u32, on: bool| {
+            let world = app.world_mut();
+            world.resource_mut::<QuickSlots>().slots[0] = Some(action);
+            world.resource_mut::<PlayerVitals>().mp = mp;
+            world.resource_mut::<ClientConfig>().hud.slot_shows_lack = on;
+            app.update();
+            let world = app.world_mut();
+            let mut icons = world.query_filtered::<(&ImageNode, &ChildOf), With<UbSlotIcon>>();
+            let (icon, _) = icons
+                .iter(world)
+                .find(|(_, cell)| {
+                    let cell = world.get::<UbSlotCell>(cell.parent());
+                    cell.is_some_and(|cell| cell.0 == 0)
+                })
+                .expect("the first slot has an icon");
+            icon.color
+        };
+        let skill = SlotAction::Skill { ref_id: 7 };
+        assert_eq!(colour(skill, 10, true), NO_MP);
+        assert_eq!(colour(skill, 10, false), Color::WHITE);
+        assert_eq!(colour(skill, 500, true), Color::WHITE);
+        assert_eq!(colour(skill, 10, true), NO_MP);
+        let item = SlotAction::Item { ref_id: 7 };
+        assert_eq!(colour(item, 10, true), Color::WHITE);
     }
 }

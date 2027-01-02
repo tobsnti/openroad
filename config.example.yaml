@@ -437,9 +437,9 @@ graphics:
   # style key.
   # fireworks: new_year
   # Small life around you: butterflies over grass by day, fireflies at night,
-  # dust over sand, and leaves under trees in autumn and in gusts of wind. None
-  # of it in rain, in snow or in a dungeon, and none in v1.188. Off in the low
-  # and minimal presets. Applies live. A style key.
+  # dust over sand, leaves under trees in autumn and in gusts of wind, and birds
+  # high up by day. None of it in rain, in snow or in a dungeon, and none in
+  # v1.188. Off in the low and minimal presets. Applies live. A style key.
   # ambient_life: true
   # Water shader tier: high | low.
   #
@@ -690,27 +690,64 @@ hud:
   # top. The original draws each over its stall, whatever it covers; false gives
   # that back. A style key.
   # spread_stall_titles: true
+  # A right click on the world map puts a flag there, a right click on the flag
+  # takes it away. The minimap shows the way to it, /mark writes its place into
+  # the chat, and a click on such a place, (6433, 1102), puts your flag there.
+  # The original has no such thing; false gives that back. A style key.
+  # own_mark: true
+  # Shift and a click on an item of the bag write [its name] into the chat input.
+  # A name in such brackets is coloured in the chat and shows the tooltip of the
+  # item. A stack is split by the same click while no chat input is open. The
+  # original has no such thing; false gives that back. A style key.
+  # item_links: true
   # A window that is let go within 8 pixels of the edge of the screen or of
   # another window goes onto it; hold Shift to leave it where it is. The original
   # has no such thing; false gives that back. A style key.
   # window_snap: true
+  # Ctrl and a right-click lock an item of the bag: it cannot be sold, dropped,
+  # taken apart or put into the stall until the same click unlocks it. The locks
+  # are kept for each character in user_settings.yaml. false hides them and lifts
+  # them for the time. A style key.
+  # item_locks: true
   # A left click anywhere in a window brings it to the front. In the original
   # only its title bar does; false gives that back. A style key.
   # raise_on_click: true
+  # After a death the box with the ways up says what struck last, and how hard.
+  # The original does not; false gives that back. A style key.
+  # last_hit_told: true
+  # A button in the title bar of the bag puts stacks of one item together and
+  # orders the rest by kind and grade, move by move as a player would. The
+  # original has none; false takes the button away. A style key.
+  # bag_sort: true
+  # A search field in the bag and in the storage: what does not match is shaded,
+  # and so are the tabs of the pages without a match. The original has none. A
+  # style key.
+  # item_search: true
   # Frames, buttons and icons stay sharp where they are drawn larger than they
   # are: on a screen with scale factor 2, or with hud_scale over 1. Only those
   # cost more, 16 texel reads per pixel besides the one sample. false is the
   # plain smoothing. A style key.
   # sharp_pictures: true
-  # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
-  # original ships the whole 8-frame animation in data but NO trigger threshold,
-  # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
-  # 25 lights them at a quarter HP/MP.
-  low_vitals_caution_percent: 0
+  # The edge of the picture turns red while less than 30 % of your life is left,
+  # the stronger the less it is. The original has only the warning on your own
+  # panel; false gives that back. A style key.
+  # low_life_edge: true
+  # A skill on the underbar turns blue while you have too few MP for it, and dark
+  # while you hold the wrong weapon. The original tells you only after the press;
+  # false gives that back. A style key.
+  # slot_shows_lack: true
+  # At how many percent of HP or MP their bars flash, yours and those of the
+  # party. 30 is the original's level, but there the player has to switch the
+  # warning on first [F OpenVSRO, e404152d5]; 0 switches it off, as style
+  # original does. The Game tab of the options has the same choice. A style key.
+  # low_vitals_caution_percent: 30
+  # The title of the bag says how many of its places are taken (39/45), and a dot
+  # lies on every item that came in until the pointer was over it. The original
+  # has neither; false gives that back. A style key.
+  # bag_news: true
   # Beep (effectsound.txt UI/SND_WARNING) when HP or MP falls to that
-  # percentage, once per drop. Its default 0 switches the whole warning off;
-  # this only turns off the sound, for whoever wants the overlays. The
-  # original's default is unknown.
+  # percentage, once per drop. This only turns off the sound, for whoever wants
+  # the flashing bars alone.
   low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
@@ -823,10 +860,11 @@ dev_fast_login:
 
 # Chat window customization. Colors are AARRGGBB hex.
 chat:
-  # Fade the chat chrome out after ~10 idle seconds. The original v1.188
-  # client has no idle fade (it ships a manual transparency slider), so this
-  # is off by default and opt-in as non-original behaviour.
-  idle_fade: false
+  # After ten quiet seconds the frame, the tabs and the buttons of the chat fade,
+  # and only its lines stay. The pointer over it, a new line or Enter brings them
+  # back at once. The original has a transparency slider instead; false keeps the
+  # window. A style key.
+  # idle_fade: true
   # The defaults are the original's.
   colors:
     normal: "FFFFFFFF"     # local/All chat

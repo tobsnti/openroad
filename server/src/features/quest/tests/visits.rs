@@ -248,7 +248,8 @@ fn a_full_bag_gets_no_answer() {
     assert_eq!(opcodes(&answer(&mut world)[..3]), [0xB034, 0xB034, 0xB034]);
 }
 
-/// Either could have the letter, and only the last one says so and hands it over.
+/// Either could have the letter, and only the last one says so and hands it over. Who is asked
+/// again knows whether the hero still has to go to the other.
 #[test]
 fn what_is_sought_is_with_the_last_one() {
     for asked in [
@@ -256,11 +257,14 @@ fn what_is_sought_is_with_the_last_one() {
         [(MERCHANT, "11", vec![]), (HUNTRESS, "08", vec![LETTER])],
     ] {
         let (mut world, s, uid, _) = sent(given_search());
-        for (npc, words, found) in asked {
+        for ((npc, words, found), again) in asked.into_iter().zip(["09", "13"]) {
             talk_to(&mut world, s, npc);
             assert_eq!(choose(&mut world, s, 0), [page(words, "SN_TALK_COMMON_OK")]);
             choose(&mut world, s, 0);
             assert_eq!(bag(&world, uid), found);
+            talk_to(&mut world, s, npc);
+            assert_eq!(choose(&mut world, s, 0), [last_word(again)]);
+            choose(&mut world, s, 0);
         }
     }
 }

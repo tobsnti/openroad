@@ -3,15 +3,16 @@ use bevy::animation::{AnimatedBy, AnimationPlayer};
 use std::collections::HashMap;
 
 use crate::assets::ban::{bone_target_id, BanAsset};
+use crate::assets::o2::MapObject;
 use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::objects::{
-    SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
+    CompoundPart, SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
 };
 use crate::plugins::map::view_range::{PartLod, ViewRange};
 use bevy::asset::{AssetPath, AssetServer, Assets, RenderAssetUsages};
-use bevy::camera::visibility::VisibilityRange;
+use bevy::camera::visibility::{DynamicSkinnedMeshBounds, VisibilityRange};
 use bevy::ecs::hierarchy::{ChildOf, ChildSpawner};
 use bevy::ecs::system::Command;
 use bevy::log::trace;
@@ -24,6 +25,7 @@ use bevy::prelude::{
     warn, AlphaMode, AnimationClip, AnimationGraph, Component, Entity, Handle, Mesh, Mesh3d,
     MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
+use bevy::shape::Aabb3d;
 
 use crate::assets::bms::{BmsAsset, LightPicture, MODEL_JOINT};
 use crate::assets::bmt::material::{material_label, BmtMaterialDefaults};
@@ -40,6 +42,7 @@ use bevy::light::NotShadowCaster;
 
 pub mod attach;
 pub mod outfit;
+mod wandering;
 use crate::plugins::nav::ObjectNavMesh;
 
 #[derive(Component)]
@@ -101,8 +104,8 @@ type MeshPartBundle<M> = (
 // The factor, floor and fade band are config-exposed (`graphics.objects`,
 // [`ObjectLodSettings::part_range`]) because the right values are
 // hardware-dependent — the original client has no per-part LOD to match. The
-// ceiling is the cull distance (`graphics.view`, `ViewRange::static_cull`), so
-// a part's range never outlives what the whole-object cull already hides.
+// ceiling is the cull distance (`graphics.view`, `ViewRange::static_cull`) plus
+// what the part reaches out of its origin ([`PartLod::range`]).
 // Each part keeps its [`PartLod`] inputs, so `view_range::apply_object_lod`
 // can recompute the range when any of these settings change.
 
@@ -140,13 +143,13 @@ fn mesh_visibility_range(
     ctx: &PartLodContext,
 ) -> (VisibilityRange, PartLod) {
     let part = PartLod {
-        extent: (bounding_box.1 - bounding_box.0).max_element().max(0.0),
+        bounds: Aabb3d {
+            min: bounding_box.0.into(),
+            max: bounding_box.1.into(),
+        },
         nature: ctx.nature,
     };
-    (
-        ctx.lod.part_range(part.extent, part.nature, ctx.ceiling),
-        part,
-    )
+    (part.range(&ctx.lod, ctx.ceiling), part)
 }
 
 /// Build the sub-asset path structurally because SRO material names can contain
@@ -569,6 +572,11 @@ impl SpawnResource {
             library.len()
         );
 
+        let on_map = self.parent.is_some_and(|parent| {
+            world.get::<MapObject>(parent).is_some() || world.get::<CompoundPart>(parent).is_some()
+        });
+        let rest = if on_map { bones.clone() } else { Vec::new() };
+
         let mut bone_entities = HashMap::new();
         let mut mesh_entities = HashMap::new();
         world
@@ -596,6 +604,27 @@ impl SpawnResource {
                     },
                     NotShadowCaster,
                 ));
+            }
+        }
+
+        for (&index, &part) in mesh_entities.iter().filter(|_| !rest.is_empty()) {
+            let resource = world
+                .resource::<Assets<SroResource>>()
+                .get(self.resource.id());
+            let (Some(resource), Some(mesh)) = (resource, world.get::<Mesh3d>(part)) else {
+                continue;
+            };
+            let bms = resource.mesh.get(index as usize);
+            let Some(bms) = bms.and_then(|bms| world.resource::<Assets<BmsAsset>>().get(bms))
+            else {
+                continue;
+            };
+            let bans = world.resource::<Assets<BanAsset>>();
+            let clips = resource.animation.animations.iter();
+            let clips = clips.filter_map(|clip| bans.get(clip).map(|clip| &**clip));
+            let (joints, mesh) = (bms.joints(), &mesh.0);
+            if wandering::has_to_follow(mesh, meshes, &joints, &rest, &bind_poses, clips) {
+                world.entity_mut(part).insert(DynamicSkinnedMeshBounds);
             }
         }
 
@@ -1500,9 +1529,10 @@ mod tests {
         };
         let end = |ctx: &PartLodContext| mesh_visibility_range(big_part, ctx).0.end_margin;
 
-        assert_eq!(end(&ctx(0.0, true)).end, ceiling);
+        let to_the_fog = ceiling + Vec3::splat(100.0).length();
+        assert_eq!(end(&ctx(0.0, true)).end, to_the_fog);
         assert_eq!(end(&ctx(2000.0, true)), 1700.0..2000.0);
-        assert_eq!(end(&ctx(2000.0, false)).end, ceiling);
+        assert_eq!(end(&ctx(2000.0, false)).end, to_the_fog);
         // a cap below the near floor wins over the floor
         assert_eq!(end(&ctx(800.0, true)).end, 800.0);
     }

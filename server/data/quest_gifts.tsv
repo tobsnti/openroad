@@ -1,0 +1,8 @@
+# What the user's files do not say of the items that the quests of quests.tsv pay in.
+#
+# own: x if the character gets only those of them that are for its country, - if it gets all.
+# blue: the blue values that they have, with a + between them. Behind the code name is one number, for
+#   which degree of it they have and how much of it [F OpenVSRO, e404152d5]. `-` for none.
+#
+# quest	own	blue
+QNO_TQ_BAEKRYOUNG_17	x	MATTR_LUCK 3+MATTR_ATHANASIA 3
