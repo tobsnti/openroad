@@ -92,8 +92,11 @@ u32 tag 0 | f32 Float0 (0.5) | i32 Int0 (1..8) | i32 Int1 | i32 mtrlIdx (-1 = al
 12 zero bytes | u32 durationMs | u32 flag | u32 | u32 gradientKeyCount |
 keys { u32 timeMs, f32[4] color } |
 if flag & 4 { u32 curveKeyCount, keys { u32 timeMs, f32 value } } |
-u32[4] | u8[12] render states | f32 | u32
+u32[4] switches | u8[12] render states | f32 | u32
 ```
+
+The switches turn on, in this order: the alpha test, blending, drawing without
+writing depth, and the animated alpha [F OpenVSRO, e404152d5].
 
 Render-state byte 0 = `D3DRS_SRCBLEND`, byte 1 = `D3DRS_DESTBLEND`
 (D3DBLEND values). Corpus: (5,6) SRCALPHA/INVSRCALPHA ×333, (5,2)
@@ -112,8 +115,12 @@ on the swapped TexAni material (`SroResource::blend_mods`) and leaves
 everything else on the default mask. Known gap: a few *items* carry a
 (5,6)+alphatest Material mod without any TexAni (china shield_15/16/17/21,
 avatar/event models unreferenced by itemdata) — the original renders those
-alpha-blended; openroad currently ignores Material mods on non-TexAni
-resources.
+alpha-blended; openroad keeps the mask. Without a TexAni it only takes the
+blending of an entry whose switches say `0, 1, 1`: no alpha test, blended, no
+depth written. That is the foam at the foot of the waterfalls in the pond of
+Jangan (`waterfall-turtle01-3`, `waterfall-turtle02-3`), whose TexAni belongs to the
+MultiTex stage below, and some canals in dungeons. What is worn on a body does
+not take it yet: some 60 sets and weapons whose trim has such an entry.
 
 **TexAni** (tag `0x00010000`): continuously animates the UVs of the meshes
 using the target material. Verified layout (full-corpus scan of all 7,715

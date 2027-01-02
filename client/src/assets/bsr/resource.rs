@@ -127,6 +127,11 @@ pub struct BlendModEntry {
     /// Index into the active .bmt material set; `None` = all materials.
     pub mtrl_idx: Option<u32>,
     pub alpha_mode: AlphaMode,
+    /// Holds without a TexAni entry, too ([`RawMaterialMod::blends_only`]). The other entries
+    /// without one are mostly leaves, which keep their alpha mask.
+    ///
+    /// [`RawMaterialMod::blends_only`]: sro_formats::bsr::RawMaterialMod::blends_only
+    pub alone: bool,
 }
 
 #[derive(TypePath, Asset, Default)]
