@@ -50,7 +50,8 @@ impl ItemNames {
         let items = tables.item_data.data();
         for (id, row) in items.into_iter().flat_map(|items| &items.0) {
             let name = row.name_key().and_then(|key| tables.text_names.name(key));
-            if let Some(name) = name {
+            // some names of the data end in a space
+            if let Some(name) = name.map(str::trim) {
                 let ref_id = *id as u32;
                 let first = names.entry(name.to_string()).or_insert(ref_id);
                 *first = ref_id.min(*first);
@@ -119,6 +120,7 @@ pub fn show_item(
     let row = item.and_then(|item| tables.item_data.get(&(item.ref_id as i32)));
     let key = row.and_then(|row| row.name_key());
     let name = key.and_then(|key| tables.text_names.name(key));
+    let name = name.map(str::trim);
     let (Some(name), Ok((entity, mut editable))) = (name, input.single_mut()) else {
         return false;
     };
@@ -198,7 +200,7 @@ mod tests {
         let (item_data, text_names) = items_named([
             (9, "Ring", ring),
             (7, "Ring", ring),
-            (8, "Ring (old)", ring),
+            (8, "Ring (old) ", ring),
         ]);
         let tables = Tables {
             item_data,
