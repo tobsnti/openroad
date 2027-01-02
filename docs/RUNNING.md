@@ -323,6 +323,14 @@ Each character has one mark, and `user_settings.yaml` keeps it. `/mark` writes i
 chat input, or without a mark the place you stand on. Whoever clicks on a place in the chat,
 such as `(6433, 1102)`, gets their own mark there. `hud.own_mark: false` switches it all off.
 
+### Showing an item in the chat
+
+Shift and a click on an item of the bag write its name into the chat input as `[Name]`, where the
+caret is. In the chat such a name is coloured, and the pointer over it shows the tooltip of that
+kind of item; what is special about the one you have, such as its `+N`, is not told. While no chat
+input is open, the same click on a stack splits it, and on any other item opens the input.
+`hud.item_links: false` switches it off.
+
 ### When the client crashes
 
 A crash leaves a report in `crash/`, next to `config.yaml` in the directory you

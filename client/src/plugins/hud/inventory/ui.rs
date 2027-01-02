@@ -41,6 +41,8 @@ use crate::core::keys::{FixedKey, FixedKeys};
 use crate::features::devil_spirit::skills::spawn_strip;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::chat::links::show_item;
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::collection;
 use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::cos::carry::CosBag;
@@ -1846,8 +1848,9 @@ pub fn on_slot_press(
             end_carry(&mut state, &ghosts, &mut commands);
         }
     }
-    // Shift-click on a bag stack asks to split it instead of starting a carry
-    // — the original's own gesture (Shift held plus container `0x46` in its
+    // Shift-click writes the item into the open chat input (`chat::links`). Without an open
+    // one a bag stack asks to split instead of starting a carry, and all else opens it.
+    // The split is the original's own gesture (Shift held plus container `0x46` in its
     // item-click dispatcher, see `inventory::split`). The keyboard read and
     // the prompt write go through `commands.queue`, because this observer is
     // already at Bevy's 16-parameter ceiling and a 17th makes the whole tuple
@@ -1865,7 +1868,13 @@ pub fn on_slot_press(
             // The carry is undone here rather than prevented: the shift state
             // is only readable inside this closure, which runs after the
             // observer.
-            if super::split::open_split_prompt(world, slot) {
+            let typing = world.resource::<ChatState>().input_open;
+            let show = |world: &mut World| {
+                let shown = world.run_system_cached_with(show_item, slot);
+                shown.unwrap_or(false)
+            };
+            if typing && show(world) || super::split::open_split_prompt(world, slot) || show(world)
+            {
                 if let Some(mut state) = world.get_resource_mut::<InventoryState>() {
                     state.drag = None;
                 }

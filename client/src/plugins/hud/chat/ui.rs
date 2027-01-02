@@ -1026,8 +1026,12 @@ pub fn refresh_chat_list(
     list: Query<Entity, With<ChatMessageList>>,
     fresh: Query<(), Added<ChatMessageList>>,
     mut last_tab: Local<Option<ChatTab>>,
+    mut item_names: Local<links::ItemNames>,
 ) {
     let ui_strings = &tables.ui_strings;
+    if config.hud.item_links && tables.is_changed() {
+        *item_names = links::ItemNames::of(&tables);
+    }
     let tab_changed = *last_tab != Some(state.active_tab);
     if !history.is_changed() && !tab_changed && fresh.is_empty() {
         return;
@@ -1049,8 +1053,9 @@ pub fn refresh_chat_list(
     commands.entity(list).with_children(|parent| {
         for line in visible.into_iter().skip(skip) {
             let text = line.display_with(ui_strings);
-            let mut parts = links::split(&text);
-            if !config.hud.own_mark || parts.iter().all(|(_, link)| link.is_none()) {
+            let items = config.hud.item_links.then_some(&*item_names);
+            let mut parts = links::split(&text, config.hud.own_mark, items);
+            if parts.iter().all(|(_, link)| link.is_none()) {
                 parts.clear();
             }
             let whole = if parts.is_empty() { text.as_str() } else { "" };

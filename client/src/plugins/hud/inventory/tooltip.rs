@@ -69,7 +69,7 @@ const SCREEN_MARGIN: f32 = 4.0;
 /// Between the panels that stand side by side.
 const PANEL_GAP: f32 = 4.0;
 
-const NAME_COLOR: Color = Color::srgb(1.0, 0.85, 0.32);
+pub const NAME_COLOR: Color = Color::srgb(1.0, 0.85, 0.32);
 const TEXT_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
 const DIM_COLOR: Color = Color::srgb(0.65, 0.65, 0.65);
 /// The blue of magic ("blue") options — also the name color of an item that
