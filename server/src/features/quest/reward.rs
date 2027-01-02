@@ -10,6 +10,7 @@ use super::visit::hand_over;
 use super::{hearts, journal, quest};
 use crate::features::inventory::api::tell_gold;
 use crate::features::progress::api::{gain, gain_skill_points};
+use crate::quests::Stack;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -98,6 +99,22 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
         }
         _ => return Err(WRONG_CHOICE),
     }
+    give(world, uid, npc, id, &items);
+    Ok(())
+}
+
+/// The quest `id` of the character `uid` is over where that is, without an NPC.
+pub(super) fn give_here(world: &mut World, uid: u32, id: u32) {
+    let items = quest(world, id).map(|quest| quest.items.clone());
+    give(world, uid, uid, id, &items.unwrap_or_default());
+}
+
+/// The character `uid` gets the `items` and all else that the quest `id` gives, from `origin`. The
+/// quest is over with that, and what the character has for it is gone.
+fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
+    let Some(quest) = quest(world, id) else {
+        return;
+    };
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
     let berserk_level = quest.berserk_level;
@@ -108,11 +125,13 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
         .cloned();
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
-    hand_over(world, uid, &items);
+    hand_over(world, uid, items);
     if exp > 0 || skill_exp > 0 {
-        gain(world, uid, npc, exp, skill_exp);
+        gain(world, uid, origin, exp, skill_exp);
     }
-    let player = world.player_mut(uid).ok_or(NO_SUCH_QUEST)?;
+    let Some(player) = world.player_mut(uid) else {
+        return;
+    };
     player.character.gold += gold;
     let session = player.session;
     if gold > 0 {
@@ -135,5 +154,4 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     if let Some(text) = told {
         world.send(session, QuestNotice { text }.into());
     }
-    Ok(())
 }

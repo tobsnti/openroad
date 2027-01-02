@@ -43,8 +43,8 @@ pub(super) enum Matter {
     /// The quest sends the character to it, for the goal of this number. It is the last
     /// one if the character was with all the others.
     Visit { goal: u8, last: bool },
-    /// The character was there for that goal.
-    Visited(u8),
+    /// The character was there for that goal, and maybe with all the others, too.
+    Visited { goal: u8, all: bool },
 }
 
 /// What is left of a quest that is not done.
@@ -61,7 +61,7 @@ pub(super) enum Left {
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
 /// anything. It gives a quest to who has the level for it, is of its country, wears its suit and
 /// has what it wants to see, and can do it again or for the first time, once those that come before
-/// are done. A trial needs its world, too, and some quests are only given in a part of the day.
+/// are done. A trial needs its world, too, and must not begin in another, and some quests are only given in a part of the day.
 /// Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
@@ -84,9 +84,11 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let fits = character.level >= quest.from && [None, country].contains(&quest.country);
         let worn = worn_suit(world.refdata(), character);
         let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
-        let place = |(_, trial)| trial::place(world, trial).is_some();
+        let begins = |(_, trial)| {
+            trial::place(world, trial).is_some() && trial::begun_by(world, quest.id).is_none()
+        };
         let can = left && next && !lost(&quest.id) && fits && dressed;
-        let can = can && quest.trial().is_none_or(place) && hours::is_given(world, quest);
+        let can = can && quest.trial().is_none_or(begins) && hours::is_given(world, quest);
         let today = |journal: &Journal| journal.did_today(quest.id);
         let waits = quest.is_daily() && journal.is_some_and(today);
         let offer = match alone && quest.is_hunt() {
@@ -120,7 +122,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
                 goal: number,
                 last: left == 1,
             }),
-            _ => (!way.again.is_empty()).then_some(Matter::Visited(number)),
+            _ => (!way.again.is_empty()).then_some(Matter::Visited {
+                goal: number,
+                all: left == 0,
+            }),
         }
     };
     let here: Vec<Matter> = goals()
@@ -273,7 +278,12 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
             Some(way) if last && !way.last.is_empty() => &way.last,
             way => way.map_or(NOTHING, |way| &way.says),
         },
-        Matter::Visited(goal) => visit::of(quest, goal).map_or(NOTHING, |way| &way.again),
+        Matter::Visited { goal, all: false } => {
+            visit::of(quest, goal).map_or(NOTHING, |way| &way.again)
+        }
+        Matter::Visited { goal, all: true } => {
+            visit::of(quest, goal).map_or(NOTHING, |way| &way.after)
+        }
         Matter::Stocked => quest.refill.as_ref().map_or(NOTHING, |refill| &refill.left),
     }
 }
