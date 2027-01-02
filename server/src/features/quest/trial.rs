@@ -5,6 +5,7 @@
 //! says what happens next. When the strong one is dead or the time is up, the goal is
 //! reached and the copy closes, which brings everybody back ([`crate::features::travel`]).
 //! If the strong one is a ghost, a scene comes first, and only who is in Berserk can win.
+//! Without a strong one the scene is all there is.
 //! Against a party ([`super::party`]) it speaks before the fight and after it, and the party has
 //! lost when the time is up.
 //!
@@ -252,7 +253,11 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
     let begins = begins(&trial);
     let (half, end) = (begins + trial.lasts / 2, begins + trial.lasts);
     if now == trial.waits {
-        let foe = come_up(world, layer, &trial.foe);
+        let Some(foe) = &trial.foe else {
+            pass(world, layer, id);
+            return over(world, layer, id, now);
+        };
+        let foe = come_up(world, layer, foe);
         note(world, layer, |run| run.foe = Some(foe));
         if now < begins {
             hold_all(world, layer, begins - now);
@@ -289,7 +294,9 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         }
     }
     if now == half {
-        tell(world, &all, &trial.half);
+        if let Some(half) = &trial.half {
+            tell(world, &all, half);
+        }
         time_left(world, &there, id, trial.lasts / 2);
     }
     if now == end {

@@ -11,7 +11,7 @@ use crate::features::testing::{arrive, fight, row};
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
-use crate::quests::tests::{given_ghost, given_snares, given_trial};
+use crate::quests::tests::{given_ghost, given_scene, given_snares, given_trial};
 use crate::store::{Item, Position};
 
 /// The foe of the hero, and who comes to help it.
@@ -206,6 +206,14 @@ fn a_scene_comes_before_the_ghost() {
     assert!(foes(&world, WOLF).is_empty());
     assert_eq!(told(&mut world, s, 2), [time_left(1)]);
     assert_eq!(foes(&world, WOLF).len(), 1);
+}
+
+#[test]
+fn where_nobody_fights_the_trial_is_passed_after_the_scene() {
+    let (mut world, s, _) = inside_of(with_world(given_scene()));
+    assert_eq!(told(&mut world, s, 1), []);
+    assert_eq!(told(&mut world, s, 1), passed());
+    comes_back(&mut world, s);
 }
 
 /// The hero has a skin instead of the letter then, and is brought back a little later.

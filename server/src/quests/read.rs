@@ -452,20 +452,20 @@ impl Tables<'_> {
             [*again, *full, *tomorrow]
         });
         let trial = Trial {
-            world: format!("INS_{code}"),
+            world: format!("INS_{}", spelled(code)),
             open: time(open)? * 60_000,
             enter: text(enter)?,
             suit: text(suit)?,
             cargo: text(cargo)?,
             waits: time(waits)?,
             scene: listed(scene).map(str::to_owned),
-            foe: self.foe(foe)?,
+            foe: listed(foe).map(|foe| self.foe(foe)).transpose()?,
             helper: match listed(helper) {
                 Some(helper) => Some((self.foe(helper)?, time(every)?)),
                 None => None,
             },
             lasts: time(lasts)? * 60,
-            half: self.key(code, half)?,
+            half: text(half)?,
             lost: text(lost)?,
             calm: text(calm)?,
             supply: self.supply(code, self.parcel(takes)?, again)?,

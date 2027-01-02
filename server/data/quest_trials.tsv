@@ -1,7 +1,7 @@
 # The trials of the quests in quests.tsv: the NPC that gives the quest sends the character into a copy
 # of the world INS_<quest>, where a strong monster, the foe, comes up. The trial is passed when the foe
 # is dead, or when the character lives when the time is up. If the foe is a ghost, the character has to
-# kill it in Berserk.
+# kill it in Berserk. Without a foe it is passed when the scene is over.
 #
 # line: the line of the journal that is done with it.
 # open: how many minutes the copy is there.
@@ -35,3 +35,4 @@ QNO_EU_HWAN_2_5	1	12	4	-	SN_TALK_QNO_CH_HWAN_1_1_10	12	QNO_EU_HWAN_2_5	MOB_QT_CH
 QNO_CA_GORIA_7	1	21	-	-	26	30	-	MOB_QT_01_HUNLANCER 20 100	-	0	20	16	-	-	ITEM_QNO_CA_GORIA_7_03	-	-
 QNO_EU_EASTEU_21	1	21	-	-	22	30	-	MOB_QT_01_KERBEROS 20 100	-	0	20	16	-	-	ITEM_QNO_EU_EASTEU_21_01	-	-
 QNO_EU_IVY_3	1	21	-	-	27	30	-	MOB_QT_01_IVY 20 100	-	0	20	14	-	-	ITEM_QNO_EU_IVY_3_01=5	ITEM_QNO_EU_IVY_3_08	-
+QNO_TQ_BAEKRYOUNG_10	1	1	3	-	-	39	QNO_TQ_BAEKRYOUNG_10	-	-	0	0	-	-	-	-	-	-

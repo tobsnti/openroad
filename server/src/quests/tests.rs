@@ -413,9 +413,17 @@ const GHOST: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t9\t2\tROC\t\
     MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 0 0\t-\t0\t1\t10\t-\t11\t\
     ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02\t-\n";
 
+/// One where there is nothing but a scene.
+const SCENE: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t-\t2\tROC\t-\t-\t0\t0\t-\t-\t-\t-\t-\t-\n";
+
 /// The three where the soldier sends the hero into that trial.
 pub(crate) fn given_trial() -> RefData {
     with_trial(TRIAL).unwrap()
+}
+
+/// The three where he sends it to see something.
+pub(crate) fn given_scene() -> RefData {
+    with_trial(SCENE).unwrap()
 }
 
 /// The three where he sends it to the ghost.
@@ -1750,10 +1758,10 @@ fn the_list_says_what_a_trial_is() {
         cargo: Some(text(9)),
         waits: 2,
         scene: None,
-        foe: foe(5854, [5.0, 6.0]),
+        foe: Some(foe(5854, [5.0, 6.0])),
         helper: Some((foe(1937, [0.0, 0.0]), 10)),
         lasts: 60,
-        half: text(10),
+        half: Some(text(10)),
         lost: Some(text(11)),
         calm: None,
         supply: Supply {

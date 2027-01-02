@@ -379,8 +379,8 @@ pub struct Visit {
 
 /// A fight in a world of its own, into which the NPC that gives the quest sends the
 /// character, or the leader of its party takes it. It is passed when the foe is dead, or when
-/// the character lives when the time is up. A ghost has to be killed in Berserk. Its texts go by
-/// their keys.
+/// the character lives when the time is up. A ghost has to be killed in Berserk, and where there
+/// is no foe, it is passed after the scene. Its texts go by their keys.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trial {
     /// The code name of the world.
@@ -397,14 +397,14 @@ pub struct Trial {
     /// client plays meanwhile.
     pub waits: u32,
     pub scene: Option<String>,
-    pub foe: Foe,
+    pub foe: Option<Foe>,
     /// Who comes to help the foe for the first half of the time, and how many seconds
     /// after one the next comes, 0 if there is only one.
     pub helper: Option<(Foe, u32)>,
     /// How many seconds the character has to live from then on.
     pub lasts: u32,
     /// What the player reads when half of them are over.
-    pub half: String,
+    pub half: Option<String>,
     /// What the player reads when the character is dead, if that ends the trial.
     pub lost: Option<String>,
     /// If the foe is a ghost, what the player reads whose character killed it without being in
