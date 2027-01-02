@@ -3,6 +3,20 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2027-01-02 · [#659](https://github.com/tobsnti/openroad/pull/659) The tombs of the Pharaohs open for your party alone
+
+- **Tombs of the Pharaohs:** from level 100 on, a party of two or more has each of the three tombs for itself. The leader goes through
+  the gate first, the others follow. You may go into each of them twice a day, and it stays open for two hours.
+- **Fortresses:** the manager sells blessings to the guild that holds the fortress and to its union. They make you hit harder, take less
+  damage or run faster, for half an hour or an hour. You pay the gold, your guild pays the points.
+- **Quests:** ten more, 631 in all. Treat Huhoan to drinks until he gives away his account book, but not one glass too many. Five others
+  go on where you had to stop before.
+- **Forgotten World:** the seven doors that could not be seen stand in their places now.
+- **Pictures:** Shift+F12 or `/photo` lets the camera fly around your character without windows and names, and F focuses on what is in the
+  middle. Butterflies fly over the meadows by day, fireflies in the evening, and leaves fall in autumn. The original has neither;
+  `style: original` leaves the small animals out, and so does `graphics.ambient_life: false`.
+- **Server:** it compiles for Windows. Nobody has run it there yet.
+
 ## 2027-01-02 · [#655](https://github.com/tobsnti/openroad/pull/655) The Forgotten World can be played to its end, and a fight costs the server less
 
 - **Forgotten World:** its doors stand shut until the monsters before them are dead. Then they open, the next ones come, and

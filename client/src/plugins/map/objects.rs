@@ -4,6 +4,7 @@ use bevy::camera::Camera3d;
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
+use bevy::shape::{Aabb3d, BoundingVolume};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::bms::BmsAsset;
@@ -23,18 +24,67 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dev::render_debug::RenderDebugSettings;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::map::assets::MapsAssets;
-use crate::plugins::map::terrain::{Terrain, TerrainLoadState, TerrainObjectData};
+use crate::plugins::map::terrain::{Overhang, Terrain, TerrainLoadState, TerrainObjectData};
+use crate::plugins::map::view_range::{PartLod, ViewRange};
 use crate::util::mesh::needs_winding_reversal;
 use crate::util::region::RegionIdExt;
 
-/// Extra slack past the fog end before an object wrapper is hidden: the
-/// wrapper's translation is the object's *anchor*, and its meshes can extend
-/// from there toward the camera (long wall segments, large buildings). An
-/// anchor at fog_end + m whose geometry reaches m units closer is exactly at
-/// the fully-fogged distance — invisible either way.
-const OBJECT_HIDE_MARGIN: f32 = 480.0;
+/// The box around all parts of a map object, in the object's own space; `None` until the first
+/// part is there.
+#[derive(Component, Default, Debug)]
+pub struct ObjectBounds(Option<Aabb3d>);
 
-/// Hides map-object wrappers whose anchor sits past the cull distance
+impl ObjectBounds {
+    /// Whether every point of an object standing at `place` is farther than `cull` from `eye`.
+    /// The anchor alone does not tell: a wall of the Hotan fortress comes 1,760 closer than its
+    /// own. An anchor that is near enough answers without the box.
+    fn lies_beyond(&self, place: &GlobalTransform, eye: Vec3, cull: f32) -> bool {
+        if place.translation().distance_squared(eye) <= cull * cull {
+            return false;
+        }
+        self.0.is_none_or(|bounds| {
+            // a placement turns and mirrors, so a distance is the same in both spaces
+            let eye = place.affine().inverse().transform_point3a(eye.into());
+            bounds.closest_point(eye).distance_squared(eye) > cull * cull
+        })
+    }
+}
+
+/// Grows the [`ObjectBounds`] of a map object by the parts that came in, and the [`Overhang`] of
+/// its region by the object. Parts come over many frames, as their files load.
+pub fn measure_objects(
+    parts: Query<(Entity, &PartLod), Added<PartLod>>,
+    parents: Query<&ChildOf>,
+    mut objects: Query<(&Transform, &ChildOf, &mut ObjectBounds), Without<CollisionOnly>>,
+    mut regions: Query<&mut Overhang>,
+) {
+    for (part, lod) in &parts {
+        let mut above = parents.iter_ancestors(part);
+        let Some(object) = above.find(|&entity| objects.contains(entity)) else {
+            continue;
+        };
+        let Ok((place, region, mut bounds)) = objects.get_mut(object) else {
+            continue;
+        };
+        bounds.0 = Some(bounds.0.map_or(lod.bounds, |all| all.merge(&lod.bounds)));
+
+        let Ok(mut overhang) = regions.get_mut(region.parent()) else {
+            continue;
+        };
+        let place = place.compute_affine();
+        let center = place.transform_point3a(lod.bounds.center());
+        let half = place.matrix3.abs() * lod.bounds.half_size();
+        let before = overhang.0;
+        overhang
+            .bypass_change_detection()
+            .cover(center - half, center + half);
+        if overhang.0 > before {
+            overhang.set_changed();
+        }
+    }
+}
+
+/// Hides map-object wrappers that stand past the cull distance with every point
 /// (`ViewRange::live_cull`, by default where the fog turns opaque).
 /// The region-root hiding (`terrain::region_visibility`) only covers regions
 /// *entirely* past the fog end — objects in boundary regions, and objects
@@ -46,10 +96,10 @@ const OBJECT_HIDE_MARGIN: f32 = 480.0;
 /// while the camera carries no `DistanceFog` to hide behind.
 pub fn cull_fogged_objects(
     settings: Res<RenderDebugSettings>,
-    view: Res<crate::plugins::map::view_range::ViewRange>,
+    view: Res<ViewRange>,
     cameras: Query<(&Transform, &Camera, Has<DistanceFog>), With<Camera3d>>,
     mut objects: Query<
-        (&GlobalTransform, &mut Visibility),
+        (&GlobalTransform, &ObjectBounds, &mut Visibility),
         (With<MapObject>, Without<CollisionOnly>),
     >,
 ) {
@@ -63,16 +113,13 @@ pub fn cull_fogged_objects(
     else {
         return;
     };
-    let hide_dist = view.live_cull + OBJECT_HIDE_MARGIN;
-    let hide_dist_sq = hide_dist * hide_dist;
 
-    for (global, mut visibility) in &mut objects {
-        let desired =
-            if fog_active && global.translation().distance_squared(camera_pos) > hide_dist_sq {
-                Visibility::Hidden
-            } else {
-                Visibility::Inherited
-            };
+    for (global, bounds, mut visibility) in &mut objects {
+        let desired = if fog_active && bounds.lies_beyond(global, camera_pos, view.live_cull) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         // set_if_neq: an unconditional write would re-propagate visibility
         // through every object's resource subtree each frame.
         visibility.set_if_neq(desired);
@@ -735,6 +782,7 @@ pub fn load_terrain_objects_system(
                                             budget -= 1;
                                             let mut object_entity = parent.spawn((
                                                 transform,
+                                                ObjectBounds::default(),
                                                 if collision_only {
                                                     Visibility::Hidden
                                                 } else {
@@ -1065,6 +1113,69 @@ mod tests {
             assert!(object_details(&index, 9999, &mut unknown).is_none());
         }
         assert_eq!(unknown.0.len(), 1);
+    }
+
+    /// The wall of the Hotan fortress as the film met it: the anchor 3,350 from the eye and the
+    /// nearest stone 1,590, while the fog ended at 2,880.
+    #[test]
+    fn a_wall_stays_until_its_nearest_stone_is_in_the_fog() {
+        let wall = ObjectBounds(Some(Aabb3d::from_min_max(
+            Vec3::new(-1340.0, -636.0, -1760.0),
+            Vec3::new(1740.0, 636.0, 2611.0),
+        )));
+        let at = |z| GlobalTransform::from_xyz(0.0, 0.0, z);
+        assert!(!wall.lies_beyond(&at(3350.0), Vec3::ZERO, 2880.0));
+        assert!(!wall.lies_beyond(&at(4630.0), Vec3::ZERO, 2880.0));
+        assert!(wall.lies_beyond(&at(4650.0), Vec3::ZERO, 2880.0));
+        // turned round, it comes 2,611 closer
+        let turned = Transform::from_xyz(0.0, 0.0, 5480.0)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::PI));
+        assert!(!wall.lies_beyond(&turned.into(), Vec3::ZERO, 2880.0));
+
+        // nothing of it is there yet: the anchor decides
+        let empty = ObjectBounds::default();
+        assert!(empty.lies_beyond(&at(2881.0), Vec3::ZERO, 2880.0));
+        assert!(!empty.lies_beyond(&at(2879.0), Vec3::ZERO, 2880.0));
+    }
+
+    /// The parts of a compound hang one level deeper than those of a single model; both count,
+    /// and the region learns how far the object stands out of it.
+    #[test]
+    fn an_object_grows_by_its_parts_and_its_region_with_it() {
+        let mut app = App::new();
+        app.add_systems(Update, measure_objects);
+        let world = app.world_mut();
+        let region = world.spawn(Terrain(TerrainId::from_x_z(1, 1))).id();
+        let object = world
+            .spawn((
+                Transform::from_xyz(-100.0, 0.0, 900.0),
+                ObjectBounds::default(),
+                ChildOf(region),
+            ))
+            .id();
+        let part = |lo: Vec3, hi: Vec3| PartLod {
+            bounds: Aabb3d::from_min_max(lo, hi),
+            nature: false,
+        };
+        world.spawn((part(Vec3::ZERO, Vec3::splat(50.0)), ChildOf(object)));
+        app.update();
+        assert_eq!(app.world().get::<Overhang>(region), Some(&Overhang(0.0)));
+
+        let world = app.world_mut();
+        let compound_part = world.spawn(ChildOf(object)).id();
+        world.spawn((
+            part(Vec3::splat(-10.0), Vec3::new(400.0, 10.0, 10.0)),
+            ChildOf(compound_part),
+        ));
+        app.update();
+        assert_eq!(
+            app.world().get::<ObjectBounds>(object).unwrap().0,
+            Some(Aabb3d::from_min_max(
+                Vec3::splat(-10.0),
+                Vec3::new(400.0, 50.0, 50.0)
+            ))
+        );
+        assert_eq!(app.world().get::<Overhang>(region), Some(&Overhang(300.0)));
     }
 
     #[derive(Asset, TypePath)]

@@ -68,6 +68,7 @@ pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
 pub mod layout_window;
+pub mod life_edge;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod marked;
@@ -276,6 +277,8 @@ impl Plugin for HudPlugin {
                 head::HeadPlugin,
                 // The row of marks under the minimap.
                 edge_marks::EdgeMarksPlugin,
+                // The red at the edge of the picture while the own life is low.
+                life_edge::LifeEdgePlugin,
                 // What a new player reads of the help book, when it matters.
                 hints::HintsPlugin,
                 // A tip in the system window every minute.

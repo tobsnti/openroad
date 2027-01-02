@@ -51,12 +51,23 @@ hud:
   raise_on_click: true
   # an enlarged picture of the interface keeps its edges
   sharp_pictures: true
+  # the edge of the picture turns red while the own life is low
+  low_life_edge: true
+  # a skill that cannot be used now has another colour on its slot
+  slot_shows_lack: true
+  # the bag says how full it is, and a dot marks what came in
+  bag_news: true
   # an amber warning, told apart from the quest update
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend
   hide_statup_when_empty: true
+  # the bars flash under 30 %
+  low_vitals_caution_percent: 30
   party:
     show_masteries: true
+chat:
+  # a quiet chat window leaves only its lines
+  idle_fade: true
 input:
   # the wheel lets the camera go this far
   camera_farthest: 400.0

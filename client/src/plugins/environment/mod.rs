@@ -52,6 +52,7 @@ use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::{in_playable_world, SceneState};
 use crate::GameState;
 
+mod birds;
 pub mod celestial;
 mod critters;
 pub mod daylight;
@@ -601,6 +602,7 @@ impl Plugin for EnvironmentPlugin {
             .add_message::<WeatherUpdate>()
             .add_plugins((
                 CelestialPlugin,
+                birds::plugin,
                 critters::plugin,
                 daylight::DaylightPlugin,
                 fireworks::FireworksPlugin,

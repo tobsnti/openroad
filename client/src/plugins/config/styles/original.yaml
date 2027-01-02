@@ -53,13 +53,24 @@ hud:
   raise_on_click: false
   # an enlarged picture of the interface is smoothed
   sharp_pictures: false
+  # a low life is told on the panel of the player alone
+  low_life_edge: false
+  # a slot tells only after the press what the skill lacks
+  slot_shows_lack: false
+  # the bag says neither how full it is nor what is new in it
+  bag_news: false
   # the warning toast has the colour of the quest update (255,119,119,251 ARGB)
   toast_original_warning_color: true
   # always drawn, grey without points (Style=0 and a _disable picture)
   hide_statup_when_empty: false
+  # the player switches the warning on in the options [F OpenVSRO, e404152d5]
+  low_vitals_caution_percent: 0
   party:
     # the original's roster has no mastery icons
     show_masteries: false
+chat:
+  # the window of the chat stays; the original has a slider for how clear it is
+  idle_fade: false
 input:
   # where the original's wheel ends [F OpenVSRO, e404152d5]
   camera_farthest: 150.0
