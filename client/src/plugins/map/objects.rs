@@ -251,14 +251,20 @@ impl SroMaterialVariants {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// The always-on rim variant of `material` in `set`.
+    /// The always-on rim variant of `material` in `set`. Models with and
+    /// without an EnvMap entry share sets, so `env_cutout` is part of the key.
     pub fn rim(
         &self,
         sources: &VariantSources,
         set: &Handle<JMXVBMT>,
         material: &str,
+        env_cutout: Option<bool>,
     ) -> Handle<SroRimMaterial> {
-        let key = (set.id(), rim_material_label(material));
+        let mut label = rim_material_label(material);
+        if let Some(cutout) = env_cutout {
+            label.push_str(if cutout { ".env_cutout" } else { ".env" });
+        }
+        let key = (set.id(), label);
         resolve_variant(&mut self.maps().rim, key, sources.asset_server, || {
             // only requested while the rim is configured on
             let settings = sources.defaults.rim?;
@@ -266,7 +272,7 @@ impl SroMaterialVariants {
                 .material_sets
                 .get(set)?
                 .material_with_texture(material)?;
-            Some(mat.to_rim_material(texture.clone(), settings))
+            Some(mat.to_rim_material(texture.clone(), settings, env_cutout))
         })
     }
 
@@ -303,9 +309,9 @@ impl SroMaterialVariants {
         )
     }
 
-    /// What a sheen resource's `material` draws with while metallic sheen is
-    /// off (`graphics.sheen.enabled`): the plain opaque material, see
-    /// `SroMaterialExt::to_unsheened_material`.
+    /// What a sheen resource's `material` draws with when it has no gloss: the
+    /// EnvMap entry names another one, or metallic sheen is off
+    /// (`graphics.sheen.enabled`). See `SroMaterialExt::to_unsheened_material`.
     pub fn unsheened(
         &self,
         sources: &VariantSources,

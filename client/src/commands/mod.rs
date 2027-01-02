@@ -1291,17 +1291,15 @@ impl PreparedMeshGroups {
             let Some((variants, sources)) = variants else {
                 return PartMaterial::Standard(plain(material));
             };
-            // resources with the EnvMap alpha-test flag additionally cut
-            // out exact-zero alpha texels (see SroResource::sheen_alpha_test)
-            let cutout = resource.sheen_alpha_test;
+            let env_cutout = resource.env_cutout();
             if sheen && sources.defaults.sheen_enabled {
+                let cutout = resource.sheen_alpha_test;
                 PartMaterial::Sheen(variants.sheen(sources, material_set, material, cutout))
-            } else if sheen {
-                // Metallic Sheen off: the plain opaque material, never the
-                // default Masked one (the alpha is a sheen mask, not cutout)
+            } else if rim && !sheen {
+                PartMaterial::Rim(variants.rim(sources, material_set, material, env_cutout))
+            } else if let Some(cutout) = env_cutout {
+                // Never the default Masked one: see `SroResource::env_cutout`.
                 PartMaterial::Standard(variants.unsheened(sources, material_set, material, cutout))
-            } else if rim {
-                PartMaterial::Rim(variants.rim(sources, material_set, material))
             } else {
                 PartMaterial::Standard(plain(material))
             }

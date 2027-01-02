@@ -319,8 +319,15 @@ pub fn sheen_probe_textures(asset_server: &AssetServer) -> (Handle<Image>, Handl
 /// material type lives in `sro_formats`, without Bevy.
 pub trait SroMaterialExt {
     /// The always-on rim variant for character-class meshes: the default
-    /// (Masked) material plus the config ambient rim.
-    fn to_rim_material(&self, texture: Handle<Image>, settings: RimSettings) -> SroRimMaterial;
+    /// (Masked) material plus the config ambient rim. `env_cutout` is
+    /// `SroResource::env_cutout`: with an EnvMap entry the base is the one of
+    /// [`Self::to_unsheened_material`].
+    fn to_rim_material(
+        &self,
+        texture: Handle<Image>,
+        settings: RimSettings,
+        env_cutout: Option<bool>,
+    ) -> SroRimMaterial;
 
     /// What a sheen resource draws with when metallic sheen is off: the same
     /// opaque base the sheen variant extends, without the extension. Its
@@ -381,9 +388,17 @@ pub trait SroMaterialExt {
 }
 
 impl SroMaterialExt for SroMaterial {
-    fn to_rim_material(&self, texture: Handle<Image>, settings: RimSettings) -> SroRimMaterial {
+    fn to_rim_material(
+        &self,
+        texture: Handle<Image>,
+        settings: RimSettings,
+        env_cutout: Option<bool>,
+    ) -> SroRimMaterial {
         ExtendedMaterial {
-            base: self.to_standard_material(Some(texture), MaterialVariant::Masked),
+            base: match env_cutout {
+                Some(cutout) => self.to_unsheened_material(texture, cutout),
+                None => self.to_standard_material(Some(texture), MaterialVariant::Masked),
+            },
             extension: RimExtension { settings },
         }
     }
@@ -779,6 +794,22 @@ mod tests {
                 .alpha_mode,
             AlphaMode::Mask(SHEEN_ALPHA_CUTOUT)
         );
+    }
+
+    #[test]
+    fn an_envmap_entry_ends_the_alpha_test_of_a_rimmed_part() {
+        let material = SroMaterial {
+            flag: 0x200,
+            ..default()
+        };
+        let mode = |env_cutout| {
+            let settings = RimSettings::default();
+            let rimmed = material.to_rim_material(Handle::default(), settings, env_cutout);
+            rimmed.base.alpha_mode
+        };
+        assert_eq!(mode(None), AlphaMode::Mask(CUTOUT_ALPHA_CUTOFF));
+        assert_eq!(mode(Some(false)), AlphaMode::Opaque);
+        assert_eq!(mode(Some(true)), AlphaMode::Mask(SHEEN_ALPHA_CUTOUT));
     }
 
     #[test]

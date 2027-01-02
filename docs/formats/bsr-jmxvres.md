@@ -190,6 +190,11 @@ one), not for the glowing trim on the same model. The payload dword at offset **
   the large see-through areas of the degree-7/8 china shields — 28.5% /
   15.3% of their textures), everything above stays opaque sheen.
 - bit 2 clear ⇒ alpha test disabled, fully opaque.
+
+Both hold for every material of the model, also for those that the entry does
+not name [F OpenVSRO, e404152d5]: the test that flag `0x200` of a material asks
+for is off. Only the gloss belongs to the named one. Of 104 models with such a
+part, `avatar_w_sns_2013_hat.bsr` shows it: 83 % of its texels lie below 128.
 - bit 1 (always set) gates the env sphere-map stage setup itself.
 
 No payload field carries a usable per-resource sheen *tint/metallicity*

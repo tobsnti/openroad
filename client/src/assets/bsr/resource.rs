@@ -319,6 +319,13 @@ impl SroResource {
             })
     }
 
+    /// The alpha test of a model with an EnvMap entry, `None` without one. The entry replaces the
+    /// test that the flag of a material asks for, also on the materials it does not name: there
+    /// is none, or with `true` one that cuts out zero alpha [F OpenVSRO, e404152d5].
+    pub fn env_cutout(&self) -> Option<bool> {
+        self.alpha_is_sheen.then_some(self.sheen_alpha_test)
+    }
+
     /// Index into the animation list for the given animation type, taken
     /// from the named animation group (e.g. the equipped weapon's class).
     /// Weapon groups are sparse, so missing types fall back to the
