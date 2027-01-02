@@ -1,12 +1,15 @@
 # What the NPC of a quest hands over once more to who did it: what it paid for it, as the character
-# needs that for another quest. It does so while that one runs (the ~ in quest_takers.tsv), once a
-# day of the world, to who has none left.
+# needs that for another quest. It does so while that one runs (the ~ in quest_takers.tsv) or until
+# it is done (the <), once a day of the world.
 #
 # things: the items, with a / between them, and after a = how many if it is not one.
 # paid: x if the day on which it paid for the quest counts, too, - if that day it hands over more.
 # left, again, full, tomorrow: what it says to who has some left, to hand them over, if the bag has
-#   no room for them and if it did so today, like the texts in quests.tsv.
+#   no room for them and if it did so today, like the texts in quests.tsv. Without the first it
+#   hands over more to who has some left, too.
 #
 # quest	things	paid	left	again	full	tomorrow
 QNO_EU_EASTEU_3	ITEM_QNO_EU_EASTEU_3_02=10	-	11	5>9>10	6	12
 QNO_EU_IVY_2	ITEM_QNO_EU_IVY_2_01=5	x	13	5>11>12	14	16
+QNO_CH_POTION_5	ITEM_QNO_CH_POTION_5_04/ITEM_QNO_CH_POTION_5_05/ITEM_QNO_CH_POTION_5_06	-	-	9	7	10
+QNO_CH_EUROPE_3	ITEM_QNO_CH_EUROPE_3_04/ITEM_QNO_CH_EUROPE_3_05/ITEM_QNO_CH_EUROPE_3_06	-	-	7	5	8

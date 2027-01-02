@@ -54,6 +54,7 @@ pub const LISTS: Lists = Lists {
     times: include_str!("../data/quest_times.tsv"),
     refills: include_str!("../data/quest_refills.tsv"),
     parties: include_str!("../data/quest_parties.tsv"),
+    bets: include_str!("../data/quest_bets.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -70,6 +71,7 @@ pub struct Lists<'a> {
     pub times: &'a str,
     pub refills: &'a str,
     pub parties: &'a str,
+    pub bets: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -106,7 +108,15 @@ pub struct Quest {
     /// The quest that it is for: its NPC gives it only while that one runs, and only then hands
     /// over its [`Refill`].
     pub during: Option<u32>,
+    /// The quests that it is for, too: once a character has done one of them, its NPC gives
+    /// neither it nor its [`Refill`] any more.
+    pub until: BTreeSet<u32>,
+    /// What a character has to have in its bag to be given it: one of each of these items.
+    pub holds: Vec<Vec<u32>>,
     pub refill: Option<Refill>,
+    /// The game that its NPC plays for it. The character never takes such a quest: it is done
+    /// when the game is won.
+    pub bet: Option<Bet>,
     pub limit: Option<Limit>,
     pub places: Option<Places>,
     /// The NPC that gives it.
@@ -133,6 +143,60 @@ pub struct Quest {
     pub items: Vec<Stack>,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
+}
+
+/// A game in the talk with an NPC. The character treats it to drinks, one after the other, until it
+/// has had just as much as it can take, which it does not say. Its texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bet {
+    pub drinks: Vec<Drink>,
+    /// The least that it can take, the most, and the steps between them. That is another one
+    /// each time.
+    pub limit: [u32; 3],
+    /// What it says to the first drink, and to the one after which it has had enough.
+    pub first: String,
+    pub enough: String,
+    /// What it says when it has had too much, which is the end.
+    pub much: String,
+    /// How the character asks for what it came for.
+    pub asks: String,
+    /// What the NPC says to that if it could take more, which is the end, too.
+    pub early: String,
+    /// What it says when the character has it.
+    pub won: String,
+    /// What the player reads then, and when the game is lost.
+    pub told: String,
+    pub lost: String,
+    /// What the NPC wants for it after the drinks: the first of these that the character has.
+    pub prices: Vec<Price>,
+}
+
+/// What the NPC of a [`Bet`] is treated to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drink {
+    pub item: u32,
+    pub worth: u32,
+    /// How the character offers it, and what the NPC says to it after another one.
+    pub offered: String,
+    pub said: String,
+}
+
+/// What the NPC of a [`Bet`] trades for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Price {
+    pub wants: Wants,
+    pub says: String,
+    pub pays: String,
+    pub refuses: String,
+    /// What it says to who does not have as much gold.
+    pub poor: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wants {
+    /// One piece of it.
+    Item(u32),
+    Gold(u64),
 }
 
 /// How long a character has for a quest from when it takes it.
@@ -398,7 +462,8 @@ pub struct Supply {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refill {
     pub supply: Supply,
-    /// What it says to who has some of it left.
+    /// What it says to who has some of it left. If it has no words for that, it hands over more
+    /// all the same.
     pub left: Speech,
     /// Whether the day on which it paid for the quest counts for [`Supply::tomorrow`].
     pub paid: bool,

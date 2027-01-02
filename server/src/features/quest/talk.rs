@@ -6,7 +6,7 @@
 //! function and nothing has to be kept between them.
 
 use super::journal::{self, Journal, Journals};
-use super::{hours, quest, reward, text, trial, turns, visit};
+use super::{bet, hours, quest, reward, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
@@ -59,10 +59,10 @@ pub(super) enum Left {
 }
 
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
-/// anything. It gives a quest to who has the level for it, is of its country and wears its
-/// suit, and can do it again or for the first time, once those that come before are done. A
-/// trial needs its world, too, and some quests are only given in a part of the day. Without what
-/// it is to be brought it has nothing to say.
+/// anything. It gives a quest to who has the level for it, is of its country, wears its suit and
+/// has what it wants to see, and can do it again or for the first time, once those that come before
+/// are done. A trial needs its world, too, and some quests are only given in a part of the day.
+/// Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
@@ -77,6 +77,9 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let runs = |id: &u32| journal.is_some_and(|journal| journal.taken.contains_key(id));
         let during = quest.during.iter().all(runs);
         let next = next && during && quest.instead.iter().all(lost);
+        let next = next && quest.until.iter().all(|id| times(*id) == 0);
+        let holds = |one: &Vec<u32>| one.iter().any(|item| journal::pieces(bag, *item) > 0);
+        let next = next && quest.holds.iter().all(holds);
         let country = world.refdata().country(character.ref_id);
         let fits = character.level >= quest.from && [None, country].contains(&quest.country);
         let worn = worn_suit(world.refdata(), character);
@@ -171,8 +174,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
 fn more(world: &World, journal: &Journal, bag: &[Item], quest: &Quest) -> Option<Matter> {
     let refill = quest.refill.as_ref()?;
     let runs = quest.during.iter().all(|id| journal.taken.contains_key(id));
+    let runs = runs && quest.until.iter().all(|id| journal.times(*id) == 0);
     let mut things = refill.supply.things.iter();
     let left = things.any(|(item, _)| journal::pieces(bag, *item) > 0);
+    let left = left && !refill.left.is_empty();
     let today = journal.refilled.get(&quest.id) == Some(&journal::today(world));
     (runs && journal.times(quest.id) > 0).then_some(match today {
         _ if left => Matter::Stocked,
@@ -201,7 +206,7 @@ fn topics(world: &World, uid: u32, npc: u32) -> Vec<Entry> {
 
 /// What the first page of a talk adds to the number of its quest, the second twice and
 /// so on. The numbers of the user's quests end long before it.
-const PAGE: u32 = 1 << 24;
+pub(super) const PAGE: u32 = 1 << 24;
 
 /// The character asks for a quest, or answers what the NPC said of it: `about` is the
 /// number of the quest and how many answers there were before ([`PAGE`]).
@@ -211,6 +216,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
         return talk::dismiss(world, uid);
     };
     let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
+    let plays = quest.bet.is_some();
     let enter = quest.trial().and_then(|(_, trial)| trial.enter.clone());
     let speech = speech(quest, matter, room);
     let said = |at: usize| speech.get(at).cloned();
@@ -225,6 +231,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
         return say(world, uid, words, answers);
     }
     let entries = match matter {
+        Matter::Offer { .. } if plays => return bet::begin(world, uid, id, words),
         Matter::Offer { .. } => {
             let first = match journal::full(world, uid) {
                 true => Entry::new("SN_TALK_COMMON_MAXQUEST", deny, id),
