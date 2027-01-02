@@ -66,9 +66,6 @@ pub enum TalkOption {
     MagicOption,
 }
 
-/// The world that all characters share. A dungeon, a fight and the like have one of their own.
-const SHARED_WORLD: u32 = 0x0001_0001;
-
 /// The NPCs with nothing to say, like a flagpole or a key in a fight of two teams: those that have
 /// no options, in a world of its own. No window opens for them, and what a click on one does is up
 /// to the server [F OpenVSRO, e404152d5: `CIF_NPCTalk::FinishMenu`].
@@ -81,10 +78,8 @@ pub struct MuteNpcs<'w, 's> {
 impl MuteNpcs<'_, '_> {
     pub fn contains(&self, npc: Entity) -> bool {
         let has_none = |options: &NpcTalkOptions| options.0.is_empty();
-        let info = self.player.single().ok();
-        let extras = info.and_then(|info| info.extras.as_ref());
         self.options.get(npc).is_ok_and(has_none)
-            && extras.is_some_and(|extras| extras.world != SHARED_WORLD)
+            && self.player.single().is_ok_and(CharacterInfo::in_own_world)
     }
 }
 

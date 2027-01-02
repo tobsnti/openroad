@@ -25,6 +25,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::quest::clock::TimeLeft;
 use crate::plugins::hud::quest::model::{
     quest_detail, row_title, ObjectiveLine, QuestJournal, QuestTab, QuestWindowState,
 };
@@ -259,6 +260,7 @@ pub fn refresh_quest_board(
                 }
                 for id in &ids {
                     let selected = state.selected == Some(*id);
+                    let gap = Val::Px(4.0 * s);
                     list.spawn((
                         QuestRow(*id),
                         Button,
@@ -267,8 +269,10 @@ pub fn refresh_quest_board(
                             width: Val::Percent(100.0),
                             min_height: Val::Px(ROW_H * s),
                             flex_shrink: 0.0,
+                            justify_content: JustifyContent::SpaceBetween,
                             align_items: AlignItems::Center,
-                            padding: UiRect::horizontal(Val::Px(4.0 * s)),
+                            column_gap: gap,
+                            padding: UiRect::horizontal(gap),
                             border: UiRect::all(Val::Px(1.0)),
                             ..default()
                         },
@@ -294,6 +298,13 @@ pub fn refresh_quest_board(
                     )
                     .with_children(|row| {
                         row.spawn(text(row_title(&journal, table, lookup, *id), Color::WHITE));
+                        // a long title breaks its line, the clock never does
+                        let whole = Node {
+                            flex_shrink: 0.0,
+                            ..default()
+                        };
+                        let clock = text(String::new(), Color::WHITE);
+                        row.spawn((TimeLeft(*id), clock, whole));
                     });
                 }
             });

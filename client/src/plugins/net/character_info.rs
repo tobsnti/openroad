@@ -16,6 +16,9 @@ use crate::plugins::foes::WornSuit;
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::player::Player;
 
+/// The world that all characters share. A dungeon, a fight and the like have one of their own.
+const SHARED_WORLD: u32 = 0x0001_0001;
+
 /// The character record the server sent for this entity. Sections the parser
 /// could not extract stay `None`/empty (see `packets::agent::character_data`).
 #[derive(Component, Clone, Debug, Default)]
@@ -47,6 +50,12 @@ impl CharacterInfo {
     /// has now counts as well.
     pub fn highest_level(&self, level: u8) -> u8 {
         self.stats.map_or(level, |stats| stats.max_level.max(level))
+    }
+
+    /// Whether it is not in the world that all characters share.
+    pub fn in_own_world(&self) -> bool {
+        let extras = self.extras.as_ref();
+        extras.is_some_and(|extras| extras.world != SHARED_WORLD)
     }
 }
 
