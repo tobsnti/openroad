@@ -5,11 +5,14 @@ times a second on one thread ([`server/src/tick.rs`](../server/src/tick.rs)), so
 33.3 ms.
 
 In short, by the numbers below: each listener takes 1 000 connections. With more allowed, it is
-the fights that fill the step, not the connections. In a world where 60 of 100 players hunt, one
-step in a hundred is too long from about 1 700 players, and the mean step is too long from about
-5 400. 3 000 connected players who only stand and walk take less than 5 ms of any step.
+the fights that fill the step, not the connections. Connected and in the full world, 1 000 players
+who hunt take 3 ms of a step, and 3 000 who stand, walk and talk take 2. With 3 000 players of whom
+1 800 hunt, measured without the network, the mean step takes 13 ms, and one in a hundred takes 20
+to 25: that fits. How many more would fit has not been measured since the fights became cheaper.
 
 ## The step without the network
+
+The first table is from before the fights became cheaper; what that changed follows below it.
 
 Measured on 2027-01-01 with the example `step_times`
 ([`server/examples/step_times/`](../server/examples/step_times/main.rs)) on the server code of
@@ -52,7 +55,60 @@ What costs the most at 5 000 players:
 | incoming packets | 1.9 ms | 6 % |
 | sight | 0.9 ms | 3 % |
 
+### What a fight costs before and after
+
+Since 2027-01-02 the server keeps what the worn items and the passive skills of a character add up
+to, instead of adding them up on each call, and reads the row of a skill once instead of in each
+step. The same example, in the same flat world and on the same machine, with each commit in turn in
+two rounds (89f654e76 before, 192fcbb53 after; the numbers of both rounds):
+
+| Players | Of them hunt | | Mean | p99 | Longest |
+|---:|---:|---|---:|---:|---:|
+| 1 000 | 600 | before | 7.4 / 9.2 ms | 11.8 / 15.0 ms | 15.8 / 17.0 ms |
+| 1 000 | 600 | after | 4.2 / 4.3 ms | 5.9 / 6.1 ms | 12.6 / 7.3 ms |
+| 3 000 | 1 800 | before | 23.2 / 18.2 ms | 35.8 / 25.1 ms | 43.4 / 33.9 ms |
+| 3 000 | 1 800 | after | 12.8 / 13.2 ms | 20.4 / 24.6 ms | 24.5 / 31.6 ms |
+
+The machine was not equally busy in all of these runs. The walk of the monsters is the same work in
+each of them, so it shows how busy it was. Divided by it, a step costs 40 % less with 3 000 players
+and 23 % less with 1 000. At 3 000 players the attacks now take 18 % of the step, what the monsters
+decide 18 %, the walk of the monsters 17 %, buffs 12 % and parties 6 %.
+
 ## With connections
+
+### In the full world
+
+Measured on 2027-01-02 with the bots of [`tools/swarm`](../tools/swarm/README.md) on the server code
+of c9abba943, a release build. The world is built from the user's own data, with its ground and its
+walls. It holds 10 700 monsters at the start and about 51 000 once the nests are full. Each bot logs
+in through the real protocol and has a connection of its own. Server and bots ran on the same
+machine, an Apple M4 (10 cores, 16 GiB, macOS 27.2.1). One run each, two minutes long after all bots
+were in the world.
+
+- **Hunting** (scene `jagdgruppe`): parties of four on the meadow south of Jangan, four players to a
+  square of the server's sight, level 20 with armour, sword and shield. They strike the monsters
+  around them until these have brought everybody experience, and share what falls.
+- **Spread out** (scene `verteilt`): two players to a square, around the market place of Jangan.
+  They stand, walk, sit, talk and play emotes.
+
+| Scene | Players | Median | p99 | Longest | Memory | CPU | To each player | Log-in, median / p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Hunting | 100 | 0.42 ms | 1.27 ms | 3.52 ms | 476 MiB | 7 % | 172 B/s | 12 / 15 ms |
+| Hunting | 400 | 0.79 ms | 1.47 ms | 5.08 ms | 527 MiB | 12 % | 238 B/s | 12 / 28 ms |
+| Hunting | 1 000 | 3.21 ms | 4.52 ms | 27.50 ms | 602 MiB | 36 % | 283 B/s | 12 / 52 ms |
+| Spread out | 1 000 | 0.94 ms | 2.81 ms | 11.47 ms | 533 MiB | 14 % | 245 B/s | 13 / 842 ms |
+| Spread out | 2 000 | 1.61 ms | 3.65 ms | 374.50 ms | 532 MiB | 27 % | 276 B/s | 13 / 43 ms |
+| Spread out | 3 000 | 2.13 ms | 4.65 ms | 11.71 ms | 591 MiB | 43 % | 267 B/s | 13 / 53 ms |
+
+How each number is taken stands below the tables of the next section. No log-in failed and no
+connection was turned away.
+
+- One step of the run with 2 000 players took 374.5 ms. In those seconds the machine gave the server
+  3 % of a core instead of 27 %, so it was not the server that was slow.
+- While they hunt, the swarm asks the server once a second for all monsters, at its admin socket.
+  No player does that, and it makes single steps longer.
+
+### In an empty world
 
 Measured on 2027-01-01 with the bots of [`tools/swarm`](../tools/swarm/README.md) on the server code
 of c3b9ebd44, a release build. Each bot logs in through the real protocol and has a connection of
@@ -107,8 +163,9 @@ monsters at the start, about 50 000 when the nests were full; no walls either):
 | `akademie`: an academy | 8 | full | 0.28 ms | 0.60 ms | 1.00 ms | 313 MiB |
 
 In `gilde` and `akademie` some steps of the bots were refused and the scenes did not run to their
-end, so those two rows cover only a part of them. In `karawane`, two minutes long, no trader had
-sold its load by the end.
+end, so those two rows cover only a part of them. Since 2027-01-02 both run to their end, with a p99
+of 0.43 and 0.45 ms and a longest step of 0.96 and 1.14 ms. In `karawane`, two minutes long, no
+trader had sold its load by the end.
 
 ## Connection limits
 
