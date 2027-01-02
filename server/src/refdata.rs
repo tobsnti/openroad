@@ -1237,13 +1237,9 @@ impl RefData {
         self.mounts
             .extend(read(|row| row.cos_kind().is_some_and(CosKind::is_rideable)));
         self.companions.extend(read(|row| {
+            let of_its_own = [CosKind::GrowthPet, CosKind::GrabPet, CosKind::Transport];
             let kind = row.cos_kind();
-            matches!(
-                kind,
-                Some(
-                    CosKind::GrowthPet | CosKind::GrabPet | CosKind::Transport | CosKind::Captured
-                )
-            )
+            kind.is_some_and(|kind| of_its_own.contains(&kind) || kind.is_of_a_quest())
         }));
         self.characters.0.extend(rows);
         Ok(())
@@ -2220,9 +2216,9 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
-    /// The companion `ref_id` and its kind: a transport, a growth pet, a grab pet or a caught
-    /// monster (characterdata type ids 1/2/3/2 to 1/2/3/4 and 1/2/3/6). `None` for any other model
-    /// and for a row without HP.
+    /// The companion `ref_id` and its kind: a transport, a growth pet, a grab pet or who goes along
+    /// for a quest (characterdata type ids 1/2/3/2 to 1/2/3/4 and 1/2/3/6 to 1/2/3/8). `None` for
+    /// any other model and for a row without HP.
     pub fn companion(&self, ref_id: u32) -> Option<(CosKind, MonsterRef)> {
         let data = *self.companions.get(&ref_id)?;
         Some((self.row(ref_id)?.cos_kind()?, data))
@@ -3215,6 +3211,22 @@ mod tests {
         let kind = data.companion(2197).map(|(kind, _)| kind);
         assert_eq!(kind, Some(CosKind::Transport));
         assert_eq!(data.mount_named("COS_P_WOLF_001"), None);
+    }
+
+    /// Whoever goes along for a quest is a companion: what somebody caught, who follows, and who
+    /// fights, too. A mercenary is none.
+    #[test]
+    fn who_goes_along_for_a_quest_is_a_companion() {
+        let mut data = RefData::default();
+        for (id, kind) in [("5", "5"), ("6", "6"), ("7", "7"), ("8", "8")] {
+            let tid = [(9, "1"), (10, "2"), (11, "3"), (12, kind)];
+            let values = [&[(1, id), (2, "COS"), (59, "983")][..], &tid].concat();
+            data.add_characters(&row(100, &values)).unwrap();
+        }
+        let kinds = [5, 6, 7, 8].map(|id| data.companion(id).map(|(kind, _)| kind));
+        let [caught, follows, fights] =
+            [CosKind::Captured, CosKind::Follower, CosKind::Assaulter].map(Some);
+        assert_eq!(kinds, [None, caught, follows, fights]);
     }
 
     /// The speeds of the bench characters' model come from the user's table.

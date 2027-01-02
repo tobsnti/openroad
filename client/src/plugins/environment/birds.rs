@@ -10,7 +10,7 @@
 //! no skeleton and no picture.
 
 use std::f32::consts::TAU;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -31,8 +31,11 @@ use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
 /// How far from the player the middle of their circle turns up, and how far away it is left.
-const COMES: f32 = 250.0;
-const LEAVES: f32 = 650.0;
+const COMES: f32 = 650.0;
+const LEAVES: f32 = 950.0;
+/// How far to one side of the player they pass. Right above nobody sees them: the camera looks
+/// down, and only what is far enough away stands low enough in its sky.
+const ASIDE: Range<f32> = 150.0..350.0;
 /// How fast that middle moves on.
 const DRIFT: f32 = 8.0;
 /// Seconds without birds after some have left.
@@ -66,7 +69,7 @@ static FLOCK: Kind = Kind {
     count: 5..=9,
     span: 18.0,
     radius: 90.0,
-    height: 140.0,
+    height: 120.0,
     speed: 50.0,
     beats: 2.8,
     busy: 0.4,
@@ -77,7 +80,7 @@ static OVER_SAND: Kind = Kind {
     count: 1..=2,
     span: 36.0,
     radius: 130.0,
-    height: 170.0,
+    height: 130.0,
     speed: 40.0,
     beats: 1.0,
     busy: -0.6,
@@ -113,7 +116,8 @@ impl Flock {
     /// It comes up on one side of the player at `focus` and passes by.
     fn new(kind: &'static Kind, focus: Vec3, chance: &mut impl Rng) -> Self {
         let drift = Vec2::from_angle(chance.random_range(0.0..TAU));
-        let aside = drift.perp() * chance.random_range(-100.0..100.0);
+        let side = if chance.random_bool(0.5) { 1.0 } else { -1.0 };
+        let aside = drift.perp() * side * chance.random_range(ASIDE);
         let from = aside - drift * COMES;
         let count = chance.random_range(kind.count.clone());
         let birds = (0..count).map(|_| Bird {
@@ -359,7 +363,9 @@ mod tests {
     use crate::plugins::nav::ground::tests::spawn_ground;
     use crate::plugins::presence::Presence;
 
-    const HERE: Vec3 = Vec3::new(-500.0, 0.0, 500.0);
+    const HERE: Vec3 = Vec3::new(-100.0, 0.0, 500.0);
+    /// On the same ground, and too far away for any flock that came up around [`HERE`].
+    const THERE: Vec3 = Vec3::new(-1800.0, 0.0, 500.0);
 
     /// The world at `t` on ground of one sort, after ten seconds of it.
     fn lived(ground: TileType, t: f32) -> App {
@@ -451,12 +457,12 @@ mod tests {
             .world_mut()
             .query_filtered::<&mut GlobalTransform, With<Player>>();
         let mut player = players.single_mut(app.world_mut()).unwrap();
-        *player = GlobalTransform::from_translation(HERE - Vec3::X * 2.0 * LEAVES);
+        *player = GlobalTransform::from_translation(THERE);
         pass(&mut app, 2.0 * FADE);
         assert!(flock(&mut app).is_none());
         pass(&mut app, *BREAK.end());
         let flock = flock(&mut app).unwrap();
-        assert!((flock.middle.x - HERE.x + 2.0 * LEAVES).abs() < LEAVES);
+        assert!((flock.middle - THERE).xz().length() < LEAVES);
     }
 
     #[test]
