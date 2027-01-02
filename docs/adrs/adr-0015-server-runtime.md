@@ -74,8 +74,8 @@ One thread steps the world, and the registrar is the only way in. These parts ca
   ([`runtime.rs`](../../server/src/runtime.rs)), and 4,096 for the client
   ([`outbox.rs`](../../server/src/outbox.rs)), because a single step can send very many. Who passes
   one of them is cut off.
-- **The ticket can be used once, and that is all** (decision 5). It is bound to no address and does
-  not run out.
+- **The ticket is bound to no address** (decision 5), only to the name of the account. It can be used
+  once and runs out after 30 s ([`ticket.rs`](../../server/src/ticket.rs)).
 - **The settings come from the environment** (decision 5). One that is needed and missing ends the
   start with a message. There is no `--config`. The head of [`main.rs`](../../server/src/main.rs)
   lists them.

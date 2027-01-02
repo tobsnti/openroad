@@ -139,7 +139,7 @@ name = "felder_in_welt"
 gruppe = "server"
 glob = "server/src/world.rs"
 regex = '^    (?:pub(?:\([a-z]+\))? )?[a-z_]+: .+,$'
-grenze = 36
+grenze = 34
 ziel = 40
 herkunft = "64 at the first count; ADR 0015 Nr. 3"
 pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }

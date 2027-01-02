@@ -72,8 +72,8 @@ sequenceDiagram
   How a frame is built says [`net-framing.md`](../net-framing.md).
 - The password is checked on a thread for logins, so that its hash does not hold up the world
   (`server/src/gateway.rs`, `LOGINS` in `server/src/runtime.rs`).
-- A ticket is good for one login under the name it was given for. An account is in the world once
-  (`server/src/features/login/ticket.rs`).
+- A ticket is good for 30 s, for one login under the name it was given for (`server/src/ticket.rs`).
+  An account is in the world once (`server/src/features/login/ticket.rs`).
 - On the client all of this is in `client/src/scenes/intro_v2/net.rs`.
 
 Then the player picks a character:
