@@ -19,6 +19,7 @@ use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
 use server::grant_exp;
+use server::output::say;
 use server::persist::rows::{Change, Row, Table, Value};
 use server::persist::{PATIENCE, STORE_FAILED};
 use server::runtime::{
@@ -704,6 +705,9 @@ fn a_hundred_clients_run_on_the_threads_of_none() {
 fn the_server_with_a_hundred_clients() {
     if std::env::var_os(CHILD).is_some() {
         let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
+        // The first line of the log starts the thread that writes them all. One comes with the
+        // hundredth client, for its address may have no more.
+        say("a hundred clients come".to_owned());
         let before = threads();
         let connect = |_| {
             let mut client = Wire::connect(server.agent);

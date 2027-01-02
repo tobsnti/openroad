@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::lobby::tables::{Deletion, Lobby};
-use crate::features::testing::{join, log_in, steps, ticket};
+use crate::features::testing::{join, log_in, steps};
 use crate::store::AccountId;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::Phase;
@@ -105,9 +105,9 @@ fn who_comes_in_time_keeps_his_character() {
     ask(&mut world, s, &named(3, "Hero"));
     age(&mut world, 1, SEVEN_DAYS);
     world.disconnect(s);
-    let ticket = ticket(&mut world, "Hero");
     let disk = world.take_store();
     steps(&mut world, MINUTE);
+    let ticket = world.admit(AccountId(1), "Hero").unwrap();
     let s = log_in(&mut world, ticket, "Hero");
     for order in world.take_orders() {
         if let Some(answer) = order.run(&*disk).unwrap() {

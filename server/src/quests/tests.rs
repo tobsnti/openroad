@@ -10,6 +10,7 @@ use super::*;
 use crate::features::testing::row;
 use crate::nest::NEST_FILES;
 use crate::refdata::RefData;
+use crate::trigger::Deed;
 use crate::tsv;
 
 const WEASELS: &str = "QNO_CH_SOLDIER_EA1_1";
@@ -980,7 +981,16 @@ fn a_quest_is_what_its_texts_say() {
 fn the_users_quests_can_be_given() {
     let dir = PathBuf::from(std::env::var("OPENROAD_TEXTDATA_DIR").unwrap());
     let data = RefData::load(&dir).unwrap();
-    let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
+    // Some monsters are only in worlds of which there are copies.
+    let copied = data.worlds.values().flat_map(|world| &world.nests);
+    let nests: Vec<_> = data.nests.iter().chain(copied).collect();
+    let placed = |model: &u32| nests.iter().any(|nest| nest.ref_id == *model);
+    // Others come up when something happens in such a world.
+    let sent = |model: &u32| {
+        let triggers = data.triggers.values().flatten();
+        let mut deeds = triggers.flat_map(|trigger| &trigger.deeds);
+        deeds.any(|deed| matches!(deed, Deed::Send { ref_id, .. } if ref_id == model))
+    };
 
     let quests = data.quests();
     let champions = dir.join(NEST_FILES[0]).exists();
@@ -1012,6 +1022,14 @@ fn the_users_quests_can_be_given() {
             placed(&quest.npc) && placed(&quest.payer),
             "{code} has no NPC"
         );
+        // A tool can call monsters that nobody meets elsewhere, and so can a captive.
+        let called = |monster: &u32| {
+            quest.tools().any(|tool| {
+                let guard = tool.captive.as_ref().and_then(|captive| captive.guard);
+                let mut calls = tool.calls.iter().map(|(called, _)| *called).chain(guard);
+                calls.any(|called| called == *monster)
+            })
+        };
         for goal in &quest.goals {
             for tool in goal.tools().filter(|tool| tool.monsters.is_empty()) {
                 let made = goal.first.iter().any(|first| first.piece == tool.item);
@@ -1019,6 +1037,12 @@ fn the_users_quests_can_be_given() {
             }
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
+                // What nobody drops is from another quest.
+                Task::Gather { monsters, item } if monsters.is_empty() => {
+                    let mut paid = quests.iter().flat_map(|quest| &quest.items);
+                    assert!(paid.any(|(paid, _)| paid == item), "{code} has no item");
+                    continue;
+                }
                 Task::Gather { monsters, .. } => (monsters, 0),
                 Task::Slay { .. } | Task::Collection(_) => continue,
                 Task::Visit(visit) => {
@@ -1039,9 +1063,9 @@ fn the_users_quests_can_be_given() {
                     continue;
                 }
             };
-            assert!(monsters.iter().any(placed), "{code} has no monsters");
-            let nests = data.nests.iter();
-            let mut nests = nests.filter(|nest| monsters.contains(&nest.ref_id));
+            let comes = |monster: &u32| placed(monster) || sent(monster) || called(monster);
+            assert!(monsters.iter().any(comes), "{code} has no monsters");
+            let mut nests = nests.iter().filter(|nest| monsters.contains(&nest.ref_id));
             let special = nests.any(|nest| nest.champions.is_some_and(|(share, _)| share > 0));
             assert!(special || rarity == 0, "{code} has no champions");
             let row = goal.item().and_then(|item| data.item(item));
@@ -2066,6 +2090,8 @@ fn a_text_says_how_often_a_quest_can_be_done() {
     for (text, often) in [
         ("Available Once", Some(1)),
         ("Available Once. Link (2 Quests)", Some(1)),
+        ("Available once", Some(1)),
+        ("Repetition available. Link (2 Quests)", Some(1)),
         ("Available 1 Time Only", Some(1)),
         ("1 time only. Connective (Higher Zenith)", Some(1)),
         ("Available 3 Times", Some(3)),

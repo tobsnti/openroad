@@ -97,6 +97,7 @@ mod tests {
     use std::time::Duration;
 
     use bevy::shader::ShaderLoader;
+    use bevy::ui_render::ui_texture_slice_pipeline::UiTextureSlicerPlugin;
     use bevy::ui_render::UiRenderPlugin;
 
     use super::*;
@@ -134,7 +135,8 @@ mod tests {
         .init_asset::<Shader>()
         .init_asset_loader::<ShaderLoader>()
         .insert_resource(config)
-        .add_plugins((UiRenderPlugin, SharpPicturesPlugin));
+        // `UiRenderPlugin` adds the slicer itself, but only where there is a renderer
+        .add_plugins((UiRenderPlugin, UiTextureSlicerPlugin, SharpPicturesPlugin));
         for _ in 0..1000 {
             app.update();
             if sources(&app).is_some() {
