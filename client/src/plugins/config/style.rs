@@ -200,6 +200,8 @@ mod tests {
             assert!(config.hud.sharp_pictures, "{name}");
             assert!(config.hud.low_life_edge, "{name}");
             assert!(config.hud.slot_shows_lack, "{name}");
+            assert!(config.chat.idle_fade, "{name}");
+            assert_eq!(config.hud.low_vitals_caution_percent, 30, "{name}");
             assert!(!config.hud.toast_original_warning_color, "{name}");
             assert!(config.hud.hide_statup_when_empty, "{name}");
             assert!(config.hud.party.show_masteries, "{name}");
@@ -284,6 +286,8 @@ mod tests {
         assert!(!config.hud.sharp_pictures);
         assert!(!config.hud.low_life_edge);
         assert!(!config.hud.slot_shows_lack);
+        assert!(!config.chat.idle_fade);
+        assert_eq!(config.hud.low_vitals_caution_percent, 0);
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);

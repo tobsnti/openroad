@@ -147,9 +147,7 @@ const GUTTER_W: f32 = 16.0;
 const WHEEL_STEP: f32 = 36.0;
 const ARROW_STEP: f32 = 54.0;
 
-/// Idle fade: the whole window fades out after this long without activity and
-/// reappears on any chat activity (new line, Enter, clicks). Opt-in via
-/// `chat.idle_fade`; the original has no idle fade at all.
+/// Idle fade (`chat.idle_fade`): after so long without activity the window fades.
 const FADE_AFTER_SECS: f32 = 10.0;
 const FADE_DURATION_SECS: f32 = 1.5;
 
@@ -1267,9 +1265,11 @@ pub fn apply_chat_window_mode(
 /// every `ImageNode`/`TextColor` (all chat art uses alpha-1 tints, so setting
 /// the alpha directly is lossless); [`ChatMessageRow`] texts are exempt.
 ///
-/// **Not original behaviour** — the v1.188 client fades nothing on idle and
-/// offers a manual transparency slider instead, so this runs only when
-/// `chat.idle_fade` is set.
+/// Faded, it takes no click from the world: its ground never blocks one
+/// (`wire_chat`), and the pointer over one of its buttons brings it back first.
+///
+/// The original fades nothing on idle and has a transparency slider instead, so
+/// this is behind `chat.idle_fade`.
 #[allow(clippy::too_many_arguments)]
 pub fn fade_chat_window(
     config: Res<ClientConfig>,
@@ -1283,21 +1283,19 @@ pub fn fade_chat_window(
     mut last_activity: Local<f64>,
     mut applied: Local<Option<f32>>,
 ) {
-    if !config.chat.idle_fade {
-        return;
-    }
     let now = time.elapsed_secs_f64();
     let hovered = roots.iter().any(|(_, hovered)| hovered.get());
     if hovered || history.is_changed() || state.is_changed() || *last_activity == 0.0 {
         *last_activity = now;
     }
     let idle = (now - *last_activity) as f32;
-    let alpha = if state.input_open || idle <= FADE_AFTER_SECS {
+    let alpha = if !config.chat.idle_fade || state.input_open || idle <= FADE_AFTER_SECS {
         1.0
     } else {
         (1.0 - (idle - FADE_AFTER_SECS) / FADE_DURATION_SECS).clamp(0.0, 1.0)
     };
-    if *applied == Some(alpha) {
+    // a new window is fully there
+    if applied.unwrap_or(1.0) == alpha {
         return;
     }
     *applied = Some(alpha);
@@ -1454,5 +1452,75 @@ mod tests {
         assert_eq!(small - 28.0 - (large - 371.0), 83.0);
         assert_eq!(small - 36.0 - (large - 344.0), 3.0 * GUTTER_W);
         assert_eq!(DESIGN_H - UNDERBAR_TOP, 84.0);
+    }
+
+    /// A quiet chat fades but for its lines. The pointer, the open input, a new line and the key
+    /// switched off each bring it back in one frame.
+    #[test]
+    fn a_quiet_chat_fades_and_comes_back_at_once() {
+        use crate::plugins::hud::window_smoke::hud_app;
+
+        let config = hud_app().world_mut().remove_resource::<ClientConfig>();
+        let config = config.expect("the HUD has the config");
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ChatHistory>()
+            .init_resource::<ChatState>()
+            .insert_resource(config)
+            .add_systems(Update, fade_chat_window);
+        app.world_mut()
+            .resource_mut::<ClientConfig>()
+            .chat
+            .idle_fade = true;
+        let root = ChatRoot {
+            large: 1.0,
+            small: 1.0,
+            folded: 1.0,
+        };
+        let root = app.world_mut().spawn((root, Hovered(false))).id();
+        let frame = (ImageNode::default(), ChildOf(root));
+        let frame = app.world_mut().spawn(frame).id();
+        let line = (ChatMessageRow, TextColor::WHITE, ChildOf(root));
+        let line = app.world_mut().spawn(line).id();
+        let mut after = |secs: f32, change: &dyn Fn(&mut World)| {
+            let world = app.world_mut();
+            change(world);
+            let step = std::time::Duration::from_secs_f32(secs);
+            world.resource_mut::<Time>().advance_by(step);
+            app.update();
+            let world = app.world();
+            let line = world.get::<TextColor>(line).unwrap().0.alpha();
+            assert_eq!(line, 1.0, "the lines stay");
+            world.get::<ImageNode>(frame).unwrap().color.alpha()
+        };
+        let hover = |on| {
+            move |world: &mut World| {
+                world.entity_mut(root).insert(Hovered(on));
+            }
+        };
+        let input = |on| {
+            move |world: &mut World| {
+                world.resource_mut::<ChatState>().input_open = on;
+            }
+        };
+        let quiet = FADE_AFTER_SECS + FADE_DURATION_SECS + 1.0;
+        let nothing = |_: &mut World| {};
+
+        assert_eq!(after(1.0, &nothing), 1.0);
+        assert_eq!(after(FADE_AFTER_SECS - 1.0, &nothing), 1.0);
+        assert_eq!(after(quiet, &nothing), 0.0);
+        assert_eq!(after(0.1, &hover(true)), 1.0);
+        assert_eq!(after(quiet, &hover(false)), 0.0);
+        assert_eq!(after(0.1, &input(true)), 1.0);
+        assert_eq!(after(quiet, &nothing), 1.0, "while somebody types");
+        assert_eq!(after(0.1, &input(false)), 1.0);
+        assert_eq!(after(quiet, &nothing), 0.0);
+        let told = |world: &mut World| world.resource_mut::<ChatHistory>().set_changed();
+        assert_eq!(after(0.1, &told), 1.0);
+        assert_eq!(after(quiet, &nothing), 0.0);
+        let off = |world: &mut World| {
+            world.resource_mut::<ClientConfig>().chat.idle_fade = false;
+        };
+        assert_eq!(after(0.1, &off), 1.0);
     }
 }
