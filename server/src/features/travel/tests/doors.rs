@@ -37,7 +37,7 @@ fn data() -> RefData {
         let door = [(0, "1"), (1, id), (2, name), (3, "OBJECT"), (9, &name[4..])];
         row(14, &door)
     });
-    refdata.add_doors(&doors.concat()).unwrap();
+    refdata.add_doors(&doors.join("\n")).unwrap();
     for (region, land) in [(REGION, "GOD_TOGUI"), (REGION + 1, "GOD_WRECK_IN")] {
         let region = format!("{region}\t0\t0\t{land}\tx\t1\t1\t-1\n");
         refdata.add_regions(&region).unwrap();
