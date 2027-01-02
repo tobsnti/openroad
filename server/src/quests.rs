@@ -427,6 +427,20 @@ pub struct Trial {
     /// Who goes with the character, if somebody does.
     pub escort: Option<Escort>,
     pub then: Then,
+    /// The trials that come after it, one by one, before the goal is reached: each has another foe.
+    /// One of the same world goes on in the same copy, and if it has no time of its own (`lasts`),
+    /// it has what the one before left.
+    pub next: Vec<Trial>,
+}
+
+impl Trial {
+    /// The trial that comes after so many others, or itself after none.
+    pub fn after(&self, others: usize) -> Option<&Trial> {
+        match others.checked_sub(1) {
+            Some(before) => self.next.get(before),
+            None => Some(self),
+        }
+    }
 }
 
 /// What comes after a trial that is passed.
@@ -466,25 +480,33 @@ pub struct Escort {
     pub out: Option<Position>,
 }
 
-/// How a party gets into a trial: its leader uses an item, and the others are asked whether they
-/// come along. Such a trial is passed only when the foe is dead. The foe speaks. The texts go by
-/// their keys.
+/// The item with which the leader of a party gets it into a trial. Who was there has it no longer
+/// when the foe is dead.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Party {
-    /// The item that the leader uses. Who was there has it no longer when the foe is dead.
-    pub key: u32,
+pub struct Key {
+    pub item: u32,
     /// The place where it can be used, and how far from it.
     pub place: (Position, f32),
-    /// What the player reads whose character is not there, is in no party that shares its EXP and
-    /// its items, or does not lead it.
+    /// What the player reads whose character is not there.
     pub elsewhere: String,
+}
+
+/// How a party gets into a trial: its leader uses an item or asks the NPC, and the others are asked
+/// whether they come along. Such a trial is passed only when the foe is dead. The foe speaks. The
+/// texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Party {
+    /// What the leader uses, if the NPC does not send the party.
+    pub key: Option<Key>,
+    /// What the player reads whose character is in no party that shares its EXP and its items, or
+    /// does not lead it. Without a key the NPC says it.
     pub alone: String,
     pub follows: String,
     /// What is said before the fight, by the foe, by a character, and so on in turn.
     pub says: Vec<String>,
-    /// What the players read when the fight begins, and when five minutes of it are left.
+    /// What the players read when the fight begins, and when ten minutes of it are left, and five.
     pub begins: String,
-    pub late: String,
+    pub late: [String; 2],
     /// What the foe says when the time is up, and when it dies.
     pub wins: String,
     pub dies: String,
