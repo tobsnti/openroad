@@ -427,6 +427,12 @@ That guild also opens the cave of the fortress at the manager, twice a day (`sie
 copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of the guild or of its
 union goes in pays gold and points of the own guild once for each time that the cave is open.
 
+The manager sells blessings to the same characters (`siege/blessing.rs`): a buff for 30 or 60
+minutes, for gold and points of the own guild. Nobody has two. Such a buff lasts like that of a
+scroll, through a teleport and a logout. Whoever has one to put on a character asks
+`World::may_put_buff` and then `World::put_buff`. The module that has the buffs answers with
+`r.lasting_buffs(has, may, put)` (`server/src/features/buff/scroll.rs`).
+
 It posts guards in the fortress too, outside of a war (`siege/guards.rs`). Each is a monster with a
 `guard`. It stays over a restart, and in the war it goes for whoever may strike it. What a guild
 puts there in the war goes again after a while (`siege/flags.rs`): the monster of a tablet, and a
