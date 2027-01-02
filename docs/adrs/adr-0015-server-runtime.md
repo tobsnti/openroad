@@ -87,3 +87,6 @@ One thread steps the world, and the registrar is the only way in. These parts ca
   doing, because the world waits up to 5 s for its store. After 60 s it aborts, so that the system can
   keep the stacks of all threads. Time in which the machine slept does not count
   ([`watchdog.rs`](../../server/src/watchdog.rs)).
+
+[ADR 0035](adr-0035-the-server-guards-itself.md) has the reasons for the times of the ticket and of
+the watchdog.

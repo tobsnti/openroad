@@ -113,6 +113,38 @@ write how long its steps take (`server/src/busy.rs`).
 The names on the right are those of `Reason` (`server/src/world.rs`). What the client hears
 then is in [`server-features.md`](../server-features.md#what-happens-before-the-handler-is-called).
 
+## What a login has to pass
+
+[Runtime](03-runtime.md#from-the-login-into-the-world) shows the packets of a login. Inside, it
+passes these checks:
+
+```mermaid
+flowchart TB
+    subgraph gateway ["Gateway, 0x6102: name and password"]
+        budget1{{"within its budget?"}} -- yes --> password{{"password right?"}}
+        password -- yes --> admit{{"barred, or in the world already?"}}
+    end
+    subgraph agent ["Agent, 0x6103: name and ticket"]
+        budget2{{"within its budget?"}} -- yes --> good{{"ticket good?"}}
+        good -- yes --> again{{"barred since, or in the world by now?"}}
+    end
+    admit -- no --> ticket(["a ticket: for this name, once, for 30 s"]) --> agent
+    again -- no --> lobby["the store reads the account, then the lobby"]
+    budget1 & budget2 -- no --> cut["cut off"]
+    password & good -- no --> refused["refused"]
+    admit & again -- yes --> refused
+```
+
+- **The budget** holds for every frame after the handshake (`server/src/budget.rs`).
+- **The ticket** is gone with its first use, also if that fails (`server/src/ticket.rs`).
+- **The world is asked twice** who is barred and who is there already: by `World::admit` and in
+  `server/src/features/login/ticket.rs`. In the 30 s between them the operator can bar the
+  account, or another client can come first.
+
+Why these limits and no others is in
+[ADR 0035](../adrs/adr-0035-the-server-guards-itself.md), with the other things that could hold up
+the world.
+
 ## How a feature hangs in
 
 ```mermaid
