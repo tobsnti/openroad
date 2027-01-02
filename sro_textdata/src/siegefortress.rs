@@ -133,6 +133,19 @@ pub struct FortressCave {
     pub guild_points: u32,
 }
 
+/// A row of `refsiegeblessbuff.txt`: a buff that the manager of a fortress sells to the guild that
+/// holds it and to its union.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["refsiegeblessbuff.txt"], columns = 6, service)]
+pub struct FortressBlessing {
+    pub id: u32,
+    pub fortress_id: u32,
+    pub skill: u32,
+    /// What it costs: gold of the character, and points of its guild.
+    pub gold: u64,
+    pub guild_points: u32,
+}
+
 /// A row of `siegefortressreward.txt`; the file's own header names the
 /// columns (`FortressCodeName DependentCityRegionCodeName RGx RGy PosX PosY`).
 #[derive(Debug, Clone, PartialEq, Eq, Row)]

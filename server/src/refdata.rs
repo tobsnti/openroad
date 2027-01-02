@@ -35,7 +35,7 @@ use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::setitem::{SetItem, SetItems};
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::{
-    BattleRankTable, ForgeWare, Fortress, FortressCave, FortressGuard,
+    BattleRankTable, ForgeWare, Fortress, FortressBlessing, FortressCave, FortressGuard,
 };
 use sro_textdata::siegereward::{RefSiegeFortressReward, RefSiegeQuest, RefSiegeQuestReward};
 use sro_textdata::skilldata::{Masks, SkillData, SkillDataRow, Veil};
@@ -807,6 +807,7 @@ pub struct RefData {
     forge_wares: Table<ForgeWare>,
     fortress_guards: Table<FortressGuard>,
     fortress_caves: Table<FortressCave>,
+    fortress_blessings: Table<FortressBlessing>,
     /// How what a guild puts into a fortress behaves, by the name of its kind ([`kind_name`]).
     guard_tactics: HashMap<String, Tactics>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
@@ -875,6 +876,7 @@ impl Default for RefData {
             forge_wares: Table::default(),
             fortress_guards: Table::default(),
             fortress_caves: Table::default(),
+            fortress_blessings: Table::default(),
             guard_tactics: HashMap::new(),
             siege_places: Vec::new(),
             doors: Vec::new(),
@@ -907,8 +909,8 @@ impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `siegefortressbattlerank.txt`, `siegefortressitemforge.txt`,
-    /// `siegefortressguard.txt`, `refsiegedungeon.txt`, `levelgold.txt`, `leveldata.txt`,
-    /// `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `siegefortressguard.txt`, `refsiegedungeon.txt`, `refsiegeblessbuff.txt`, `levelgold.txt`,
+    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
@@ -963,6 +965,9 @@ impl RefData {
                 guards = decode_textdata(&std::fs::read(&path)?);
             } else if name == "refsiegedungeon.txt" {
                 data.add_fortress_caves(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "refsiegeblessbuff.txt" {
+                data.add_fortress_blessings(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name == "siegefortressitemforge.txt" {
                 data.add_forge_wares(&decode_textdata(&std::fs::read(&path)?))
@@ -2288,6 +2293,16 @@ impl RefData {
     pub(crate) fn fortress_cave(&self, fortress_id: u32) -> Option<&FortressCave> {
         let mut rows = self.fortress_caves.rows().iter();
         rows.find(|row| row.fortress_id == fortress_id)
+    }
+
+    /// The blessings of the fortresses, from `refsiegeblessbuff.txt`.
+    pub fn add_fortress_blessings(&mut self, text: &str) -> Result<(), LoadError> {
+        self.fortress_blessings = Table::parse(text)?;
+        Ok(())
+    }
+
+    pub(crate) fn fortress_blessings(&self) -> &[FortressBlessing] {
+        self.fortress_blessings.rows()
     }
 
     /// The guards that may stand in the fortresses, from `siegefortressguard.txt`, and how they

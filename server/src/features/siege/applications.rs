@@ -14,8 +14,8 @@ use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
 use super::{
-    calendar, cave, forge, greeting, guards, helpers, holder, holds, kin, leads, structures, taxes,
-    tell_everybody, upgrade, winch,
+    blessing, calendar, cave, forge, greeting, guards, helpers, holder, holds, kin, leads,
+    structures, taxes, tell_everybody, upgrade, winch,
 };
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
@@ -208,6 +208,15 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
         SiegeAsk::PointHistory { fortress_id } => {
             let spent = greeting::points(world, uid, npc, fortress_id);
             answer(world, session, 27, spent);
+        }
+        SiegeAsk::BuyBlessing {
+            fortress_id,
+            blessing,
+        } => {
+            let is_on = blessing::buy(world, uid, npc, fortress_id, blessing);
+            if is_on != Ok(false) {
+                answer(world, session, 28, is_on.map(|_| SiegeDone::BlessingBought));
+            }
         }
         SiegeAsk::Cave { fortress_id } => {
             let done = cave::show(world, uid, npc, fortress_id);

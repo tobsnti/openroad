@@ -96,7 +96,7 @@ fn data(world: &World, fortress: u32) -> Result<FortressCave, u16> {
 }
 
 /// The guild of the character `uid`, if it holds the fortress or is of the union that does.
-fn guild(world: &World, uid: u32, fortress: u32, without: u16) -> Result<u32, u16> {
+pub(super) fn guild(world: &World, uid: u32, fortress: u32, without: u16) -> Result<u32, u16> {
     let own = world.guild_of(uid).ok_or(without)?;
     let holds = holder(world, fortress).is_some_and(|holder| kin(world, own, holder));
     holds.then_some(own).ok_or(NOT_OF_THE_UNION)
