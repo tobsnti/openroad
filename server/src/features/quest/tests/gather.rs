@@ -3,18 +3,18 @@
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
-use packets::agent::quest::{QuestNotice, QuestRewardOffer};
+use packets::agent::quest::{QuestAbandonRequest, QuestNotice, QuestRewardOffer};
 
 use super::{
-    choose, claim, done, frames, hero, hero_among, hunt, kill, line, refdata, state, take_from,
-    talk_to, with_givers, MERCHANT,
+    ask, choose, claim, done, frames, hero, hero_among, hunt, kill, line, nothing, refdata, state,
+    take_from, talk_to, with_givers, MERCHANT,
 };
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{
     loading, on_store, opcodes, own_record, send, steps, unnumbered, wire,
 };
 use crate::placed::Dropped;
-use crate::quests::tests::given_claws;
+use crate::quests::tests::{given_after, given_claws};
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
@@ -171,6 +171,32 @@ fn the_molars_are_handed_in() {
     assert_eq!(opcodes(&paid[2..]), reward);
     let bag = &world.player(uid).unwrap().character.bag;
     assert_eq!(unnumbered(bag), [potions]);
+}
+
+/// The merchant can ask for them only from who has one before. They are not of the quest then: he
+/// takes seven and leaves the rest, and who gives up keeps them all.
+#[test]
+fn molars_from_before_the_quest_are_the_heros_own() {
+    let trade = with_givers(given_after("ITEM_QNO_CH_SPECIAL_1"));
+    let (mut world, s, uid) = hero_among(trade, 5);
+    assert_eq!(talk_to(&mut world, s, MERCHANT), [nothing()]);
+
+    let nine = [Item::new(13, MOLAR, 9)];
+    let bag = |world: &World| unnumbered(&world.player(uid).unwrap().character.bag);
+    world.player_mut(uid).unwrap().character.bag = nine.to_vec();
+    take_from(&mut world, s, MERCHANT);
+    ask(&mut world, s, QuestAbandonRequest { quest: 48 }.into());
+    assert_eq!(bag(&world), nine);
+
+    take_from(&mut world, s, MERCHANT);
+    talk_to(&mut world, s, MERCHANT);
+    choose(&mut world, s, 0);
+    let paid = claim(&mut world, s, 48, vec![]);
+    let told = [
+        0x3056, 0x304E, 0x304E, 0x30D5, 0x3040, 0x30EC, 0xB04B, 0xB515,
+    ];
+    assert_eq!(opcodes(&paid), told);
+    assert_eq!(bag(&world), [Item::new(13, MOLAR, 2)]);
 }
 
 /// The journal of a client that comes into the game counts what is in the bag.

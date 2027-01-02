@@ -782,11 +782,11 @@ fn with_game(bet: &str) -> Result<RefData, String> {
     listed(lists, tables)
 }
 
-/// The three where a kill of a weasel counts for whom the list says in `share`.
+/// The three where a weasel and a tiger are for whom the list says in `share`.
 pub(crate) fn given_shared(share: &str) -> Result<RefData, String> {
     let lists = Lists {
         quests: THREE,
-        shares: &format!("{WEASELS}\t{share}\n"),
+        shares: &format!("{WEASELS}\t{share}\n{TIGERS}\t{share}\n"),
         ..Lists::default()
     };
     listed(lists, tables())

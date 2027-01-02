@@ -6,11 +6,13 @@ use packets::agent::prelude::CloseTalkRequest;
 use packets::agent::quest::QuestAbandonRequest;
 
 use super::{
-    ask, choose, hero_among, last_word, menu, nothing, talk, talk_to, with_givers, MERCHANT,
+    ask, choose, claim, hero_among, last_word, menu, nothing, take_from, talk, talk_to,
+    with_givers, MERCHANT,
 };
 use crate::features::quest::journal::{Finished, Journal, Journals};
 use crate::features::testing::npc;
-use crate::quests::tests::given_answers;
+use crate::quests::tests::{given_after, given_answers};
+use crate::store::Item;
 use crate::world::{SessionId, World};
 
 /// Whether the merchant has something for the hero. The talk with him ends there.
@@ -19,6 +21,16 @@ fn merchant_asks(world: &mut World, session: SessionId) -> bool {
     let unique_id = npc(world, MERCHANT);
     ask(world, session, CloseTalkRequest { unique_id }.into());
     asks
+}
+
+/// The character `uid` did the hunt so many `times`, and nothing else.
+fn did_the_hunt(world: &mut World, uid: u32, times: u32) {
+    let journal = Journal {
+        finished: BTreeMap::from([(5, Finished { times, day: 0 })]),
+        ..Journal::default()
+    };
+    let character = world.player(uid).unwrap().character.id;
+    world.state_mut::<Journals>().0.insert(character, journal);
 }
 
 /// What the soldier says first, and what the hero can answer to it.
@@ -100,12 +112,37 @@ fn a_quest_waits_until_others_are_done() {
         let texts = "1,1,3,6,7,0,8,9,0,0";
         let refdata = given_answers(texts, "", after);
         let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
-        let journal = Journal {
-            finished: BTreeMap::from([(5, Finished { times, day: 0 })]),
-            ..Journal::default()
-        };
-        let character = world.player(uid).unwrap().character.id;
-        world.state_mut::<Journals>().0.insert(character, journal);
+        did_the_hunt(&mut world, uid, times);
         assert_eq!(merchant_asks(&mut world, s), asks, "{after} {times}");
     }
+}
+
+/// The hero did the hunt, and then has all that the merchant asks for. His quest can have the hunt
+/// done again when the hero gives it up, or as well when he pays for it.
+#[test]
+fn a_quest_can_open_the_one_before_it_again() {
+    let hunts_again = |sign: &str, paid: bool| {
+        let after = format!("{sign}QNO_CH_SOLDIER_EA1_1");
+        let (mut world, s, uid) = hero_among(with_givers(given_after(&after)), 5);
+        did_the_hunt(&mut world, uid, 1);
+        world.player_mut(uid).unwrap().character.bag = vec![Item::new(13, 3955, 7)];
+        take_from(&mut world, s, MERCHANT);
+        if paid {
+            talk_to(&mut world, s, MERCHANT);
+            choose(&mut world, s, 0);
+            claim(&mut world, s, 48, vec![]);
+        } else {
+            ask(&mut world, s, QuestAbandonRequest { quest: 48 }.into());
+        }
+        talk(&mut world, s) != [nothing()]
+    };
+    let signs = ["", "^", "^^"];
+    assert_eq!(
+        signs.map(|sign| hunts_again(sign, false)),
+        [false, true, true]
+    );
+    assert_eq!(
+        signs.map(|sign| hunts_again(sign, true)),
+        [false, false, true]
+    );
 }
