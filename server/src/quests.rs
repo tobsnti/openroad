@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::job::Job;
 
+use crate::blue::BlueValues;
 use crate::gameworld::Shrine;
 use crate::store::Position;
 
@@ -56,6 +57,7 @@ pub const LISTS: Lists = Lists {
     parties: include_str!("../data/quest_parties.tsv"),
     escorts: include_str!("../data/quest_escorts.tsv"),
     bets: include_str!("../data/quest_bets.tsv"),
+    gifts: include_str!("../data/quest_gifts.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -74,6 +76,7 @@ pub struct Lists<'a> {
     pub parties: &'a str,
     pub escorts: &'a str,
     pub bets: &'a str,
+    pub gifts: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -143,6 +146,10 @@ pub struct Quest {
     pub berserk_level: u8,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
+    /// Whether the character gets only those of them that are for its country.
+    pub own_country: bool,
+    /// The blue values that they have.
+    pub blue: BlueValues,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
 }
@@ -427,6 +434,20 @@ pub struct Trial {
     /// Who goes with the character, if somebody does.
     pub escort: Option<Escort>,
     pub then: Then,
+    /// The trials that come after it, one by one, before the goal is reached: each has another foe.
+    /// One of the same world goes on in the same copy, and if it has no time of its own (`lasts`),
+    /// it has what the one before left.
+    pub next: Vec<Trial>,
+}
+
+impl Trial {
+    /// The trial that comes after so many others, or itself after none.
+    pub fn after(&self, others: usize) -> Option<&Trial> {
+        match others.checked_sub(1) {
+            Some(before) => self.next.get(before),
+            None => Some(self),
+        }
+    }
 }
 
 /// What comes after a trial that is passed.
@@ -466,25 +487,33 @@ pub struct Escort {
     pub out: Option<Position>,
 }
 
-/// How a party gets into a trial: its leader uses an item, and the others are asked whether they
-/// come along. Such a trial is passed only when the foe is dead. The foe speaks. The texts go by
-/// their keys.
+/// The item with which the leader of a party gets it into a trial. Who was there has it no longer
+/// when the foe is dead.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Party {
-    /// The item that the leader uses. Who was there has it no longer when the foe is dead.
-    pub key: u32,
+pub struct Key {
+    pub item: u32,
     /// The place where it can be used, and how far from it.
     pub place: (Position, f32),
-    /// What the player reads whose character is not there, is in no party that shares its EXP and
-    /// its items, or does not lead it.
+    /// What the player reads whose character is not there.
     pub elsewhere: String,
+}
+
+/// How a party gets into a trial: its leader uses an item or asks the NPC, and the others are asked
+/// whether they come along. Such a trial is passed only when the foe is dead. The foe speaks. The
+/// texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Party {
+    /// What the leader uses, if the NPC does not send the party.
+    pub key: Option<Key>,
+    /// What the player reads whose character is in no party that shares its EXP and its items, or
+    /// does not lead it. Without a key the NPC says it.
     pub alone: String,
     pub follows: String,
     /// What is said before the fight, by the foe, by a character, and so on in turn.
     pub says: Vec<String>,
-    /// What the players read when the fight begins, and when five minutes of it are left.
+    /// What the players read when the fight begins, and when ten minutes of it are left, and five.
     pub begins: String,
-    pub late: String,
+    pub late: [String; 2],
     /// What the foe says when the time is up, and when it dies.
     pub wins: String,
     pub dies: String,
@@ -727,12 +756,12 @@ impl Quest {
     /// Whether it gives anything at all.
     pub fn pays(&self) -> bool {
         let value = [self.exp, self.skill_exp, self.skill_points];
-        self.gold > 0 || value.iter().any(|value| *value > 0) || self.slots() > 0
+        self.gold > 0 || value.iter().any(|value| *value > 0) || self.pays_in_items()
     }
 
-    /// How many slots of the bag it takes to be paid.
-    pub fn slots(&self) -> usize {
-        self.items.len() + usize::from(!self.choice.is_empty())
+    /// Whether it gives items, or one that the character chooses.
+    pub fn pays_in_items(&self) -> bool {
+        !self.items.is_empty() || !self.choice.is_empty()
     }
 
     /// The NPCs that the character is sent to.

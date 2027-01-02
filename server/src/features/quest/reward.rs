@@ -6,12 +6,12 @@ use packets::agent::quest::{
 
 use super::gather::{hand_in, things};
 use super::talk::{matter_with, Matter};
-use super::visit::hand_over;
 use super::{hearts, journal, quest};
-use crate::features::inventory::api::tell_gold;
+use crate::features::inventory::api::{give as give_item, tell_gold};
 use crate::features::progress::api::{gain, gain_skill_points};
-use crate::quests::Stack;
+use crate::quests::{Quest, Stack};
 use crate::registrar::{Phases, Registrar};
+use crate::store::Item;
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
 
@@ -40,7 +40,22 @@ pub(super) fn has_room(world: &World, uid: u32, id: u32) -> bool {
     let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
         return false;
     };
-    player.character.free_slots().count() >= quest.slots()
+    let slots = gifts(world, uid, quest).len() + usize::from(!quest.choice.is_empty());
+    player.character.free_slots().count() >= slots
+}
+
+/// The items that the character `uid` gets for the `quest`, whatever it chooses.
+fn gifts(world: &World, uid: u32, quest: &Quest) -> Vec<Stack> {
+    let refdata = world.refdata();
+    let country = world
+        .player(uid)
+        .and_then(|player| refdata.country(player.character.ref_id));
+    let is_own = |item| refdata.item(item).and_then(|row| row.country()) == country.map(u32::from);
+    let gifts = quest
+        .items
+        .iter()
+        .filter(|(item, _)| !quest.own_country || is_own(*item));
+    gifts.copied().collect()
 }
 
 /// The quest `id` of the character `uid` is over, without a reward to show.
@@ -89,7 +104,7 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     if !has_room(world, uid, id) {
         return Err(NO_SUCH_QUEST);
     }
-    let mut items = quest.items.clone();
+    let mut items = gifts(world, uid, quest);
     match (&quest.choice[..], &request.chosen[..]) {
         ([], []) => {}
         (choice, [chosen]) => {
@@ -105,7 +120,7 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
 
 /// The quest `id` of the character `uid` is over where that is, without an NPC.
 pub(super) fn give_here(world: &mut World, uid: u32, id: u32) {
-    let items = quest(world, id).map(|quest| quest.items.clone());
+    let items = quest(world, id).map(|quest| gifts(world, uid, quest));
     give(world, uid, uid, id, &items.unwrap_or_default());
 }
 
@@ -117,7 +132,7 @@ fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
     };
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
-    let berserk_level = quest.berserk_level;
+    let (berserk_level, blue) = (quest.berserk_level, quest.blue);
     let told = quest
         .visits()
         .filter(|way| way.npc == quest.payer)
@@ -125,7 +140,13 @@ fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
         .cloned();
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
-    hand_over(world, uid, items);
+    for &(item, count) in items {
+        let item = Item {
+            blue,
+            ..Item::new(0, item, count)
+        };
+        let _ = give_item(world, uid, item);
+    }
     if exp > 0 || skill_exp > 0 {
         gain(world, uid, origin, exp, skill_exp);
     }

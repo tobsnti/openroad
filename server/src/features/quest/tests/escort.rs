@@ -20,7 +20,7 @@ const WEASEL: u32 = 1937;
 const WAY: u32 = 48;
 
 /// The server with the world of the second trial, too.
-fn with_worlds(quests: RefData) -> RefData {
+pub(super) fn with_worlds(quests: RefData) -> RefData {
     let mut refdata = with_world(quests);
     let way = GameWorld {
         name: "INS_FRIEND".to_owned(),

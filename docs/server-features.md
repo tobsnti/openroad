@@ -884,6 +884,14 @@ a place and goes there at once, and the clients of the others near it ask whethe
 there have passed, and the copy closes a minute later. Who leaves the party has to go after five
 seconds.
 
+Where the list has no key, the NPC sends the party there when its leader has spoken with it. To who
+is alone, does not lead the party or has goods for another town with it, the NPC says why not.
+
+Several foes can come there one after the other: the quest has a row for each of them in
+`quest_trials.tsv` and in `quest_parties.tsv`, in their order. The next one comes in the same copy, or
+in another world. All who still live go there a minute after the last one died, and the dead come
+back to where the living are. The quest is done when the last foe is dead.
+
 Somebody can go with the character through a trial (`trial/escort.rs`,
 `server/data/quest_escorts.tsv`). It is a companion of the character, which follows it and can die.
 The trial is passed when they are where the way ends, and what the companion says there is over.
@@ -900,6 +908,9 @@ If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character h
 Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
 without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
 until the ghost comes up (0x3CA2), and nobody strikes the character meanwhile.
+
+The items that a quest pays in can have blue values, and the character can get only those for its own
+country (`server/data/quest_gifts.tsv`).
 
 A quest can give the berserk of the character a level (column 16 of its row in `refqusetreward.txt`).
 The quests know nothing of what that does: a module that wants to hear of it asks for it

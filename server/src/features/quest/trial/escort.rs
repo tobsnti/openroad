@@ -8,7 +8,7 @@
 //! In the original a character that lost its companion stays there until the time is up
 //! [F OpenVSRO, e404152d5]. Here it is brought back soon.
 
-use super::{hold_all, note, over, pass, tell, time_left, Trials, FAREWELL, SAID};
+use super::{hold_all, late, note, over, pass, tell, time_left, Trials, FAREWELL, SAID};
 use crate::features::combat::api::play_scene;
 use crate::features::quest::foe::come_up;
 use crate::features::travel::api as travel;
@@ -20,9 +20,6 @@ use crate::world::World;
 
 /// How many seconds the last thing that the companion says takes [F OpenVSRO, e404152d5].
 const LAST: u32 = 10;
-
-/// How many seconds before the end the player is told that the time is running out.
-const LATE: [u32; 2] = [600, 300];
 
 /// What the second `now` brings in the copy `layer`, through which the character `hero` brings
 /// the companion of an `escort`.
@@ -62,15 +59,8 @@ pub(super) fn goes_on(
         }
         return rests(world, layer, (hero, now), now, escort, Some(companion));
     }
-    let left = trial.lasts - since;
-    if let Some((_, text)) = LATE
-        .iter()
-        .zip(&escort.late)
-        .find(|(late, _)| **late == left)
-    {
-        tell(world, &[hero], text);
-        time_left(world, &[hero], id, left);
-    }
+    let hero = &[hero][..];
+    late(world, (hero, hero), id, trial.lasts - since, &escort.late);
     if since.checked_rem(trial.every) == Some(0) {
         for helper in &trial.helpers {
             come_up(world, layer, helper);

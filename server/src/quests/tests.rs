@@ -7,6 +7,7 @@ use packets::agent::job::Job;
 
 use super::read::{means, times};
 use super::*;
+use crate::blue::tests::with_more_rows;
 use crate::features::testing::row;
 use crate::nest::NEST_FILES;
 use crate::refdata::RefData;
@@ -148,6 +149,40 @@ pub(crate) fn given_a_choice() -> RefData {
     tables[3] += &gift("ITEM_QNO_CH_SOLDIER_EA1_1_02", 1);
     tables[5] += &talk(WEASELS, 7..=7);
     refdata(tables).unwrap()
+}
+
+/// The rings that [`given_rings`] has, one for each country.
+pub(crate) const RINGS: [u32; 2] = [1828, 14688];
+
+/// The quests that are given where the hunt for weasels gives the ring of the hero's country, with
+/// two blue values.
+pub(crate) fn given_rings() -> RefData {
+    with_rings("x\tMATTR_LUCK 3+MATTR_ATHANASIA 3").unwrap()
+}
+
+/// The quests that are given where the hunt for weasels gives two rings, for which the list has
+/// `gifts`.
+fn with_rings(gifts: &str) -> Result<RefData, String> {
+    let options = "
+        49  MATTR_ATHANASIA 3 0,3 atha 65538 196612 327686 accessory
+        61  MATTR_LUCK      3 0,3 luck 65538 196612 327686 accessory";
+    let mut data = with_more_rows(known(), options);
+    let mut tables = tables();
+    for (id, country) in RINGS.iter().zip(["CH", "EU"]) {
+        let (id, code) = (id.to_string(), format!("ITEM_{country}_RING_10_C"));
+        let country = if country == "EU" { "1" } else { "0" };
+        let kind = [(9, "3"), (10, "1"), (11, "5"), (12, "3"), (57, "1")];
+        let ring = [&[(1, &*id), (2, &*code), (14, country)], &kind[..]].concat();
+        data.add_items(&row(161, &ring)).unwrap();
+        tables[3] += &gift(&code, 1);
+    }
+    tables[5] += &talk(WEASELS, 7..=7);
+    let lists = Lists {
+        quests: THREE,
+        gifts: &format!("{WEASELS}\t{gifts}\n"),
+        ..Lists::default()
+    };
+    with_quests(data, lists, tables)
 }
 
 /// The quests that are given, with their NPCs and monsters.
@@ -503,6 +538,42 @@ pub(crate) fn given_company() -> RefData {
     with_company("").unwrap()
 }
 
+/// The three where he sends a party into his trial, which has three foes: the wolf, a tiger in the
+/// same world, for which there is only the time that is left, and a weasel in another.
+pub(crate) fn given_foes() -> RefData {
+    with_foes(FOES).unwrap()
+}
+
+/// The parties for these foes, as the list has them.
+const FOES: &str = "QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t11\t13\t14,14\t15\t16\t-\t-\t-\n\
+    QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t12\t13\t14,14\t17\t18\t-\t-\t-\n\
+    QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t12\t13\t14,14\t19\t20\t-\t-\t-\n";
+
+fn with_foes(parties: &str) -> Result<RefData, String> {
+    let mut tables = errand("Pass the test");
+    tables[5] += &talk(WEASELS, 7..=20);
+    let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
+    let foe = |enter: &str, foe: &str, lasts: u8, things: &str, world: &str| {
+        format!(
+            "{WEASELS}\t1\t3\t{enter}\t-\t10\t2\t-\t{foe} 5 6\t-\t0\t{lasts}\t-\t-\t-\t\
+             {things}\t-\t{world}\t-\n"
+        )
+    };
+    let things = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02";
+    let trials = [
+        foe("8", "MOB_EU_BARUSWOLF_CLON", 1, things, "-"),
+        foe("-", "MOB_CH_TIGER", 0, "-\t-", "-"),
+        foe("-", "MOB_CH_GYO", 1, "-\t-", "INS_FRIEND"),
+    ];
+    let lists = Lists {
+        quests: &list,
+        trials: &trials.concat(),
+        parties,
+        ..Lists::default()
+    };
+    listed(lists, tables)
+}
+
 /// The same where he hands over horns that call the wolf where he stands and a tiger elsewhere.
 /// When one is dead everybody near it has its sign, and the blood of a weasel makes the letter of
 /// both signs.
@@ -525,11 +596,11 @@ fn with_company(tools: &str) -> Result<RefData, String> {
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let letter = "ITEM_QNO_CH_SOLDIER_EA1_1_01";
     let trial = format!(
-        "{WEASELS}\t1\t2\t-\t-\t10\t2\t-\tMOB_EU_BARUSWOLF_CLON 5 6\t-\t0\t1\t14\t-\t-\t\
+        "{WEASELS}\t1\t2\t-\t-\t10\t2\t-\tMOB_EU_BARUSWOLF_CLON 5 6\t-\t0\t1\t-\t-\t-\t\
          {letter}\t-\t-\t-\t-\n"
     );
     let party = format!(
-        "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14\t15\t16\t\
+        "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14,14\t15\t16\t\
          17>18>19\t20\t4\n"
     );
     let lists = Lists {
@@ -952,6 +1023,8 @@ fn the_three() -> [Quest; 3] {
             shrine_points: None,
             berserk_level: 0,
             items: vec![],
+            own_country: false,
+            blue: BlueValues::NONE,
             choice: vec![],
         },
         Quest {
@@ -985,6 +1058,8 @@ fn the_three() -> [Quest; 3] {
             shrine_points: None,
             berserk_level: 0,
             items: vec![],
+            own_country: false,
+            blue: BlueValues::NONE,
             choice: vec![],
         },
         Quest {
@@ -1018,6 +1093,8 @@ fn the_three() -> [Quest; 3] {
             shrine_points: None,
             berserk_level: 0,
             items: vec![],
+            own_country: false,
+            blue: BlueValues::NONE,
             choice: vec![],
         },
     ]
@@ -1232,7 +1309,23 @@ fn a_quest_can_leave_its_items_to_choose_from() {
     let quest = &data.quests()[0];
     assert!(quest.items.is_empty());
     assert_eq!(quest.choice, [(4, 1), (3951, 1)]);
-    assert_eq!(quest.slots(), 1);
+}
+
+/// Behind the name is which degree of it, and how much. Nobody can have one that is not there.
+#[test]
+fn the_items_of_a_quest_can_have_blue_values() {
+    let data = given_rings();
+    let quest = &data.quests()[0];
+    assert!(quest.own_country);
+    let blue = quest.blue.iter().map(|value| (value.option, value.amount));
+    assert_eq!(Vec::from_iter(blue), [(61, 3), (49, 3)]);
+
+    let data = with_rings("-\t-").unwrap();
+    let quest = &data.quests()[0];
+    assert_eq!((quest.own_country, quest.blue), (false, BlueValues::NONE));
+    for wrong in ["MATTR_LUCK", "MATTR_LUCK 4", "MATTR_LUK 3"] {
+        assert!(with_rings(&format!("-\t{wrong}")).is_err(), "{wrong}");
+    }
 }
 
 /// Without a number, with a monster nobody is called or an item there is not,
@@ -1822,6 +1915,7 @@ fn the_list_says_what_a_trial_is() {
         party: None,
         escort: None,
         then: Then::Npc,
+        next: Vec::new(),
     };
     assert_eq!(quest.trial(), Some((1, &trial)));
 
@@ -1898,6 +1992,33 @@ fn the_list_says_who_goes_with_the_hero() {
         assert!(FRIEND.contains(said), "{said}");
         let read = with_escort(&FRIEND.replace(said, instead), "paid");
         assert!(read.is_err(), "{instead}");
+    }
+}
+
+/// Each foe of a party has a row in both lists, and without a key the NPC sends it.
+#[test]
+fn a_party_can_have_one_foe_after_the_other() {
+    let data = given_foes();
+    let quest = data.quests().iter().find(|quest| quest.trial().is_some());
+    let (_, trial) = quest.unwrap().trial().unwrap();
+    let others = [1, 2].map(|others| trial.after(others).unwrap());
+    let each = [trial, others[0], others[1]];
+    let of = |trial: &Trial| (trial.foe.as_ref().unwrap().model, trial.lasts);
+    assert_eq!(each.map(of), [(5854, 60), (1947, 0), (1937, 60)]);
+    assert_eq!(others[0].world, trial.world);
+    assert_eq!(others[1].world, "INS_FRIEND");
+    assert_eq!(trial.after(3), None);
+    let dies = each.map(|trial| trial.party.as_ref().unwrap().dies.clone());
+    assert_eq!(dies, [16, 18, 20].map(|n| speech(WEASELS, &[n]).concat()));
+    assert_eq!(trial.party.as_ref().unwrap().key, None);
+
+    let (_, two) = FOES.split_once('\n').unwrap();
+    for parties in [
+        two,
+        &FOES.replace("-,9,10", "9,10"),
+        &FOES.replace("14,14", "14"),
+    ] {
+        assert!(with_foes(parties).is_err(), "{parties}");
     }
 }
 
@@ -2078,7 +2199,8 @@ fn a_tool_can_need_others_and_be_for_a_whole_party() {
         (3955, &[], true),
         (3951, &[3952, 3953], false)
     ]));
-    assert_eq!(goal.trial().unwrap().party.as_ref().unwrap().key, 3950);
+    let party = goal.trial().unwrap().party.as_ref().unwrap();
+    assert_eq!(party.key.as_ref().unwrap().item, 3950);
     assert_eq!(quest.parcel(), [(3955, 3)]);
 
     for (said, instead) in [("+ITEM_QNO_EU", "+ITEM_QNO_NO"), ("all", "some")] {

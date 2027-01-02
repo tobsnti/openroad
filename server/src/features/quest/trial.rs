@@ -7,8 +7,9 @@
 //! If the strong one is a ghost, a scene comes first, and only who is in Berserk can win.
 //! Without a strong one the scene is all there is.
 //! Against a party ([`super::party`]) it speaks before the fight and after it, and the party has
-//! lost when the time is up. Somebody can go with the character, too ([`escort`]). A trial can lead
-//! to the next one, whose quest is only there.
+//! lost when the time is up. It can have more than one foe, each after the death of the one before.
+//! Somebody can go with the character, too ([`escort`]). A trial can lead to the next one, whose
+//! quest is only there.
 //!
 //! In the original who dies in the second half passes all the same
 //! [F OpenVSRO, e404152d5]. The NPCs say that the test is over for who dies, and here it
@@ -17,6 +18,7 @@
 mod escort;
 
 use std::collections::BTreeMap;
+use std::iter::once;
 
 use packets::agent::ingame::BODY_STATE_BERSERK;
 use packets::agent::quest::QuestNotice;
@@ -66,8 +68,9 @@ const RESTS: u32 = 60;
 const SPEAKS: u32 = 2;
 const SAID: u32 = 5;
 
-/// How many seconds before the end a party is told that the time is running out.
-const LATE: u32 = 300;
+/// How many seconds before the end a party, or who goes through a trial with somebody, is told that
+/// the time is running out.
+const LATE: [u32; 2] = [600, 300];
 
 /// How many seconds who has to leave a party's trial has left, and what it reads
 /// [F OpenVSRO, e404152d5].
@@ -80,6 +83,12 @@ struct Trials(BTreeMap<Layer, Run>);
 
 struct Run {
     quest: u32,
+    /// How many trials of the quest were before the one that goes on ([`Trial::next`]).
+    others: usize,
+    /// The second in which the time is up, if a trial before began it in this copy.
+    until: Option<u32>,
+    /// The second in which everybody goes into the copy of the next trial, if its foe is dead.
+    moves: Option<u32>,
     /// How many seconds it has been going on, once the character is there.
     clock: Option<u32>,
     foe: Option<u32>,
@@ -93,10 +102,11 @@ struct Run {
     leaves: BTreeMap<u32, u32>,
 }
 
-/// The trial of the quest `id`, which somebody went into.
-fn of(world: &World, id: u32) -> Trial {
+/// The trial of the quest `id` that comes after so many others, which somebody went into.
+fn of(world: &World, id: u32, others: usize) -> Trial {
     let trial = quest(world, id).and_then(Quest::trial);
-    trial.expect("they went there for it").1.clone()
+    let trial = trial.and_then(|(_, trial)| trial.after(others));
+    trial.expect("they went there for it").clone()
 }
 
 /// For how many milliseconds a monster stands still in a snare that the character `uid` laid with
@@ -135,16 +145,22 @@ fn give_up_others(world: &mut World, uid: u32, here: Option<u32>) {
     }
 }
 
+/// Whether the user's data has the worlds of `trial` and of those that come after it.
+pub(super) fn has_worlds(world: &World, trial: &Trial) -> bool {
+    let mut trials = once(trial).chain(&trial.next);
+    trials.all(|trial| place(world, trial).is_some())
+}
+
 /// The world of `trial`, if the user's data has it.
-pub(super) fn place(world: &World, trial: &Trial) -> Option<u16> {
+fn place(world: &World, trial: &Trial) -> Option<u16> {
     let mut worlds = world.refdata().worlds.iter();
     let of = worlds.find(|(_, of)| of.name == trial.world && of.start.is_some());
     of.map(|(id, _)| *id)
 }
 
-/// The character `uid` goes into the trial of the quest `id`, each time into another copy.
-/// It cannot go there from another copy, nor to some in a job suit or with a transport
-/// [F OpenVSRO, e404152d5].
+/// The character `uid` goes into the trial of the quest `id`, each time into another copy, maybe
+/// with its party. It cannot go there from another copy, nor to some in a job suit or with a
+/// transport [F OpenVSRO, e404152d5].
 pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
     let trial = match matter_with(world, uid, id) {
         Some((quest, Matter::Running(_))) => quest.trial().map(|(_, trial)| trial.clone()),
@@ -155,24 +171,32 @@ pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
         return;
     };
     let suit = worn_suit(world.refdata(), &player.character).and(trial.suit.clone());
+    let party = party::obstacle(world, uid, &trial).map(str::to_owned);
     let cargo = world.cargo(uid).and(trial.cargo.clone());
-    if let Some(text) = suit.or(cargo) {
+    if let Some(text) = suit.or(party).or(cargo) {
         return world.send(player.session, QuestNotice { text }.into());
     }
     if player.character.position.layer != Layer::SHARED {
         return;
     }
-    if let Some(layer) = open(world, id, &trial) {
+    if trial.party.is_some() {
+        return party::set_out(world, uid, id);
+    }
+    if let Some(layer) = open(world, id, 0) {
         go_in(world, uid, layer);
     }
 }
 
-/// Opens a copy for the `trial` of the quest `id`, if one is left.
-pub(super) fn open(world: &mut World, id: u32, trial: &Trial) -> Option<Layer> {
-    let of = place(world, trial)?;
+/// Opens a copy for the trial of the quest `id` that comes after so many `others`, if one is left.
+pub(super) fn open(world: &mut World, id: u32, others: usize) -> Option<Layer> {
+    let trial = of(world, id, others);
+    let of = place(world, &trial)?;
     let layer = travel::open(world, of, trial.open, EMPTY)?;
     let run = Run {
         quest: id,
+        others,
+        until: None,
+        moves: None,
         clock: None,
         foe: None,
         ends: None,
@@ -209,8 +233,8 @@ fn entered(world: &mut World, uid: u32) {
         return;
     };
     run.clock = Some(0);
-    let id = run.quest;
-    let trial = of(world, id);
+    let (id, others) = (run.quest, run.others);
+    let trial = of(world, id, others);
     if let Some(scene) = &trial.scene {
         play_scene(world, uid, scene, trial.waits);
     }
@@ -227,20 +251,58 @@ fn killed(world: &mut World, killer: u32, monster: u32) {
         return;
     };
     let (layer, id, now) = (*layer, run.quest, run.clock.unwrap_or_default());
-    let Trial { calm, party, .. } = of(world, id);
-    let lingers = match (&calm, &party) {
+    let others = run.others;
+    let trial = of(world, id, others);
+    let lingers = match (&trial.calm, &trial.party) {
         (_, Some(_)) => RESTS,
         (Some(_), None) => FADES,
         (None, None) => 0,
     };
-    if let Some(party) = party {
+    if let Some(party) = &trial.party {
         world.says(monster, &party.dies);
     }
+    if let Some(next) = of(world, id, 0).after(others + 1) {
+        return next_comes(world, layer, (id, now), &trial, next);
+    }
+    let calm = trial.calm;
     match calm.filter(|_| world.body_state(killer) != BODY_STATE_BERSERK) {
         Some(calm) => tell(world, &[killer], &calm),
         None => pass(world, layer, id),
     }
     over(world, layer, id, now + lingers);
+}
+
+/// The foe of the `trial` in the copy `layer` died in the second `now`, and the one of the trial
+/// `next` comes: in the same copy, or everybody goes into another one later.
+fn next_comes(world: &mut World, layer: Layer, (id, now): (u32, u32), trial: &Trial, next: &Trial) {
+    if next.world != trial.world {
+        note(world, layer, |run| run.moves = Some(now + RESTS));
+        for uid in there(world, layer, id) {
+            journal::time_left(world, uid, id, None);
+        }
+        return;
+    }
+    note(world, layer, |run| {
+        let until = run.until.unwrap_or(begins(trial) + trial.lasts);
+        run.until = (next.lasts == 0).then(|| until - now);
+        run.clock = Some(0);
+        run.foe = None;
+        run.others += 1;
+    });
+}
+
+/// Who is alive in the copy `layer` and may stay in the trial of the quest `id` goes into the one
+/// that comes after so many `others`. The rest is brought back.
+fn move_on(world: &mut World, layer: Layer, id: u32, others: usize) {
+    let mut all = world.characters_in(layer);
+    all.retain(|uid| world.player(*uid).is_some_and(|player| !player.dead));
+    all.retain(|uid| party::belongs(world, *uid, id));
+    if let Some(next) = open(world, id, others) {
+        for uid in all {
+            go_in(world, uid, next);
+        }
+    }
+    travel::close(world, layer);
 }
 
 /// Once a second, each trial goes on.
@@ -264,8 +326,9 @@ fn tick(world: &mut World) {
 /// What the second `now` brings in the trial of the copy `layer`.
 fn go_on(world: &mut World, layer: Layer, now: u32) {
     let run = &world.state::<Trials>().0[&layer];
-    let (id, ends) = (run.quest, run.ends);
-    let trial = of(world, id);
+    let (id, others, ends) = (run.quest, run.others, run.ends);
+    let (until, moves) = (run.until, run.moves);
+    let trial = of(world, id, others);
     if trial.party.is_some() {
         send_away(world, layer, id, now);
     }
@@ -274,7 +337,10 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
     if left.is_empty() || ends.is_some_and(|ends| now >= ends) {
         return travel::close(world, layer);
     }
-    if ends.is_some() {
+    if moves.is_some_and(|moves| now >= moves) {
+        return move_on(world, layer, id, others + 1);
+    }
+    if ends.or(moves).is_some() {
         return;
     }
     if let Some(escort) = &trial.escort {
@@ -287,7 +353,8 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         return over(world, layer, id, now + FAREWELL);
     }
     let begins = begins(&trial);
-    let (half, end) = (begins + trial.lasts / 2, begins + trial.lasts);
+    let half = begins + trial.lasts / 2;
+    let end = until.unwrap_or(begins + trial.lasts);
     if now == trial.waits {
         let Some(foe) = &trial.foe else {
             pass(world, layer, id);
@@ -315,13 +382,19 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         if now == begins {
             tell(world, &all, &party.begins);
         }
-        if now + LATE == end {
-            tell(world, &all, &party.late);
-        }
+        late(
+            world,
+            (&all, &there),
+            id,
+            end.saturating_sub(now),
+            &party.late,
+        );
     }
     if now == begins {
         note(world, layer, |run| run.still = false);
-        time_left(world, &there, id, trial.lasts);
+        if trial.lasts > 0 {
+            time_left(world, &there, id, trial.lasts);
+        }
     }
     let since = now.checked_sub(begins).filter(|_| now < half);
     if since.is_some_and(|since| since.checked_rem(trial.every).unwrap_or(since) == 0) {
@@ -329,7 +402,7 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
             come_up(world, layer, helper);
         }
     }
-    if now == half {
+    if now == half && trial.party.is_none() {
         if let Some(half) = &trial.half {
             tell(world, &all, half);
         }
@@ -337,8 +410,10 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
     }
     if now == end {
         let foe = world.state::<Trials>().0[&layer].foe;
-        if let Some((party, foe)) = trial.party.as_ref().zip(foe) {
-            world.says(foe, &party.wins);
+        if let Some(party) = &trial.party {
+            if let Some(foe) = foe {
+                world.says(foe, &party.wins);
+            }
             hold_all(world, layer, FADES);
             return over(world, layer, id, now + FADES);
         }
@@ -353,6 +428,22 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
 fn begins(trial: &Trial) -> u32 {
     let says = trial.party.as_ref().map(|party| party.says.len() as u32);
     trial.waits + says.map_or(0, |says| SPEAKS + SAID * says)
+}
+
+/// With so many seconds `left` of it, maybe the time of the quest `id` is running out: all players
+/// read one of the `texts` then, and those who are `there` for the quest see the time.
+fn late(
+    world: &mut World,
+    (all, there): (&[u32], &[u32]),
+    id: u32,
+    left: u32,
+    texts: &[String; 2],
+) {
+    let mut texts = LATE.iter().zip(texts);
+    if let Some((_, text)) = texts.find(|(late, _)| **late == left) {
+        tell(world, all, text);
+        time_left(world, there, id, left);
+    }
 }
 
 /// Nobody in the copy `layer` does anything for so many `seconds`, for its foe speaks, or who goes
@@ -420,9 +511,10 @@ fn time_left(world: &mut World, there: &[u32], id: u32, seconds: u32) {
 
 /// Everybody who is in the copy `layer` for the quest `id` has passed its trial.
 fn pass(world: &mut World, layer: Layer, id: u32) {
-    let trial = of(world, id);
+    let trial = of(world, id, 0);
     let mut takes: Vec<u32> = trial.supply.things.iter().map(|(item, _)| *item).collect();
-    takes.extend(trial.party.as_ref().map(|party| party.key));
+    let key = trial.party.as_ref().and_then(|party| party.key.as_ref());
+    takes.extend(key.map(|key| key.item));
     for uid in there(world, layer, id) {
         if !trial.gives.is_empty() || trial.party.is_some() {
             hand_in(world, uid, &takes);
@@ -436,8 +528,7 @@ fn pass(world: &mut World, layer: Layer, id: u32) {
         }
         if let Then::Next(next) = trial.then {
             journal::take(world, uid, next);
-            let trial = of(world, next);
-            if let Some(layer) = open(world, next, &trial) {
+            if let Some(layer) = open(world, next, 0) {
                 go_in(world, uid, layer);
             }
         }
