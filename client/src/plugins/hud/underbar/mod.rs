@@ -5,11 +5,12 @@
 //! Split like the inventory window: `model.rs` holds the state resources and
 //! packet/seeding systems, `kept.rs` what the server keeps of the slots, `ui.rs`
 //! the layout + interactions + refresh, `carry.rs` what is carried to a slot,
-//! `keys.rs` the keys and mouse buttons of the slots, and `cast.rs` the
-//! experimental skill-cast send path.
+//! `keys.rs` the keys and mouse buttons of the slots, `exp_tip.rs` the tooltip of
+//! the EXP bar, and `cast.rs` the experimental skill-cast send path.
 
 pub mod carry;
 pub mod cast;
+pub mod exp_tip;
 pub mod kept;
 pub mod keys;
 pub mod menu_popup;
@@ -51,7 +52,7 @@ impl Plugin for UnderbarPlugin {
                         kept::save_quickslots,
                     )
                         .chain(),
-                    model::on_experience_gain,
+                    (model::on_experience_gain, exp_tip::update_exp_tip).chain(),
                     model::on_sp_update,
                     keys::hold_space.before(keys::handle_slot_keys),
                     keys::handle_slot_keys,

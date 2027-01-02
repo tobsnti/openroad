@@ -309,7 +309,9 @@ fn spawn_bar_content(
         EXP_TEXT_COLOR,
         Justify::Center,
         fonts,
-    );
+    )
+    // for its tooltip (`exp_tip`)
+    .insert(Pickable::default());
 
     // the special "M" slot + the 10 page slots, each a transparent hit area
     // over the socket baked into the bar art (Hovered feeds the skill
