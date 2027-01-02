@@ -55,6 +55,8 @@ hud:
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend
   hide_statup_when_empty: true
+  # the bars flash under 30 %
+  low_vitals_caution_percent: 30
   party:
     show_masteries: true
 chat:

@@ -57,6 +57,8 @@ hud:
   toast_original_warning_color: true
   # always drawn, grey without points (Style=0 and a _disable picture)
   hide_statup_when_empty: false
+  # the player switches the warning on in the options [F OpenVSRO, e404152d5]
+  low_vitals_caution_percent: 0
   party:
     # the original's roster has no mastery icons
     show_masteries: false

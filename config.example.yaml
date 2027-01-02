@@ -704,8 +704,8 @@ hud:
   # sharp_pictures: true
   # At how many percent of HP or MP their bars flash, yours and those of the
   # party. 30 is the original's level, but there the player has to switch the
-  # warning on first [F OpenVSRO, e404152d5]; 0 switches it off. The Game tab of
-  # the options has the same choice.
+  # warning on first [F OpenVSRO, e404152d5]; 0 switches it off, as style
+  # original does. The Game tab of the options has the same choice. A style key.
   # low_vitals_caution_percent: 30
   # Beep (effectsound.txt UI/SND_WARNING) when HP or MP falls to that
   # percentage, once per drop. This only turns off the sound, for whoever wants

@@ -82,7 +82,7 @@ pub struct HudSettings {
     /// Vitals percentage under which the mini-info's animated low-HP/MP
     /// warning overlays (`ifplayerminiinfo.txt` ids 77/78) light up, 30 as in the
     /// original; `0` switches the warning off. The original starts without it
-    /// [F OpenVSRO, e404152d5], but a warning that has to be found first warns nobody.
+    /// [F OpenVSRO, e404152d5].
     pub low_vitals_caution_percent: u8,
     /// Beep (`UI / SND_WARNING`) when HP or MP falls to
     /// [`Self::low_vitals_caution_percent`], once per drop. This

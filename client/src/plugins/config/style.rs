@@ -283,8 +283,7 @@ mod tests {
         assert!(!config.hud.raise_on_click);
         assert!(!config.hud.sharp_pictures);
         assert!(!config.chat.idle_fade);
-        // the level is the original's
-        assert_eq!(config.hud.low_vitals_caution_percent, 30);
+        assert_eq!(config.hud.low_vitals_caution_percent, 0);
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);
