@@ -270,8 +270,8 @@ fn ghosts_come_out_of_a_pillar_that_is_destroyed() {
     }
 }
 
-/// The worlds of the Forgotten World, each played until no monster comes for a minute: by then
-/// every nest has woken, and all its monsters are dead.
+/// The worlds of the Forgotten World, each played until every nest has woken and all its monsters
+/// are dead. A nest of world 79 brings up others for its dead ones, without end.
 #[test]
 #[ignore = "needs OPENROAD_TEXTDATA_DIR with the tables of docs/shard-export.md"]
 fn every_world_can_be_played_to_its_end() {
@@ -285,19 +285,21 @@ fn every_world_can_be_played_to_its_end() {
         let refdata = world.refdata();
         let nests = refdata.nests_in(copy).iter();
         // The NPCs of a world have nests too.
-        let nests = nests.filter(|nest| refdata.monster(nest.ref_id).is_some());
-        let all: u32 = nests.map(|nest| nest.count).sum();
-        let (mut dead, mut quiet) = (0, 0);
-        while quiet < 60 * STEPS_PER_SECOND {
-            quiet += 1;
+        let counts = nests.map(|nest| refdata.monster(nest.ref_id).map_or(0, |_| nest.count));
+        let mut left: Vec<u32> = counts.collect();
+        assert!(left.iter().any(|left| *left > 0));
+        for _ in 0..600 * STEPS_PER_SECOND {
             for uid in alive(&world, copy) {
+                let nest = world.monster(uid).unwrap().nest.unwrap();
+                left[nest] = left[nest].saturating_sub(1);
                 die(&mut world, uid);
-                (dead, quiet) = (dead + 1, 0);
+            }
+            if left.iter().all(|left| *left == 0) {
+                break;
             }
             world.step();
         }
-        assert!(all > 0);
-        assert_eq!(dead, all, "world {id}");
+        assert_eq!(left.iter().sum::<u32>(), 0, "world {id}");
         world.close(copy);
     }
 }
