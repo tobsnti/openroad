@@ -206,7 +206,7 @@ struct Tables<'a> {
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
-    trials: BTreeMap<&'a str, [&'a str; 17]>,
+    trials: BTreeMap<&'a str, [&'a str; 19]>,
     takers: BTreeMap<&'a str, [&'a str; 4]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 14]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,

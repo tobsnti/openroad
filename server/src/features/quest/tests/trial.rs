@@ -41,7 +41,7 @@ fn candidate(refdata: RefData) -> (World, SessionId, u32) {
 }
 
 /// The hero asks the soldier for the trial. What its client is sent for that.
-fn go(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+pub(super) fn go(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     talk(world, session);
     let [asks, answer] = ["04", "08"].map(|n| format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{n}"));
     assert_eq!(choose(world, session, 0), [menu(&asks, &[&answer])]);

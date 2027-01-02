@@ -406,16 +406,17 @@ fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
 /// The soldier hands over the letter for it.
 const TRIAL: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t9\t9\t2\t-\t\
     MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 5 6\tMOB_CH_GYO 25000 900 0 1400 0 0\t10\t1\t\
-    10\t11\t-\tITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t-\n";
+    10\t11\t-\tITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t-\t-\t-\n";
 
 /// Another, where the wolf is a ghost. A scene comes first, and who kills the wolf in Berserk
 /// has a skin instead of the letter.
 const GHOST: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t9\t2\tROC\t\
     MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 0 0\t-\t0\t1\t10\t-\t11\t\
-    ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02\t-\n";
+    ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02\t-\t-\t-\n";
 
 /// One where there is nothing but a scene.
-const SCENE: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t-\t2\tROC\t-\t-\t0\t0\t-\t-\t-\t-\t-\t-\n";
+const SCENE: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t-\t2\tROC\t-\t-\t0\t0\t-\t-\t-\t-\t-\t-\t\
+    -\t-\n";
 
 /// The three where the soldier sends the hero into that trial.
 pub(crate) fn given_trial() -> RefData {
@@ -435,7 +436,7 @@ pub(crate) fn given_ghost() -> RefData {
 /// The three where he hands over three snares for that trial, in which who steps into one
 /// stands still for ten seconds.
 pub(crate) fn given_snares() -> RefData {
-    with_trial(&TRIAL.replace("_01\t-\t-\n", "_01=3\t-\t10\n")).unwrap()
+    with_trial(&TRIAL.replace("_01\t-\t-\t", "_01=3\t-\t10\t")).unwrap()
 }
 
 fn with_trial(trial: &str) -> Result<RefData, String> {
@@ -450,6 +451,50 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
         },
         tables,
     )
+}
+
+/// The three where the soldier shows the hero something, and that leads into the trial of the
+/// merchant: a friend comes, who brings it to one of two places, while two weasels come every
+/// minute. There the friend says two things, and the hero is paid.
+pub(crate) fn given_escort() -> RefData {
+    with_escort(FRIEND, "paid").unwrap()
+}
+
+/// The same where the hero has to be at one place. Then it sees something more, and comes out
+/// beside the merchant, who pays.
+pub(crate) fn given_escort_out() -> RefData {
+    let friend = FRIEND
+        .replace("25000 1300 0 1400 50/", "")
+        .replace("companion", "character")
+        .replace("14+15\t-\t-", "-\tROC 3\t25000 500 0 1400");
+    with_escort(&friend, "-").unwrap()
+}
+
+/// Who goes with the hero, as the list has it.
+const FRIEND: &str = "QNO_CH_SPECIAL_1\tMOB_QT_01_DOWB_COS\t\
+    25000 1300 0 1400 50/25000 900 0 1000 50\tcompanion\t10\t11\t12,13\t14+15\t-\t-\n";
+
+fn with_escort(friend: &str, then: &str) -> Result<RefData, String> {
+    let mut tables = errand("See what there is");
+    tables[4] = tables[4].replace("Collect 7 Tiger's Molar (%d)", "Go with a friend");
+    tables[5] += &talk(WEASELS, 7..=8);
+    tables[5] += &talk(TIGERS, 8..=15);
+    let list = THREE
+        .replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1)
+        .replacen("\t-\n", "\t0,0,0,0,5,0,6,7,0,0\n", 1);
+    let scene = SCENE.replace("\t-\n", &format!("\t{TIGERS}\n"));
+    let weasels = ["MOB_CH_GYO 90 100"; 2].join("+");
+    let way = format!(
+        "{TIGERS}\t1\t14\t-\t-\t-\t2\tROC\t-\t{weasels}\t60\t12\t-\t9\t-\t-\t-\t-\t\
+         INS_FRIEND\t{then}\n"
+    );
+    let lists = Lists {
+        quests: &list,
+        trials: &(scene + &way),
+        escorts: friend,
+        ..Lists::default()
+    };
+    listed(lists, tables)
 }
 
 /// The three where his trial is for a party. It gets in with his letter where he stands. Then the
@@ -481,7 +526,7 @@ fn with_company(tools: &str) -> Result<RefData, String> {
     let letter = "ITEM_QNO_CH_SOLDIER_EA1_1_01";
     let trial = format!(
         "{WEASELS}\t1\t2\t-\t-\t10\t2\t-\tMOB_EU_BARUSWOLF_CLON 5 6\t-\t0\t1\t14\t-\t-\t\
-         {letter}\t-\t-\n"
+         {letter}\t-\t-\t-\t-\n"
     );
     let party = format!(
         "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14\t15\t16\t\
@@ -1671,6 +1716,7 @@ fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
         gives: vec![(3951, 1)],
         says: speech(WEASELS, &[9]),
         again: speech(WEASELS, &[10]),
+        after: speech(WEASELS, &[10]),
         no_room: speech(WEASELS, &[11]),
         ..Default::default()
     };
@@ -1703,6 +1749,7 @@ fn the_list_says_where_a_quest_sends() {
         gives: vec![(3952, 1), (3953, 1)],
         says: speech(WEASELS, &[11, 0, 12]),
         again: speech(WEASELS, &[13]),
+        after: speech(WEASELS, &[13]),
         no_room: speech(WEASELS, &[14]),
         told: speech(WEASELS, &[15]),
         ..Default::default()
@@ -1760,7 +1807,8 @@ fn the_list_says_what_a_trial_is() {
         waits: 2,
         scene: None,
         foe: Some(foe(5854, [5.0, 6.0])),
-        helper: Some((foe(1937, [0.0, 0.0]), 10)),
+        helpers: vec![foe(1937, [0.0, 0.0])],
+        every: 10,
         lasts: 60,
         half: Some(text(10)),
         lost: Some(text(11)),
@@ -1772,6 +1820,8 @@ fn the_list_says_what_a_trial_is() {
         gives: Vec::new(),
         stands: 0,
         party: None,
+        escort: None,
+        then: Then::Npc,
     };
     assert_eq!(quest.trial(), Some((1, &trial)));
 
@@ -1780,7 +1830,8 @@ fn the_list_says_what_a_trial_is() {
         ("\t10\t11\t", "\t10\t12\t"),
         ("MOB_CH_GYO 25000", "MOB_CH_NOBODY 25000"),
         ("1400 5 6", "1400 5"),
-        ("\t-\t-\n", "\t-\tten\n"),
+        ("\t-\t-\t-\t-\n", "\t-\tten\t-\t-\n"),
+        ("\t-\t-\n", "\t-\tQNO_NOBODY\n"),
     ] {
         assert!(TRIAL.contains(said), "{said}");
         let read = with_trial(&TRIAL.replace(said, instead));
@@ -1795,11 +1846,59 @@ fn the_list_says_what_a_ghost_is() {
     let quest = &data.quests()[0];
     let (_, trial) = quest.trial().unwrap();
     let text = |number| Some(speech(WEASELS, &[number]).concat());
-    assert!(trial.suit.is_none() && trial.helper.is_none() && trial.lost.is_none());
+    assert!(trial.suit.is_none() && trial.helpers.is_empty() && trial.lost.is_none());
     assert_eq!([&trial.cargo, &trial.calm], [&text(9), &text(11)]);
     assert_eq!(trial.scene.as_deref(), Some("ROC"));
     assert_eq!(trial.gives, [(3951, 1)]);
     assert!(quest.owns(3950) && quest.owns(3951));
+}
+
+/// A trial can lead to the next, and somebody can go with the hero there.
+#[test]
+fn the_list_says_who_goes_with_the_hero() {
+    let data = given_escort();
+    let trials = data.quests().iter().filter_map(|quest| quest.trial());
+    let [(1, scene), (1, way)] = trials.collect::<Vec<_>>()[..] else {
+        panic!("two quests have one");
+    };
+    assert_eq!([scene.then, way.then], [Then::Next(48), Then::Paid]);
+    assert_eq!(way.world, "INS_FRIEND");
+    assert_eq!(way.helpers.len(), 2);
+    let text = |number| speech(TIGERS, &[number]).concat();
+    let at = |x, z| (Position::at(25000, x, 0.0, z), 50.0);
+    let friend = Escort {
+        companion: 14903,
+        ends: vec![at(1300.0, 1400.0), at(900.0, 1000.0)],
+        brings: true,
+        greets: Some(text(10)),
+        begins: text(11),
+        late: [text(12), text(13)],
+        says: vec![text(14), text(15)],
+        scene: None,
+        out: None,
+    };
+    assert_eq!(way.escort.as_ref(), Some(&friend));
+
+    let data = given_escort_out();
+    let friend = data.quests()[1].trial().unwrap().1.escort.as_ref().unwrap();
+    assert!(!friend.brings && friend.says.is_empty());
+    assert_eq!(friend.scene, Some(("ROC".to_owned(), 3)));
+    assert_eq!(friend.out, Some(Position::at(25000, 500.0, 0.0, 1400.0)));
+
+    for (said, instead) in [
+        ("DOWB_COS", "NOBODY_COS"),
+        ("1400 50", "1400"),
+        ("companion", "nobody"),
+        ("\t11\t", "\t-\t"),
+        ("12,13", "12"),
+        ("14+15", "14+16"),
+        ("\t-\t-\n", "\tROC\t-\n"),
+        ("\t-\t-\n", "\t-\t25000 1 2\n"),
+    ] {
+        assert!(FRIEND.contains(said), "{said}");
+        let read = with_escort(&FRIEND.replace(said, instead), "paid");
+        assert!(read.is_err(), "{instead}");
+    }
 }
 
 /// The line says how many pieces the quest asks for. What only an NPC has comes with the
