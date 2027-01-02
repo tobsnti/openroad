@@ -40,6 +40,7 @@ use crate::assets::FontAssets;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::features::devil_spirit::skills::spawn_strip;
 use crate::net::out::NetOut;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::collection;
 use crate::plugins::hud::cooldown::clock;
@@ -55,7 +56,7 @@ use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
 use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
 };
-use crate::plugins::hud::inventory::tooltip;
+use crate::plugins::hud::inventory::{tidy, tooltip};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -334,6 +335,7 @@ pub fn spawn_inventory_window(
     mut images: ResMut<Assets<Image>>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut state: ResMut<InventoryState>,
+    config: Option<Res<ClientConfig>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
@@ -385,6 +387,11 @@ pub fn spawn_inventory_window(
             state.open = false;
         },
     );
+    if config.is_none_or(|config| config.hud.bag_sort) {
+        commands
+            .entity(window.root)
+            .with_children(|root| tidy::spawn_button(root, &asset_server, &fonts, s));
+    }
     // the left column stacks the tab band over the inventory panel; both
     // panels end on one line
     commands.entity(window.content).with_children(|content| {
@@ -1572,7 +1579,11 @@ fn send_move(source: u8, target: u8, inventories: &Query<&Inventory, With<Player
     out.send(move_request(source, target, item));
 }
 
-fn move_request(source: u8, target: u8, item: Option<&InventoryItem>) -> InventoryOperationRequest {
+pub(super) fn move_request(
+    source: u8,
+    target: u8,
+    item: Option<&InventoryItem>,
+) -> InventoryOperationRequest {
     let amount = item.and_then(|item| item.data.stack_count()).unwrap_or(1);
     debug!("inventory: requesting move {source} -> {target} (x{amount})");
     InventoryOperationRequest::Move(InventoryMoveRequest {

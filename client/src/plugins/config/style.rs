@@ -198,6 +198,7 @@ mod tests {
             assert!(config.hud.window_snap, "{name}");
             assert!(config.hud.raise_on_click, "{name}");
             assert!(config.hud.last_hit_told, "{name}");
+            assert!(config.hud.bag_sort, "{name}");
             assert!(config.hud.sharp_pictures, "{name}");
             assert!(config.hud.low_life_edge, "{name}");
             assert!(config.hud.slot_shows_lack, "{name}");
@@ -286,6 +287,7 @@ mod tests {
         assert!(!config.hud.window_snap);
         assert!(!config.hud.raise_on_click);
         assert!(!config.hud.last_hit_told);
+        assert!(!config.hud.bag_sort);
         assert!(!config.hud.sharp_pictures);
         assert!(!config.hud.low_life_edge);
         assert!(!config.hud.slot_shows_lack);

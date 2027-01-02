@@ -700,6 +700,10 @@ hud:
   # After a death the box with the ways up says what struck last, and how hard.
   # The original does not; false gives that back. A style key.
   # last_hit_told: true
+  # A button in the title bar of the bag puts stacks of one item together and
+  # orders the rest by kind and grade, move by move as a player would. The
+  # original has none; false takes the button away. A style key.
+  # bag_sort: true
   # Frames, buttons and icons stay sharp where they are drawn larger than they
   # are: on a screen with scale factor 2, or with hud_scale over 1. Only those
   # cost more, 16 texel reads per pixel besides the one sample. false is the

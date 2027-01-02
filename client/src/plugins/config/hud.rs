@@ -180,6 +180,9 @@ pub struct HudSettings {
     /// The box of the dead says what struck last, and how hard (`hud::death`). The original's
     /// does not.
     pub last_hit_told: bool,
+    /// A button in the title bar of the bag tidies it (`hud::inventory::tidy`). The original has
+    /// none.
+    pub bag_sort: bool,
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
@@ -219,6 +222,7 @@ impl Default for HudSettings {
             window_snap: true,
             raise_on_click: true,
             last_hit_told: true,
+            bag_sort: true,
             sharp_pictures: true,
             low_life_edge: true,
             slot_shows_lack: true,
