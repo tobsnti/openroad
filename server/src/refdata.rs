@@ -2053,6 +2053,12 @@ impl RefData {
                 world.nests = nests;
             }
         }
+        // `npcpos.txt` has them too, but a party has its copy of such a world for itself.
+        for world in self.worlds.values().filter(|world| world.entry.in_party) {
+            for nest in &mut self.nests {
+                nest.asleep |= world.nests.iter().any(|its| its.id == nest.id);
+            }
+        }
         if self.nests.iter().all(|nest| nest.champions.is_none()) {
             let of_any = |goal: &Goal| {
                 !matches!(

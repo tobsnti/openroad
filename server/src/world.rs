@@ -244,15 +244,16 @@ impl World {
             group_part: MAX_BODY,
         };
         world.place_npcs(Layer::SHARED);
-        world.place_gates();
+        world.place_gates(Layer::SHARED);
         world.started();
         world
     }
 
-    /// The copy `layer` of a world, which is not there yet, gets its NPCs and what the
-    /// modules put in it ([`Registrar::on_open`]).
+    /// The copy `layer` of a world, which is not there yet, gets its NPCs, its gate buildings
+    /// and what the modules put in it ([`Registrar::on_open`]).
     pub(crate) fn open(&mut self, layer: Layer) {
         self.place_npcs(layer);
+        self.place_gates(layer);
         self.opened(layer);
     }
 
@@ -297,18 +298,25 @@ impl World {
         }
     }
 
-    /// Places the gate buildings that `teleportbuilding.txt` places, in the
+    /// Places the gate buildings that `teleportbuilding.txt` places in `layer`, in the
     /// order of their ref ids, after the rows of `npcpos.txt`, so that the
-    /// NPCs keep their unique ids. The file names no heading; a building faces
+    /// NPCs keep their unique ids: in a copy of a world those whose teleport point is in that
+    /// world, in the layer that all share every one. The file names no heading; a building faces
     /// 0, as the Jangan gate in the vSRO server's records [V capture, peer
     /// vSRO].
-    fn place_gates(&mut self) {
-        let buildings = &self.refdata.teleports().buildings;
-        let mut placed: Vec<(u32, Position)> = buildings
+    fn place_gates(&mut self, layer: Layer) {
+        let table = self.refdata.teleports();
+        let world_of = |owner: &i32| {
+            let point = table.by_owner_ref.get(owner)?;
+            Some(table.info.get(point)?.world)
+        };
+        let mut placed: Vec<(u32, Position)> = table
+            .buildings
             .iter()
+            .filter(|(owner, _)| layer == Layer::SHARED || world_of(owner) == layer.world())
             .filter_map(|(owner, building)| {
                 let (region, at) = building.place?;
-                let position = Position::at(region, at.x, at.y, at.z);
+                let position = Position::at(region, at.x, at.y, at.z).in_layer(layer);
                 Some((u32::try_from(*owner).ok()?, position))
             })
             .collect();
