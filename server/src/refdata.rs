@@ -827,6 +827,10 @@ pub struct RefData {
     basic_skills: HashMap<u8, i32>,
     /// The passive skills that add to a value, read once: every hit asks.
     passive_boosts: HashMap<u32, PassiveBoosts>,
+    /// The other skills as attacks, with no reach of their weapon yet, and those that are buffs,
+    /// read once too: whoever walks up to a target asks in every step.
+    attacks: HashMap<u32, AttackSkill>,
+    buffs: HashMap<u32, Buff>,
     shops: ShopTable,
     mall: MallTable,
     teleports: TeleportTable,
@@ -884,6 +888,8 @@ impl Default for RefData {
             helper_places: HashMap::new(),
             basic_skills: HashMap::new(),
             passive_boosts: HashMap::new(),
+            attacks: HashMap::new(),
+            buffs: HashMap::new(),
             shops: ShopTable::default(),
             mall: MallTable::default(),
             teleports: TeleportTable::default(),
@@ -1526,6 +1532,13 @@ impl RefData {
         let passive = rows.values().filter(|row| row.activity() == 0);
         self.passive_boosts
             .extend(passive.filter_map(passive_boosts));
+        for row in rows.values().filter(|row| row.activity() != 0) {
+            let id = row.id();
+            self.attacks
+                .extend(attack(row, 0.0).map(|skill| (id, skill)));
+            self.buffs
+                .extend(Self::read_buff(row).map(|buff| (id, buff)));
+        }
         self.skills.0.extend(rows);
         self.basic_skills = self.skills.basic_attacks();
         Ok(())
@@ -1534,8 +1547,10 @@ impl RefData {
     /// The basic attack of a character with `boosts` holding `weapon` (an
     /// itemdata ref), or bare-handed ([`RefData::basic_skill`]).
     pub fn basic_attack(&self, weapon: Option<u32>, boosts: &Boosts) -> Option<AttackSkill> {
-        let (skill, row) = self.basic_skill(self.weapon_kind(weapon)?)?;
-        attack(skill, row, self.reach(weapon, boosts))
+        let (_, row) = self.basic_skill(self.weapon_kind(weapon)?)?;
+        let reach = self.reach(weapon, boosts);
+        let skill = *self.attacks.get(&row.id())?;
+        Some(AttackSkill { reach, ..skill })
     }
 
     /// The blow of a character that goes about as the monster `ref_id`: the first skill of that
@@ -1569,7 +1584,8 @@ impl RefData {
         let hits = |row: &&SkillDataRow| row.activity() == 2 && row.param("trap").is_none();
         let row = self.skill(id).filter(hits)?;
         let reach = row.action_range().unwrap_or(self.reach(weapon, boosts));
-        attack(i32::try_from(id).ok()?, row, reach)
+        let skill = *self.attacks.get(&id)?;
+        Some(AttackSkill { reach, ..skill })
     }
 
     /// What the aura `id` strikes the enemies around who has it with, or what lies on the
@@ -1591,7 +1607,7 @@ impl RefData {
     pub fn trap(&self, id: u32) -> Option<(f32, AttackSkill)> {
         let row = self.skill(id)?;
         let radius = trap(row)?;
-        Some((radius, attack(i32::try_from(id).ok()?, row, 0.0)?))
+        Some((radius, attack(row, 0.0)?))
     }
 
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
@@ -1653,7 +1669,11 @@ impl RefData {
     /// [F OpenVSRO, e404152d5]. Of those of monsters, 38 are for a [`Buff::squad`], and 12 for
     /// who killed it, an enemy ([`Self::last_skills`]).
     pub fn buff(&self, id: u32) -> Option<Buff> {
-        let row = self.skill(id)?;
+        self.buffs.get(&id).copied()
+    }
+
+    /// The [`RefData::buff`] that `row` says.
+    fn read_buff(row: &SkillDataRow) -> Option<Buff> {
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
@@ -1845,7 +1865,7 @@ impl RefData {
         let places = [own[0], own[1], own[2], u8::try_from(second).ok()?];
         let most = |key, at| row.param_arg(key, at).and_then(whole).filter(|n| *n > 0);
         Some(Buff {
-            cast: cast(id, row),
+            cast: cast(row.id(), row),
             at_once,
             targeted: row.target_required(),
             on_caster: row.targets_self(),
@@ -2588,14 +2608,14 @@ fn passives(row: &SkillDataRow) -> Passives {
 }
 
 /// The attack `skill` of `row`, reaching `reach`.
-fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
+fn attack(row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     let leaps = leap(row);
     let first = |key| u32::try_from(row.param_after(key).unwrap_or(0)).ok();
     let (sure, of_most_hp) = (first("pdmg")?, first("pdm2")?);
     let drains = |n| u32::try_from(row.param_arg("dmgt", n).unwrap_or(0)).unwrap_or(0);
     let bare = row.param("att").is_none();
     Some(AttackSkill {
-        cast: cast(u32::try_from(skill).ok()?, row),
+        cast: cast(row.id(), row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
         bare,
