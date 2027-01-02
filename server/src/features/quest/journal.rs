@@ -18,7 +18,7 @@ use packets::Packet;
 
 use super::marks::look_again;
 use super::news::{self, news};
-use super::{catch, quest, text};
+use super::{catch, quest, text, trial};
 use crate::clock;
 use crate::persist::Kept;
 use crate::quests::{Answer, Goal, Quest, Task, Text};

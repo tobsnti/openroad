@@ -140,7 +140,7 @@ fn a_friend_brings_the_hero_to_the_end() {
     assert_eq!(quests(&world, uid), [WAY]);
     steps(&mut world, 12 * STEPS_PER_SECOND);
     let uid = arrive(&mut world, s);
-    assert_eq!(quests(&world, uid), []);
+    assert!(quests(&world, uid).is_empty());
     let paid = journal::times(&world, uid, "QNO_CH_SPECIAL_1");
     assert_eq!(paid, Some(1));
     assert_eq!(friend(&world, uid), None);
@@ -177,7 +177,7 @@ fn who_loses_the_friend_starts_with_the_first_again() {
     frames(&mut world, s);
     let uid = arrive(&mut world, s);
     assert!(frames(&mut world, s).contains(&reads("09")));
-    assert_eq!(quests(&world, uid), []);
+    assert!(quests(&world, uid).is_empty());
     assert_eq!(talk(&mut world, s), [offer()]);
 }
 
@@ -191,7 +191,7 @@ fn the_way_takes_no_longer_than_its_time() {
     assert_eq!(told(&mut world, s, 5 * 60), [reads("13"), left(5)]);
     steps(&mut world, (5 * 60 + 2) * STEPS_PER_SECOND);
     let uid = arrive(&mut world, s);
-    assert_eq!(quests(&world, uid), []);
+    assert!(quests(&world, uid).is_empty());
 }
 
 /// The quest is only there.
@@ -200,7 +200,7 @@ fn who_leaves_the_trial_gives_it_up() {
     let (mut world, s, _) = on_the_way(given_escort());
     world.disconnect(s);
     let (s, uid) = enter(&mut world, "Hero");
-    assert_eq!(quests(&world, uid), []);
+    assert!(quests(&world, uid).is_empty());
     frames(&mut world, s);
     assert_eq!(talk(&mut world, s), [offer()]);
 }
