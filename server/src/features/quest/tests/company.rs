@@ -282,7 +282,7 @@ fn who_is_dead_does_not_see_the_next_world() {
         steps(&mut world, 10 * STEPS_PER_SECOND);
         kills(&mut world, cast[0].1, foe);
     }
-    assert!(combat::api::kill(&mut world, cast[1].1));
+    assert!(crate::features::combat::api::kill(&mut world, cast[1].1));
     steps(&mut world, 62 * STEPS_PER_SECOND);
     let both = cast.map(|(session, _)| layer(&world, session));
     assert_eq!(both, [beyond(), Layer::SHARED]);

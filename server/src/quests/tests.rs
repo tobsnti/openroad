@@ -2199,7 +2199,8 @@ fn a_tool_can_need_others_and_be_for_a_whole_party() {
         (3955, &[], true),
         (3951, &[3952, 3953], false)
     ]));
-    assert_eq!(goal.trial().unwrap().party.as_ref().unwrap().key, 3950);
+    let party = goal.trial().unwrap().party.as_ref().unwrap();
+    assert_eq!(party.key.as_ref().unwrap().item, 3950);
     assert_eq!(quest.parcel(), [(3955, 3)]);
 
     for (said, instead) in [("+ITEM_QNO_EU", "+ITEM_QNO_NO"), ("all", "some")] {
