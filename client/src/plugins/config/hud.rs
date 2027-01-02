@@ -183,6 +183,9 @@ pub struct HudSettings {
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
+    /// The title of the bag says how many of its places are taken, and a dot lies on what came
+    /// in until the pointer was over it (`hud::inventory::news`). The original has neither.
+    pub bag_news: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -210,6 +213,7 @@ impl Default for HudSettings {
             window_snap: true,
             raise_on_click: true,
             sharp_pictures: true,
+            bag_news: true,
             party: PartySettings::default(),
         }
     }

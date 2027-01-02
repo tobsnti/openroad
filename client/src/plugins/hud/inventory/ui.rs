@@ -50,6 +50,7 @@ use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::avatar::{self, CostumeKind};
 use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::inventory::news::{BagTitle, NewDot};
 use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
 use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
@@ -351,16 +352,20 @@ pub fn spawn_inventory_window(
     commands.insert_resource(PaperDollTarget(paperdoll.clone()));
 
     let s = hud_scale();
+    let title = ui_strings.get_or("UIIT_STT_INVENTORY", "Inventory");
     let window = game_window::spawn_game_window(
         &mut commands,
         &asset_server,
         &fonts,
         camera,
-        ui_strings.get_or("UIIT_STT_INVENTORY", "Inventory"),
+        title,
         (CONTENT_W, CONTENT_H),
         default(),
         s,
     );
+    if let Some(caption) = window.title {
+        commands.entity(caption).insert(BagTitle(title.to_string()));
+    }
     commands
         .entity(window.root)
         .insert((
@@ -580,6 +585,7 @@ fn spawn_inventory_panel(
                     cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
                     cell.spawn(SlotPlus::default());
+                    cell.spawn(NewDot);
                 });
             }
         });
