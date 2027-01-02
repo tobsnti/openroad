@@ -444,9 +444,11 @@ impl SpawnResource {
         // mesh-list index -> (UV scroll speed, blend override) for TexAni
         // resources (waterfalls, canal water); resolved against the applied
         // material set, which is loaded by now (spawn_resources_when_loaded
-        // gates on is_loaded_with_dependencies)
+        // gates on is_loaded_with_dependencies). What only blends comes along with
+        // a speed of zero.
+        let only_blends = resource.blend_mods.iter().any(|entry| entry.alone);
         let uv_scroll_by_mesh: HashMap<u32, (Vec2, Option<AlphaMode>)> =
-            if resource.texani_mods.is_empty() {
+            if resource.texani_mods.is_empty() && !only_blends {
                 HashMap::new()
             } else {
                 resolve_texani_targets(
@@ -1181,14 +1183,14 @@ fn resolve_texani_targets(
             entry.uv_speed,
         );
     }
-    let mut blend_by_label: HashMap<String, AlphaMode> = HashMap::new();
+    let mut blend_by_label: HashMap<String, (AlphaMode, bool)> = HashMap::new();
     for entry in &resource.blend_mods {
         apply_entry(
             &mut blend_by_label,
             bmt,
             name,
             entry.mtrl_idx,
-            entry.alpha_mode,
+            (entry.alpha_mode, entry.alone),
         );
     }
 
@@ -1203,8 +1205,11 @@ fn resolve_texani_targets(
                 continue;
             };
             let label = material_label(&mesh.material);
-            if let Some(speed) = speed_by_label.get(&label) {
-                by_mesh.insert(*i, (*speed, blend_by_label.get(&label).copied()));
+            let speed = speed_by_label.get(&label);
+            let blend = blend_by_label.get(&label);
+            if speed.is_some() || blend.is_some_and(|(_, alone)| *alone) {
+                let speed = speed.copied().unwrap_or_default();
+                by_mesh.insert(*i, (speed, blend.map(|(alpha_mode, _)| *alpha_mode)));
             }
         }
     }

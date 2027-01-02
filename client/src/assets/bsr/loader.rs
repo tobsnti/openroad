@@ -177,6 +177,7 @@ impl AssetLoader for BsrLoaderV2 {
                 Some(BlendModEntry {
                     mtrl_idx: u32::try_from(raw.mtrl_idx).ok(),
                     alpha_mode,
+                    alone: raw.blends_only,
                 })
             })
             .collect();

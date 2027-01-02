@@ -1092,6 +1092,8 @@ pub struct RawMaterialMod {
     pub src_blend: u8,
     /// `D3DRS_DESTBLEND`.
     pub dst_blend: u8,
+    /// It blends, tests no alpha and writes no depth: soft all over, and never a cut-out.
+    pub blends_only: bool,
     /// Owning mod set `(typ, animation_type, name)`, see
     /// [`scan_mod_set_headers`].
     pub set: Option<(u32, u32, String)>,
@@ -1108,11 +1110,12 @@ pub struct RawMaterialMod {
 /// u32 tag 0 | f32 Float0 (0.5) | i32 Int0 (1..8) | i32 Int1 | i32 mtrlIdx |
 /// 12 zero bytes | u32 durationMs | u32 flag | u32 | u32 gradientKeyCount |
 /// keys { u32 timeMs, f32[4] color } | if flag & 4 { u32 curveKeyCount,
-/// keys { u32 timeMs, f32 value } } | u32[4] | u8[12] render states
+/// keys { u32 timeMs, f32 value } } | u32[4] switches: alpha test, blending,
+/// no depth write, animated alpha | u8[12] render states
 /// (byte 0 = D3DRS_SRCBLEND, byte 1 = D3DRS_DESTBLEND) | f32 | u32
 /// ```
 ///
-/// The all-zero tag would false-positive everywhere, but requiring
+/// The switches are [F OpenVSRO, e404152d5]. The all-zero tag would false-positive everywhere, but requiring
 /// Float0 == 0.5-ish (nonzero), Int0 in 1..=8 and the full bounded walk
 /// to succeed rules noise out.
 pub fn parse_material_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawMaterialMod> {
@@ -1136,7 +1139,7 @@ pub fn parse_material_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawMat
     };
 
     // walks one candidate entry, returning (entry fields, end position)
-    let try_parse = |pos: usize| -> Option<(i32, u8, u8, usize)> {
+    let try_parse = |pos: usize| -> Option<(i32, u8, u8, bool, usize)> {
         if read_u32(pos)? != 0 {
             return None;
         }
@@ -1190,6 +1193,8 @@ pub fn parse_material_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawMat
         if (0..4).any(|i| read_u32(p + 4 * i).is_none_or(|v| v > 4096)) {
             return None;
         }
+        let switches = [read_u32(p)?, read_u32(p + 4)?, read_u32(p + 8)?];
+        let blends_only = switches == [0, 1, 1];
         p += 16;
         let states = region.get(p..p + 12)?;
         let (src_blend, dst_blend) = (states[0], states[1]);
@@ -1201,18 +1206,19 @@ pub fn parse_material_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawMat
         if p > region.len() {
             return None;
         }
-        Some((mtrl_idx, src_blend, dst_blend, p))
+        Some((mtrl_idx, src_blend, dst_blend, blends_only, p))
     };
 
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 100 <= region.len() {
         match try_parse(pos) {
-            Some((mtrl_idx, src_blend, dst_blend, end)) => {
+            Some((mtrl_idx, src_blend, dst_blend, blends_only, end)) => {
                 out.push(RawMaterialMod {
                     mtrl_idx,
                     src_blend,
                     dst_blend,
+                    blends_only,
                     set: owning_set(pos),
                 });
                 pos = end;
@@ -1705,9 +1711,23 @@ mod test {
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].mtrl_idx, -1);
         assert_eq!((mods[0].src_blend, mods[0].dst_blend), (5, 2));
+        assert!(mods[0].blends_only);
         assert_eq!(mods[0].set, Some((2, u32::MAX, "ambient".to_string())));
         // the TexAni entry still parses behind the variable-length entry
         assert_eq!(parse_texani_mods(&data, 0).len(), 1);
+    }
+
+    /// Leaves blend, too, but behind an alpha test; the switches are the four words before the
+    /// twelve render states, a float and a word.
+    #[test]
+    fn what_tests_its_alpha_or_writes_depth_does_not_only_blend() {
+        for switches in [[1u32, 1, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] {
+            let mut data = material_entry(0.5, 5, 6);
+            let at = data.len() - 36;
+            let switches: Vec<u8> = switches.iter().flat_map(|v| v.to_le_bytes()).collect();
+            data[at..at + 16].copy_from_slice(&switches);
+            assert!(!parse_material_mods(&data, 0)[0].blends_only);
+        }
     }
 
     #[test]

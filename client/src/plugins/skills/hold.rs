@@ -1,8 +1,6 @@
 //! What a character holds of a skill: where on its body, by the `StartBone`, and for how long
 //! [F OpenVSRO, e404152d5].
 
-use std::f32::consts::PI;
-
 use bevy::prelude::*;
 
 use super::cast::{AimedBoneEffect, CancelSwing};
@@ -32,8 +30,7 @@ pub fn hold(effect: &mut EntityCommands, emission: &SkillEmission) {
     match emission.hold {
         Hold::Along => {}
         Hold::Level | Hold::Pinned => {
-            // The mirror of the body comes on top: upright, and the other way round in x alone.
-            let rotation = Quat::from_rotation_z(PI);
+            let rotation = Quat::IDENTITY;
             effect.insert(AimedBoneEffect { rotation });
         }
         Hold::OverHead => {

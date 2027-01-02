@@ -760,9 +760,9 @@ fn sample_texture_slide(
 /// surviving into the plate's world orientation tilts it out of the screen
 /// plane (mirrored lamps' glow halos went edge-on at pitch/yaw-dependent
 /// camera angles). Mapping the camera basis through the inverse affine and
-/// re-orthonormalizing keeps the plate screen-parallel under any ancestor
-/// transform; an in-plane texture mirror can remain, which is invisible
-/// for the radial/streak plate textures (and culling is off).
+/// re-orthonormalizing keeps the plate screen-parallel and upright under any
+/// ancestor transform. Under a mirror left and right of its picture change
+/// places (and culling is off).
 pub fn billboard_effect_nodes(
     cameras: WorldCameras,
     parents: Query<&GlobalTransform>,
@@ -822,11 +822,12 @@ pub fn billboard_effect_nodes(
         });
 }
 
-/// The local rotation that makes an entity's world basis equal `desired`
+/// The local rotation that makes an entity's world Y and Z equal those of `desired`
 /// under a parent whose full affine linear part is `parent_linear`: map the
 /// desired basis into parent-local space through the inverse affine and
 /// rebuild an orthonormal frame from it (propagation applies the parent
-/// affine back on top). Working on the full affine — not the parent's
+/// affine back on top). No rotation undoes a mirror: under one, X points the
+/// other way, so that what stands upright still does. Working on the full affine — not the parent's
 /// decomposed rotation — is what keeps this correct under the SRO
 /// `scale.x = -1` mirror and scaled ancestors (see
 /// [`billboard_effect_nodes`]). Returns `None` when a basis axis
@@ -838,9 +839,9 @@ pub fn aimed_local_rotation(parent_linear: Mat3, desired: Quat) -> Option<Quat> 
         return Some(desired);
     }
     let z = (inverse * (desired * Vec3::Z)).try_normalize()?;
-    let x = (inverse * (desired * Vec3::X)).try_normalize()?;
-    let x = (x - z * x.dot(z)).try_normalize()?;
-    Some(Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)))
+    let y = (inverse * (desired * Vec3::Y)).try_normalize()?;
+    let y = (y - z * y.dot(z)).try_normalize()?;
+    Some(Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z)))
 }
 
 #[cfg(test)]
@@ -1353,9 +1354,13 @@ mod tests {
             global.x_axis.normalize().dot(camera_z).abs() < 1e-4,
             "plate plane must be screen-parallel"
         );
+        assert!(
+            global.y_axis.normalize().dot(camera_rotation * Vec3::Y) > 0.999,
+            "the plate must not stand on its head"
+        );
     }
 
-    /// `aimed_local_rotation` must recompose the desired world basis through
+    /// `aimed_local_rotation` must recompose the desired world Y and Z through
     /// any parent affine — including the SRO character mirror, whose negative
     /// determinant makes decomposed-rotation approaches lie.
     #[test]
@@ -1370,8 +1375,8 @@ mod tests {
         ] {
             let local = aimed_local_rotation(parent, desired).unwrap();
             let world = parent * Mat3::from_quat(local);
-            // +Z and +X land exactly on the desired axes (a residual in-plane
-            // reflection may flip Y under the mirrored parent)
+            // +Z and +Y land exactly on the desired axes (the mirrored parent
+            // turns X around)
             assert!(
                 world
                     .z_axis
@@ -1382,11 +1387,11 @@ mod tests {
             );
             assert!(
                 world
-                    .x_axis
+                    .y_axis
                     .normalize()
-                    .abs_diff_eq(desired * Vec3::X, 1e-5),
+                    .abs_diff_eq(desired * Vec3::Y, 1e-5),
                 "{:?}",
-                world.x_axis
+                world.y_axis
             );
         }
     }
