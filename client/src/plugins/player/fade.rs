@@ -11,7 +11,7 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
 use crate::commands::SpawnedFromResource;
-use crate::plugins::camera::CameraRig;
+use crate::plugins::camera::{CameraRig, PlayerCamera};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::entities::RemoteEntity;
 use crate::plugins::player::Player;
@@ -21,6 +21,12 @@ use crate::scenes::in_playable_world;
 const COME_SECS: f32 = 2.0;
 const LEAVE_SECS: f32 = 1.5;
 const THROUGH_SECS: f32 = 0.5;
+/// Ours: how near the camera is to the middle of the own body when that begins to go, and when it
+/// is gone. Between them and the nearest the wheel brings the camera is some room.
+const TOO_NEAR: f32 = 8.0;
+const INSIDE: f32 = 5.0;
+/// From the feet to the eyes of a body of scale 1.
+const EYES: f32 = 16.2;
 /// How long [`SeeThrough`] takes from one share to another
 /// [F OpenVSRO, e404152d5].
 const THIN_SECS: f32 = 1.0;
@@ -105,7 +111,13 @@ impl Parts<'_, '_> {
 /// The loader hangs a body on in `Update`: it is not there before the first picture of it.
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, (begin_to_come, fade_bodies).chain());
-    app.add_systems(PostUpdate, look_through_oneself.run_if(in_playable_world));
+    app.add_systems(
+        PostUpdate,
+        look_through_oneself
+            // the camera has its place for this picture
+            .after(TransformSystems::Propagate)
+            .run_if(in_playable_world),
+    );
     app.add_systems(PostUpdate, thin_bodies);
 }
 
@@ -205,24 +217,42 @@ fn thin_bodies(
 
 /// The camera that looks up from far below looks through the own character, but not through
 /// what he rides [F OpenVSRO, e404152d5: CGInterface].
+///
+/// Ours: so does one that a wall pushes into the character, which would show him from inside.
+/// That is at once, as the wall pushes at once.
 fn look_through_oneself(
     time: Res<Time>,
     rig: Res<CameraRig>,
     config: Option<Res<ClientConfig>>,
-    oneself: Query<Entity, With<Player>>,
+    oneself: Query<(Entity, &GlobalTransform), With<Player>>,
+    camera: Query<&GlobalTransform, With<PlayerCamera>>,
     mut parts: Parts,
     mut missing: Local<f32>,
+    mut is_whole: Local<bool>,
 ) {
-    let through = rig.looks_through_oneself() && can_fade(config);
+    let can_fade = can_fade(config);
+    let through = rig.looks_through_oneself() && can_fade;
     let goal = if through { 1.0 } else { 0.0 };
-    if goal == 0.0 && *missing == 0.0 {
-        return;
-    }
     let step = time.delta_secs() / THROUGH_SECS;
     *missing += (goal - *missing).clamp(-step, step);
-    for oneself in &oneself {
-        parts.leave_out(oneself, *missing);
+    let eye = camera.single().ok().filter(|_| can_fade);
+    for (oneself, body) in &oneself {
+        let near = eye.map_or(0.0, |eye| nearness(eye.translation(), body));
+        let share = missing.max(near);
+        // once more after the last of it, and then not in every frame
+        if share > 0.0 || !*is_whole {
+            parts.leave_out(oneself, share);
+        }
+        *is_whole = share == 0.0;
     }
+}
+
+/// From 0, where the whole `body` can be seen from `eye`, to 1, where that is inside it.
+fn nearness(eye: Vec3, body: &GlobalTransform) -> f32 {
+    let feet = body.translation();
+    let height = EYES * body.scale().y;
+    let middle = feet + Vec3::Y * (eye.y - feet.y).clamp(0.0, height);
+    ((TOO_NEAR - eye.distance(middle)) / (TOO_NEAR - INSIDE)).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -305,7 +335,9 @@ mod tests {
         let world = app.world_mut();
         let part = MeshMaterial3d::<SroRimMaterial>(Handle::default());
         let part = world.spawn((part, MeshTag::new(TINT))).id();
-        world.spawn(Player).add_child(part);
+        world
+            .spawn((Player, GlobalTransform::default()))
+            .add_child(part);
         let mut look = |pitch: f32| {
             app.world_mut().resource_mut::<CameraRig>().pitch = pitch;
             tag_after(&mut app, part, 0.25).unwrap()
@@ -313,6 +345,33 @@ mod tests {
         assert_eq!(look(-0.8), TINT);
         assert_eq!([look(-1.0), look(-1.0)], [0x7F33_2211, 0xFF33_2211]);
         assert_eq!([look(-0.8), look(-0.8)], [0x7F33_2211, TINT]);
+    }
+
+    #[test]
+    fn a_camera_inside_oneself_looks_through_oneself() {
+        let (mut app, _, _) = newcomer();
+        app.init_resource::<CameraRig>()
+            .add_systems(Update, look_through_oneself);
+        let world = app.world_mut();
+        let part = MeshMaterial3d::<SroRimMaterial>(Handle::default());
+        let part = world.spawn((part, MeshTag::new(TINT))).id();
+        let feet = GlobalTransform::from_xyz(100.0, 0.0, 0.0);
+        world.spawn((Player, feet)).add_child(part);
+        let eye = world.spawn((PlayerCamera, feet)).id();
+        // the wheel brings it as near as 10 to the eyes
+        for (away, up, missing) in [
+            (10.0, 16.2, 0x00),
+            (6.5, 10.0, 0x7F),
+            (2.0, 16.2, 0xFF),
+            (0.0, 19.0, 0xFF),
+            (6.5, 10.0, 0x7F),
+            (40.0, 30.0, 0x00),
+        ] {
+            let at = GlobalTransform::from_xyz(100.0 + away, up, 0.0);
+            app.world_mut().entity_mut(eye).insert(at);
+            let tag = tag_after(&mut app, part, 0.01).unwrap();
+            assert_eq!(tag, TINT | missing << 24, "{away} away, {up} up");
+        }
     }
 
     #[test]
