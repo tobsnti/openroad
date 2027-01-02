@@ -22,10 +22,10 @@ const LOW: f32 = 0.3;
 /// How strong the glow is right under [`LOW`], of 1: enough to be seen coming.
 const WEAKEST: f32 = 0.35;
 /// How opaque a corner is at the strongest: the world behind it can still be told.
-const OPAQUE: f32 = 0.6;
+const OPAQUE: f32 = 0.5;
 /// Where the glow begins between the middle and a corner, in percent. The middle of a side is at
 /// 71, so it has some of it too.
-const BEGINS: f32 = 50.0;
+const BEGINS: f32 = 62.0;
 /// How long the whole glow takes to come or go: a hit is felt at once, without a flash.
 const FADE_SECS: f32 = 0.4;
 /// One breath, and how much of the glow goes with it.

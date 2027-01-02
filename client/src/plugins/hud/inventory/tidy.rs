@@ -419,11 +419,12 @@ mod tests {
         assert_eq!(sent(&mut app), 1, "no answer, no second move");
 
         // 7 in 13, 9 in 14, 8 in 15; then the last two change places
-        for (source, target, then) in [(16, 13, asked(15, 14)), (15, 14, Tidying::Off)] {
+        for (source, target, then, moves) in [(16, 13, asked(15, 14), 1), (15, 14, Tidying::Off, 0)]
+        {
             let mut bag = app.world_mut().get_mut::<Inventory>(player).unwrap();
             bag.apply_move(source, target, 1, &ClientItemData::default());
             assert_eq!(answer(&mut app, went(source, target)), then);
-            assert_eq!(sent(&mut app), 2);
+            assert_eq!(sent(&mut app), moves);
         }
     }
 
