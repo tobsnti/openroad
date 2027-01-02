@@ -183,6 +183,9 @@ pub struct HudSettings {
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
+    /// The edge of the picture turns red while less than 30 % of the own life is left
+    /// (`hud::life_edge`). The original has the warning on the panel of the player alone.
+    pub low_life_edge: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -210,6 +213,7 @@ impl Default for HudSettings {
             window_snap: true,
             raise_on_click: true,
             sharp_pictures: true,
+            low_life_edge: true,
             party: PartySettings::default(),
         }
     }
