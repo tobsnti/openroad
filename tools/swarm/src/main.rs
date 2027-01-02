@@ -37,6 +37,7 @@ mod shops;
 mod sieges;
 mod skills;
 mod welt;
+mod worlds;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -187,6 +188,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         let mut board = Board::new(accounts.len());
         board.admin.socket.clone_from(&admin);
         board.siege.rules.clone_from(&scene.siege);
+        board.worlds.rules.clone_from(&scene.world);
         Arc::new(board)
     });
     let jobs = scene.jobs.as_ref().map(|rules| Arc::new(Jobs::new(rules)));
@@ -358,6 +360,11 @@ fn run(options: Options) {
     if let Some((board, admin)) = board.zip(options.admin.clone()) {
         follow(&stats, "the siege", move || board.siege.watch(&admin));
     }
+    let board = options.board.clone();
+    let board = board.filter(|board| board.worlds.rules.is_some());
+    if let Some((board, admin)) = board.zip(options.admin.clone()) {
+        follow(&stats, "the worlds", move || board.worlds.watch(&admin));
+    }
     let mut threads = Vec::new();
     let pause = options.pause;
     for number in 0..bots {
@@ -402,8 +409,10 @@ fn run(options: Options) {
     let shopped = options.town.as_ref().is_none_or(|town| town.print(bots));
     let board = options.board.as_ref();
     let is_taken = board.is_none_or(|board| board.siege.print(board));
+    let is_through = |board: &Arc<Board>| board.worlds.print(board.is_through(&options.scene));
+    let is_seen = board.is_none_or(is_through);
     let all_in = stats.failed.load(Ordering::Relaxed) == 0;
-    std::process::exit(i32::from(!(all_in && shopped && is_taken)));
+    std::process::exit(i32::from(!(all_in && shopped && is_taken && is_seen)));
 }
 
 /// How often each reason stands in `failures` ("who: why"), the most frequent first.

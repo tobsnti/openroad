@@ -410,7 +410,7 @@ fn answer(command: &str, running: &Running) -> Value {
                     let c = &p.character;
                     let at = c.position;
                     json!({"uid": uid, "name": c.name, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z, "hp": c.hp, "mp": c.mp,
+                        "y": at.y, "z": at.z, "layer": at.layer.told(), "hp": c.hp, "mp": c.mp,
                         "match": server::team_in_match(world, uid)})
                 };
                 world.players().map(row).collect::<Vec<_>>()

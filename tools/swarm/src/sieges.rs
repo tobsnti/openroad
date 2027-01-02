@@ -155,7 +155,7 @@ impl SiegeStep {
     }
 }
 
-fn at((region, x, y, z): (u16, f64, f64, f64)) -> At {
+pub(crate) fn at((region, x, y, z): (u16, f64, f64, f64)) -> At {
     let [x, z] = place(region, x, z);
     [x, y, z]
 }
@@ -260,16 +260,27 @@ struct Known {
     held: BTreeMap<u32, usize>,
 }
 
-/// A character or an NPC in an answer of the admin socket.
+/// A character, an NPC or a monster in an answer of the admin socket.
 #[derive(Deserialize)]
-struct Row {
-    uid: u32,
+pub(crate) struct Row {
+    pub(crate) uid: u32,
     #[serde(rename = "ref", default)]
-    model: u32,
+    pub(crate) model: u32,
     region: u16,
     x: f64,
     y: f64,
     z: f64,
+    /// Which copy of the world it is in.
+    #[serde(default)]
+    pub(crate) layer: u32,
+    #[serde(default)]
+    pub(crate) hp: u32,
+}
+
+impl Row {
+    pub(crate) fn at(&self) -> At {
+        at((self.region, self.x, self.y, self.z))
+    }
 }
 
 impl Sieges {
@@ -282,11 +293,11 @@ impl Sieges {
         let rows = |command: &str| rows(command, ask(socket, command)?);
         let npcs = rows("npcs")?.into_iter();
         self.known().npcs = npcs
-            .map(|npc| (npc.model, (npc.uid, at((npc.region, npc.x, npc.y, npc.z)))))
+            .map(|npc| (npc.model, (npc.uid, npc.at())))
             .collect();
         loop {
             let players = rows("players")?.into_iter();
-            let players = players.map(|one| (one.uid, at((one.region, one.x, one.y, one.z))));
+            let players = players.map(|one| (one.uid, one.at()));
             self.moves(players.collect());
             std::thread::sleep(Duration::from_secs(1));
         }
@@ -481,13 +492,13 @@ impl Known {
     }
 }
 
-fn rows(command: &str, mut answer: Value) -> Result<Vec<Row>, String> {
+pub(crate) fn rows(command: &str, mut answer: Value) -> Result<Vec<Row>, String> {
     serde_json::from_value(answer[command].take()).map_err(|e| format!("{command}: {e}"))
 }
 
 /// Whether who went from `was` to `now` in a second went through `its` place: across it, or past
 /// its middle if the scene does not say where its sides are.
-fn passes(was: At, now: At, its: &Target) -> bool {
+pub(crate) fn passes(was: At, now: At, its: &Target) -> bool {
     let is_step = (20.0..250.0).contains(&apart(was, now));
     let on = match its.sides.len() {
         2 => crossing(was, now, its),
@@ -518,7 +529,7 @@ fn is_on(on: At, its: &Target, wide: f64) -> bool {
     apart(on, middle) < wide && (on[1] - middle[1]).abs() < LEVEL
 }
 
-fn number(data: &[u8], from: usize) -> Option<u32> {
+pub(crate) fn number(data: &[u8], from: usize) -> Option<u32> {
     let four = data.get(from..from + 4)?;
     Some(u32::from_le_bytes(four.try_into().ok()?))
 }
@@ -533,14 +544,14 @@ fn float(data: &[u8], from: usize) -> Option<f64> {
 }
 
 /// A region and x, y and z in it, as an entity has them in a spawn packet.
-fn spot(data: &[u8], from: usize) -> Option<(u16, f64, f64, f64)> {
+pub(crate) fn spot(data: &[u8], from: usize) -> Option<(u16, f64, f64, f64)> {
     let of = |nth: usize| float(data, from + 2 + 4 * nth);
     Some((short(data, from)?, of(0)?, of(1)?, of(2)?))
 }
 
 /// The unique id and the place of the building of the `model` in a spawn packet: its model, its
 /// id, and where it is.
-fn building(data: &[u8], model: u32, region: u16) -> Option<(u32, At)> {
+pub(crate) fn building(data: &[u8], model: u32, region: u16) -> Option<(u32, At)> {
     (0..data.len()).find_map(|from| {
         let is_it = number(data, from)? == model && near(short(data, from + 8)?, region);
         let its = || Some((number(data, from + 4)?, at(spot(data, from + 8)?)));
@@ -568,7 +579,7 @@ fn structure(data: &[u8], its: &Target) -> Option<u32> {
 
 /// The way of a bot to one of some places.
 #[derive(Default)]
-struct Route {
+pub(crate) struct Route {
     /// The points that it has not come to yet.
     points: VecDeque<At>,
     spots: Vec<At>,
@@ -582,7 +593,7 @@ struct Route {
 impl Route {
     /// Where who is `here` goes next on the way along `map` to the nearest of `spots`, `None` once
     /// it is there.
-    fn next(&mut self, map: &Map, here: At, spots: &[At]) -> Option<At> {
+    pub(crate) fn next(&mut self, map: &Map, here: At, spots: &[At]) -> Option<At> {
         let was = self.was.replace(here);
         let is_held = !self.points.is_empty() && was.is_some_and(|was| apart(was, here) < 1.0);
         self.tries = if is_held { self.tries + 1 } else { 0 };
