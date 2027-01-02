@@ -48,6 +48,7 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Eight thing
 - **Skills:** `[skills]`, bots that cast every skill (section »Skills«).
 - **Shops:** `[shops]`, the code names of the merchants all bots go to: `store` (sells what stacks), `smith` (sells weapons and repairs) and `warehouse` (`szenen/laden.toml`, section »Shops«).
 - **Siege:** `[siege]`, a fortress that one guild of bots holds and another one takes (section »Fortresses«). What they do for it are steps of an ablauf.
+- **World:** `[world]`, a world with copies that a party goes into (section »Worlds with copies«). What they do in it are steps of an ablauf.
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
@@ -99,6 +100,19 @@ The others are `szenen/festung_jangan.toml`, `szenen/festung_bijeokdan.toml` and
 - Steps for barricades: `{ siege = { crosses = 111 } }` walks over the place of one that is not built yet, and back. `builds` has the war aide hired and, once all places were crossed, the barricades of `[siege.works]` built. `{ siege = { stops_at = 111 } }` walks against the one that stands, which has to hold the bot.
 - A bot plans the shortest way along the links and goes from point to point. Whom it finds within ten metres of the other guild it strikes first. Who attacks strikes a barricade that stops it too; who holds the fortress waits at what falls next. Who is held on the way tries again and then goes to one point after another around it. Who falls gets up in town and comes again.
 - At the end: `siege 3 halt: region … x … z …` for each place where a bot did not get on, with where it was going, how often and which bots. `siege 3 held …` and `siege 3 WENT THROUGH …` name what held bots and what did not. `siege 3 fell: …` has the seconds from the beginning of the war, and the last line says `TAKEN by guild …` or `NOT TAKEN`. Once the fortress was taken, the bots stop without waiting for the end of `--hold`. Unless the fortress was taken and nobody went through what stood, the program ends with 1.
+
+## Worlds with copies
+A party of four goes into the first tomb of a pharaoh, or through a hole into the village of Togui in the Forgotten World:
+```
+swarm welt --bots 4 --vorlage szenen/grab.json > world.json
+swarm run --welt world.json --bots 4 --scene szenen/grab.toml --admin <BENCH_ADMIN of the server> --hold 2700
+```
+The other one is `szenen/togui.toml`, with a template of its own. The server needs the text data of the game and its `Data.pk2`.
+
+- `[world]`: `party`, how many bots are a party, the first of them its leader; `hole`, what the leader uses to open one; `gate`, `out` and `caller`, the gate, the way out and the NPC that calls the others in, each with its model, what it is asked for and where it stands; `bosses`, the models whose end is that of a fight; `doors`, by their numbers in `eventzonedata.txt`, with a place before and one behind each; `ways`, points and the links between them, where the straight way is free.
+- Steps, each `{ world = … }`: `"opens"` uses the hole, `"enters"` goes through the gate. `"returns"` does so too, and has to come into the copy that the bot left. `"calls"` calls the others in one after another, `"together"` waits until the whole party is in one copy. `{ fights = 600 }` strikes what comes until a boss falls, for 600 seconds at most; who dies goes in again. `{ clears = 236 }` strikes what there is until that door opens, `holds` walks against it while it is shut, `passes` goes through it. `"leaves"` goes out, and `{ empty = 330 }` waits until nobody was in that copy for so long.
+- The bots are stronger than players of their level, so that four of them do what a full party does.
+- At the end: how many bosses fell and how often a bot died, and `world amiss: …` for all that was not as it has to be: a bot got through a door that was shut, or not every bot did each of its steps. The program ends with 1 then. It stops without waiting for the end of `--hold` once all steps are done.
 
 ## Skills
 Three bots for each mastery cast every skill that a character of the level can have from it, and the program lists what the server made of it (`szenen/faehigkeiten.toml`, all seven masteries of the Chinese and all six of the Europeans):

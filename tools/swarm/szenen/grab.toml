@@ -9,7 +9,7 @@ name = "grab"
 region = 19019
 x = 202
 y = 398
-z = 1782
+z = 1790
 
 [fight]
 at = 0.4

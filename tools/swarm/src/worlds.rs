@@ -43,6 +43,8 @@ const ASKS_IN: f64 = 150.0;
 const FAR: f64 = 2000.0;
 /// How far from the ways it still looks for monsters.
 const BESIDE: f64 = 260.0;
+/// So near to what another bot goes to it looks for nothing, while there is something else.
+const APART: f64 = 400.0;
 /// The layer that all share ([V capture], `server/src/layer.rs`).
 const SHARED: u32 = 0x0001_0001;
 
@@ -201,6 +203,8 @@ struct Known {
     fell: BTreeMap<u32, usize>,
     /// By the layer the doors that somebody sees open.
     open: BTreeMap<u32, BTreeSet<u32>>,
+    /// What each bot goes to strike.
+    goals: HashMap<usize, At>,
     /// The account of whom a leader called last.
     called: u32,
     /// How often a bot died, and what was not as it has to be, with how often that was.
@@ -680,7 +684,13 @@ impl Visitor {
         };
         if !self.goal.as_ref().is_some_and(goes_on) {
             let off = |(_, at, _): &&(u32, At, u32)| apart(here, *at) + (here[1] - at[1]).abs();
-            self.goal = nearest(there.iter(), off).map(|(uid, at, _)| (*uid, *at));
+            let mut known = self.board.worlds.known();
+            known.goals.remove(&self.me);
+            let is_free = |at: At| known.goals.values().all(|goal| apart(*goal, at) > APART);
+            let free = there.iter().filter(|(_, at, _)| is_free(*at));
+            let next = nearest(free, off).or_else(|| nearest(there.iter(), off));
+            self.goal = next.map(|(uid, at, _)| (*uid, *at));
+            known.goals.extend(self.goal.map(|(_, at)| (self.me, at)));
         }
         let (_, to) = self.goal?;
         Some(self.goes(rules, here, to))
