@@ -6,7 +6,8 @@
 #
 # line: the line of the journal that is done with it.
 # open: how many minutes the copy is there.
-# enter: what the character answers the NPC to go there, by the number of the text as in quests.tsv.
+# enter: what the character answers the NPC to go there, by the number of the text as in quests.tsv, and
+#   after a `>` what the NPC says if it would rather not.
 # suit, cargo: what it reads who comes in a job suit, and who comes with a transport, if it cannot go
 #   there so.
 # waits: how many seconds the character is there before the foe comes up.
@@ -49,3 +50,15 @@ QNO_TQ_BAEKRYOUNG_16	1	35	-	-	-	1	-	-	MOB_QT_TQ_SNAKEMAN 90 100+MOB_QT_TQ_SNAKEM
 QNO_TQ_BAEKRYOUNG_17	1	23	23	-	28	30	-	MOB_QT_TQ_FLAMEMASTER 90 100	-	0	20	-	-	-	ITEM_QNO_TQ_BAEKRYEONG_17_01	ITEM_QNO_TQ_BAEKRYEONG_17_02	-	INS_QNO_TQ_BAEKRYEONG_17_1	-
 QNO_TQ_BAEKRYOUNG_17	1	23	-	-	-	30	-	MOB_QT_TQ_BLACKSNAKE 90 100	-	0	20	-	-	-	-	-	-	INS_QNO_TQ_BAEKRYEONG_17_2	-
 QNO_TQ_BAEKRYOUNG_17	1	33	-	-	-	30	-	MOB_QT_TQ_WHITESNAKE 90 100	-	0	30	-	-	-	-	-	-	INS_QNO_TQ_BAEKRYEONG_17_3	-
+QNO_TQ_STONEBOARD_4	1	32	-	-	29	30	-	MOB_QT_TQ_TOMBGENERAL1 20 100	-	0	30	-	-	-	ITEM_QNO_TQ_STONEBOARD_4_01/ITEM_QNO_TQ_STONEBOARD_4_03	ITEM_QNO_TQ_STONEBOARD_4_02	-	-	-
+QNO_TQ_STONEBOARD_4	1	32	-	-	-	10	-	MOB_QT_TQ_TOMBGENERAL2 20 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_STONEBOARD_4	1	32	-	-	-	10	-	MOB_QT_TQ_TOMBGENERAL3 20 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_STONEBOARD_4	1	32	-	-	-	10	-	MOB_QT_TQ_TOMBGENERAL4 20 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_ORNAMENT_4	1	31	-	-	27	30	-	MOB_QT_TQ_SNAKEGENERAL1 20 100	-	0	30	-	-	-	ITEM_QNO_TQ_ORNAMENT_4_01/ITEM_QNO_TQ_ORNAMENT_4_04	ITEM_QNO_TQ_ORNAMENT_4_02	-	-	-
+QNO_TQ_ORNAMENT_4	1	31	-	-	-	10	-	MOB_QT_TQ_SNAKEGENERAL2 20 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_ORNAMENT_4	1	31	-	-	-	10	-	MOB_QT_TQ_SNAKEGENERAL3 20 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_ORNAMENT_4	1	31	-	-	-	10	-	MOB_QT_TQ_SNAKEGENERAL4 20 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_GENERALORDER_4	1	31	28>29	-	25	30	-	MOB_QT_TQ_NORTHGUARDIAN 190 200	-	0	30	-	-	-	-	-	-	-	-
+QNO_TQ_GENERALORDER_4	1	31	-	-	-	10	-	MOB_QT_TQ_SOUTHGUARDIAN 90 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_GENERALORDER_4	1	31	-	-	-	10	-	MOB_QT_TQ_WESTGUARDIAN 90 100	-	0	0	-	-	-	-	-	-	-	-
+QNO_TQ_GENERALORDER_4	1	31	-	-	-	10	-	MOB_QT_TQ_EASTGUARDIAN 90 100	-	0	0	-	-	-	-	-	-	-	-

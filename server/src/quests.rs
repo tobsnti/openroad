@@ -396,8 +396,10 @@ pub struct Trial {
     pub world: String,
     /// How many milliseconds a copy of it is open.
     pub open: u32,
-    /// What the character answers its NPC to go there, if that sends it.
+    /// What the character answers its NPC to go there, if that sends it, and what the NPC says if it
+    /// would rather not.
     pub enter: Option<String>,
+    pub stays: Option<String>,
     /// What the player reads who comes in a job suit, and who comes with a transport, if the
     /// character cannot.
     pub suit: Option<String>,
@@ -492,9 +494,9 @@ pub struct Escort {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
     pub item: u32,
-    /// The place where it can be used, and how far from it.
-    pub place: (Position, f32),
-    /// What the player reads whose character is not there.
+    /// The places where it can be used, and how far from them.
+    pub places: Vec<(Position, f32)>,
+    /// What the player reads whose character is at none of them.
     pub elsewhere: String,
 }
 

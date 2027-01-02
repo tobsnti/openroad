@@ -6,7 +6,8 @@
 #
 # key: the item that the leader uses. Who was there has it no longer when the foe is dead. Without one the
 #   NPC sends the party.
-# place: the region and the place there where it can be used, and how far from it.
+# place: where it can be used, with a `/` between the places: the region, the place there and how far
+#   from it.
 # texts: what the player reads whose character is not there, is in no party that shares its EXP and its
 #   items, and does not lead it, by the numbers of the texts as in quests.tsv, with a comma between.
 #   Without a key the NPC says it.
@@ -25,3 +26,15 @@ QNO_EU_IVY_3	ITEM_QNO_EU_IVY_3_06	25183 1882 -169 632 600	10,8,9	11+12+13	24	14,
 QNO_TQ_BAEKRYOUNG_17	-	-	-,25,26	07	21	19,20	09	08	-	-	-
 QNO_TQ_BAEKRYOUNG_17	-	-	-,25,26	10	21	19,20	12	11	-	-	-
 QNO_TQ_BAEKRYOUNG_17	-	-	-,25,26	13	21	19,20	15	14	-	-	-
+QNO_TQ_STONEBOARD_4	ITEM_QNO_TQ_STONEBOARD_4_03	32775 -3 11 674 600/32775 2 11 1090 600	25,23,24	08	28	26,27	10	09	-	-	-
+QNO_TQ_STONEBOARD_4	-	-	-,23,24	11	28	26,27	13	12	-	-	-
+QNO_TQ_STONEBOARD_4	-	-	-,23,24	14	28	26,27	16	15	-	-	-
+QNO_TQ_STONEBOARD_4	-	-	-,23,24	17	28	26,27	19	18	-	-	-
+QNO_TQ_ORNAMENT_4	ITEM_QNO_TQ_ORNAMENT_4_04	32773 184 72 157 2000	23,21,22	06	26	24,25	08	07	-	-	-
+QNO_TQ_ORNAMENT_4	-	-	-,21,22	09	26	24,25	11	10	-	-	-
+QNO_TQ_ORNAMENT_4	-	-	-,21,22	12	26	24,25	14	13	-	-	-
+QNO_TQ_ORNAMENT_4	-	-	-,21,22	15	26	24,25	17	16	-	-	-
+QNO_TQ_GENERALORDER_4	-	-	-,26,30	06	24	22,23	08	07	-	-	-
+QNO_TQ_GENERALORDER_4	-	-	-,26,30	09	24	22,23	11	10	-	-	-
+QNO_TQ_GENERALORDER_4	-	-	-,26,30	12	24	22,23	14	13	-	-	-
+QNO_TQ_GENERALORDER_4	-	-	-,26,30	15	24	22,23	17	16	-	-	-

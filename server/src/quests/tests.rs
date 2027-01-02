@@ -541,17 +541,26 @@ pub(crate) fn given_company() -> RefData {
 /// The three where he sends a party into his trial, which has three foes: the wolf, a tiger in the
 /// same world, for which there is only the time that is left, and a weasel in another.
 pub(crate) fn given_foes() -> RefData {
-    with_foes(FOES).unwrap()
+    with_foes(FOES, "8", LAST).unwrap()
 }
+
+/// The same where all three come in one world, with one time for them, and where the leader of the
+/// party can say that it would rather not go.
+pub(crate) fn given_generals() -> RefData {
+    with_foes(FOES, "8>21", (0, "-")).unwrap()
+}
+
+/// How many minutes there are for the weasel, and its world.
+const LAST: (u8, &str) = (1, "INS_FRIEND");
 
 /// The parties for these foes, as the list has them.
 const FOES: &str = "QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t11\t13\t14,14\t15\t16\t-\t-\t-\n\
     QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t12\t13\t14,14\t17\t18\t-\t-\t-\n\
     QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t12\t13\t14,14\t19\t20\t-\t-\t-\n";
 
-fn with_foes(parties: &str) -> Result<RefData, String> {
+fn with_foes(parties: &str, enter: &str, last: (u8, &str)) -> Result<RefData, String> {
     let mut tables = errand("Pass the test");
-    tables[5] += &talk(WEASELS, 7..=20);
+    tables[5] += &talk(WEASELS, 7..=21);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let foe = |enter: &str, foe: &str, lasts: u8, things: &str, world: &str| {
         format!(
@@ -561,9 +570,9 @@ fn with_foes(parties: &str) -> Result<RefData, String> {
     };
     let things = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02";
     let trials = [
-        foe("8", "MOB_EU_BARUSWOLF_CLON", 1, things, "-"),
+        foe(enter, "MOB_EU_BARUSWOLF_CLON", 1, things, "-"),
         foe("-", "MOB_CH_TIGER", 0, "-\t-", "-"),
-        foe("-", "MOB_CH_GYO", 1, "-\t-", "INS_FRIEND"),
+        foe("-", "MOB_CH_GYO", last.0, "-\t-", last.1),
     ];
     let lists = Lists {
         quests: &list,
@@ -600,8 +609,8 @@ fn with_company(tools: &str) -> Result<RefData, String> {
          {letter}\t-\t-\t-\t-\n"
     );
     let party = format!(
-        "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14,14\t15\t16\t\
-         17>18>19\t20\t4\n"
+        "{WEASELS}\t{letter}\t25000 350 0 1419 100/25000 600 0 1419 100\t8,9,10\t11+12\t13\t\
+         14,14\t15\t16\t17>18>19\t20\t4\n"
     );
     let lists = Lists {
         quests: &list,
@@ -1906,6 +1915,7 @@ fn the_list_says_what_a_trial_is() {
         world: "INS_QNO_CH_SOLDIER_EA1_1".to_owned(),
         open: 120_000,
         enter: Some(text(8)),
+        stays: None,
         suit: Some(text(9)),
         cargo: Some(text(9)),
         waits: 2,
@@ -2029,7 +2039,7 @@ fn a_party_can_have_one_foe_after_the_other() {
         &FOES.replace("-,9,10", "9,10"),
         &FOES.replace("14,14", "14"),
     ] {
-        assert!(with_foes(parties).is_err(), "{parties}");
+        assert!(with_foes(parties, "8", LAST).is_err(), "{parties}");
     }
 }
 
