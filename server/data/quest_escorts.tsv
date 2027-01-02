@@ -1,0 +1,17 @@
+# Who goes with the character through a trial of quest_trials.tsv. The trial is passed when they are where
+# the way ends, and what is said and played there is over. It is lost when one of them dies, or when the
+# time is up. The helpers of the trial come as long as the two are on their way.
+#
+# companion: the code name of who goes with the character.
+# ends: the region and the places there where the way ends, and how close to one of them, with `/` between.
+# arrives: who has to be there, the `companion` or the `character`.
+# greets: what the companion says when it comes, by the number of the text as in quests.tsv.
+# begins: what the player reads then. late: when ten minutes are left, and five, with a comma between.
+# says: what the companion says when they are there, every five seconds, with `+` between.
+# scene: the scene that the client plays when they are there, and how many seconds it takes.
+# out: the region and the place there where the character goes then, if not back.
+# `-` for nothing.
+#
+# quest	companion	ends	arrives	greets	begins	late	says	scene	out
+QNO_TQ_BAEKRYOUNG_14	NPC_CH_QT_FLAMEMASTER_COS	32773 15685 549 -19136 100/32773 -15539 549 19983 100/32773 -19279 584 -15979 100/32773 19343 549 15631 100	companion	-	18	16,17	9+14+15+10	-	-
+QNO_TQ_BAEKRYOUNG_16	NPC_CH_QT_MOONSHADOW_COS	32771 141 -18 -2584 500	character	9	40	38,39	-	QNO_TQ_BAEKRYOUNG_16 200	25001 860 0 1112

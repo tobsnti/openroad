@@ -22,14 +22,18 @@ use packets::agent::prelude::{CharacterDied, GetUpRequest};
 
 use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
+use crate::plugins::combat::DamagePopup;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
 use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
 use crate::plugins::error_text::Shown;
 use crate::plugins::hud::hints::{Ask, Kind};
 use crate::plugins::hud::message_box::{change, MessageBoxes};
+use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
+use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::net::siege::{FortressHolders, FortressWar};
@@ -209,6 +213,10 @@ pub fn player_is_dead(death: Res<PlayerDeath>) -> bool {
 #[derive(Component)]
 pub struct DeathWindowRoot;
 
+/// The line of the box with the last hit ([`tell_last_hit`]).
+#[derive(Component)]
+pub struct LastHitLine;
+
 /// Draw the box while the character is dead and has not answered. The kind of the
 /// death may come after the death, and the file of the layout may still be loading.
 pub fn sync_death_window(
@@ -217,7 +225,7 @@ pub fn sync_death_window(
     vitals: Res<PlayerVitals>,
     records: Query<&CharacterInfo, With<Player>>,
     in_team: Query<(), (With<Player>, With<Team>)>,
-    side: WarSide,
+    (side, config): (WarSide, Res<ClientConfig>),
     mut boxes: MessageBoxes,
 ) {
     if death.is_changed() {
@@ -276,6 +284,15 @@ pub fn sync_death_window(
         let wraps = (TextLayout::justify(Justify::Center), LineHeight::default());
         boxes.commands.entity(text).insert(wraps);
     }
+    if config.hud.last_hit_told {
+        let line = boxes.line(String::new());
+        // Ours: over the first line, which is right under the picture
+        let [x, y, width, height] = PLACES[1].1.map(|place| place as f32);
+        let place = plate_node((x, y - height, width, height));
+        let place = (place, ChildOf(asked.plate));
+        let mut line = boxes.commands.spawn((LastHitLine, line, place));
+        line.insert((TextLayout::justify(Justify::Center), Pickable::IGNORE));
+    }
     for (id, words, request) in [(LEFT, left_words, left.1), (RIGHT, right_words, right.1)] {
         boxes.write(&drawn, id, words.clone());
         let caption = drawn.text_by_id.get(&id).copied();
@@ -305,6 +322,39 @@ pub fn sync_death_window(
     // [F OpenVSRO, e404152d5: CIFMessageBox::HandleMessageBoxKey].
     let right = drawn.by_id[&RIGHT];
     boxes.answers(&asked, right, right);
+}
+
+/// Writes the last hit on the character into the box. The hit that kills may be shown after
+/// the server told of the death, for it waits for the swing; no later one takes its place.
+pub fn tell_last_hit(
+    mut hits: MessageReader<DamagePopup>,
+    death: Res<PlayerDeath>,
+    player: Query<(), With<Player>>,
+    names: Query<&DisplayName>,
+    mut last: Local<Option<(bool, String)>>,
+    mut lines: Query<&mut Text, With<LastHitLine>>,
+) {
+    if death.is_changed() && !death.dead {
+        *last = None;
+    }
+    for hit in hits.read() {
+        let killed = last.as_ref().is_some_and(|(killing, _)| *killing);
+        if killed || hit.amount == 0 || !player.contains(hit.anchor) {
+            continue;
+        }
+        // an ailment has no blow, and who struck may be out of sight
+        let name = hit.blow.and_then(|blow| names.get(blow.attacker).ok());
+        let from = name.map_or(String::new(), |name| format!("{}, ", name.0));
+        let words = format!("Last hit: {from}{} damage", hit.amount);
+        *last = Some((hit.killing_blow, words));
+    }
+    if let Some((_, words)) = &*last {
+        for mut line in &mut lines {
+            if line.0 != *words {
+                line.0.clone_from(words);
+            }
+        }
+    }
 }
 
 /// The server takes no answer from who has just fallen in the war for a fortress. A notice says how
@@ -415,6 +465,7 @@ mod tests {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
+    use crate::plugins::combat::hit_sounds::tests::hit;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
     use crate::plugins::hud::hints::Hints;
@@ -455,6 +506,8 @@ mod tests {
 
     /// The box of a character that was `highest_level` at most and died of `cause`.
     fn dead(cause: u8, highest_level: u8) -> App {
+        let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../config.example");
+        let config = ClientConfig::from_file(example).expect("the example loads");
         let mut app = box_app();
         app.insert_resource(PlayerVitals {
             level: highest_level,
@@ -471,7 +524,12 @@ mod tests {
         .init_resource::<FortressHolders>()
         .init_resource::<FortressWar>()
         .add_message::<CharacterDied>()
-        .add_systems(Update, (sync_death_window, count_to_the_return).chain());
+        .insert_resource(config)
+        .add_message::<DamagePopup>()
+        .add_systems(
+            Update,
+            (sync_death_window, tell_last_hit, count_to_the_return).chain(),
+        );
         app.update();
         file_comes(&mut app, SECTION, SHOWN);
         app
@@ -506,6 +564,46 @@ mod tests {
             assert_eq!(boxes.iter(world).count(), 0, "{caption}");
             assert!(world.resource::<PlayerDeath>().dead, "still locked");
         }
+    }
+
+    /// The hit that kills comes after the word of the death, and stays.
+    #[test]
+    fn the_box_says_what_struck_last() {
+        let mut app = dead(CharacterDied::MONSTER, 90);
+        let world = app.world_mut();
+        let player = world.spawn(Player).id();
+        let tiger = world.spawn(DisplayName("Tiger".into())).id();
+        let mut said = |victim: Entity, amount: u32, killing_blow: bool, by: Entity| {
+            app.world_mut().write_message(DamagePopup {
+                amount,
+                killing_blow,
+                ..hit(by, 1, victim)
+            });
+            app.update();
+            let world = app.world_mut();
+            let mut lines = world.query_filtered::<&Text, With<LastHitLine>>();
+            lines.single(world).expect("the box has the line").0.clone()
+        };
+        assert_eq!(said(tiger, 50, false, player), "", "not on the character");
+        assert_eq!(said(player, 9, false, player), "Last hit: 9 damage");
+        let words = "Last hit: Tiger, 145 damage";
+        assert_eq!(said(player, 145, true, tiger), words);
+        assert_eq!(said(player, 3, false, tiger), words);
+
+        app.world_mut().resource_mut::<PlayerDeath>().set_alive();
+        app.update();
+        app.world_mut().resource_mut::<PlayerDeath>().set_dead();
+        app.update();
+        let world = app.world_mut();
+        let mut lines = world.query_filtered::<&Text, With<LastHitLine>>();
+        assert_eq!(lines.single(world).unwrap().0, "", "a new death");
+
+        let mut config = world.resource_mut::<ClientConfig>();
+        config.hud.last_hit_told = false;
+        world.resource_mut::<PlayerDeath>().set_changed();
+        app.update();
+        let world = app.world_mut();
+        assert!(lines.single(world).is_err());
     }
 
     /// Also after a death by a foe, which else ends on the spot.
@@ -654,7 +752,7 @@ impl Plugin for DeathPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_death_window,
+                    (sync_death_window, tell_last_hit).chain(),
                     count_to_the_return,
                     reopen_death_window_on_corpse_click.run_if(not(pointer_over_ui)),
                 )

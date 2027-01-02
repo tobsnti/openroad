@@ -1,6 +1,6 @@
 //! Small life around the player (`graphics.ambient_life`): butterflies over a meadow by day,
 //! fireflies from the evening until sunrise, dust that the wind drives over sand, and leaves
-//! that fall from trees in autumn and in a gust. Rain, snow and dungeons have none of it.
+//! that fall from trees, most of them in autumn and in a gust. Rain, snow and dungeons have none of it.
 //!
 //! **Ours**, a wanted deviation (ADR-0009): in the original only monsters move between the
 //! towns. The pictures are ours, too (`scripts/make_critters.py`).
@@ -56,10 +56,13 @@ const SHY: f32 = 6.0;
 const FLIGHT: f32 = 40.0;
 
 /// From sunrise to the evening, in [`TimeOfDay::t`].
-const DAY: Range<f32> = 0.25..0.7;
+pub(super) const DAY: Range<f32> = 0.25..0.7;
 /// Where the wind blows to, and how strong a gust is that plucks green leaves.
 const WIND: Vec2 = Vec2::new(0.8, 0.6);
 const PLUCKS: f32 = 0.7;
+/// One lot in so many lets a green leaf fall without a gust. With gusts alone no leaf is in
+/// the air half of the time, and none for up to 44 seconds, even under two big trees.
+const RIPE: f32 = 0.1;
 
 /// How near to its trunk a tree drops leaves, and how the files of those begin that have
 /// some: the others are conifers, palms, bamboo and dead wood.
@@ -128,11 +131,13 @@ static KINDS: [Kind; 4] = [
     Kind {
         who: Who::Dust,
         picture: "critters/dust.png",
-        most: 8,
-        height: 2.0,
+        most: 12,
+        height: 3.0,
         stays: 3.0..6.0,
-        size: Vec2::new(18.0, 6.0),
-        tints: &[[0.6, 0.47, 0.28, 0.4]],
+        size: Vec2::new(36.0, 7.0),
+        // The hue of the sand of the Taklamakan on the screen (sRGB 139, 130, 110), at
+        // about twice its light.
+        tints: &[[0.95, 0.82, 0.58, 1.0]],
     },
     Kind {
         who: Who::Leaf,
@@ -163,6 +168,8 @@ struct Hour {
     t: f32,
     wind: f32,
     is_autumn: bool,
+    /// Drawn anew for each lot, from 0 to 1.
+    luck: f32,
 }
 
 impl Who {
@@ -171,7 +178,9 @@ impl Who {
             Self::Butterfly => spot.is_meadow && DAY.contains(&hour.t),
             Self::Firefly => spot.is_meadow && !DAY.contains(&hour.t),
             Self::Dust => spot.is_sand,
-            Self::Leaf => spot.under_tree && (hour.is_autumn || hour.wind > PLUCKS),
+            Self::Leaf => {
+                spot.under_tree && (hour.is_autumn || hour.wind > PLUCKS || hour.luck < RIPE)
+            }
         }
     }
 }
@@ -180,6 +189,13 @@ impl Who {
 fn wind(secs: f32) -> f32 {
     let gust = (secs * TAU / 41.0).sin() * (secs * TAU / 23.0).sin();
     (0.3 + 0.9 * gust.max(0.0)).min(1.0)
+}
+
+/// Which way a streak of dust runs, and which way is up on it: with the wind over ground that
+/// rises by `rise` per unit, and turned around that line to whoever looks along `view`.
+fn streak(rise: f32, view: Vec3) -> (Vec3, Vec3) {
+    let along = Vec3::new(WIND.x, rise, WIND.y).normalize();
+    (along, along.cross(view).normalize_or(Vec3::Y))
 }
 
 /// Whether leaves are falling anyway at `now`, in seconds since 1970 at the player's place.
@@ -320,21 +336,22 @@ impl Critter {
         }
     }
 
-    fn color(&self, who: Who) -> [f32; 4] {
+    fn color(&self, who: Who, wind: f32) -> [f32; 4] {
         let [red, green, blue, alpha] = self.tint;
         let shown = (self.age.min(self.left) / FADE).clamp(0.0, 1.0);
-        let glows = match who {
+        let strength = match who {
             Who::Firefly => 0.1 + 0.9 * (2.1 * (self.age + self.phase)).sin().max(0.0),
+            Who::Dust => 0.5 + 0.5 * wind,
             _ => 1.0,
         };
-        [red, green, blue, alpha * shown * glows]
+        [red, green, blue, alpha * shown * strength]
     }
 }
 
 /// A corner of a triangle: where it is, where in the picture, and its color.
-type Corner = (Vec3, [f32; 2], [f32; 4]);
+pub(super) type Corner = (Vec3, [f32; 2], [f32; 4]);
 
-fn write(corners: &[Corner], mesh: &mut Mesh) {
+pub(super) fn write(corners: &[Corner], mesh: &mut Mesh) {
     let places = corners.iter().map(|(at, ..)| at.to_array());
     let uvs = corners.iter().map(|(_, uv, _)| *uv);
     let colors = corners.iter().map(|(.., color)| *color);
@@ -400,7 +417,7 @@ fn set_up(
 
 /// What keeps all of them away.
 #[derive(SystemParam)]
-struct Sky<'w> {
+pub(super) struct Sky<'w> {
     config: Res<'w, ClientConfig>,
     weather: Res<'w, Weather>,
     presence: Res<'w, Presence>,
@@ -408,9 +425,13 @@ struct Sky<'w> {
 }
 
 impl Sky<'_> {
-    fn is_fair(&self) -> bool {
+    pub(super) fn is_fair(&self) -> bool {
         let falls = self.weather.is_overcast() || self.presence.storm;
-        self.config.graphics.ambient_life && !falls && self.dungeon.is_none()
+        self.config.graphics.ambient_life && !falls && !self.in_dungeon()
+    }
+
+    pub(super) fn in_dungeon(&self) -> bool {
+        self.dungeon.is_some()
     }
 }
 
@@ -497,6 +518,7 @@ fn settle(
         t: tod.t,
         wind: wind(time.elapsed_secs()),
         is_autumn: is_autumn(local(since.unwrap_or_default().as_secs())),
+        luck: chance.random(),
     };
     let swarms = swarms.iter_mut();
     let mut here: Vec<_> = swarms
@@ -527,12 +549,12 @@ fn live(
         return;
     };
     let focus = player.translation();
-    let (right, up) = (*camera.right(), *camera.up());
+    let (right, up, eye) = (*camera.right(), *camera.up(), camera.translation());
     let (wind, dt) = (wind(time.elapsed_secs()), time.delta_secs());
     for (mut swarm, mut place, mut visibility) in &mut swarms {
         let kind = swarm.kind;
         // A teleport that moves the origin would carry them along.
-        if sky.dungeon.is_some() || origin.is_changed() {
+        if sky.in_dungeon() || origin.is_changed() {
             swarm.all.clear();
         }
         let mut corners = Vec::new();
@@ -544,7 +566,15 @@ fn live(
                 one.go();
             }
             one.pass(kind, focus, wind, ground, dt);
-            let color = one.color(kind.who);
+            let color = one.color(kind.who, wind);
+            let (right, up) = if kind.who == Who::Dust {
+                let reach = kind.size.x / 2.0;
+                let ahead = nav.surface_height(one.at.xz() + WIND * reach);
+                let rise = (ahead.unwrap_or(ground) - ground) / reach;
+                streak(rise, one.at - eye)
+            } else {
+                (right, up)
+            };
             for [corner, across, down] in one.quads(kind, ground, right, up) {
                 corners.extend(corners_of([corner - focus, across, down], color));
             }
@@ -669,14 +699,20 @@ mod tests {
             under_tree,
             ..default()
         };
-        let falls = |spot: &Spot, wind, is_autumn| {
-            let t = 0.5;
-            Who::Leaf.comes(spot, &Hour { t, wind, is_autumn })
+        let falls = |under_tree, wind, is_autumn, luck| {
+            let hour = Hour {
+                t: 0.5,
+                wind,
+                is_autumn,
+                luck,
+            };
+            Who::Leaf.comes(&under(under_tree), &hour)
         };
-        assert!(falls(&under(true), 0.3, true));
-        assert!(falls(&under(true), 1.0, false));
-        assert!(!falls(&under(true), 0.3, false));
-        assert!(!falls(&under(false), 1.0, true));
+        assert!(falls(true, 0.3, true, 1.0));
+        assert!(falls(true, 1.0, false, 1.0));
+        assert!(falls(true, 0.3, false, 0.0));
+        assert!(!falls(true, 0.3, false, RIPE));
+        assert!(!falls(false, 1.0, true, 0.0));
         let winds = || (0..1_000).map(|secs| wind(secs as f32));
         assert!(winds().any(|wind| wind > PLUCKS));
         assert!(winds().all(|wind| (0.3..=1.0).contains(&wind)));
@@ -750,15 +786,29 @@ mod tests {
         let mut chance = StdRng::seed_from_u64(3);
         let kind = &KINDS[3];
         let mut leaf = Critter::new(kind, Vec3::X * 30.0, &mut chance);
-        assert_eq!(leaf.color(kind.who)[3], 0.0);
+        assert_eq!(leaf.color(kind.who, 0.3)[3], 0.0);
         while leaf.left > 2.0 * FADE {
             leaf.pass(kind, Vec3::ZERO, 0.3, 0.0, 0.1);
         }
-        assert_eq!(leaf.color(kind.who)[3], 1.0);
+        assert_eq!(leaf.color(kind.who, 0.3)[3], 1.0);
         assert_eq!(leaf.at.y, LIES);
         let [_, across, down] = leaf.quads(kind, 0.0, Vec3::X, Vec3::Y)[0];
         assert!(across.y.abs() < 1e-4 && down.y.abs() < 1e-4);
         leaf.pass(kind, Vec3::ZERO, 0.3, 0.0, leaf.left);
-        assert_eq!(leaf.color(kind.who)[3], 0.0);
+        assert_eq!(leaf.color(kind.who, 0.3)[3], 0.0);
+    }
+
+    #[test]
+    fn dust_runs_with_the_wind_up_a_slope_and_is_thicker_in_a_gust() {
+        let view = Vec3::new(0.3, -0.5, -1.0);
+        for rise in [-0.5, 0.0, 0.5] {
+            let (along, up) = streak(rise, view);
+            assert!((along.xz().normalize() - WIND).length() < 1e-5);
+            assert!((along.y / along.xz().length() - rise).abs() < 1e-5);
+            assert!(up.dot(along).abs() < 1e-5 && up.dot(view).abs() < 1e-5);
+        }
+        let mut dust = Critter::new(&KINDS[2], Vec3::ZERO, &mut StdRng::seed_from_u64(4));
+        (dust.age, dust.left) = (FADE, FADE);
+        assert!(dust.color(Who::Dust, 1.0)[3] > 1.4 * dust.color(Who::Dust, 0.3)[3]);
     }
 }

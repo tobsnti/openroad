@@ -514,6 +514,30 @@ pub struct GameOptions {
     /// original too, saved at every click [F OpenVSRO, e404152d5].
     #[serde(default)]
     pub message_filter: MessageFilter,
+    /// The place each character has marked on the map, by its name (`hud::own_mark`).
+    #[serde(default)]
+    pub marks: BTreeMap<String, MapMark>,
+    /// What each character has locked in its bag, by slot (`hud::inventory::locks`).
+    #[serde(default)]
+    pub item_locks: BTreeMap<String, BTreeMap<u8, LockedItem>>,
+}
+
+/// A place on a map, in world units as `world_map::model::player_global_xz` has it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MapMark {
+    pub x: f32,
+    pub z: f32,
+    /// The region of the dungeon it is in, whose places count from its own middle.
+    #[serde(default)]
+    pub dungeon: Option<u16>,
+}
+
+/// What an item is known by. It has no number of its own on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockedItem {
+    pub ref_id: u32,
+    pub plus: u8,
+    pub variance: u64,
 }
 
 /// The five boxes of the message filter in their order on the board: acquisition, combat,

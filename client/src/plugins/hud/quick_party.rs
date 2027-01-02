@@ -573,10 +573,7 @@ pub fn compute_quick_party_views(
                     (Some(own), Some(place)) => own.xz().distance(place.xz()),
                     _ => f32::INFINITY,
                 };
-                // `low_vitals_caution_percent` defaults to 0, i.e. off:
-                // the original ships the animation but no threshold, so a
-                // baked one would be an invented number driving a visible
-                // effect. The same knob already gates the mini-info's pair.
+                // The same rule as for the own bars ([`PlayerVitals::low`]); 0 is off.
                 let warns = caution > 0.0 && away < OUT_OF_REACH;
 
                 let portrait = match settings.portrait_source {
@@ -591,8 +588,8 @@ pub fn compute_quick_party_views(
                     character,
                     hp,
                     mp,
-                    low_hp: warns && hp <= caution,
-                    low_mp: warns && mp <= caution,
+                    low_hp: warns && hp > 0.0 && hp < caution,
+                    low_mp: warns && mp > 0.0 && mp < caution,
                     pictures: [
                         is_target.then_some(Art::Target),
                         Some(Art::Face(portrait)),

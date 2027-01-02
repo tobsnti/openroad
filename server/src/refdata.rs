@@ -1128,11 +1128,12 @@ impl RefData {
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]), and so does where
     /// they stand ([`RefData::add_npcs`]), and the collection book
-    /// ([`RefData::add_collection_book`]).
+    /// ([`RefData::add_collection_book`]) and the blue values ([`RefData::add_magic_options`]).
     pub fn add_quests(&mut self, lists: quests::Lists, tables: [&str; 8]) -> Result<(), String> {
         let nests = &self.nests;
         let themes = &self.collection_book.themes;
-        self.quests = quests::read(lists, tables, &self.characters, &self.items, nests, themes)?;
+        let (characters, items, options) = (&self.characters, &self.items, &self.magic_options);
+        self.quests = quests::read(lists, tables, characters, items, nests, themes, options)?;
         Ok(())
     }
 

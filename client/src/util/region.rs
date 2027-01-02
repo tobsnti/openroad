@@ -46,6 +46,14 @@ pub fn displayed_coords(gx: f32, gz: f32) -> (f32, f32) {
     )
 }
 
+/// The server-global position whose overworld readout ([`displayed_coords`]) is `(x, y)`.
+pub fn from_displayed(x: f32, y: f32) -> (f32, f32) {
+    (
+        x * WORLD_UNITS_PER_DU + COORD_ORIGIN_SECTOR.0 * REGION_SIZE,
+        y * WORLD_UNITS_PER_DU + COORD_ORIGIN_SECTOR.1 * REGION_SIZE,
+    )
+}
+
 /// A region id (`u16`, or the `i16` a dungeon id reads as) or an SRO-space
 /// position, read as a sector; ids through `packets::region`.
 pub trait RegionIdExt {

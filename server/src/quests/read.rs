@@ -1,22 +1,25 @@
 //! How the quests are read from the user's files and from our own lists.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::repeat;
 use std::str::FromStr;
 
 use packets::agent::job::Job;
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::collectionbook::CollectionTheme;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
+use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::names::TextdataNames;
 use sro_textdata::quest::{QuestRow, QuestTable};
 use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Bet, Captive, Drink, Drops, Foe, Goal, Hours, Limit, Lists, Party, Places, Price,
-    Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, Wants,
-    HEARTS,
+    Answer, Bad, Bet, Captive, Drink, Drops, Escort, Foe, Goal, Hours, Key, Limit, Lists, Party,
+    Places, Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial,
+    Visit, Wants, HEARTS,
 };
+use crate::blue::{BlueValue, BlueValues};
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
 use crate::store::Position;
@@ -36,6 +39,7 @@ pub(crate) fn read(
     items: &ItemData,
     nests: &[Nest],
     themes: &[CollectionTheme],
+    options: &MagicOptionData,
 ) -> Result<Vec<Quest>, String> {
     let failed = |error: LoadError| error.to_string();
     let [quests, lines, rewards, reward_items, texts @ ..] = tables;
@@ -48,6 +52,7 @@ pub(crate) fn read(
         items,
         nests,
         themes,
+        options,
         visits: BTreeMap::new(),
         trials: BTreeMap::new(),
         takers: BTreeMap::new(),
@@ -58,7 +63,9 @@ pub(crate) fn read(
         times: BTreeMap::new(),
         refills: BTreeMap::new(),
         parties: BTreeMap::new(),
+        escorts: BTreeMap::new(),
         bets: BTreeMap::new(),
+        gifts: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -69,8 +76,8 @@ pub(crate) fn read(
         tables.visits.entry(quest).or_default().push(visit);
     }
     for line in tsv::lines(lists.trials) {
-        let [quest, trial @ ..] = tsv::columns::<18>(line);
-        tables.trials.insert(quest, trial);
+        let [quest, trial @ ..] = tsv::columns::<20>(line);
+        tables.trials.entry(quest).or_default().push(trial);
     }
     for line in tsv::lines(lists.takers) {
         let [quest, taker @ ..] = tsv::columns::<5>(line);
@@ -102,7 +109,15 @@ pub(crate) fn read(
     }
     for line in tsv::lines(lists.parties) {
         let [quest, party @ ..] = tsv::columns::<12>(line);
-        tables.parties.insert(quest, party);
+        tables.parties.entry(quest).or_default().push(party);
+    }
+    for line in tsv::lines(lists.gifts) {
+        let [quest, gifts @ ..] = tsv::columns::<3>(line);
+        tables.gifts.insert(quest, gifts);
+    }
+    for line in tsv::lines(lists.escorts) {
+        let [quest, escort @ ..] = tsv::columns::<10>(line);
+        tables.escorts.insert(quest, escort);
     }
     for line in tsv::lines(lists.bets) {
         let [quest, bet @ ..] = tsv::columns::<5>(line);
@@ -198,10 +213,11 @@ struct Tables<'a> {
     items: &'a ItemData,
     nests: &'a [Nest],
     themes: &'a [CollectionTheme],
+    options: &'a MagicOptionData,
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
-    trials: BTreeMap<&'a str, [&'a str; 17]>,
+    trials: BTreeMap<&'a str, Vec<[&'a str; 19]>>,
     takers: BTreeMap<&'a str, [&'a str; 4]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 14]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
@@ -209,8 +225,10 @@ struct Tables<'a> {
     answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
     times: BTreeMap<&'a str, [&'a str; 6]>,
     refills: BTreeMap<&'a str, [&'a str; 6]>,
-    parties: BTreeMap<&'a str, [&'a str; 11]>,
+    parties: BTreeMap<&'a str, Vec<[&'a str; 11]>>,
+    escorts: BTreeMap<&'a str, [&'a str; 9]>,
     bets: BTreeMap<&'a str, [&'a str; 4]>,
+    gifts: BTreeMap<&'a str, [&'a str; 2]>,
 }
 
 impl Tables<'_> {
@@ -231,6 +249,7 @@ impl Tables<'_> {
         } else {
             (gifts, Vec::new())
         };
+        let [own, blue] = self.gifts.get(code).copied().unwrap_or(["-"; 2]);
 
         let npc = self.giver(row, entry.npc)?;
         let mut payer = entry.payer.map_or(Ok(npc), |code| self.model(code))?;
@@ -313,6 +332,8 @@ impl Tables<'_> {
             shrine_points: shrine_points(reward)?,
             berserk_level: reward.berserk_level,
             items,
+            own_country: own == "x",
+            blue: self.blue(blue)?,
             choice,
         };
         if let Some(mute) = quest
@@ -321,7 +342,7 @@ impl Tables<'_> {
         {
             return Err(format!("the NPC {} has nothing to say", mute.npc));
         }
-        let gives = quest.slots() > 0 || !quest.parcel().is_empty();
+        let gives = quest.pays_in_items() || !quest.parcel().is_empty();
         if gives && quest.text(Text::NoRoom).is_empty() {
             return Err("its NPC never says that the bag is full".to_owned());
         }
@@ -366,6 +387,22 @@ impl Tables<'_> {
             gifts.extend(self.stacks(name, count)?);
         }
         Ok(gifts)
+    }
+
+    /// [`Quest::blue`], as the list has it.
+    fn blue(&self, column: &str) -> Result<BlueValues, String> {
+        let values = parts(column, '+').map(|value| {
+            let (name, number) = value.split_once(' ').unwrap_or((value, ""));
+            let amount = whole(number)?;
+            let degrees = self.options.degrees(name);
+            let row = degrees.iter().find(|row| u16::from(row.degree) == amount);
+            let option = row
+                .ok_or_else(|| format!("there is no blue value {value}"))?
+                .id;
+            Ok(BlueValue { option, amount })
+        });
+        let values = values.collect::<Result<Vec<_>, String>>()?;
+        BlueValues::of(&values).ok_or_else(|| "it gives too many blue values".to_owned())
     }
 
     /// The item with the code name `name`.
@@ -414,6 +451,7 @@ impl Tables<'_> {
             let say =
                 |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
             let (says, last) = says.split_once('|').unwrap_or((says, "-"));
+            let (again, after) = again.split_once('|').unwrap_or((again, again));
             let visit = Visit {
                 npc: self.model(npc)?,
                 takes: self.parcel(takes)?,
@@ -421,6 +459,7 @@ impl Tables<'_> {
                 says: say(says)?,
                 last: say(last)?,
                 again: say(again)?,
+                after: say(after)?,
                 no_room: say(no_room)?,
                 told: say(told)?,
             };
@@ -432,67 +471,142 @@ impl Tables<'_> {
         visits.collect()
     }
 
-    /// The trial that the list has for the quest `code`, and the number of its goal.
+    /// The trial that the list has for the quest `code`, and the number of its goal. More rows are
+    /// the trials that come after it.
     fn trial(&self, code: &str) -> Result<Option<(u8, Trial)>, String> {
-        let Some(row) = self.trials.get(code) else {
+        let rows = self.trials.get(code).map_or(&[][..], Vec::as_slice);
+        let parties = self.parties.get(code).map_or(&[][..], Vec::as_slice);
+        if ![0, rows.len()].contains(&parties.len()) {
+            let (trials, parties) = (rows.len(), parties.len());
+            return Err(format!("{parties} rows of a party for {trials} trials"));
+        }
+        let parties = parties.iter().map(Some).chain(repeat(None));
+        let trials = rows.iter().zip(parties);
+        let trials = trials.map(|(row, party)| self.one_trial(code, row, party));
+        let mut trials = trials.collect::<Result<Vec<_>, _>>()?.into_iter();
+        let Some((line, mut first)) = trials.next() else {
             return Ok(None);
         };
+        first.next = trials.map(|(_, trial)| trial).collect();
+        Ok(Some((line, first)))
+    }
+
+    /// The trial of the quest `code` in a `row` of the list, which is for a `party` if that has a
+    /// row, too, and the number of its goal.
+    fn one_trial(
+        &self,
+        code: &str,
+        row: &[&str; 19],
+        party: Option<&[&str; 11]>,
+    ) -> Result<(u8, Trial), String> {
         let [line, open, enter, suit, cargo, waits, scene, foe, rest @ ..] = *row;
-        let [helper, every, lasts, half, lost, calm, takes, gives, stands] = rest;
+        let [helpers, every, lasts, half, lost, calm, rest @ ..] = rest;
+        let [takes, gives, stands, world, then] = rest;
         let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
         let time = |column: &str| {
             let time: Result<u32, _> = column.parse();
             time.map_err(|_| format!("the time {column}"))
         };
         let text = |said: &str| listed(said).map(|said| self.key(code, said)).transpose();
-        let party = self.parties.get(code);
+        let escort = self.escorts.get(code);
         let again = party.map_or(["-"; 3], |[.., again, full, tomorrow]| {
             [*again, *full, *tomorrow]
         });
         let trial = Trial {
-            world: format!("INS_{code}"),
+            world: listed(world).map_or_else(|| format!("INS_{}", spelled(code)), str::to_owned),
             open: time(open)? * 60_000,
             enter: text(enter)?,
             suit: text(suit)?,
             cargo: text(cargo)?,
             waits: time(waits)?,
             scene: listed(scene).map(str::to_owned),
-            foe: self.foe(foe)?,
-            helper: match listed(helper) {
-                Some(helper) => Some((self.foe(helper)?, time(every)?)),
-                None => None,
-            },
+            foe: listed(foe).map(|foe| self.foe(foe)).transpose()?,
+            helpers: parts(helpers, '+')
+                .map(|helper| self.foe(helper))
+                .collect::<Result<_, _>>()?,
+            every: time(every)?,
             lasts: time(lasts)? * 60,
-            half: self.key(code, half)?,
+            half: text(half)?,
             lost: text(lost)?,
             calm: text(calm)?,
             supply: self.supply(code, self.parcel(takes)?, again)?,
             gives: self.parcel(gives)?,
             stands: listed(stands).map_or(Ok(0), time)? * 1_000,
             party: party.map(|row| self.party(code, row)).transpose()?,
+            escort: escort.map(|row| self.escort(code, row)).transpose()?,
+            then: match then {
+                "-" => Then::Npc,
+                "paid" => Then::Paid,
+                next => Then::Next(self.id(next)?),
+            },
+            next: Vec::new(),
         };
-        Ok(Some((line, trial)))
+        Ok((line, trial))
+    }
+
+    /// Who goes with the character through the trial of the quest `code`, as a `row` of the list
+    /// says it.
+    fn escort(&self, code: &str, row: &[&str; 9]) -> Result<Escort, String> {
+        let [companion, ends, arrives, greets, begins, late, says, scene, out] = *row;
+        let text = |said: &str| self.key(code, said);
+        let no_place = |at: &str| format!("no place is {at}");
+        let ends = parts(ends, '/').map(|at| {
+            let (at, [reach]) = place(at).ok_or_else(|| no_place(at))?;
+            Ok((at, reach))
+        });
+        let (ten, five) = late.split_once(',').ok_or("it is late only once")?;
+        let out = listed(out).map(|at| place(at).ok_or_else(|| no_place(at)));
+        let out = out.transpose()?.map(|(out, [])| out);
+        let scene = listed(scene).map(|scene| {
+            let (name, seconds) = scene.split_once(' ')?;
+            Some((name.to_owned(), seconds.parse().ok()?))
+        });
+        Ok(Escort {
+            companion: self.model(companion)?,
+            ends: ends.collect::<Result<_, String>>()?,
+            brings: match arrives {
+                "companion" => true,
+                "character" => false,
+                _ => return Err(format!("nobody arrives as {arrives}")),
+            },
+            greets: listed(greets).map(text).transpose()?,
+            begins: text(begins)?,
+            late: [text(ten)?, text(five)?],
+            says: parts(says, '+').map(text).collect::<Result<_, _>>()?,
+            scene: match scene {
+                Some(scene) => Some(scene.ok_or("a scene without its seconds")?),
+                None => None,
+            },
+            out,
+        })
     }
 
     /// How a party gets into the trial of the quest `code`, as a `row` of the list says it.
     fn party(&self, code: &str, row: &[&str; 11]) -> Result<Party, String> {
         let [key, at, texts, says, begins, late, wins, dies, ..] = *row;
         let text = |said: &str| self.key(code, said);
-        let (at, [reach]) = place(at).ok_or_else(|| format!("no place is {at}"))?;
         let texts: Vec<&str> = texts.split(',').collect();
         let &[elsewhere, alone, follows] = &texts[..] else {
             return Err(format!("{} texts of a party", texts.len()));
         };
+        let key = listed(key).map(|key| {
+            Ok::<_, String>(Key {
+                item: self.item(key)?,
+                place: place(at)
+                    .map(|(at, [reach])| (at, reach))
+                    .ok_or_else(|| format!("no place is {at}"))?,
+                elsewhere: text(elsewhere)?,
+            })
+        });
+        let (ten, five) = late.split_once(',').ok_or("it is late only once")?;
         let says: Result<_, String> = says.split('+').map(text).collect();
         Ok(Party {
-            key: self.item(key)?,
-            place: (at, reach),
-            elsewhere: text(elsewhere)?,
+            key: key.transpose()?,
             alone: text(alone)?,
             follows: text(follows)?,
             says: says?,
             begins: text(begins)?,
-            late: text(late)?,
+            late: [text(ten)?, text(five)?],
             wins: text(wins)?,
             dies: text(dies)?,
         })

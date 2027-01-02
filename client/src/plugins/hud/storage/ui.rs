@@ -32,6 +32,7 @@ use crate::plugins::cursor::Carried;
 use crate::plugins::hud::game_window::{self, abs_node, text_line};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
+use crate::plugins::hud::item_search::{spawn_field, SearchVeil};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount, SLOT_SIZE};
@@ -97,7 +98,7 @@ pub struct StorageClosing;
 #[derive(Component)]
 pub struct StorageSlotCell {
     /// Index within the visible page grid.
-    cell: usize,
+    pub(crate) cell: usize,
 }
 
 #[derive(Component)]
@@ -129,7 +130,7 @@ pub struct StorageCarryData {
 pub struct StorageGhost;
 
 /// The storage wire slot a page-grid cell shows.
-fn wire_slot(state: &StorageState, cell: usize) -> u8 {
+pub(crate) fn wire_slot(state: &StorageState, cell: usize) -> u8 {
     state.active_page * STORAGE_SLOTS_PER_PAGE + cell as u8
 }
 
@@ -195,6 +196,8 @@ pub fn sync_storage_window(
             },
             Pickable::IGNORE,
         ));
+
+        spawn_field(content, &fonts, (9.0, 1.0, 216.0, 16.0), s);
 
         // "Deposit Items" caption over the grid (vanilla's sframe caption)
         content.spawn((
@@ -269,6 +272,7 @@ pub fn sync_storage_window(
                         slot.spawn(SlotEdge::of(row, Some(item)));
                         slot.spawn(StackCount::of(Some(item), item_data));
                         slot.spawn(SlotPlus::of(Some(item)));
+                        slot.spawn((SearchVeil, over_slot()));
                     });
                 }
             });

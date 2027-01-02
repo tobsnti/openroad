@@ -12,6 +12,7 @@ use super::model::{Consignment, Which};
 use super::ui::{shown_if, Picture, Row, Rows};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::chat::links::ItemLink;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -21,12 +22,13 @@ use crate::plugins::textdata::Tables;
 #[derive(Component)]
 pub struct Details(pub Row);
 
-/// The good whose picture is under the pointer, for the tooltip.
+/// The good whose picture is under the pointer, for the tooltip, or else the item that a line of
+/// the chat names there.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub enum PointedGood {
     #[default]
     None,
-    /// The merchant has told its kind, but no more.
+    /// The merchant or the line has told its kind, but no more.
     Kind(u32),
     Known(InventoryItem),
 }
@@ -37,6 +39,7 @@ pub fn point_at_good(
     carried: Res<InventoryState>,
     bags: Query<&Inventory, With<Player>>,
     pictures: Query<(&Picture, &Hovered)>,
+    in_chat: Query<(&ItemLink, &Hovered)>,
     mut buttons: Query<(&Details, &Hovered, &mut Visibility)>,
     mut pointed: ResMut<PointedGood>,
 ) {
@@ -53,7 +56,10 @@ pub fn point_at_good(
             Some(item) => PointedGood::Known(item.clone()),
             None => PointedGood::Kind(line.ref_id),
         },
-        None => PointedGood::None,
+        None => in_chat
+            .iter()
+            .find(|(_, hovered)| hovered.get())
+            .map_or(PointedGood::None, |(item, _)| PointedGood::Kind(item.0)),
     };
     pointed.set_if_neq(now);
 

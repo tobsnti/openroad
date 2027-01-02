@@ -33,6 +33,7 @@ use crate::plugins::hud::alchemy::ui::{
     SLOT, SLOT_DDJ, TEXT_FONT_SIZE,
 };
 use crate::plugins::hud::game_window::{abs_node, art_piece};
+use crate::plugins::hud::inventory::locks::{ItemLocks, IS_LOCKED};
 use crate::plugins::hud::modal_dialog::{Area, BoxBuilder, BoxButton, BoxPlan};
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::slot::StackCount;
@@ -365,6 +366,7 @@ fn on_disjoint(
     bags: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
     out: NetOut,
+    locks: ItemLocks,
     mut state: ResMut<AlchemyState>,
     mut log: ResMut<SystemMessageLog>,
 ) {
@@ -380,6 +382,10 @@ fn on_disjoint(
         log.tell(fill(&tables.ui_strings, laid.lacks_rondo(), &[]));
         return;
     }
+    if laid.material.iter().any(|stack| locks.holds(stack.slot)) {
+        log.tell(IS_LOCKED);
+        return;
+    }
     let sent = out.send(material::request(&laid.material));
     // A single stack comes apart at once.
     state.pending = sent && laid.material.len() > 1;
@@ -392,6 +398,7 @@ fn on_dismantle(
     bags: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
     boxes: BoxBuilder,
+    locks: ItemLocks,
     mut log: ResMut<SystemMessageLog>,
     mut commands: Commands,
 ) {
@@ -406,6 +413,10 @@ fn on_dismantle(
         log.tell(fill(&tables.ui_strings, NO_EQUIPMENT, &[]));
         return;
     };
+    if locks.holds(slot) {
+        log.tell(IS_LOCKED);
+        return;
+    }
     if !laid.can_go() {
         log.tell(fill(&tables.ui_strings, laid.lacks_rondo(), &[]));
         return;

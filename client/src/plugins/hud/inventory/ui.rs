@@ -41,6 +41,8 @@ use crate::core::keys::{FixedKey, FixedKeys};
 use crate::features::devil_spirit::skills::spawn_strip;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
+use crate::plugins::hud::chat::links::show_item;
+use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::collection;
 use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::cos::carry::CosBag;
@@ -49,12 +51,15 @@ use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::avatar::{self, CostumeKind};
+use crate::plugins::hud::inventory::locks::{self, LockHand};
 use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::inventory::news::{BagTitle, NewDot};
 use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
 use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
 };
-use crate::plugins::hud::inventory::tooltip;
+use crate::plugins::hud::inventory::{tidy, tooltip};
+use crate::plugins::hud::item_search::{spawn_field, SearchVeil};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -351,16 +356,20 @@ pub fn spawn_inventory_window(
     commands.insert_resource(PaperDollTarget(paperdoll.clone()));
 
     let s = hud_scale();
+    let title = ui_strings.get_or("UIIT_STT_INVENTORY", "Inventory");
     let window = game_window::spawn_game_window(
         &mut commands,
         &asset_server,
         &fonts,
         camera,
-        ui_strings.get_or("UIIT_STT_INVENTORY", "Inventory"),
+        title,
         (CONTENT_W, CONTENT_H),
         default(),
         s,
     );
+    if let Some(caption) = window.title {
+        commands.entity(caption).insert(BagTitle(title.to_string()));
+    }
     commands
         .entity(window.root)
         .insert((
@@ -380,6 +389,11 @@ pub fn spawn_inventory_window(
             state.open = false;
         },
     );
+    commands.entity(window.root).with_children(|root| {
+        tidy::spawn_button(root, &asset_server, &fonts, s);
+        // at the right end of the title bar, before the button that closes
+        spawn_field(root, &fonts, (246.0, 9.0, 108.0, 16.0), s);
+    });
     // the left column stacks the tab band over the inventory panel; both
     // panels end on one line
     commands.entity(window.content).with_children(|content| {
@@ -486,7 +500,8 @@ fn spawn_tab_strip(
                     },
                     TextColor(Color::WHITE),
                     Pickable::IGNORE,
-                ));
+                ))
+                .with_child(SearchVeil);
             }
         });
 }
@@ -580,6 +595,9 @@ fn spawn_inventory_panel(
                     cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
                     cell.spawn(SlotPlus::default());
+                    cell.spawn(NewDot);
+                    locks::spawn_mark(cell);
+                    cell.spawn((SearchVeil, over_slot()));
                 });
             }
         });
@@ -725,6 +743,7 @@ fn spawn_equipment_panel(
                     // expendable, and slot 7 holds a quiver of up to 10000.
                     cell.spawn(StackCount::default());
                     cell.spawn(SlotPlus::default());
+                    locks::spawn_mark(cell);
                 });
         }
 
@@ -1566,7 +1585,11 @@ fn send_move(source: u8, target: u8, inventories: &Query<&Inventory, With<Player
     out.send(move_request(source, target, item));
 }
 
-fn move_request(source: u8, target: u8, item: Option<&InventoryItem>) -> InventoryOperationRequest {
+pub(super) fn move_request(
+    source: u8,
+    target: u8,
+    item: Option<&InventoryItem>,
+) -> InventoryOperationRequest {
     let amount = item.and_then(|item| item.data.stack_count()).unwrap_or(1);
     debug!("inventory: requesting move {source} -> {target} (x{amount})");
     InventoryOperationRequest::Move(InventoryMoveRequest {
@@ -1735,7 +1758,7 @@ pub fn on_slot_press(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     tables: Res<Tables>,
     mut modes: ArmedModes,
-    (mut quick, offer): (QuickHand, Offer),
+    (mut quick, offer, mut lock): (QuickHand, Offer, LockHand),
     mut cos_bag: CosBag,
     out_of_reach: OutOfReach,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
@@ -1762,6 +1785,9 @@ pub fn on_slot_press(
         // way out of the cursor mode without clicking a target.
         if modes.pending_use.is_armed() {
             modes.pending_use.0 = None;
+            return;
+        }
+        if press.button == PointerButton::Secondary && lock.takes(slot) {
             return;
         }
         right_click_slot(
@@ -1846,8 +1872,9 @@ pub fn on_slot_press(
             end_carry(&mut state, &ghosts, &mut commands);
         }
     }
-    // Shift-click on a bag stack asks to split it instead of starting a carry
-    // — the original's own gesture (Shift held plus container `0x46` in its
+    // Shift-click writes the item into the open chat input (`chat::links`). Without an open
+    // one a bag stack asks to split instead of starting a carry, and all else opens it.
+    // The split is the original's own gesture (Shift held plus container `0x46` in its
     // item-click dispatcher, see `inventory::split`). The keyboard read and
     // the prompt write go through `commands.queue`, because this observer is
     // already at Bevy's 16-parameter ceiling and a 17th makes the whole tuple
@@ -1865,7 +1892,13 @@ pub fn on_slot_press(
             // The carry is undone here rather than prevented: the shift state
             // is only readable inside this closure, which runs after the
             // observer.
-            if super::split::open_split_prompt(world, slot) {
+            let typing = world.resource::<ChatState>().input_open;
+            let show = |world: &mut World| {
+                let shown = world.run_system_cached_with(show_item, slot);
+                shown.unwrap_or(false)
+            };
+            if typing && show(world) || super::split::open_split_prompt(world, slot) || show(world)
+            {
                 if let Some(mut state) = world.get_resource_mut::<InventoryState>() {
                     state.drag = None;
                 }
