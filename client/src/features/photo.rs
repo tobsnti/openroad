@@ -84,6 +84,7 @@ const FOCUS_REACH: f32 = 2_000.0;
 /// The box of the own character, which has no volume to click.
 const OWN_SIZE: Vec3 = Vec3::new(8.0, 20.0, 8.0);
 
+#[derive(Default)]
 pub struct PhotoPlugin;
 
 impl Plugin for PhotoPlugin {
