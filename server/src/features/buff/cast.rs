@@ -518,9 +518,11 @@ fn step(world: &mut World) {
     let ends = |uid, b: &Active| over(b) || lost(uid, b) || b.left == Some(0);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
         let ending = buffs.iter().filter(|b| ends(uid, b));
-        (uid, ending.map(|b| b.instance).collect())
+        let ending: Vec<u32> = ending.map(|b| b.instance).collect();
+        (!ending.is_empty()).then_some((uid, ending))
     };
-    let ending: Vec<(u32, Vec<u32>)> = world.state::<Running>().0.iter().map(ending).collect();
+    let running = world.state::<Running>().0.iter();
+    let ending: Vec<(u32, Vec<u32>)> = running.filter_map(ending).collect();
     for (uid, ending) in ending {
         end(world, uid, |b| ending.contains(&b.instance));
     }

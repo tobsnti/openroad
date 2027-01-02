@@ -33,6 +33,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0003_lost.sql"),
         include_str!("migrations/0004_minutes.sql"),
         include_str!("migrations/0005_days.sql"),
+        include_str!("migrations/0006_refills.sql"),
     ];
     r.persist::<Journals>("quest", steps);
     r.record(|record| record.completed_quests.as_mut(), finished);
@@ -63,6 +64,9 @@ pub(super) struct Journal {
     pub lost: BTreeSet<u32>,
     /// How many minutes it has left for those of the quests it took that have a [`Quest::limit`].
     pub left: BTreeMap<u32, u32>,
+    /// On which day ([`today`]) it last got more of what it was paid for a quest
+    /// ([`Quest::refill`]).
+    pub refilled: BTreeMap<u32, u32>,
 }
 
 /// How often a character finished a quest, and the last time on which day ([`clock::today`]).
@@ -427,6 +431,10 @@ pub(super) fn time_left(world: &mut World, uid: u32, id: u32, minutes: Option<u3
 /// The quest `id`, which the character `uid` took, is finished.
 pub(super) fn finish(world: &mut World, uid: u32, id: u32) {
     let character = world.player(uid).map(|player| player.character.id);
+    let refill = quest(world, id).and_then(|quest| quest.refill.as_ref());
+    if refill.is_some_and(|refill| refill.paid) {
+        refilled(world, uid, id);
+    }
     let journals = &mut world.state_mut::<Journals>().0;
     if let Some(journal) = character.and_then(|character| journals.get_mut(character)) {
         let done = journal.finished.entry(id).or_default();
@@ -434,6 +442,16 @@ pub(super) fn finish(world: &mut World, uid: u32, id: u32) {
         done.day = clock::today();
     }
     leave(world, uid, id, QUEST_UPDATE_END);
+}
+
+/// The NPC of the quest `id` hands over to the character `uid` what it pays for it.
+pub(super) fn refilled(world: &mut World, uid: u32, id: u32) {
+    let today = today(world);
+    let character = world.player(uid).map(|player| player.character.id);
+    let journals = &mut world.state_mut::<Journals>().0;
+    if let Some(journal) = character.and_then(|character| journals.get_mut(character)) {
+        journal.refilled.insert(id, today);
+    }
 }
 
 /// The quest `id` leaves the journal of the character `uid`, whose client is told by

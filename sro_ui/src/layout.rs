@@ -245,6 +245,8 @@ const LYING: [usize; 2] = [1, 6];
 const BAR_CLASS: &str = "CIFBarWnd";
 /// How far the text of a strip stays from its ends.
 const BAR_MARGIN: i32 = 5;
+/// How far the text of a button stays from its ends: the pictures have a frame of 4 to 5 px. Ours.
+const BUTTON_FRAME: f32 = 4.0;
 /// A grid of slot cells: its prefix names cell images, not a frame.
 const LATTICE_CLASS: &str = "CIFLattice";
 /// The art of a tick box that names none, as the five of the message filter
@@ -583,8 +585,15 @@ pub fn spawn_node(
         } else {
             let mut child = child.spawn((Text::new(text), look, Pickable::IGNORE));
             // the caption of a box stands beside it, not in it
-            if !has_lines(node) && kind_of(&node.class) != Some(Kind::Check) {
-                child.insert(FitText::default());
+            match kind_of(&node.class) {
+                _ if has_lines(node) => {}
+                Some(Kind::Check) => {}
+                Some(Kind::Button) => {
+                    child.insert(FitText::in_frame(BUTTON_FRAME * s));
+                }
+                _ => {
+                    child.insert(FitText::default());
+                }
             }
             child
         };

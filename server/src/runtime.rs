@@ -4,8 +4,9 @@
 //! steps it applies what the connections hand it, and after them it gives each
 //! connection the frames the world queued. A step comes when it is due,
 //! however much the connections hand over, and one that hands over more than
-//! the world takes is cut off ([`INBOUND`]). The storage thread owns the store
-//! and does the world's orders ([`crate::persist`]).
+//! the world takes is cut off ([`INBOUND`]), as is one that sends more than any
+//! player ([`crate::budget`]). The storage thread owns the store and does the
+//! world's orders ([`crate::persist`]).
 //!
 //! A connection is a task on tokio's threads, of which there is one for each
 //! core, however many connections there are (ADR 0020). A task may wait for its
@@ -13,6 +14,8 @@
 //! at the gateway, which waits for the store and the hash of the password, has
 //! a thread of its own while it is answered ([`LOGINS`]). tokio stays in this
 //! module: the world and the gateway are synchronous.
+//!
+//! A watchdog ends the process when the world hangs ([`crate::watchdog`]).
 
 use std::collections::HashMap;
 use std::future::{poll_fn, Future};
@@ -35,13 +38,16 @@ use tokio::sync::{oneshot, Notify};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
+use crate::budget::Budget;
 use crate::busy::Busy;
 use crate::gateway::{Gateway, GatewayConnection, Shard, LOGIN};
 use crate::outbox::Frame;
+use crate::output::say;
 use crate::persist::{self, ask_account, Order};
 use crate::store::{verify, AccountId};
 use crate::tick::STEP;
 use crate::transport::{frame, Broken, TooLong, Transport};
+use crate::watchdog::{watch, At, Pulse, LOOK};
 use crate::world::{Event, NotAdmitted, SessionId, World};
 
 /// The handshake is two round trips without user input: twice the 5 s our own
@@ -79,6 +85,12 @@ const LOGINS: usize = 4;
 /// late, a quarter of a step [S]. A world whose steps take longer than their
 /// time would otherwise not hear its clients any more.
 const LATE_SHARE: Duration = Duration::from_millis(8);
+
+/// The world makes up for the steps it missed as fast as it can, but only for
+/// those of this time, as the original's does [F OpenVSRO, e404152d5]. It never
+/// takes the others. Or its players would see it race, for minutes when a
+/// Windows machine wakes up in the morning.
+const MADE_UP: Duration = Duration::from_secs(1);
 
 /// Connections one address may have on a listener, so that it cannot take all
 /// the places [S]: four full parties of eight behind one line, twice, because a
@@ -158,7 +170,8 @@ pub enum Why {
     Socket(io::ErrorKind),
     /// The client's bytes did not check.
     Broken(Broken),
-    /// More of its frames waited for the world than may ([`INBOUND`]).
+    /// It sent more than it may ([`crate::budget`]), or more of its frames
+    /// waited for the world ([`INBOUND`]).
     Flooded,
 }
 
@@ -234,8 +247,8 @@ fn named(thread: &str) -> thread::Builder {
     thread::Builder::new().name(thread.to_owned())
 }
 
-/// Binds both listeners and starts the simulation thread, the storage thread,
-/// which takes the world's store, and the network's threads. `report` hears
+/// Binds both listeners and starts the simulation thread, its watchdog, the
+/// storage thread, which takes the world's store, and the network's. `report` hears
 /// every world event, on the simulation thread; `notice` hears the connections,
 /// on the network's. A store that fails ends the process ([`persist::stop`]).
 pub fn start(
@@ -277,7 +290,10 @@ pub fn start(
     let busy = config
         .step_times
         .map(|every| Busy::new(every, Instant::now()));
-    named(WORLD).spawn(move || simulate(world, inbox, orders, &online, report, busy))?;
+    let pulse = Arc::new(Pulse::default());
+    let watched = Arc::downgrade(&pulse);
+    named(WORLD).spawn(move || simulate(world, inbox, orders, &online, &pulse, report, busy))?;
+    named("watchdog").spawn(move || watch(&watched, LOOK))?;
 
     let (cap, per_address) = (usize::from(config.gateway.capacity), config.per_address);
     let handshake = config.handshake;
@@ -372,6 +388,7 @@ fn simulate(
     inbox: Receiver<Command>,
     orders: SyncSender<Order>,
     online: &AtomicUsize,
+    pulse: &Pulse,
     mut report: impl FnMut(&World, &Event),
     mut busy: Option<Busy>,
 ) {
@@ -386,10 +403,10 @@ fn simulate(
         }
         match command {
             Ok(command) => {
-                apply(&mut world, &mut connections, command);
+                apply(&mut world, &mut connections, pulse, command);
                 while Instant::now() < until {
                     let Ok(command) = inbox.try_recv() else { break };
-                    apply(&mut world, &mut connections, command);
+                    apply(&mut world, &mut connections, pulse, command);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -397,16 +414,19 @@ fn simulate(
         }
         let started = Instant::now();
         if started >= due {
-            world.step();
+            pulse.is_at(At::Step(None));
+            world.step_in_parts(|part| pulse.is_at(At::Step(Some(part))));
+            pulse.stepped(world.steps());
             online.store(world.online(), Ordering::Relaxed);
-            due += STEP;
+            due += STEP.max((started - due).saturating_sub(MADE_UP));
             let line = busy
                 .as_mut()
                 .and_then(|b| b.stepped(started, Instant::now(), &world));
             if let Some(line) = line {
-                eprintln!("{line}");
+                say(line);
             }
         }
+        pulse.is_at(At::Turn);
         for session in world.waiting() {
             let connection = connections.get(&session);
             if let Some(connection) = connection.filter(|c| c.takes_more()) {
@@ -443,7 +463,12 @@ fn simulate(
     }
 }
 
-fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, command: Command) {
+fn apply(
+    world: &mut World,
+    connections: &mut HashMap<SessionId, Connection>,
+    pulse: &Pulse,
+    command: Command,
+) {
     match command {
         Command::Connect { connection, reply } => {
             let session = world.connect();
@@ -456,14 +481,19 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
             body,
             waiting,
         } => {
+            pulse.is_at(At::Frame(session, opcode));
             world.receive(session, opcode, body);
             drop(waiting);
         }
         Command::Disconnect(session) => {
+            pulse.is_at(At::HangUp(session));
             world.hang_up(session);
             connections.remove(&session);
         }
-        Command::Query(ask) => world.act(ask),
+        Command::Query(ask) => {
+            pulse.is_at(At::Query);
+            world.act(ask);
+        }
     }
 }
 
@@ -490,7 +520,7 @@ async fn listen<A, S>(
             // That client left before its turn; the next one may be there.
             Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
             Err(e) => {
-                eprintln!("a listener could not take a connection: {e}");
+                say(format!("a listener could not take a connection: {e}"));
                 sleep(ACCEPT_PAUSE).await;
                 continue;
             }
@@ -500,7 +530,9 @@ async fn listen<A, S>(
         // One of the clones is the map's own.
         let open = Arc::strong_count(held) - 1;
         if Arc::strong_count(&places) > cap {
-            eprintln!("{client} turned away: a listener holds {cap} connections at most");
+            say(format!(
+                "{client} turned away: a listener holds {cap} connections at most"
+            ));
             continue;
         }
         if open >= per_address {
@@ -508,7 +540,9 @@ async fn listen<A, S>(
         }
         if open + 1 == per_address {
             let address = client.ip();
-            eprintln!("{address} has {per_address} connections, as many as an address may");
+            say(format!(
+                "{address} has {per_address} connections, as many as an address may"
+            ));
         }
         let place = (places.clone(), held.clone());
         let serving = serve(stream);
@@ -550,6 +584,7 @@ async fn serve(mut stream: TcpStream, service: Arc<Service>) {
         socket,
         transport,
         frames: vec![].into_iter(),
+        budget: Budget::new(Instant::now()),
         idle,
     };
     let mut output = Output {
@@ -687,6 +722,7 @@ struct Input<'a> {
     transport: Transport,
     /// The frames that came with the last read and are still to be looked at.
     frames: vec::IntoIter<(u16, Bytes)>,
+    budget: Budget,
     idle: Duration,
 }
 
@@ -694,8 +730,11 @@ impl Input<'_> {
     /// The client's next frame after the handshake.
     async fn frame(&mut self) -> Result<(u16, Bytes), Why> {
         loop {
-            if let Some(frame) = self.frames.next() {
-                return Ok(frame);
+            if let Some((opcode, body)) = self.frames.next() {
+                if !self.budget.allows(opcode, Instant::now()) {
+                    return Err(Why::Flooded);
+                }
+                return Ok((opcode, body));
             }
             self.read().await?;
         }

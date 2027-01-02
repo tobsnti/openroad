@@ -65,7 +65,7 @@ impl Plugin for ForgottenWorldPlugin {
             // bring it and its change.
             .add_systems(
                 PostUpdate,
-                (doors::hear, doors::show)
+                (doors::hear, doors::bar, doors::show)
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             )

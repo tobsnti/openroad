@@ -57,8 +57,12 @@ pub(super) fn in_turn(
 /// Whether the character `uid` hunts in the company that `quest` asks for, which can be
 /// a party that shares its EXP and its items ([`Text::Alone`]).
 pub(super) fn suits(world: &World, uid: u32, quest: &Quest) -> bool {
-    let company = || world.hunters(uid).len() > 1 && world.sharers(uid).len() > 1;
-    quest.text(Text::Alone).is_empty() || company()
+    quest.text(Text::Alone).is_empty() || in_company(world, uid)
+}
+
+/// Whether the character `uid` is in a party that shares its EXP and its items.
+pub(super) fn in_company(world: &World, uid: u32) -> bool {
+    world.hunters(uid).len() > 1 && world.sharers(uid).len() > 1
 }
 
 /// The character `uid` had its turn with the quest `quest`.

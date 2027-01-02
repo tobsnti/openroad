@@ -32,6 +32,34 @@ fn practised(skills: &str, gear: &[(u8, u8, u8)]) -> (World, u32) {
     (world, cast[0].1)
 }
 
+/// What is kept of the values is counted again after the character wears less, breaks a piece
+/// or learns a skill, but not after it loses HP or MP. That it is right wherever else a
+/// character changes is asserted each time it is asked for ([`World::boosts`]).
+#[test]
+fn the_values_follow_the_character() {
+    let skills = "\
+        39 194 1 0 0 0 0 0 0 br 15 2 reqi 4 1\n\
+        89 236 1 0 0 0 0 0 0 hr 9 0";
+    let (mut world, uid) = practised(skills, &[(7, 4, 1)]);
+    let adds = |world: &World| {
+        let values = [Value::PhyBlock, Value::Hit];
+        values.map(|value| world.boosts(uid).on(value, 0.0))
+    };
+    let now = |world: &mut World, change: &dyn Fn(&mut Character)| {
+        change(&mut world.player_mut(uid).unwrap().character);
+        adds(world)
+    };
+    assert_eq!(adds(&world), [2.0, 9.0]);
+    let (hp, mp) = world.vitals_mut(uid).unwrap();
+    (*hp, *mp) = (1, 1);
+    assert_eq!(adds(&world), [2.0, 9.0]);
+    assert_eq!(now(&mut world, &|c| c.equipment[0].wear = 1), [0.0, 9.0]);
+    assert_eq!(now(&mut world, &|c| c.equipment[0].wear = 0), [2.0, 9.0]);
+    let forget = |c: &mut Character| c.skills.truncate(1);
+    assert_eq!(now(&mut world, &forget), [2.0, 0.0]);
+    assert_eq!(now(&mut world, &|c| c.equipment.clear()), [0.0, 0.0]);
+}
+
 /// The first levels of five Chinese passive skills: SKILL_CH_SPEAR_PASSIVE_A_01, _WATER_,
 /// _BOW_, _LIGHTNING_ and _COLD_. A level 10 character has 239 HP and MP and an HR and an ER
 /// of 20 without them.

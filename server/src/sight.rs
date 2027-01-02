@@ -36,7 +36,7 @@ use crate::mount::Mount;
 use crate::store::Position;
 use crate::walk::{in_region, in_world, Walk};
 use crate::world::{Player, SessionId, World};
-use crate::{companion, monster, placed, skill_object};
+use crate::{companion, door, monster, placed, skill_object};
 
 /// Brings who sees each of the characters `moved`, and whom it sees, in line with
 /// where everyone is: what came into sight is shown, what left it is taken back,
@@ -250,7 +250,8 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         .into()
 }
 
-/// The NPC, monster, companion, gate building, item or what a skill left on the ground `uid`.
+/// The NPC, monster, companion, gate building, door, item or what a skill left on the ground
+/// `uid`.
 fn placed_entity(world: &World, uid: u32) -> SpawnedEntity {
     if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
@@ -262,9 +263,11 @@ fn placed_entity(world: &World, uid: u32) -> SpawnedEntity {
         placed::gate_entity(uid, gate)
     } else if let Some(object) = world.skill_object(uid) {
         skill_object::entity(uid, object)
+    } else if let Some(door) = world.door(uid) {
+        door::entity(uid, door)
     } else {
         let item = world.ground_item(uid);
-        let item = item.expect("only these six kinds are placed");
+        let item = item.expect("only these seven kinds are placed");
         placed::item_entity(uid, item, world)
     }
 }

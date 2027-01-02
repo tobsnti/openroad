@@ -1,0 +1,1 @@
+{"bots": 30, "hold": 3300, "welt": ["--per-square", "15", "--vorlage", "{szenen}/festung_bijeokdan.json"], "daten": true, "boden": true, "nur_rc": true}
