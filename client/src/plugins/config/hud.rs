@@ -186,6 +186,9 @@ pub struct HudSettings {
     /// The edge of the picture turns red while less than 30 % of the own life is left
     /// (`hud::life_edge`). The original has the warning on the panel of the player alone.
     pub low_life_edge: bool,
+    /// A skill on the underbar is blue while the MP do not reach for it, and dark while the
+    /// character holds another weapon. The original tells it only after the press.
+    pub slot_shows_lack: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -214,6 +217,7 @@ impl Default for HudSettings {
             raise_on_click: true,
             sharp_pictures: true,
             low_life_edge: true,
+            slot_shows_lack: true,
             party: PartySettings::default(),
         }
     }

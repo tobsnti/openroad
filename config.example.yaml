@@ -706,6 +706,10 @@ hud:
   # the stronger the less it is. The original has only the warning on your own
   # panel; false gives that back. A style key.
   # low_life_edge: true
+  # A skill on the underbar turns blue while you have too few MP for it, and dark
+  # while you hold the wrong weapon. The original tells you only after the press;
+  # false gives that back. A style key.
+  # slot_shows_lack: true
   # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
   # original ships the whole 8-frame animation in data but NO trigger threshold,
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
