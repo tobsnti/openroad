@@ -697,6 +697,9 @@ hud:
   # A left click anywhere in a window brings it to the front. In the original
   # only its title bar does; false gives that back. A style key.
   # raise_on_click: true
+  # After a death the box with the ways up says what struck last, and how hard.
+  # The original does not; false gives that back. A style key.
+  # last_hit_told: true
   # Frames, buttons and icons stay sharp where they are drawn larger than they
   # are: on a screen with scale factor 2, or with hud_scale over 1. Only those
   # cost more, 16 texel reads per pixel besides the one sample. false is the
