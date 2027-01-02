@@ -276,8 +276,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     let (mut counted, mut next_act) = ([0; 4], Instant::now());
     let is_over = |now| {
         board.is_some_and(|board| {
-            let is_through = || board.worlds.rules.is_some() && board.is_through(scene);
-            board.siege.is_over(now) || is_through()
+            let has_ended = || board.worlds.rules.is_some() && board.is_over(scene);
+            board.siege.is_over(now) || has_ended()
         })
     };
     while Instant::now() < until && !is_over(Instant::now()) {
