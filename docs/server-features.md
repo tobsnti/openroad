@@ -877,6 +877,15 @@ a place and goes there at once, and the clients of the others near it ask whethe
 there have passed, and the copy closes a minute later. Who leaves the party has to go after five
 seconds.
 
+Somebody can go with the character through a trial (`trial/escort.rs`,
+`server/data/quest_escorts.tsv`). It is a companion of the character, which follows it and can die.
+The trial is passed when they are where the way ends, and what the companion says there is over.
+Without the companion the trial is lost.
+
+A trial can lead into the next one (`then` in `quest_trials.tsv`): the character gets what the first
+one pays, takes the second and goes into another copy at once. Such a quest is only there, so no NPC
+offers it. Who leaves the copy before the end gives it up, and can ask for the first one again.
+
 For some trials the NPC hands over snares. Who steps into one there is not caught: it stands still
 for a while (`stands` in `quest_trials.tsv`), and the snare is gone.
 

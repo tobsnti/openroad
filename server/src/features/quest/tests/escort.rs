@@ -135,6 +135,7 @@ fn a_friend_brings_the_hero_to_the_end() {
     assert_eq!(heard, [says(its, "10"), reads("11"), left(12)]);
 
     let end = beside(&world, uid, 900.0, 1030.0);
+    world.player_mut(uid).unwrap().character.position = end;
     world.companion_mut(its).unwrap().position = end;
     assert_eq!(said(&mut world, s, 6), [says(its, "14"), says(its, "15")]);
     assert_eq!(quests(&world, uid), [WAY]);
