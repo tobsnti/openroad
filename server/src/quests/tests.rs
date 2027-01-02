@@ -1399,7 +1399,7 @@ fn the_items_of_a_quest_can_have_blue_values() {
     }
 }
 
-/// Without a number, with a monster nobody is called or an item there is not,
+/// With two numbers, with a monster nobody is called or an item there is not,
 /// with one monster for two lines, with an NPC that is not there or does not say
 /// all, or for more times than the client can be told. A quest that gives items
 /// needs a text for the full bag, too, and lets the character choose one of them at
@@ -1407,7 +1407,7 @@ fn the_items_of_a_quest_can_have_blue_values() {
 #[test]
 fn a_quest_whose_texts_leave_something_open_is_an_error() {
     for (said, instead) in [
-        ("Hunt 14 Weasel (%d)", "Hunt Weasels (%d)"),
+        ("Hunt 14 Weasel (%d)", "Hunt 14 Weasel of 20 (%d)"),
         ("Old Weasel/ Weasel", "Old Weasel/ Marten"),
         ("Hunt 20 Baroi Wolves", "Collect 20 Baroi Wolves"),
         (
@@ -1745,6 +1745,13 @@ fn a_quest_can_be_for_all_monsters_of_the_shrines() {
     .unwrap();
     let goal = hunt(&format!("SN_CON_{WEASELS}"), &[tiger], 14);
     assert_eq!(data.quests()[0].goals, [goal]);
+}
+
+/// As for each of the seven guards of the roc.
+#[test]
+fn a_hunt_without_a_number_is_for_one() {
+    let data = given_with("Hunt 14 Weasel (%d)", "Hunt the Weasel (%d)");
+    assert_eq!(data.quests()[0].goals[0].count, 1);
 }
 
 #[test]

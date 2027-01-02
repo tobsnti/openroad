@@ -1104,12 +1104,13 @@ impl Tables<'_> {
         line.ok_or_else(|| format!("no text for {key}"))
     }
 
-    /// How many pieces or kills the `line` asks for. "Collect manho's wedding ring" is one.
+    /// How many pieces or kills the `line` asks for: one if it has no number, as "Collect manho's
+    /// wedding ring".
     fn pieces(&self, line: &str) -> Result<u32, String> {
         let text = self.text(Some(line))?;
         let one = !text.contains(|c: char| c.is_ascii_digit());
         let count = if one { Some(1) } else { count(text) };
-        count.ok_or_else(|| format!("{line} says no number"))
+        count.ok_or_else(|| format!("{line} says more than one number"))
     }
 
     /// How many characters have to die for the `line`: the first number in "Executing 20
