@@ -42,6 +42,9 @@ thiserror = { workspace = true }
 # own: feature unification gives it Bevy's backends, so no new crate enters the
 # tree.
 wgpu = { version = "30.0.2", default-features = false }
+# The font fallback (assets/symbols.rs) is keyed by parley's Script, which Bevy
+# does not re-export. The version Bevy pulls in, so no new crate enters the tree.
+parley = { version = "0.11", default-features = false }
 # ...and reads the installed memory (gpu_probe::host): a 4 GB machine is held
 # to the `low` tier. The version and the one feature Bevy's sysinfo_plugin
 # already pulls in, so again no new crate enters the tree.
