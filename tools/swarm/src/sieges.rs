@@ -312,6 +312,13 @@ impl Sieges {
         known.players = players;
     }
 
+    /// Whether the fortress was taken so long ago that every bot is done with the war.
+    pub fn is_over(&self, now: Instant) -> bool {
+        let known = self.known();
+        let taken = known.taken.as_ref();
+        taken.is_some_and(|(when, _)| now > *when + OUSTED + 2 * LOOKS)
+    }
+
     /// What the server told one bot about the fortress.
     fn hears(&self, now: Instant, update: SiegeUpdate) {
         let Some(rules) = &self.rules else {
@@ -1270,21 +1277,21 @@ mod tests {
         bot.again(*now)
     }
 
-    /// The bot is at the NPC with this unique id, selects it, and asks it for `ask`.
+    /// The bot is at the NPC with this unique id and asks it for `ask`, once it has selected it.
     fn asks(bot: &mut Siege, now: &mut Instant, target: u32, ask: SiegeAsk) {
         let here = bot.board.siege.known().npcs[&target].1;
-        let mut goes = looks(bot, now, here);
-        if goes == sends(SelectEntityRequest { unique_id: target }) {
-            let tail = Bytes::new();
+        if bot.selected != Some(target) {
+            let selects = SelectEntityRequest { unique_id: target };
+            assert_eq!(looks(bot, now, here), sends(selects));
             let selected = SelectEntityResponse {
                 result: 1,
                 unique_id: target,
-                tail,
+                tail: Bytes::new(),
             };
             assert_eq!(hears(bot, *now, selected), WAITS);
-            goes = looks(bot, now, here);
         }
-        assert_eq!(goes, sends(SiegeRequest { target, ask }));
+        let asks = SiegeRequest { target, ask };
+        assert_eq!(looks(bot, now, here), sends(asks));
     }
 
     /// The NPCs of these models have them as their unique ids.
@@ -1367,8 +1374,11 @@ mod tests {
         hears(&mut bot, now, taken.clone());
         hears(&mut bot, now, SiegeUpdate::WarBegins);
         assert!(!board.siege.print(&board));
+        assert!(!board.siege.is_over(now + SHUT));
         hears(&mut bot, now, taken);
         assert!(board.siege.print(&board));
+        assert!(!board.siege.is_over(now + OUSTED));
+        assert!(board.siege.is_over(now + 2 * OUSTED));
 
         let [before, behind] = [0, 1].map(|side| HashMap::from([(1, gate.spots()[side])]));
         board.siege.moves(before.clone());
@@ -1490,9 +1500,10 @@ mod tests {
         assert!(matches!(struck[..], [(900, _)]), "{struck:?}");
     }
 
-    /// From its first point to its last one there is a short way, and a long one.
+    /// From its first point to its last one there is a short way, which comes back beside itself,
+    /// and a long one.
     fn round() -> Map {
-        let points = [[0, 0], [100, 100], [0, 500], [200, 0]];
+        let points = [[0, 0], [400, 0], [0, 500], [200, 10]];
         let points = points.map(|[x, z]| (25000, x, 0, z));
         let links = [[0, 1], [1, 3], [0, 2], [2, 3]];
         serde_json::from_value(json!({ "points": points, "links": links })).unwrap()
@@ -1501,16 +1512,19 @@ mod tests {
     #[test]
     fn a_bot_goes_the_short_way_and_stays_at_its_end() {
         let (map, mut route) = (round(), Route::default());
-        let mut next = |here: usize| route.next(&map, map.at(here), &[map.at(3)]);
-        let goes = [0, 1, 3, 3, 3].map(&mut next);
-        assert_eq!(goes, [Some(map.at(1)), Some(map.at(3)), None, None, None]);
+        let beside = at((25000, 210.0, 0.0, 8.0));
+        let mut next = |here: At| route.next(&map, here, &[map.at(3)]);
+        assert_eq!(next(map.at(0)), Some(map.at(1)));
+        assert_eq!(next(beside), Some(map.at(1)), "the end is nearer here");
+        assert_eq!(next(map.at(1)), Some(map.at(3)));
+        assert_eq!([0; 3].map(|_| next(map.at(3))), [None; 3]);
     }
 
     #[test]
     fn who_is_held_on_its_way_tries_the_other_points_in_turn() {
         let (map, mut route) = (round(), Route::default());
         let goes = [0; 5].map(|here| route.next(&map, map.at(here), &[map.at(3)]));
-        assert_eq!(goes, [1, 1, 1, 3, 2].map(|point| Some(map.at(point))));
+        assert_eq!(goes, [1, 1, 3, 1, 2].map(|point| Some(map.at(point))));
     }
 
     #[test]
