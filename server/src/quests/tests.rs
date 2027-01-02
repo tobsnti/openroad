@@ -965,6 +965,14 @@ fn the_users_quests_can_be_given() {
             placed(&quest.npc) && placed(&quest.payer),
             "{code} has no NPC"
         );
+        // A tool can call monsters that nobody meets elsewhere, and so can a captive.
+        let called = |monster: &u32| {
+            quest.tools().any(|tool| {
+                let guard = tool.captive.as_ref().and_then(|captive| captive.guard);
+                let mut calls = tool.calls.iter().map(|(called, _)| *called).chain(guard);
+                calls.any(|called| called == *monster)
+            })
+        };
         for goal in &quest.goals {
             for tool in goal.tools().filter(|tool| tool.monsters.is_empty()) {
                 let made = goal.first.iter().any(|first| first.piece == tool.item);
@@ -992,7 +1000,8 @@ fn the_users_quests_can_be_given() {
                     continue;
                 }
             };
-            assert!(monsters.iter().any(placed), "{code} has no monsters");
+            let comes = |monster: &u32| placed(monster) || called(monster);
+            assert!(monsters.iter().any(comes), "{code} has no monsters");
             let nests = data.nests.iter();
             let mut nests = nests.filter(|nest| monsters.contains(&nest.ref_id));
             let special = nests.any(|nest| nest.champions.is_some_and(|(share, _)| share > 0));
