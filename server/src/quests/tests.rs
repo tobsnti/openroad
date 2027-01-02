@@ -380,6 +380,71 @@ pub(crate) fn given_muster() -> RefData {
     with_ways(errand("Come back"), "1,1,2,3,4,0,6,0,0,7", &[way])
 }
 
+/// What Tina has for the hero of [`given_steps`], of which it gets one: gloves of cloth for a man and
+/// for a woman, and light ones for a woman.
+pub(crate) const GLOVES: [u32; 3] = [971, 1727, 1475];
+
+/// The steps of [`given_steps`].
+const STEPS: [&str; 4] = [
+    "1>2\tNPC_EU_SPECIAL\t-\t-\texp=60/gold=200/\
+     ITEM_CH_M_CLOTHES_01_AA_A|ITEM_CH_W_CLOTHES_01_AA_A|ITEM_CH_W_LIGHT_01_AA_A\t\
+     7>0>8\t9\t10\tNPC_CH_SOLDIER_EA1=11",
+    "1>3\tNPC_EU_SPECIAL\tITEM_CH_W_CLOTHES_01_AA_A\t-\t-\t12\t-\t-\tNPC_EU_SPECIAL=13",
+    "2>4\tNPC_CH_SPECIAL\t-\tITEM_ETC_HP_POTION_01=2\t-\t14>0\t-\t-\t-",
+    "3>1\t-\t-\t-\texp=350/ITEM_QNO_CH_SOLDIER_EA1_1_02\t-\t-\t-\tNPC_CH_SOLDIER_EA1=15>0>16",
+];
+
+/// The three where the soldier leads the hero step by step: to Tina, who has gloves for it, once
+/// more to her when it wears them, to the merchant Jodaesan, who wants two potions, and then to the
+/// weasels. The tables do not say what he gives for it.
+pub(crate) fn given_steps() -> RefData {
+    with_steps(&STEPS.join("\n")).unwrap()
+}
+
+/// The same with these `steps`, one in a line.
+fn with_steps(steps: &str) -> Result<RefData, String> {
+    let mut data = known();
+    for (id, code, kind, sex) in [
+        ("971", "ITEM_CH_M_CLOTHES_01_AA_A", "1", "1"),
+        ("1727", "ITEM_CH_W_CLOTHES_01_AA_A", "1", "0"),
+        ("1475", "ITEM_CH_W_LIGHT_01_AA_A", "2", "0"),
+    ] {
+        let type_ids = [(9, "3"), (10, "1"), (11, kind), (12, "5")];
+        let glove = [&[(1, id), (2, code), (57, "1"), (58, sex)][..], &type_ids].concat();
+        data.add_items(&row(161, &glove)).unwrap();
+    }
+    let mut tables = tables();
+    let rewards = tables[2].lines();
+    let others = rewards.filter(|reward| !reward.contains(WEASELS));
+    tables[2] = others.map(|reward| format!("{reward}\n")).collect();
+    for number in 2..=4 {
+        tables[4] += &text(&format!("SN_CON_{WEASELS}_{number:02}"), "...");
+    }
+    tables[5] += &talk(WEASELS, 7..=16);
+    let hunt = "\t-\tMOB_CH_GYO+MOB_CH_GYO_CLON\t1,1,2,3,0,4,5,6,0,0\n";
+    let steps = steps.lines().map(|step| format!("{WEASELS}\t{step}\n"));
+    let lists = Lists {
+        quests: &THREE.replacen("\t-\t-\t-\n", hunt, 1),
+        steps: &steps.collect::<String>(),
+        ..Lists::default()
+    };
+    with_quests(data, lists, tables)
+}
+
+/// The three where nobody gives the quest of the soldier: it comes to the hero by itself on its
+/// level, which is 3, and Tina and the merchant Jodaesan both pay 5 potions for it.
+pub(crate) fn given_gift() -> RefData {
+    let mut tables = errand("Talk with a trader");
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 5);
+    let tables = tables.map(|table| table.replace("1000\t2752\t0", "0\t0\t0"));
+    let comes = "\t0>NPC_EU_SPECIAL/NPC_CH_SPECIAL\t-\t0,0,0,0,0,2,1,0,3,0\n";
+    let lists = Lists {
+        quests: &THREE.replacen("\t-\t-\t-\n", comes, 1),
+        ..Lists::default()
+    };
+    listed(lists, tables).unwrap()
+}
+
 /// The three where the soldier hands over a box that Tina takes and answers with a confirmation,
 /// and wants 20 weasels besides, as the special traders of the user's data do. He pays 5 potions
 /// and nothing else. He says another text where only the kills, only the errand or both are left,
@@ -2351,6 +2416,97 @@ fn a_text_says_how_often_a_quest_can_be_done() {
     let weasels = "Old Weasel/ Weasel<br>";
     let data = given_with(weasels, &format!("{weasels}Available 3 times<br>"));
     assert_eq!(data.quests()[0].times, 3);
+}
+
+/// The steps are its goals, and what the last one pays is the reward, which the client cannot show.
+#[test]
+fn a_quest_can_lead_step_by_step() {
+    let data = given_steps();
+    let quest = &data.quests()[0];
+    let line = |number: &str| format!("SN_CON_{WEASELS}{number}");
+    let says = |numbers: &[u8]| speech(WEASELS, numbers);
+    let visit = |number, visit| Goal {
+        line: line(number),
+        first: Vec::new(),
+        task: Task::Visit(visit),
+        count: 1,
+    };
+    let gloves = Visit {
+        npc: 7500,
+        pays: Pay {
+            gold: 200,
+            exp: 60,
+            items: vec![GLOVES.to_vec()],
+        },
+        says: says(&[7, 0, 8]),
+        no_room: says(&[9]),
+        told: says(&[10]),
+        ..Visit::default()
+    };
+    let worn = Visit {
+        npc: 7500,
+        shows: vec![(GLOVES[1], 1)],
+        says: says(&[12]),
+        ..Visit::default()
+    };
+    let potions = Visit {
+        npc: 2010,
+        wants: vec![(4, 2)],
+        says: says(&[14, 0]),
+        ..Visit::default()
+    };
+    let goals = [
+        visit("_02", gloves),
+        visit("_03", worn),
+        visit("_04", potions),
+        hunt(&line(""), &[1937, 1936], 14),
+    ];
+    assert_eq!(quest.goals, goals);
+
+    let step = |line, meanwhile| Step { line, meanwhile };
+    let steps = [
+        step(1, vec![(2033, says(&[11]))]),
+        step(1, vec![(7500, says(&[13]))]),
+        step(2, vec![]),
+        step(3, vec![(2033, says(&[15, 0, 16]))]),
+    ];
+    assert_eq!(quest.steps, steps);
+    assert_eq!(
+        (quest.gold, quest.exp, &quest.items[..]),
+        (0, 350, &[(3951, 1)][..])
+    );
+    assert!(quest.hidden && !data.quests()[1].hidden);
+}
+
+#[test]
+fn a_step_has_to_be_whole() {
+    for (said, instead) in [
+        ("\t9\t10\t", "\t-\t10\t"),
+        ("NPC_CH_SOLDIER_EA1=11", "NPC_CH_SOLDIER_EA1"),
+        ("gold=200", "gold=much"),
+        ("NPC_CH_SPECIAL", "NPC_CH_NOBODY"),
+        ("ITEM_ETC_HP_POTION_01", "ITEM_ETC_NOTHING"),
+        ("3>1\t", "3>5\t"),
+        ("\t14>0\t", "\t-\t"),
+    ] {
+        let steps = STEPS.join("\n");
+        assert!(steps.contains(said), "{said}");
+        assert!(
+            with_steps(&steps.replace(said, instead)).is_err(),
+            "{instead}"
+        );
+    }
+}
+
+/// Both pay for it, and it is on the level of the quest: nobody offers it earlier.
+#[test]
+fn a_quest_can_come_by_itself_and_be_paid_by_several() {
+    let data = given_gift();
+    let quest = &data.quests()[0];
+    assert_eq!((quest.npc, &quest.payers[..]), (None, &[7500, 2010][..]));
+    assert_eq!((quest.from, quest.level), (3, 3));
+    assert!(quest.comes() && !data.quests()[1].comes());
+    assert_eq!(quest.items, [(4, 5)]);
 }
 
 #[test]
