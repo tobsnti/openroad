@@ -101,7 +101,8 @@ pub fn lines(
 }
 
 /// The page opens with who works there, and is written anew when the player has hired somebody.
-/// So does the page of the cave, with how it is with it.
+/// So does the page of the cave, with how it is with it. Who has bought a blessing sees again what
+/// the manager offers [F OpenVSRO, e404152d5].
 pub fn show_page(mut answers: MessageReader<SiegeResponse>, mut state: ResMut<NpcDialogState>) {
     for answer in answers.read() {
         let (SiegeResponse::Done(done), NpcDialogState::Open { page, offers, .. }) =
@@ -116,6 +117,7 @@ pub fn show_page(mut answers: MessageReader<SiegeResponse>, mut state: ResMut<Np
             SiegeDone::Helpers { hired } | SiegeDone::HelpersHired { hired } => {
                 Some(DialogPage::Staff(*hired))
             }
+            SiegeDone::BlessingBought => Some(DialogPage::Options),
             _ => cave::page(done, page),
         };
         if let (Some(shown), NpcDialogState::Open { page, .. }) = (shown, &mut *state) {

@@ -2,6 +2,7 @@
 
 mod abandon;
 mod answers;
+mod bet;
 mod cage;
 mod catch;
 mod collection;
@@ -421,20 +422,26 @@ fn the_kills_that_a_quest_asks_for_count() {
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
 }
 
+/// The hero kills a monster of this `kind` and `rarity`.
+fn kill_of(world: &mut World, uid: u32, kind: u32, rarity: u8) {
+    let beside = world.player(uid).unwrap().character.position;
+    let prey = world.place_monster(kind, beside).unwrap();
+    let monster = world.monster_mut(prey).unwrap();
+    monster.data = monster.data.of_rarity(rarity);
+    monster.hurt(uid, 1);
+    world.act(|world| world.killed(uid, prey));
+}
+
 /// How many weasels count for each of two lines of the hunt when a hero killed one
 /// of each of these `rarities`.
 fn counted(refdata: RefData, rarities: [u8; 5]) -> [u32; 2] {
     let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
     take(&mut world, s);
-    let hero = world.player(uid).unwrap().character.clone();
     for rarity in rarities {
-        let prey = world.place_monster(1937, hero.position).unwrap();
-        let monster = world.monster_mut(prey).unwrap();
-        monster.data = monster.data.of_rarity(rarity);
-        monster.hurt(uid, 1);
-        world.act(|world| world.killed(uid, prey));
+        kill_of(&mut world, uid, 1937, rarity);
     }
-    let journal = world.state::<Journals>().0.get(hero.id).unwrap();
+    let hero = world.player(uid).unwrap().character.id;
+    let journal = world.state::<Journals>().0.get(hero).unwrap();
     [1, 2].map(|line| journal.taken[&5].get(&line).copied().unwrap_or(0))
 }
 

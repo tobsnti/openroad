@@ -81,6 +81,8 @@ graphics:
   # soft particles off: effects are the frame's heaviest overdraw
   effect_soft_fade: 0.0
   lens_flare: false
+  # no small life around the player: each kind is one more blended draw
+  ambient_life: false
   dungeon:
     max_lights: 8
   # Slope-aware ground sampling off: on a GL-baseline GPU (what `auto` picks

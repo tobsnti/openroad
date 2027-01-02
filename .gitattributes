@@ -1,0 +1,2 @@
+# A database keeps the SHA-256 of every migration it has: they are the same bytes everywhere.
+*.sql text eol=lf

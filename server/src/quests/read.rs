@@ -13,8 +13,9 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Captive, Drops, Foe, Goal, Hours, Limit, Lists, Party, Places, Quest, Refill,
-    Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+    Answer, Bad, Bet, Captive, Drink, Drops, Foe, Goal, Hours, Limit, Lists, Party, Places, Price,
+    Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, Wants,
+    HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -57,6 +58,7 @@ pub(crate) fn read(
         times: BTreeMap::new(),
         refills: BTreeMap::new(),
         parties: BTreeMap::new(),
+        bets: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -102,6 +104,10 @@ pub(crate) fn read(
         let [quest, party @ ..] = tsv::columns::<12>(line);
         tables.parties.insert(quest, party);
     }
+    for line in tsv::lines(lists.bets) {
+        let [quest, bet @ ..] = tsv::columns::<5>(line);
+        tables.bets.insert(quest, bet);
+    }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
     for (id, row) in &tables.quests.by_id {
@@ -123,6 +129,8 @@ struct Taker {
     after: Vec<BTreeMap<u32, u32>>,
     instead: BTreeSet<u32>,
     during: Option<u32>,
+    until: BTreeSet<u32>,
+    holds: Vec<Vec<u32>>,
 }
 
 /// What the list has for a quest where its texts are wrong or say nothing: its
@@ -157,6 +165,11 @@ fn parts(column: &str, between: char) -> impl Iterator<Item = &str> {
     listed(column)
         .into_iter()
         .flat_map(move |parts| parts.split(between))
+}
+
+/// The code name of an `item` of a list, without how many there are.
+fn name_of(item: &str) -> &str {
+    item.split_once('=').map_or(item, |(name, _)| name)
 }
 
 /// The number that a `column` of a list is.
@@ -197,6 +210,7 @@ struct Tables<'a> {
     times: BTreeMap<&'a str, [&'a str; 6]>,
     refills: BTreeMap<&'a str, [&'a str; 6]>,
     parties: BTreeMap<&'a str, [&'a str; 11]>,
+    bets: BTreeMap<&'a str, [&'a str; 4]>,
 }
 
 impl Tables<'_> {
@@ -286,7 +300,10 @@ impl Tables<'_> {
             after: taker.after,
             instead: taker.instead,
             during: taker.during,
+            until: taker.until,
+            holds: taker.holds,
             refill: self.refill(code)?,
+            bet: self.bet(code)?,
             limit,
             places,
             gold: reward.gold,
@@ -507,21 +524,22 @@ impl Tables<'_> {
         let tools = rows.map(|row| {
             let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, captive, says @ ..] =
                 *row;
-            let (item, takes) = item.split_once('+').unwrap_or((item, "-"));
-            let takes = parts(takes, '+').map(|code| self.item(code));
-            let (name, _) = item.split_once('=').unwrap_or((item, "1"));
-            let given = match listed(monsters) {
+            let (item, others) = item.split_once('+').unwrap_or((item, "-"));
+            let takes = parts(others, '+').map(|other| self.item(name_of(other)));
+            let mut given = match listed(monsters) {
                 Some(_) => Vec::new(),
                 None => self.parcel(item)?,
             };
-            let (monsters, rarity) = rarity(monsters)?;
-            let monsters = parts(monsters, '+').map(|code| self.monster(code));
-            let monsters: Result<Vec<_>, String> = monsters.collect();
+            for other in parts(others, '+').filter(|other| other.contains('=')) {
+                given.extend(self.parcel(other)?);
+            }
             let (on, slain, places) = match places.split_once(' ') {
                 Some((on, reach)) if on.starts_with("MOB_") => (Some((on, reach)), "-", "-"),
                 None if places.starts_with("MOB_") => (None, places, "-"),
                 _ => (None, "-", places),
             };
+            let (slain, killed) = rarity(slain)?;
+            let (monsters, rarity) = rarity(monsters)?;
             let models = |codes| {
                 let models = parts(codes, '+').map(|code| self.monster(code));
                 let models: Result<Vec<_>, String> = models.collect();
@@ -561,10 +579,10 @@ impl Tables<'_> {
                 Ok::<_, String>(Bad { item, chance, told })
             });
             let tool = Tool {
-                item: self.item(name)?,
+                item: self.item(name_of(item))?,
                 takes: takes.collect::<Result<_, _>>()?,
-                monsters: monsters?.concat(),
-                rarity,
+                monsters: models(monsters)?,
+                rarity: rarity.or(killed),
                 supply: self.supply(code, given, says)?,
                 places: places.collect::<Result<_, _>>()?,
                 on: on.transpose()?,
@@ -673,6 +691,8 @@ impl Tables<'_> {
             after: before.iter().map(|id| [(*id, 1)].into()).collect(),
             instead: BTreeSet::new(),
             during: None,
+            until: BTreeSet::new(),
+            holds: Vec::new(),
         };
         let Some([level, country, worn, after]) = self.takers.get(code) else {
             return Ok(taker);
@@ -693,6 +713,15 @@ impl Tables<'_> {
                 }
                 if let Some(running) = codes.strip_prefix('~') {
                     taker.during = Some(self.id(running)?);
+                    continue;
+                }
+                if let Some(later) = codes.strip_prefix('<') {
+                    taker.until.insert(self.id(later)?);
+                    continue;
+                }
+                if codes.starts_with("ITEM_") {
+                    let one = codes.split('/').map(|code| self.item(code));
+                    taker.holds.push(one.collect::<Result<_, _>>()?);
                     continue;
                 }
                 let one = codes.split('/').map(|code| {
@@ -757,9 +786,74 @@ impl Tables<'_> {
         };
         Ok(Some(Refill {
             supply: self.supply(code, self.parcel(things)?, *says)?,
-            left: self.speech(code, left)?,
+            left: listed(left).map_or(Ok(Speech::new()), |left| self.speech(code, left))?,
             paid: *paid == "x",
         }))
+    }
+
+    /// The game that the NPC of the quest `code` plays for it, as the list has it.
+    fn bet(&self, code: &str) -> Result<Option<Bet>, String> {
+        let Some([drinks, limit, texts, prices]) = self.bets.get(code) else {
+            return Ok(None);
+        };
+        let drinks = parts(drinks, '/').map(|drink| {
+            let columns: Vec<&str> = drink.split('=').collect();
+            let [item, worth, offered, said] = columns[..] else {
+                return Err(format!("no drink is {drink}"));
+            };
+            Ok(Drink {
+                item: self.item(item)?,
+                worth: whole(worth)?,
+                offered: self.key(code, offered)?,
+                said: self.key(code, said)?,
+            })
+        });
+        let numbers: Result<Vec<u32>, String> = limit.split(' ').map(whole).collect();
+        let limit = match numbers?[..] {
+            [least, most, step] if least <= most && step > 0 => [least, most, step],
+            _ => return Err(format!("no limit is {limit}")),
+        };
+        let texts = texts.split(',').map(|said| self.key(code, said));
+        let texts: Result<Vec<String>, String> = texts.collect();
+        let texts: Result<[String; 8], _> = texts?.try_into();
+        let texts = texts.map_err(|texts| format!("{} texts of a game", texts.len()))?;
+        let [first, enough, much, asks, early, won, told, lost] = texts;
+        let prices = parts(prices, '/').map(|price| self.price(code, price));
+        Ok(Some(Bet {
+            drinks: drinks.collect::<Result<_, String>>()?,
+            limit,
+            first,
+            enough,
+            much,
+            asks,
+            early,
+            won,
+            told,
+            lost,
+            prices: prices.collect::<Result<_, _>>()?,
+        }))
+    }
+
+    /// A price in the list of games: the item or how much gold, and the numbers of its texts.
+    fn price(&self, code: &str, price: &str) -> Result<Price, String> {
+        let (wants, texts) = price.split_once(' ').unwrap_or((price, ""));
+        let texts = texts.split(',').map(|said| self.key(code, said));
+        let texts: Result<Vec<String>, String> = texts.collect();
+        let mut texts = texts?.into_iter();
+        let (Some(says), Some(pays), Some(refuses)) = (texts.next(), texts.next(), texts.next())
+        else {
+            return Err(format!("no price is {price}"));
+        };
+        Ok(Price {
+            wants: match wants.starts_with("ITEM_") {
+                true => Wants::Item(self.item(wants)?),
+                false => Wants::Gold(whole(wants)?),
+            },
+            says,
+            pays,
+            refuses,
+            poor: texts.next(),
+        })
     }
 
     /// The items in a `column` of a list, with a `/` between them and a
@@ -904,7 +998,7 @@ impl Tables<'_> {
                     let (codes, rarity) = rarity(group)?;
                     rarities.push(rarity);
                     let monsters: Result<Vec<_>, _> =
-                        codes.split('+').map(|code| self.monster(code)).collect();
+                        parts(codes, '+').map(|code| self.monster(code)).collect();
                     Ok(monsters?.concat())
                 });
                 groups.collect()
@@ -1235,11 +1329,12 @@ pub(super) fn means(text: &str, name: &str) -> bool {
 
 /// How often a quest can be done, if the text says it: "Available Once",
 /// "Available 3 Times", "1 time only", or "Can be repeat" for 0, whatever comes
-/// behind a full stop. The client is told in four bits.
+/// behind a full stop. One with "Repetition available" can be taken again until it is
+/// done [F OpenVSRO, e404152d5]. The client is told in four bits.
 pub(super) fn times(text: &str) -> Option<u8> {
     match text.split('.').next()? {
         "Can be repeat" => Some(0),
-        "Available Once" | "1 time only" => Some(1),
+        "Available Once" | "Available once" | "1 time only" | "Repetition available" => Some(1),
         "Available twice" => Some(2),
         often => {
             let often = count(often.strip_prefix("Available ")?)?;

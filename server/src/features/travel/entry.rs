@@ -13,11 +13,11 @@ use packets::Packet;
 use super::copies::room;
 use super::teleport::HAS_TRANSPORT;
 use crate::clock::unix_now;
-use crate::gameworld::Lock;
+use crate::gameworld::{Entry, Lock};
 use crate::layer::Layer;
 use crate::outfit::{in_suit, wears_cape};
 use crate::persist::Kept;
-use crate::registrar::Registrar;
+use crate::registrar::{Group, Registrar};
 use crate::store::Character;
 use crate::world::World;
 
@@ -25,6 +25,7 @@ const GONE: u16 = 3;
 const FULL: u16 = 0x1C25;
 /// It wears the suit of a job or a cape.
 const DRESSED: u16 = 0x1C2B;
+const NO_PARTY: u16 = 0x1C2A;
 const LEVEL: u16 = 0x1C2C;
 const RIDES: u16 = 0x1C30;
 const HAS_TO_WAIT: u16 = 0x1C32;
@@ -55,13 +56,23 @@ pub(crate) fn may_enter(world: &World, uid: u32, layer: Layer) -> Result<(), u16
     let Some(of) = world.refdata().world_of(layer) else {
         return Ok(());
     };
-    let room = room(world, layer).ok_or(GONE)?;
+    if room(world, layer).ok_or(GONE)? == 0 {
+        return Err(FULL);
+    }
+    lets_in(world, uid, &of.entry)?;
+    if is_kept_out(world, uid, layer) {
+        return Err(HAS_TO_WAIT);
+    }
+    Ok(())
+}
+
+/// Whether `entry` lets the character `uid` in, whatever copy it is for.
+pub(super) fn lets_in(world: &World, uid: u32, entry: &Entry) -> Result<(), u16> {
     let player = world.player(uid);
     let c = &player.expect("who wants to go is in the game").character;
-    let entry = &of.entry;
     let levels = entry.least_level..=entry.most_level.unwrap_or(u8::MAX);
     let obstacles = [
-        (room == 0, FULL),
+        (entry.in_party && !is_with_others(world, uid, c), NO_PARTY),
         (entry.no_suit && in_suit(c), DRESSED),
         (!levels.contains(&c.level), LEVEL),
         (entry.no_mount && world.rides(uid), RIDES),
@@ -70,10 +81,19 @@ pub(crate) fn may_enter(world: &World, uid: u32, layer: Layer) -> Result<(), u16
             HAS_TRANSPORT,
         ),
         (entry.no_cape && wears_cape(world, uid), DRESSED),
-        (is_kept_out(world, uid, layer), HAS_TO_WAIT),
     ];
     let first = obstacles.iter().find(|(there, _)| *there);
     first.map_or(Ok(()), |(_, code)| Err(*code))
+}
+
+/// Whether the character `c`, which is `uid`, is in a party of two at least. Who leads one that
+/// others still have to join is alone.
+fn is_with_others(world: &World, uid: u32, c: &Character) -> bool {
+    match world.member_class(Group::Party, c.id) {
+        0 => false,
+        1 => true,
+        _ => world.comrades(uid).len() > 1,
+    }
 }
 
 /// Whether the character `uid` was in another copy of the group that `layer` is of, and still

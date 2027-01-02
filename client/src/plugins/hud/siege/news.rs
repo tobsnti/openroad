@@ -60,6 +60,11 @@ const RATE_SET: Row = Row(
     "UIIT_MSG_FORT_MANAGER_TAXCHANGE_COMPLETE",
     "[%s] now takes [%d]%% tax.",
 );
+const BLESSED: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_FORTRESS_BUFF",
+    "The fortress has blessed you.",
+);
 const GREETING_SET: Row = Row(
     Shown::Line,
     "UIIT_MSG_GUILD_INTRODUCE_CHANGE",
@@ -214,6 +219,7 @@ fn answer_news(tables: &Tables, tax: &FortressTax, done: &SiegeDone) -> Option<N
             Some(News(TAXES_TAKEN, vec![gold]))
         }
         SiegeDone::GreetingSet => Some(News(GREETING_SET, Vec::new())),
+        SiegeDone::BlessingBought => Some(News(BLESSED, Vec::new())),
         _ => None,
     }
 }
@@ -497,6 +503,8 @@ mod tests {
         assert_eq!(told(taken), Some(News(TAXES_TAKEN, gold)));
         let written = told(SiegeDone::GreetingSet);
         assert_eq!(written, Some(News(GREETING_SET, Vec::new())));
+        let blessed = told(SiegeDone::BlessingBought);
+        assert_eq!(blessed, Some(News(BLESSED, Vec::new())));
     }
 
     /// An application is told by the name of its fortress, in the words of its side.

@@ -9,8 +9,9 @@
 # after: the quests that come before it instead of those of the user's files, with a + between
 #   them, a / between those of which one is enough, and after a = how often the character has to
 #   have done one, if that is not once. A ! is before one that has to be closed to it: it gave that
-#   up, or closed it with an answer (quest_answers.tsv). A ~ is before one that has to run. `-`
-#   where the files are right.
+#   up, or closed it with an answer (quest_answers.tsv). A ~ is before one that has to run, a <
+#   before one that the character must not have done yet. An item stands for one piece of it in
+#   the bag, with a / between those of which one is enough. `-` where the files are right.
 #
 # quest	level	country	suit	after
 QNO_WC_SOLDIER_EA2_3	13	-	-	-
@@ -98,3 +99,8 @@ QNO_SD_HW_018	-	0	-	-
 QNO_SD_HW_020	-	0	-	-
 QNO_SD_HW_022	-	1	-	-
 QNO_SD_HW_024	-	1	-	-
+QNO_CH_LOTTERY_1	-	-	-	QNO_WC_FERRY4_1+ITEM_QNO_WC_FERRY4_1_01
+QNO_CH_POTION_5	-	-	-	QNO_CH_LOTTERY_1+<QNO_CH_LOTTERY_2
+QNO_CH_EUROPE_3	-	-	-	QNO_CH_LOTTERY_1+<QNO_CH_LOTTERY_2
+QNO_CH_LOTTERY_2	-	-	-	QNO_CH_POTION_5/QNO_CH_EUROPE_3+ITEM_QNO_CH_EUROPE_3_04/ITEM_QNO_CH_EUROPE_3_05/ITEM_QNO_CH_EUROPE_3_06/ITEM_QNO_CH_POTION_5_04/ITEM_QNO_CH_POTION_5_05/ITEM_QNO_CH_POTION_5_06
+QNO_CH_BIGMAN_1	-	-	-	~QNO_CH_LOTTERY_2+ITEM_QNO_CH_EUROPE_3_04/ITEM_QNO_CH_EUROPE_3_05/ITEM_QNO_CH_EUROPE_3_06/ITEM_QNO_CH_POTION_5_04/ITEM_QNO_CH_POTION_5_05/ITEM_QNO_CH_POTION_5_06

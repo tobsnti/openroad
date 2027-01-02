@@ -9,6 +9,7 @@ mod gates;
 mod holes;
 mod loading;
 mod party_call;
+mod party_worlds;
 mod recall;
 mod scroll;
 mod tables;
@@ -26,6 +27,7 @@ pub(crate) fn register(r: &mut Registrar) {
     gates::register(r);
     loading::register(r);
     party_call::register(r);
+    party_worlds::register(r);
     recall::register(r);
     scroll::register(r);
     teleport::register(r);

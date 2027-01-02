@@ -72,6 +72,8 @@ graphics:
   # soft particles off, as in low
   effect_soft_fade: 0.0
   lens_flare: false
+  # no small life around the player, as in low
+  ambient_life: false
   dungeon:
     max_lights: 4
   # slope-aware ground sampling off, as in low
