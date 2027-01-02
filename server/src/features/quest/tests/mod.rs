@@ -29,7 +29,9 @@ use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
 use packets::agent::ingame::ServerTime;
-use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience, TalkRequest};
+use packets::agent::prelude::{
+    CharacterPointsUpdate, CloseTalkRequest, ReceiveExperience, TalkRequest,
+};
 use packets::agent::quest::{
     QuestJournalUpdate, QuestNotice, QuestRewardOffer, QuestRewardRequest, TalkMenu,
     TalkMenuAnswer, QUEST_UPDATE_ADD, QUEST_UPDATE_CHANGE, QUEST_UPDATE_END, TALK_FIRST_ENTRY,
@@ -42,7 +44,7 @@ use crate::features::testing::{
     self, character, enter, loading, npc, on_store, opcodes, own_record, send, shard, steps, wire,
 };
 use crate::outfit::SUIT_SLOT;
-use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
+use crate::quests::tests::{given, given_again, given_apart, given_proof, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
 use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, Item};
@@ -118,6 +120,12 @@ fn talk_to(world: &mut World, session: SessionId, model: u32) -> Vec<(u16, Vec<u
         talk_flag: 2,
     };
     ask(world, session, request.into())
+}
+
+/// The character leaves the NPC `model` in the middle of the talk.
+fn leave(world: &mut World, session: SessionId, model: u32) {
+    let unique_id = npc(world, model);
+    ask(world, session, CloseTalkRequest { unique_id }.into());
 }
 
 /// The character chooses the entry `entry`, from 0, of the last menu.
@@ -422,6 +430,27 @@ fn the_kills_that_a_quest_asks_for_count() {
     ];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), last);
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
+}
+
+/// The soldier hands over a thing with the hunt. With the last weasel it becomes the proof, which
+/// he takes.
+#[test]
+fn what_comes_with_a_hunt_can_become_its_proof() {
+    let (mut world, s, uid) = hero_among(with_givers(given_proof()), 5);
+    let things = |world: &World| -> Vec<u32> {
+        let bag = &world.player(uid).unwrap().character.bag;
+        bag.iter().map(|held| held.ref_id).collect()
+    };
+    take(&mut world, s);
+    for _ in 0..14 {
+        assert_eq!(things(&world), [3950]);
+        kill(&mut world, s, uid, 1936);
+    }
+    assert_eq!(things(&world), [3951]);
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+    assert!(things(&world).is_empty());
 }
 
 /// The hero kills a monster of this `kind` and `rarity`.

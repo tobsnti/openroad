@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 
 use packets::agent::quest::QuestNotice;
 
-use super::gather::hand_in;
+use super::gather::{hand_in, lose};
 use super::talk::{last_word, say, PAGE};
 use super::visit::hand_over;
 use super::{journal, quest, reward, text};
-use crate::features::inventory::api::{held, take, tell_gold, tell_left};
+use crate::features::inventory::api::{held, tell_gold};
 use crate::quests::{Bet, Text, Wants};
 use crate::registrar::Registrar;
 use crate::talk::{dismiss, Entry};
@@ -100,7 +100,7 @@ fn treat(world: &mut World, uid: u32, about: u32) {
         return dismiss(world, uid);
     }
     let drink = bet.drinks.swap_remove(which);
-    pays(world, uid, drink.item);
+    lose(world, uid, drink.item, 1);
     let had = round.had + drink.worth;
     let rounds = &mut world.state_mut::<Rounds>().0;
     rounds.insert(uid, Round { had, ..round });
@@ -111,16 +111,6 @@ fn treat(world: &mut World, uid: u32, about: u32) {
         Ordering::Less => drink.said,
     };
     goes_on(world, uid, id, Some(words));
-}
-
-/// The character `uid` hands over one piece of `item`.
-fn pays(world: &mut World, uid: u32, item: u32) {
-    let Some(session) = world.player(uid).map(|player| player.session) else {
-        return;
-    };
-    for left in take(world, uid, item, 1) {
-        tell_left(world, session, &left, 0);
-    }
 }
 
 /// The game is over, and the character `uid` can begin another with the drinks that it has left.
@@ -191,7 +181,7 @@ fn trade(world: &mut World, uid: u32, about: u32) {
         return full(world, uid, id);
     }
     match price.wants {
-        Wants::Item(item) => pays(world, uid, item),
+        Wants::Item(item) => lose(world, uid, item, 1),
         Wants::Gold(gold) => {
             if let Some(player) = world.player_mut(uid) {
                 player.character.gold -= gold;

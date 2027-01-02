@@ -10,12 +10,13 @@ use super::{
 use crate::features::combat;
 use crate::features::quest::journal::Journals;
 use crate::features::testing::{character, found_party, opcodes, send, shard, teleport};
-use crate::quests::tests::{given_muster, given_to_parties};
+use crate::quests::tests::{given_muster, given_shared, given_to_parties};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
 const WEASEL: u32 = 1936;
+const TIGER: u32 = 1946;
 
 /// The party shares its EXP and its items.
 pub(super) const SHARED: u8 = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
@@ -34,7 +35,11 @@ pub(super) fn pair(refdata: RefData) -> (World, [(SessionId, u32); 2]) {
 /// The two of [`pair`], who took the quest of `giver`. They are in a party with
 /// `setup`, which Hero leads.
 fn two(giver: u32, setup: u8) -> (World, [(SessionId, u32); 2]) {
-    let (mut world, cast) = pair(refdata());
+    two_of(refdata(), giver, setup)
+}
+
+fn two_of(refdata: RefData, giver: u32, setup: u8) -> (World, [(SessionId, u32); 2]) {
+    let (mut world, cast) = pair(refdata);
     for (session, _) in cast {
         take_from(&mut world, session, giver);
     }
@@ -106,7 +111,6 @@ fn a_hunter_can_be_alone_in_a_party() {
 /// next is always for the other.
 #[test]
 fn a_party_gathers_in_turn() {
-    const TIGER: u32 = 1946;
     let (mut world, [(_, hero), (_, kiro)]) = two(MERCHANT, SHARED);
     let beside = world.player(hero).unwrap().character.position;
     let tiger = world.place_monster(TIGER, beside).unwrap();
@@ -115,6 +119,43 @@ fn a_party_gathers_in_turn() {
     assert!((400..600).contains(&owners.len()), "{}", owners.len());
     let turns = [hero, kiro].into_iter().cycle();
     assert!(turns.zip(&owners).all(|(turn, owner)| turn == *owner));
+}
+
+/// The list can say that a weasel counts for each of the two at once. Without a party that shares
+/// both it counts for Hero alone then, or for nobody. Either way they can take the hunt before.
+#[test]
+fn a_kill_can_count_for_all_of_a_party() {
+    for (share, setup, counts) in [
+        ("near", SHARED, [1, 1]),
+        ("party", SHARED, [1, 1]),
+        ("near", PartySetup::EXP_SHARED, [1, 0]),
+        ("party", PartySetup::EXP_SHARED, [0, 0]),
+    ] {
+        let refdata = with_givers(given_shared(share).unwrap());
+        let (mut world, cast) = two_of(refdata, SOLDIER, setup);
+        for kills in 1..3 {
+            let counted = weasels(&mut world, cast);
+            assert_eq!(counted, counts.map(|count| count * kills), "{share}");
+        }
+    }
+}
+
+/// A tiger can drop a molar for each of the two, as if the other was not there: for both at once
+/// about every fourth time.
+#[test]
+fn each_of_a_party_can_have_drops_of_its_own() {
+    let refdata = with_givers(given_shared("near").unwrap());
+    let (mut world, [(_, hero), (_, kiro)]) = two_of(refdata, MERCHANT, SHARED);
+    let beside = world.player(hero).unwrap().character.position;
+    let tiger = world.place_monster(TIGER, beside).unwrap();
+    let mut owners = [hero, kiro];
+    owners.sort_unstable();
+    let twice = (0..1000).filter(|_| {
+        let drops = world.more_drops(hero, tiger).into_iter();
+        drops.map(|(uid, _)| uid).eq(owners)
+    });
+    let twice = twice.count();
+    assert!((180..320).contains(&twice), "{twice}");
 }
 
 /// What the soldier says of his quest to the character of `session`.

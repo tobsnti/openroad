@@ -13,6 +13,7 @@ use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::talk::{self, Entry};
 use crate::world::World;
+use std::iter::once;
 
 pub(super) fn register(r: &mut Registrar) {
     r.topics(topics);
@@ -103,7 +104,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
     let bag = &character.bag;
-    let alone = !turns::suits(world, uid, quest);
+    let alone = !quest.text(Text::Alone).is_empty() && !turns::in_company(world, uid);
     let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
         let today = |journal: &Journal| journal.did_today(quest.id);
         let waits = quest.is_daily() && journal.is_some_and(today);
@@ -243,6 +244,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
     let plays = quest.bet.is_some();
     let trial = quest.trial().map(|(_, trial)| trial);
     let enter = trial.and_then(|trial| trial.enter.clone());
+    let may_stay = trial.is_some_and(|trial| trial.stays.is_some());
     let obstacle = trial.and_then(|trial| party::obstacle(world, uid, trial));
     let obstacle = obstacle.map(str::to_owned);
     let speech = speech(quest, matter, room);
@@ -275,7 +277,11 @@ fn open(world: &mut World, uid: u32, about: u32) {
         Matter::Refill(_) => vec![Entry::new("SN_TALK_COMMON_OK", visit::refill, id)],
         Matter::Running(_) => match enter {
             Some(_) if obstacle.is_some() => return last_word(world, uid, obstacle),
-            Some(enter) => vec![Entry::new(enter, trial::enter, id)],
+            Some(enter) => {
+                let stays = may_stay.then(|| Entry::new("SN_TALK_COMMON_DENY", stay, id));
+                let enters = Entry::new(enter, trial::enter, id);
+                once(enters).chain(stays).collect()
+            }
             None => return last_word(world, uid, words),
         },
         _ => return last_word(world, uid, words),
@@ -343,8 +349,21 @@ fn reply(world: &mut World, uid: u32, about: u32) {
 }
 
 fn accept(world: &mut World, uid: u32, id: u32) {
-    let words = quest(world, id).and_then(|quest| text(quest, Text::Taken));
+    let words = quest(world, id).and_then(|quest| quest.text(Text::Taken).first().cloned());
     take(world, uid, id, words);
+}
+
+/// The NPC answers what the character asked when it had taken the quest `id`.
+fn explain(world: &mut World, uid: u32, id: u32) {
+    let words = quest(world, id).and_then(|quest| text(quest, Text::Taken));
+    last_word(world, uid, words);
+}
+
+/// The character would rather not go into the trial of the quest `id`.
+fn stay(world: &mut World, uid: u32, id: u32) {
+    let trial = quest(world, id).and_then(Quest::trial);
+    let words = trial.and_then(|(_, trial)| trial.stays.clone());
+    last_word(world, uid, words);
 }
 
 /// The NPC hands over what goes with the quest, if there is room in the bag, and says
@@ -370,7 +389,11 @@ fn take(world: &mut World, uid: u32, id: u32, thanks: Option<String>) {
         let on = vec![Entry::new("SN_TALK_COMMON_NEXT", open, id)];
         return say(world, uid, words, on);
     }
-    last_word(world, uid, words);
+    let asks = quest(world, id).and_then(|quest| quest.text(Text::Taken).get(1).cloned());
+    match asks.filter(|_| taken) {
+        Some(asks) => say(world, uid, words, vec![Entry::new(asks, explain, id)]),
+        None => last_word(world, uid, words),
+    }
 }
 
 /// The key of what the NPC says when the bag is too full for what it hands over with `quest`.

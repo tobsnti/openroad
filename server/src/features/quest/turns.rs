@@ -1,12 +1,13 @@
-//! Whose quests a character hunts for: its own, or in turn those of its party.
+//! Whose quests a character hunts for: its own, or those of its party.
 //!
 //! Idea: a party that shares its EXP and its items hunts for all of its members.
-//! For each quest they take turns, and only who still needs something has one.
+//! For most quests they take turns, and only who still needs something has one. For
+//! others each of them has all that one hunts ([`Share`]).
 
 use std::collections::BTreeMap;
 
 use super::journal::open;
-use crate::quests::{Goal, Quest, Text};
+use crate::quests::{Goal, Quest, Share};
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -26,38 +27,41 @@ struct Turns(BTreeMap<u32, Vec<u32>>);
 
 /// Who needs what the character `killer` hunted: for each quest with an open goal
 /// that `asks` for it, the unique ids of those that have this goal, in turn. Who
-/// had no turn yet comes first, and of them the leader.
+/// had no turn yet comes first, and of them the leader. A quest that counts for everyone
+/// near is there once for each of them.
 pub(super) fn in_turn(
     world: &World,
     killer: u32,
     asks: impl Fn(&Goal) -> bool,
-) -> BTreeMap<u32, Vec<u32>> {
+) -> Vec<(u32, Vec<u32>)> {
     let Some(player) = world.player(killer) else {
-        return BTreeMap::new();
+        return Vec::new();
     };
     let gainers = world.gainers(killer, player.character.position);
     let mut together = world.sharers(killer);
     together.retain(|uid| gainers.iter().any(|(gainer, _)| gainer == uid));
-    let mut hunters = BTreeMap::<u32, Vec<u32>>::new();
+    let mut hunters = BTreeMap::<(u32, Option<u32>), Vec<u32>>::new();
     for uid in together {
         for (quest, _) in open(world, uid).filter(|(_, goal)| asks(goal)) {
             if suits(world, killer, quest) {
-                hunters.entry(quest.id).or_default().push(uid);
+                let alone = (quest.share != Share::InTurn).then_some(uid);
+                hunters.entry((quest.id, alone)).or_default().push(uid);
             }
         }
     }
-    for (quest, hunters) in &mut hunters {
+    for ((quest, _), hunters) in &mut hunters {
         hunters.dedup();
         let turns = world.state::<Turns>().0.get(quest);
         hunters.sort_by_key(|uid| turns?.iter().position(|turn| turn == uid));
     }
-    hunters
+    let hunters = hunters.into_iter();
+    hunters.map(|((quest, _), uids)| (quest, uids)).collect()
 }
 
 /// Whether the character `uid` hunts in the company that `quest` asks for, which can be
-/// a party that shares its EXP and its items ([`Text::Alone`]).
+/// a party that shares its EXP and its items ([`Share::Party`]).
 pub(super) fn suits(world: &World, uid: u32, quest: &Quest) -> bool {
-    quest.text(Text::Alone).is_empty() || in_company(world, uid)
+    quest.share != Share::Party || in_company(world, uid)
 }
 
 /// Whether the character `uid` is in a party that shares its EXP and its items.

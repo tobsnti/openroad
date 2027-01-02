@@ -879,18 +879,20 @@ scene, and the trial is passed when it is over. Whoever dies there can ask the N
 the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not given.
 
 Such a trial can be for a party (`party.rs`, `server/data/quest_parties.tsv`). Its leader uses a key at
-a place and goes there at once, and the clients of the others near it ask whether they come along
-(0x3080, kind 7). The foe and the characters speak before they fight. When the foe is dead, all who are
-there have passed, and the copy closes a minute later. Who leaves the party has to go after five
-seconds.
+one of the places for it and goes there at once, and the clients of the others near it ask whether
+they come along (0x3080, kind 7). The foe and the characters speak before they fight. When the foe is
+dead, all who are there have passed, and the copy closes a minute later. Who leaves the party has to
+go after five seconds.
 
 Where the list has no key, the NPC sends the party there when its leader has spoken with it. To who
-is alone, does not lead the party or has goods for another town with it, the NPC says why not.
+is alone, does not lead the party or has goods for another town with it, the NPC says why not. Some
+have an answer for a leader that would rather not go (`enter` in `quest_trials.tsv`).
 
 Several foes can come there one after the other: the quest has a row for each of them in
 `quest_trials.tsv` and in `quest_parties.tsv`, in their order. The next one comes in the same copy, or
 in another world. All who still live go there a minute after the last one died, and the dead come
-back to where the living are. The quest is done when the last foe is dead.
+back to where the living are. The quest is done when the last foe is dead. In the same copy one time
+can be for all of them: whose row has none (`lasts`) gets what the ones before it left.
 
 Somebody can go with the character through a trial (`trial/escort.rs`,
 `server/data/quest_escorts.tsv`). It is a companion of the character, which follows it and can die.
@@ -956,12 +958,23 @@ A character that has it already is done with the quest as soon as it takes it.
 
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
-is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
+is passed over. With other quests, such as those of the Forgotten World, a kill counts for everyone
+near who has the quest, and each of them has a chance of its own for a piece (`Quest::share`,
+`server/data/quest_shares.tsv`). Some quests are only for such a party: their NPC says so
+(`Text::Alone`), or the kills count in no other.
 
 An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
 nothing, and the character can come back later. With some quests the character chooses one of the
 items, and gets nothing without a choice.
+
+Some NPCs trade: they have a quest only for who has one of the pieces already (an item in `after`),
+take as many of them as the quest asks for and pay for them. The pieces are the character's own, so
+whatever it has more of them stays in the bag, and all of them do when it gives the quest up
+(`Quest::trades`).
+
+What an NPC hands over with a hunt can become the proof of it, as soon as nothing is left to hunt
+(`Quest::proof`, line 0 in `quest_tools.tsv`).
 
 A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
 it goes out of the bag.
@@ -979,7 +992,9 @@ Some quests come after others (`Quest::after`). An NPC offers one of them as soo
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
 then it has no item of its own. Where the user's files are wrong about what comes before,
 `quest_takers.tsv` has it (`after`), also how often one has to be done, that one of several is
-enough, or that one has to be closed.
+enough, or that one has to be closed. Who gives up some of the last quests of a chain has to do those
+before them again (`Quest::reopens`), and a chain can start over once its last quest is paid
+(`Quest::starts_over`).
 
 The player can answer some offers with more than yes and no. `server/data/quest_answers.tsv` has
 what the character says, what the NPC says to that, and which quest it closes to the character. If

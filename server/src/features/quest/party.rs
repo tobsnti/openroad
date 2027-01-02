@@ -54,9 +54,10 @@ fn keyed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Trial, &Key)> {
 /// its client shows if it does not. `None` if `item` is not for that.
 pub(super) fn opens(world: &World, uid: u32, item: u32) -> Option<Result<(), &str>> {
     let (_, trial, key) = keyed(world, uid, item)?;
-    let (place, reach) = key.place;
-    let away = distance(world.player(uid)?.character.position, place) > reach;
-    let away = away.then_some(key.elsewhere.as_str());
+    let here = world.player(uid)?.character.position;
+    let mut places = key.places.iter();
+    let there = places.any(|(place, reach)| distance(here, *place) <= *reach);
+    let away = (!there).then_some(key.elsewhere.as_str());
     let obstacle = away.or_else(|| obstacle(world, uid, trial));
     Some(obstacle.map_or(Ok(()), Err))
 }
