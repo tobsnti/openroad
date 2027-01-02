@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use bevy::math::{Vec2, Vec3};
-use bevy::prelude::{AlphaMode, Asset, Handle};
+use bevy::prelude::{AlphaMode, Asset, Handle, Image};
 use bevy::reflect::TypePath;
 
 use crate::assets::ban::BanAsset;
@@ -113,6 +113,18 @@ pub struct TexAniModEntry {
     pub mtrl_idx: Option<u32>,
     /// UV scroll in uv/sec (negative V = water flows down the sheet).
     pub uv_speed: Vec2,
+    /// It moves the [`SecondTextureEntry`] of the material, not the material's own texture.
+    pub second: bool,
+}
+
+/// A texture over the material's own, see `RawSecondTexture` in `sro_formats`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecondTextureEntry {
+    /// Index into the active .bmt material set; `None` = all materials.
+    pub mtrl_idx: Option<u32>,
+    pub image: Handle<Image>,
+    /// The share of the colour it covers; `None` = by its own alpha.
+    pub weight: Option<f32>,
 }
 
 /// A Material ModData entry's blend override: the D3D srcblend/dstblend
@@ -172,6 +184,7 @@ pub struct SroResource {
     /// Always-on blend-state overrides from the mod palette's Material
     /// entries; applied alongside [`Self::texani_mods`].
     pub blend_mods: Vec<BlendModEntry>,
+    pub second_textures: Vec<SecondTextureEntry>,
     /// Animation-linked sound tracks from the mod palette's Sound entries,
     /// played by `sound_tracks` at their keytime while the owning
     /// animation runs.

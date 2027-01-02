@@ -15,7 +15,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialPlugin, MeshMaterial3d};
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
 
-use crate::assets::bmt::uv_scroll::{SroUvScrollMaterial, UvScrollExtension, UvScrollSettings};
+use crate::assets::bmt::uv_scroll::{SroUvScrollMaterial, UvScrollExtension};
 
 /// UV scroll (uv/sec) a mesh's material should animate at, from its
 /// resource's TexAni mod. Removed once the material swap happened.
@@ -26,7 +26,33 @@ pub struct UvScrollSpeed {
     /// are alpha-blended or additive, not masked); `None` keeps the base
     /// material's alpha mode.
     pub alpha_mode: Option<AlphaMode>,
+    pub second: Option<SecondTexture>,
 }
+
+/// The second texture of a mesh's material, see `RawSecondTexture` in `sro_formats`.
+#[derive(Clone)]
+pub struct SecondTexture {
+    pub image: Handle<Image>,
+    /// The share of the colour it covers; `None` = by its own alpha.
+    pub weight: Option<f32>,
+    pub uv_speed: Vec2,
+}
+
+impl SecondTexture {
+    fn key(&self) -> SecondTextureKey {
+        let speed = self.uv_speed.to_array().map(f32::to_bits);
+        (self.image.id(), self.weight.map(f32::to_bits), speed)
+    }
+}
+
+type UvScrollKey = (
+    AssetId<StandardMaterial>,
+    u32,
+    u32,
+    u8,
+    Option<SecondTextureKey>,
+);
+type SecondTextureKey = (AssetId<Image>, Option<u32>, [u32; 2]);
 
 /// Cache key discriminant for the blend override (AlphaMode is not Hash).
 fn alpha_mode_key(mode: Option<AlphaMode>) -> u8 {
@@ -47,9 +73,7 @@ fn alpha_mode_key(mode: Option<AlphaMode>) -> u8 {
 /// the only strong owners, lookups resolve via `get_strong_handle` and
 /// rebuild on a dead id, and a timer prune sweeps dead entries.
 #[derive(Resource, Default)]
-pub struct UvScrollMaterials(
-    pub HashMap<(AssetId<StandardMaterial>, u32, u32, u8), AssetId<SroUvScrollMaterial>>,
-);
+pub struct UvScrollMaterials(pub HashMap<UvScrollKey, AssetId<SroUvScrollMaterial>>);
 
 pub struct TexAniPlugin;
 
@@ -84,6 +108,7 @@ fn apply_uv_scroll_materials(
             scroll.uv_speed.x.to_bits(),
             scroll.uv_speed.y.to_bits(),
             alpha_mode_key(scroll.alpha_mode),
+            scroll.second.as_ref().map(SecondTexture::key),
         );
         let handle = cache
             .0
@@ -97,12 +122,7 @@ fn apply_uv_scroll_materials(
                 }
                 let handle = scroll_materials.add(ExtendedMaterial {
                     base,
-                    extension: UvScrollExtension {
-                        settings: UvScrollSettings {
-                            uv_speed: scroll.uv_speed,
-                            ..default()
-                        },
-                    },
+                    extension: UvScrollExtension::new(scroll.uv_speed, scroll.second.as_ref()),
                 });
                 cache.0.insert(key, handle.id());
                 Some(handle)
