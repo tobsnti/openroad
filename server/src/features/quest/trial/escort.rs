@@ -14,6 +14,7 @@ use crate::features::quest::foe::come_up;
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
 use crate::quests::{Escort, Trial};
+use crate::store::Position;
 use crate::walk::distance;
 use crate::world::World;
 
@@ -91,7 +92,8 @@ fn is_there(world: &World, uid: u32, escort: &Escort) -> bool {
     let companion = companion.map(|its| ground.place(its.walk, its.position));
     let character = world.player(uid).map(|player| player.character.position);
     let here = companion.or(character).expect("both are in the copy");
-    let near = |(place, reach): &(_, f32)| distance(here, *place) <= *reach;
+    let near =
+        |(place, reach): &(Position, f32)| distance(here, place.in_layer(here.layer)) <= *reach;
     escort.ends.iter().any(near)
 }
 

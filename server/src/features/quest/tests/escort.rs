@@ -178,7 +178,8 @@ fn who_loses_the_friend_starts_with_the_first_again() {
     let uid = arrive(&mut world, s);
     assert!(frames(&mut world, s).contains(&reads("09")));
     assert!(quests(&world, uid).is_empty());
-    assert_eq!(talk(&mut world, s), [offer()]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [offer()]);
 }
 
 /// Two weasels come every minute, and the time runs out.
@@ -202,5 +203,6 @@ fn who_leaves_the_trial_gives_it_up() {
     let (s, uid) = enter(&mut world, "Hero");
     assert!(quests(&world, uid).is_empty());
     frames(&mut world, s);
-    assert_eq!(talk(&mut world, s), [offer()]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [offer()]);
 }
