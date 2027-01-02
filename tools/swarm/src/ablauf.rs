@@ -37,6 +37,7 @@ use crate::groups::{Admin, Goes, Group, PartyStep, WAITS};
 use crate::guilds::{Guild, GuildStep};
 use crate::scene::{picks, Scene};
 use crate::sieges::{Siege, SiegeStep, Sieges};
+use crate::worlds::{Visitor, WorldStep, Worlds};
 
 /// Leads with the bot's own unique id; it comes right after the world
 /// (`server/src/features/travel/loading.rs`).
@@ -54,8 +55,8 @@ const ANY: &[u8] = &[];
 const NOTICE: &[u8] = &[0xFF];
 const ARENA: Done = (0x34D2, NOTICE);
 const FLAG_WAR: Done = (0x34B1, NOTICE);
-/// No packet says so: [`Group`], [`Membership`] or [`Guild`] says whether a step in a party, in an
-/// academy or in a guild is done.
+/// No packet says so: [`Group`], [`Membership`], [`Guild`], [`Siege`] or [`Visitor`] says whether its
+/// step is done.
 const GROUP: Done = (0, ANY);
 /// Longer than the server lets a question wait (30 s, `server/src/question.rs`),
 /// so that its refusal is still counted.
@@ -136,6 +137,7 @@ pub enum Step {
     Academy(AcademyStep),
     Guild(GuildStep),
     Siege(SiegeStep),
+    World(WorldStep),
     /// The admin socket gives the bot so much experience.
     Exp(u32),
     /// The step is done when the server refuses it with this code.
@@ -178,12 +180,18 @@ impl Step {
     pub fn needs_admin(&self) -> bool {
         match self {
             Step::Party(PartyStep::Shares) | Step::Academy(AcademyStep::Found(_)) => true,
-            Step::Exp(_) | Step::Siege(_) => true,
+            Step::Exp(_) | Step::Siege(_) | Step::World(_) => true,
             Step::Guild(step) => step.needs_admin(),
             Step::Refused { step, .. } => step.needs_admin(),
             _ => false,
         }
     }
+}
+
+/// The role that bot `me` plays: the first one that takes it.
+fn role_of(scene: &Scene, me: usize) -> Option<usize> {
+    let takes = |role: &Role| picks(role.who.as_deref(), role.every, role.from, me);
+    scene.ablauf.iter().position(takes)
 }
 
 /// What all bots share: by bot number its unique id, once it is in the world,
@@ -193,6 +201,7 @@ pub struct Board {
     counts: Mutex<BTreeMap<(usize, usize), Count>>,
     pub admin: Admin,
     pub siege: Sieges,
+    pub worlds: Worlds,
 }
 
 /// The times of the steps that were done, and how often each other end came.
@@ -234,6 +243,7 @@ impl Board {
             counts: Mutex::default(),
             admin: Admin::default(),
             siege: Sieges::default(),
+            worlds: Worlds::default(),
         }
     }
 
@@ -279,6 +289,29 @@ impl Board {
             println!("ablauf {} step {step}: {count}", scene.ablauf[role].name);
         }
     }
+
+    /// Whether each bot with a role has done all its steps once. A pause is none.
+    pub fn is_through(&self, scene: &Scene) -> bool {
+        self.has_each_step(scene, |count| count.done.len())
+    }
+
+    /// Whether each of them has come to the end of its steps, done or not.
+    pub fn is_over(&self, scene: &Scene) -> bool {
+        let ends = |count: &Count| count.not_done.values().sum::<u64>() as usize;
+        self.has_each_step(scene, |count| count.done.len() + ends(count))
+    }
+
+    /// Whether `of` counts each step of each role at least once for every bot that has it.
+    fn has_each_step(&self, scene: &Scene, of: impl Fn(&Count) -> usize) -> bool {
+        let counts = self.counts.lock().expect("counts");
+        let times = |role, step| counts.get(&(role, step)).map_or(0, &of);
+        scene.ablauf.iter().enumerate().all(|(role, its)| {
+            let bots = (0..self.bots()).filter(|bot| role_of(scene, *bot) == Some(role));
+            let bots = bots.count();
+            let mut steps = its.steps.iter().enumerate();
+            steps.all(|(nth, step)| matches!(step, Step::Pause(_)) || times(role, nth) >= bots)
+        })
+    }
 }
 
 /// One bot's part in the ablauf.
@@ -296,6 +329,7 @@ pub struct Runner {
     academy: Membership,
     guild: Guild,
     siege: Siege,
+    visitor: Visitor,
 }
 
 /// The answer that `step`, taken at `since`, waits for: what says it is done,
@@ -316,11 +350,10 @@ impl Runner {
     /// Bot `me`, whose character is `name`.
     pub fn new(scene: &Scene, board: &Arc<Board>, me: usize, name: &str) -> Runner {
         board.enters(me, name);
-        let takes = |role: &Role| picks(role.who.as_deref(), role.every, role.from, me);
         Runner {
             me,
             board: Arc::clone(board),
-            role: scene.ablauf.iter().position(takes),
+            role: role_of(scene, me),
             next: 0,
             due: None,
             waits: None,
@@ -330,12 +363,14 @@ impl Runner {
             academy: Membership::new(me, board),
             guild: Guild::new(me, board),
             siege: Siege::new(me, board),
+            visitor: Visitor::new(me, board),
         }
     }
 
-    /// Whom the bot strikes in a war for a fortress, each with how far it is.
+    /// Whom the bot strikes in a war for a fortress or in a world with copies, each with how far it
+    /// is.
     pub fn foes(&self) -> Option<Vec<(u32, f64)>> {
-        self.siege.foes()
+        self.siege.foes().or_else(|| self.visitor.foes())
     }
 
     /// A packet came in: the answer it waits for, its own unique id or a question.
@@ -363,7 +398,8 @@ impl Runner {
         let academy = self.academy.hear(now, opcode, data);
         let guild = self.guild.hear(opcode, data);
         let siege = self.siege.hear(now, opcode, data);
-        self.goes(now, [party, academy, guild, siege]);
+        let world = self.visitor.hear(now, opcode, data);
+        self.goes(now, [party, academy, guild, siege, world]);
         match (opcode, data) {
             (OWN_ID, [a, b, c, d, ..]) => {
                 let id = u32::from_le_bytes([*a, *b, *c, *d]);
@@ -390,6 +426,7 @@ impl Runner {
             self.group.again(now),
             self.academy.again(now),
             self.siege.again(now),
+            self.visitor.again(now),
         ];
         self.goes(now, goes);
         let mut out = std::mem::take(&mut self.answers);
@@ -407,6 +444,7 @@ impl Runner {
             let why = why.or_else(|| self.academy.gives_up());
             let why = why.or_else(|| self.guild.gives_up());
             let why = why.or_else(|| self.siege.gives_up());
+            let why = why.or_else(|| self.visitor.gives_up());
             self.settle(now, Err(why.unwrap_or_else(|| "no answer".to_owned())));
         }
         if now < due {
@@ -433,7 +471,8 @@ impl Runner {
             | Step::Party(_)
             | Step::Academy(_)
             | Step::Guild(_)
-            | Step::Siege(_) => (GROUP, None),
+            | Step::Siege(_)
+            | Step::World(_) => (GROUP, None),
             Step::Exp(experience) => {
                 let own = self.board.after(self.me, 0).and_then(|(id, _)| id);
                 let own = own.ok_or_else(|| "not in the world".to_owned());
@@ -458,6 +497,7 @@ impl Runner {
             Step::Party(step) => (Vec::new(), step.within()),
             Step::Guild(step) => (Vec::new(), step.within()),
             Step::Siege(step) => (Vec::new(), step.within()),
+            Step::World(step) => (Vec::new(), step.within()),
             _ => (Vec::new(), WITHIN),
         };
         self.waits = Some(Waiting {
@@ -476,6 +516,7 @@ impl Runner {
             Step::Academy(step) => self.academy.begin(step),
             Step::Guild(step) => self.guild.begin(step),
             Step::Siege(step) => self.siege.begin(*step),
+            Step::World(step) => self.visitor.begin(now, *step),
             _ => WAITS,
         };
         self.goes(now, [goes]);
@@ -483,7 +524,7 @@ impl Runner {
         out
     }
 
-    /// The step in its party, in its academy, in its guild or in a siege goes on, or ends.
+    /// Its step goes on, or ends.
     fn goes(&mut self, now: Instant, goes: impl IntoIterator<Item = Goes>) {
         for goes in goes {
             match goes {
@@ -629,6 +670,23 @@ mod tests {
         let counts = board.counts.lock().unwrap();
         assert_eq!(counts[&(0, 1)].not_done["refused 5"], 1);
         assert_eq!(counts[&(1, 1)].done.len(), 1);
+    }
+
+    #[test]
+    fn a_run_is_over_when_each_bot_tried_each_step_and_through_when_it_did_them() {
+        let scene = Scene::parse(include_str!("../szenen/grab.toml")).unwrap();
+        for (how, is_through) in [(Ok(Duration::ZERO), true), (Err("no answer".into()), false)] {
+            let board = Board::new(4);
+            for (role, bots) in [(0, 1), (1, 3)] {
+                let steps = scene.ablauf[role].steps.iter().enumerate();
+                for (nth, _) in steps.filter(|(_, step)| !matches!(step, Step::Pause(_))) {
+                    assert!(!board.is_over(&scene));
+                    (0..bots).for_each(|_| board.count(role, nth, how.clone()));
+                }
+            }
+            assert!(board.is_over(&scene));
+            assert_eq!(board.is_through(&scene), is_through);
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+{"bots": 4, "hold": 5000, "welt": ["--per-square", "15", "--vorlage", "{szenen}/togui.json"], "daten": true, "boden": true, "nur_rc": true}

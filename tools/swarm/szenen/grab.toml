@@ -1,0 +1,81 @@
+# A party of four in the first tomb of a pharaoh. Alone none of them gets in, and not before who leads the party. In there
+# they strike what comes until the sphinx falls or ten minutes are over; who dies goes in again. Out and at once in again
+# they are in the same copy, which does not count. Five minutes after the last one left it is closed: the next visit is
+# the second of the day, and the third is refused.
+# It needs `--admin SOCKET`, the text data of the game and its Data.pk2 (ground, walls), and the world of
+# `swarm welt --bots 4 --vorlage szenen/grab.json`. The bots are much stronger than a player of their level, so that four
+# of them do what eight players do. It ends when all is done, after about 25 minutes, with 1 if something was amiss.
+name = "grab"
+region = 19019
+x = 202
+y = 398
+z = 1790
+
+[fight]
+at = 0.4
+spread = 0.8
+beat_ms = [900, 1400]
+
+[[fight.side]]
+prefix = "schwarm"
+
+[[ablauf]]
+name = "leader"
+who = [0]
+steps = [
+    { refused = { code = 0x1C2A, step = { world = "enters" } } },
+    { found = 1 },
+    { invite = 2 },
+    { invite = 3 },
+    { party = { holds = 4 } },
+    # Meanwhile the others try it without the leader.
+    { pause = 30.0 },
+    { world = "enters" },
+    { world = "together" },
+    { world = { fights = 600 } },
+    { world = "leaves" },
+    { world = "returns" },
+    { world = "leaves" },
+    { world = { empty = 330 } },
+    { world = "enters" },
+    { world = "together" },
+    { world = "leaves" },
+    { world = { empty = 330 } },
+    { refused = { code = 0x1C27, step = { world = "enters" } } },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "members"
+who = [1, 2, 3]
+steps = [
+    { refused = { code = 0x1C2A, step = { world = "enters" } } },
+    { party = { holds = 4 } },
+    { refused = { code = 0x1C28, step = { world = "enters" } } },
+    # The leader is in (0x0C1B).
+    { until = { opcode = 0x300C, lead = [0x1B, 0x0C], within = 120.0 } },
+    { world = "enters" },
+    { world = "together" },
+    { world = { fights = 600 } },
+    { world = "leaves" },
+    { world = "returns" },
+    { world = "leaves" },
+    { world = { empty = 310 } },
+    { until = { opcode = 0x300C, lead = [0x1B, 0x0C], within = 120.0 } },
+    { world = "enters" },
+    { world = "together" },
+    { world = "leaves" },
+    { world = { empty = 330 } },
+    { refused = { code = 0x1C27, step = { world = "enters" } } },
+    { pause = 86400.0 },
+]
+
+[world]
+party = 4
+gate = { model = 27744, asks = { to = 165 }, at = [19019, 1690, 600, 1782] }
+out = { model = 27745, asks = { to = 164 }, at = [29631, 1270, 735, 1779] }
+bosses = [38196]
+
+[world.ways]
+points = [[29631, 1270, 735, 1779], [29631, 1559, 755, 1775], [29632, 117, 662, 1780]]
+links = [[0, 1], [1, 2]]
