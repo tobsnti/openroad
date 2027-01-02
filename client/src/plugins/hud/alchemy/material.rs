@@ -28,7 +28,7 @@ pub fn is_material(item: &ItemDataRow) -> bool {
 pub struct Stack<'a> {
     /// Its place there, and its slot of the bag.
     pub place: usize,
-    slot: u8,
+    pub slot: u8,
     pub count: u16,
     pub row: &'a ItemDataRow,
 }

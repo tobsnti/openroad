@@ -51,6 +51,7 @@ use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::avatar::{self, CostumeKind};
+use crate::plugins::hud::inventory::locks::{self, LockHand};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::news::{BagTitle, NewDot};
 use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
@@ -591,6 +592,7 @@ fn spawn_inventory_panel(
                     cell.spawn(StackCount::default());
                     cell.spawn(SlotPlus::default());
                     cell.spawn(NewDot);
+                    locks::spawn_mark(cell);
                 });
             }
         });
@@ -736,6 +738,7 @@ fn spawn_equipment_panel(
                     // expendable, and slot 7 holds a quiver of up to 10000.
                     cell.spawn(StackCount::default());
                     cell.spawn(SlotPlus::default());
+                    locks::spawn_mark(cell);
                 });
         }
 
@@ -1750,7 +1753,7 @@ pub fn on_slot_press(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     tables: Res<Tables>,
     mut modes: ArmedModes,
-    (mut quick, offer): (QuickHand, Offer),
+    (mut quick, offer, mut lock): (QuickHand, Offer, LockHand),
     mut cos_bag: CosBag,
     out_of_reach: OutOfReach,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
@@ -1777,6 +1780,9 @@ pub fn on_slot_press(
         // way out of the cursor mode without clicking a target.
         if modes.pending_use.is_armed() {
             modes.pending_use.0 = None;
+            return;
+        }
+        if press.button == PointerButton::Secondary && lock.takes(slot) {
             return;
         }
         right_click_slot(

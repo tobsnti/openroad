@@ -27,7 +27,7 @@ pub struct DurabilityChanged {
 }
 
 /// The slot of the inventory that a cell of the bag shows on `page`.
-pub(super) fn bag_slot(cell: &InventoryGridCell, page: u8) -> u8 {
+pub(crate) fn bag_slot(cell: &InventoryGridCell, page: u8) -> u8 {
     BAG_FIRST_SLOT + page * SLOTS_PER_PAGE + cell.index
 }
 
