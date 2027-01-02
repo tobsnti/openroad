@@ -1283,8 +1283,11 @@ pub fn apply_chat_window_mode(
 /// every `ImageNode`/`TextColor` (all chat art uses alpha-1 tints, so setting
 /// the alpha directly is lossless); [`ChatMessageRow`] texts are exempt.
 ///
-/// Faded, it takes no click from the world: its ground never blocks one
-/// (`wire_chat`), and the pointer over one of its buttons brings it back first.
+/// What is not seen takes no click: once faded, everything but the lines is
+/// hidden, which takes it out of picking, and the ground is not hovered. So gold
+/// that lies behind the input row is picked up, and the pointer brings the chat
+/// back only over its lines. Folded there are no lines to point at, so the strip
+/// that is left stays hoverable.
 ///
 /// The original fades nothing on idle and has a transparency slider instead, so
 /// this is behind `chat.idle_fade`.
@@ -1294,15 +1297,17 @@ pub fn fade_chat_window(
     time: Res<Time>,
     history: Res<ChatHistory>,
     state: Res<ChatState>,
-    roots: Query<(Entity, &Hovered), With<ChatRoot>>,
+    mut roots: Query<(Entity, &Hovered, &mut Pickable), With<ChatRoot>>,
     children: Query<&Children>,
+    lines: Query<(), With<ChatMessageRow>>,
     mut images: Query<&mut ImageNode>,
     mut texts: Query<&mut TextColor, Without<ChatMessageRow>>,
-    mut last_activity: Local<f64>,
-    mut applied: Local<Option<f32>>,
+    mut shown: Query<&mut Visibility>,
+    (mut last_activity, mut applied): (Local<f64>, Local<Option<f32>>),
+    mut hidden: Local<Vec<Entity>>,
 ) {
     let now = time.elapsed_secs_f64();
-    let hovered = roots.iter().any(|(_, hovered)| hovered.get());
+    let hovered = roots.iter().any(|(_, hovered, _)| hovered.get());
     if hovered || history.is_changed() || state.is_changed() || *last_activity == 0.0 {
         *last_activity = now;
     }
@@ -1318,7 +1323,26 @@ pub fn fade_chat_window(
     }
     *applied = Some(alpha);
 
-    for (root, _) in roots.iter() {
+    for part in hidden.drain(..) {
+        if let Ok(mut visibility) = shown.get_mut(part) {
+            *visibility = Visibility::Inherited;
+        }
+    }
+    let gone = alpha == 0.0 && !state.collapsed;
+    for (root, _, mut ground) in &mut roots {
+        ground.is_hoverable = !gone;
+        for &part in children.get(root).into_iter().flatten() {
+            let has_lines = children.iter_descendants(part).any(|e| lines.contains(e));
+            if !gone || has_lines || lines.contains(part) {
+                continue;
+            }
+            if let Ok(mut visibility) = shown.get_mut(part) {
+                if *visibility != Visibility::Hidden {
+                    *visibility = Visibility::Hidden;
+                    hidden.push(part);
+                }
+            }
+        }
         let mut stack = vec![root];
         while let Some(entity) = stack.pop() {
             if let Ok(mut image) = images.get_mut(entity) {
@@ -1495,10 +1519,16 @@ mod tests {
             small: 1.0,
             folded: 1.0,
         };
-        let root = app.world_mut().spawn((root, Hovered(false))).id();
-        let frame = (ImageNode::default(), ChildOf(root));
+        let root = (root, Hovered(false), Pickable::default());
+        let root = app.world_mut().spawn(root).id();
+        let frame = (ImageNode::default(), Visibility::default(), ChildOf(root));
         let frame = app.world_mut().spawn(frame).id();
-        let line = (ChatMessageRow, TextColor::WHITE, ChildOf(root));
+        let line = (
+            ChatMessageRow,
+            TextColor::WHITE,
+            Visibility::default(),
+            ChildOf(root),
+        );
         let line = app.world_mut().spawn(line).id();
         let mut after = |secs: f32, change: &dyn Fn(&mut World)| {
             let world = app.world_mut();
@@ -1507,9 +1537,15 @@ mod tests {
             world.resource_mut::<Time>().advance_by(step);
             app.update();
             let world = app.world();
-            let line = world.get::<TextColor>(line).unwrap().0.alpha();
-            assert_eq!(line, 1.0, "the lines stay");
-            world.get::<ImageNode>(frame).unwrap().color.alpha()
+            let text = world.get::<TextColor>(line).unwrap().0.alpha();
+            assert_eq!(text, 1.0, "the lines stay");
+            let alpha = world.get::<ImageNode>(frame).unwrap().color.alpha();
+            // unseen, it takes no click, and neither does the ground
+            let hidden = *world.get::<Visibility>(frame).unwrap() == Visibility::Hidden;
+            assert_eq!(hidden, alpha == 0.0);
+            assert_eq!(world.get::<Pickable>(root).unwrap().is_hoverable, !hidden);
+            assert_ne!(*world.get::<Visibility>(line).unwrap(), Visibility::Hidden);
+            alpha
         };
         let hover = |on| {
             move |world: &mut World| {
