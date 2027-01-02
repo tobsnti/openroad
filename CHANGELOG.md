@@ -3,6 +3,28 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2027-01-02 · [#662](https://github.com/tobsnti/openroad/pull/662) A bag in order, a flag of your own, and the trail of the white viper
+
+- **Quests:** fourteen more, 645 in all. Look for a cure for Sochil's sick friend, follow the white viper from Jangan to Hotan, and flee
+  from a trap together with ShinMoo. Whoever goes with you can die, and then the flight starts again. At the end your party fights ShinMoo,
+  the black viper and the white viper, and each of you gets a ring with two blue values.
+- **Your bag:** its title says how full it is, and a dot marks what is new. A button puts stacks of one item together and orders the rest.
+  Ctrl and a right click lock an item, so that you cannot sell, drop or dismantle it by mistake. A search field darkens everything that
+  you are not looking for, in the storage too.
+- **In a fight:** the edge of the picture turns red while you have little life left, and a quick slot goes dark while its skill needs
+  another weapon than the one in your hand, and blue while you lack the MP for it. If you die, the window says what struck last and how
+  hard.
+- **On the map:** a right click on the world map plants a flag of your own, which both maps show. `/mark` writes the place into the chat, and
+  a click on such a place there takes over the flag.
+- **In the chat:** Shift and a click on an item write its name, and whoever reads it can point at it to see what it is. A quiet chat fades
+  until only its lines are left.
+- **EXP bar:** point at the percentage to see how much you need for the next level and how fast you get there.
+- **Options:** eighteen helpers like these can be switched one by one, in the Setting tab under Helpers. `style: original` has none of them.
+- **The world:** birds circle over the land, and dust blows over the sand. The walls and towers of Hotan no longer vanish before the fog
+  hides them, and chickens and some lanterns in Jangan no longer vanish while you look at them.
+- **Fortresses:** gates, towers and the heart of a fortress stop the camera. It flew through them before.
+- **Stalls:** somebody who opens a stall just as you come into view has the table and the title now.
+
 ## 2027-01-02 · [#659](https://github.com/tobsnti/openroad/pull/659) The tombs of the Pharaohs open for your party alone
 
 - **Tombs of the Pharaohs:** from level 100 on, a party of two or more has each of the three tombs for itself. The leader goes through
