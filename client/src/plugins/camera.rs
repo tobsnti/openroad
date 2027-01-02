@@ -54,7 +54,7 @@ pub struct PlayerCamera;
 const CAMERA_START_DISTANCE: f32 = 40.0;
 /// Radians of rotation per pixel of mouse movement while orbiting (right button held), as in
 /// the original on both axes [V original client]; `input.camera_sensitivity` multiplies it.
-const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
+pub const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
 /// Pitch (angle above the horizontal plane, radians) the camera starts at [F OpenVSRO,
 /// e404152d5: CCharacterDependentData].
 const CAMERA_START_PITCH: f32 = 0.19;
@@ -91,12 +91,12 @@ impl Default for CameraRig {
 
 impl CameraRig {
     /// The way from what the camera looks at to the camera, one unit long.
-    fn outward(&self) -> Vec3 {
+    pub fn outward(&self) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * Vec3::new(0.0, self.pitch.sin(), self.pitch.cos())
     }
 
     /// A part of the way to `to`, around the character on the shorter side.
-    fn toward(&self, to: &Self, part: f32) -> Self {
+    pub fn toward(&self, to: &Self, part: f32) -> Self {
         let turn = (to.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
         Self {
             distance: self.distance.lerp(to.distance, part),

@@ -51,13 +51,17 @@ impl Obstacles<'_, '_> {
         let Ok((direction, length)) = Dir3::new_and_length(line) else {
             return line;
         };
-        let ray = Ray3d::new(eye, direction);
+        match self.nearest(Ray3d::new(eye, direction), length) {
+            Some(hit) => direction * before(hit),
+            None => line,
+        }
+    }
+
+    /// How far along `ray` a thing of the map or the ground is, if nearer than `length`.
+    pub fn nearest(&self, ray: Ray3d, length: f32) -> Option<f32> {
         let ground = self.ground.cast(&ray).map(|hit| hit.distance);
         let hits = self.thing(ray, length).into_iter().chain(ground);
-        match hits.min_by(f32::total_cmp) {
-            Some(hit) if hit < length => direction * before(hit),
-            _ => line,
-        }
+        hits.min_by(f32::total_cmp).filter(|hit| *hit < length)
     }
 
     /// How far along `ray` a thing of the map stands, if nearer than `length`.
