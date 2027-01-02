@@ -41,7 +41,7 @@ use crate::features::testing::{
     self, character, enter, loading, npc, on_store, opcodes, own_record, send, shard, steps, wire,
 };
 use crate::outfit::SUIT_SLOT;
-use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
+use crate::quests::tests::{given, given_again, given_apart, given_proof, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
 use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, Item};
@@ -421,6 +421,27 @@ fn the_kills_that_a_quest_asks_for_count() {
     ];
     assert_eq!(kill(&mut world, s, uid, WEASELS[0]), last);
     assert_eq!(kill(&mut world, s, uid, WEASELS[1]), []);
+}
+
+/// The soldier hands over a thing with the hunt. With the last weasel it becomes the proof, which
+/// he takes.
+#[test]
+fn what_comes_with_a_hunt_can_become_its_proof() {
+    let (mut world, s, uid) = hero_among(with_givers(given_proof()), 5);
+    let things = |world: &World| -> Vec<u32> {
+        let bag = &world.player(uid).unwrap().character.bag;
+        bag.iter().map(|held| held.ref_id).collect()
+    };
+    take(&mut world, s);
+    for _ in 0..14 {
+        assert_eq!(things(&world), [3950]);
+        kill(&mut world, s, uid, 1936);
+    }
+    assert_eq!(things(&world), [3951]);
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+    assert!(things(&world).is_empty());
 }
 
 /// The hero kills a monster of this `kind` and `rarity`.

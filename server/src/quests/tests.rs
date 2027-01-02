@@ -527,6 +527,7 @@ fn with_escort(friend: &str, then: &str) -> Result<RefData, String> {
         quests: &list,
         trials: &(scene + &way),
         escorts: friend,
+        takers: &format!("{TIGERS}\t-\t-\t-\t^{WEASELS}\n"),
         ..Lists::default()
     };
     listed(lists, tables)
@@ -781,6 +782,41 @@ fn with_game(bet: &str) -> Result<RefData, String> {
     listed(lists, tables)
 }
 
+/// The three where a weasel and a tiger are for whom the list says in `share`.
+pub(crate) fn given_shared(share: &str) -> Result<RefData, String> {
+    let lists = Lists {
+        quests: THREE,
+        shares: &format!("{WEASELS}\t{share}\n{TIGERS}\t{share}\n"),
+        ..Lists::default()
+    };
+    listed(lists, tables())
+}
+
+/// The three where the merchant asks from level 3 on what the list has in `after`.
+pub(crate) fn given_after(after: &str) -> RefData {
+    let lists = Lists {
+        quests: THREE,
+        takers: &format!("{TIGERS}\t3\t-\t-\t{after}\n"),
+        ..Lists::default()
+    };
+    listed(lists, tables()).unwrap()
+}
+
+/// The three where the soldier hands over a knife with the hunt for weasels, which becomes another
+/// with the last of them.
+pub(crate) fn given_proof() -> RefData {
+    let mut tables = tables();
+    tables[5] += &talk(WEASELS, 7..=7);
+    let knife = "ITEM_QNO_CH_SOLDIER_EA1_1";
+    let proof = format!("0\t{knife}_01\t-\t-\t-\t{knife}_02\t100\t-\t0\t0,0,0,0,0\t-\t-\t-\t-");
+    let lists = Lists {
+        quests: &THREE.replacen("\t-\n", "\t1,1,2,3,4,7,5,6,0,0\n", 1),
+        tools: &format!("{WEASELS}\t{proof}\n"),
+        ..Lists::default()
+    };
+    listed(lists, tables).unwrap()
+}
+
 /// The three where the hunt for weasels has these `times` in the list for them.
 pub(crate) fn given_times(times: &str) -> Result<RefData, String> {
     let lists = Lists {
@@ -1015,6 +1051,10 @@ fn the_three() -> [Quest; 3] {
             during: None,
             until: BTreeSet::new(),
             holds: vec![],
+            reopens: BTreeSet::new(),
+            starts_over: BTreeSet::new(),
+            share: Share::InTurn,
+            proof: None,
             refill: None,
             bet: None,
             limit: None,
@@ -1050,6 +1090,10 @@ fn the_three() -> [Quest; 3] {
             during: None,
             until: BTreeSet::new(),
             holds: vec![],
+            reopens: BTreeSet::new(),
+            starts_over: BTreeSet::new(),
+            share: Share::InTurn,
+            proof: None,
             refill: None,
             bet: None,
             limit: None,
@@ -1085,6 +1129,10 @@ fn the_three() -> [Quest; 3] {
             during: None,
             until: BTreeSet::new(),
             holds: vec![],
+            reopens: BTreeSet::new(),
+            starts_over: BTreeSet::new(),
+            share: Share::InTurn,
+            proof: None,
             refill: None,
             bet: None,
             limit: None,
@@ -1177,10 +1225,13 @@ fn the_users_quests_can_be_given() {
             }
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
-                // What nobody drops is from another quest.
+                // What nobody drops is from another quest, or the character had it before.
                 Task::Gather { monsters, item } if monsters.is_empty() => {
                     let mut paid = quests.iter().flat_map(|quest| &quest.items);
-                    assert!(paid.any(|(paid, _)| paid == item), "{code} has no item");
+                    let paid = paid.any(|(paid, _)| paid == item);
+                    let mut brought = quest.holds.iter().flatten();
+                    let there = paid || brought.any(|held| held == item);
+                    assert!(there, "{code} has no item");
                     continue;
                 }
                 Task::Gather { monsters, .. } => (monsters, 0),
@@ -2367,4 +2418,69 @@ fn a_text_may_call_a_monster_in_the_plural() {
     ] {
         assert_eq!(means(text, name), same, "{text}");
     }
+}
+
+/// The list says whom a kill counts for, or an NPC that has words for who is alone.
+#[test]
+fn a_kill_can_count_for_everyone_near() {
+    let share = |data: RefData| data.quests()[0].share;
+    assert_eq!(share(given()), Share::InTurn);
+    assert_eq!(given_shared("near").map(share), Ok(Share::Near));
+    assert_eq!(given_shared("party").map(share), Ok(Share::Party));
+    assert_eq!(share(given_to_parties()), Share::Party);
+    assert!(given_shared("all").is_err());
+}
+
+/// What the character has to have before is its own: the merchant takes seven of its molars, and
+/// none of them goes with the quest. Those that it only hunts for him do.
+#[test]
+fn what_it_has_before_stays_its_own() {
+    let tigers = &given().quests()[1];
+    let molar = tigers.goals[0].item().unwrap();
+    assert!(tigers.owns(molar) && tigers.trades().is_empty());
+    let tigers = &given_after("ITEM_QNO_CH_SPECIAL_1").quests()[1];
+    assert_eq!(tigers.holds, [[molar]]);
+    assert!(!tigers.owns(molar));
+    assert_eq!(tigers.trades(), [(molar, 7)]);
+}
+
+/// A quest can have those before it done again when it is given up, and with itself once it is paid.
+#[test]
+fn a_quest_can_open_those_before_it_again() {
+    for (sign, over) in [("", false), ("^", false), ("^^", true)] {
+        let data = given_after(&format!("{sign}{WEASELS}"));
+        let [weasels, tigers] = &data.quests()[..2] else {
+            panic!("there are three");
+        };
+        assert_eq!(tigers.after, [BTreeMap::from([(weasels.id, 1)])]);
+        assert_eq!(tigers.reopens.contains(&weasels.id), !sign.is_empty());
+        let both = BTreeSet::from([weasels.id, tigers.id]);
+        assert_eq!(tigers.starts_over == both, over);
+    }
+}
+
+/// What the NPC hands over and what that becomes go with the quest, and it is no tool.
+#[test]
+fn a_hunt_can_have_a_proof() {
+    let weasels = &given_proof().quests()[0];
+    assert_eq!(weasels.proof, Some([(3950, 1), (3951, 1)]));
+    assert_eq!(weasels.parcel(), [(3950, 1)]);
+    assert!(weasels.owns(3950) && weasels.owns(3951));
+    assert_eq!(weasels.tools().count(), 0);
+}
+
+/// Where the list has more monsters than the contents have lines, the texts have the others.
+#[test]
+fn a_hunt_can_have_more_lines_than_its_contents() {
+    let mut tables = tables();
+    let second = format!("SN_CON_{WEASELS}_02");
+    tables[4] += &text(&second, "Hunt the Old Weasel(%d)");
+    let lists = Lists {
+        quests: &THREE.replacen("\t-\t-\t-\n", "\t-\tMOB_CH_GYO/MOB_CH_GYO_CLON\t-\n", 1),
+        ..Lists::default()
+    };
+    let data = listed(lists, tables).unwrap();
+    let goals = &data.quests()[0].goals;
+    assert_eq!(goals.len(), 2);
+    assert_eq!((goals[1].line.as_str(), goals[1].count), (&*second, 1));
 }

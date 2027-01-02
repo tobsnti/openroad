@@ -58,6 +58,7 @@ pub const LISTS: Lists = Lists {
     escorts: include_str!("../data/quest_escorts.tsv"),
     bets: include_str!("../data/quest_bets.tsv"),
     gifts: include_str!("../data/quest_gifts.tsv"),
+    shares: include_str!("../data/quest_shares.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -77,6 +78,7 @@ pub struct Lists<'a> {
     pub escorts: &'a str,
     pub bets: &'a str,
     pub gifts: &'a str,
+    pub shares: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -118,6 +120,10 @@ pub struct Quest {
     pub until: BTreeSet<u32>,
     /// What a character has to have in its bag to be given it: one of each of these items.
     pub holds: Vec<Vec<u32>>,
+    /// The quests that it has to do again before it, once it has given this one up.
+    pub reopens: BTreeSet<u32>,
+    /// The quests that it can do again once it was paid for this one.
+    pub starts_over: BTreeSet<u32>,
     pub refill: Option<Refill>,
     /// The game that its NPC plays for it. The character never takes such a quest: it is done
     /// when the game is won.
@@ -134,6 +140,10 @@ pub struct Quest {
     /// What the character can answer besides that to the first words of [`Text::Offer`].
     pub answers: Vec<Answer>,
     pub goals: Vec<Goal>,
+    /// Whom in a party what one of them hunts for it counts for.
+    pub share: Share,
+    /// What its NPC hands over with it, and what that becomes once all else is done.
+    pub proof: Option<[Stack; 2]>,
     pub drops: Drops,
     pub gold: u64,
     pub exp: u32,
@@ -152,6 +162,19 @@ pub struct Quest {
     pub blue: BlueValues,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
+}
+
+/// Whom in a party that shares its EXP and its items a kill counts for, and who can find a piece in
+/// what a monster drops.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Share {
+    /// Who is next in turn.
+    #[default]
+    InTurn,
+    /// Everyone near.
+    Near,
+    /// Everyone near, and nobody outside of such a party.
+    Party,
 }
 
 /// A game in the talk with an NPC. The character treats it to drinks, one after the other, until it
@@ -798,7 +821,18 @@ impl Quest {
     fn needs(&self) -> impl Iterator<Item = &Stack> {
         let taken = self.visits().flat_map(|visit| &visit.takes);
         let supplies = self.goals.iter().filter_map(Goal::supply);
-        taken.chain(supplies.flat_map(|supply| &supply.things))
+        let given = self.proof.iter().map(|[given, _]| given);
+        let needs = taken.chain(supplies.flat_map(|supply| &supply.things));
+        needs.chain(given)
+    }
+
+    /// What it asks for of the things that the character has to have before ([`Quest::holds`]), and
+    /// how many: its NPC takes no more than that.
+    pub fn trades(&self) -> Vec<(u32, u32)> {
+        let pieces = |goal: &Goal| Some((goal.item()?, goal.count));
+        let brought = |item| self.holds.iter().flatten().any(|held| *held == item);
+        let pieces = self.goals.iter().filter_map(pieces);
+        pieces.filter(|(item, _)| brought(*item)).collect()
     }
 
     /// What its NPC hands over with it: whatever the character needs and no other gives.
@@ -813,8 +847,10 @@ impl Quest {
         let gathered = self.goals.iter().any(|goal| goal.owns(item));
         let given = self.visits().flat_map(|visit| &visit.gives);
         let won = self.trial().into_iter().flat_map(|(_, trial)| &trial.gives);
-        let mut own = self.needs().chain(given).chain(won);
-        gathered || own.any(|(owned, _)| *owned == item)
+        let proof = self.proof.iter().flatten();
+        let mut own = self.needs().chain(given).chain(won).chain(proof);
+        let own = gathered || own.any(|(owned, _)| *owned == item);
+        own && !self.trades().iter().any(|(traded, _)| *traded == item)
     }
 }
 

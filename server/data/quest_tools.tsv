@@ -3,7 +3,8 @@
 # with the quest. One whose skill lays a snare lies where the character stood until a monster that the
 # skill is for steps into it, and what comes of it shows then.
 #
-# line: the line of the journal that asks for the pieces.
+# line: the line of the journal that asks for the pieces. 0 for no tool but what the NPC hands over
+#   with the quest: it turns into the piece as soon as nothing is left to hunt.
 # item: the tool, and after a = how many the NPC hands over with the quest, if it is not one, or 0 if
 #   the character gets it somewhere else.
 #   With a + before each, what else the character needs for it, one of each, which is gone when there is
@@ -72,3 +73,4 @@ QNO_EU_WITCH_1	1	ITEM_QNO_EU_WITCH_1_02+ITEM_QNO_EU_GENERAL_5_01=60	MOB_AM_WOLF	
 QNO_RM_FLYSHIP2_2	1	ITEM_QNO_RM_FLYSHIP2_1_01=100	-	MOB_RM_WINGTRIBE=champion	-	ITEM_QNO_RM_FLYSHIP2_2_01	100	-	0	0,0,0,0,0	-	-	-	-
 QNO_TQ_BAEKRYOUNG_12	1	ITEM_QNO_TQ_BAEKRYEONG_11_03=100	-	MOB_TQ_SNAKEMAN	-	ITEM_QNO_TQ_BAEKRYEONG_12_01	100	-	0	0,0,0,0,0	-	-	-	-
 QNO_TQ_ORNAMENT_3	1	ITEM_QNO_TQ_ORNAMENT_3_01=30	-	32773 -16604 1150 9113 300/32773 8497 1171 16664 300/32773 16754 1163 -8286 300/32773 -8440 1204 -17074 300	-	ITEM_QNO_TQ_ORNAMENT_3_02	50	-	10	12,0,13,14,0	-	5>6>7	8	9
+QNO_RM_MEETROC_6	0	ITEM_QNO_RM_MEETROC_6_03	-	-	-	ITEM_QNO_RM_MEETROC_6_02	100	-	0	0,0,0,0,0	-	-	-	-

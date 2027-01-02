@@ -15,9 +15,10 @@ use packets::agent::quest::{
 
 use super::catch::{self, NO_TARGET};
 use super::foe::come_up;
+use super::gather::lose;
 use super::{journal, party, quest, snare, trial, turns};
 use crate::features::combat::api::stands;
-use crate::features::inventory::api::{held, stow, take, tell_given, tell_left, GIVEN};
+use crate::features::inventory::api::{held, stow, tell_given, GIVEN};
 use crate::quests::{Foe, Goal, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Item, Position};
@@ -244,7 +245,7 @@ fn turns_into_a_piece(world: &mut World, killer: u32, monster: u32) {
             continue;
         };
         if done(world, uid, item, 0) {
-            lose(world, uid, item);
+            lose(world, uid, item, 1);
             turns::had_turn(world, id, uid);
         }
     }
@@ -309,21 +310,11 @@ fn done(world: &mut World, uid: u32, item: u32, above: u8) -> bool {
     let has = find(world, uid, found);
     if has {
         for item in tool.takes {
-            lose(world, uid, item);
+            lose(world, uid, item, 1);
         }
         tell(world, uid, told);
     }
     has
-}
-
-/// The character `uid` has one of the item `item` less.
-fn lose(world: &mut World, uid: u32, item: u32) {
-    let Some(session) = world.session_of(uid) else {
-        return;
-    };
-    for left in take(world, uid, item, 1) {
-        tell_left(world, session, &left, 0);
-    }
 }
 
 /// The character `uid` has a piece more of `item`, if its bag has room for that.

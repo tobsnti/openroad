@@ -1,7 +1,9 @@
 //! The hunt for the monsters a quest asks for, and for characters in the shrines.
 
+use super::gather::hand_in;
 use super::journal::{self, goals, open};
-use super::turns;
+use super::tools::find;
+use super::{quest, turns};
 use crate::gameworld::SHRINES;
 use crate::outfit;
 use crate::quests::{Goal, Task};
@@ -54,8 +56,8 @@ fn slain(world: &mut World, death: Death) {
 }
 
 /// What the character `killer` killed counts for each quest with a goal that `asks` for it, for
-/// who is next in turn. If that one needs no more of them then, it counts for the one after it,
-/// too.
+/// who is next in turn or for everyone ([`Share`](crate::quests::Share)). If who is next needs no
+/// more of them then, it counts for the one after it, too.
 fn count(world: &mut World, killer: u32, asks: impl Fn(&Goal) -> bool) {
     for (quest, hunters) in turns::in_turn(world, killer, &asks) {
         for uid in hunters {
@@ -65,10 +67,24 @@ fn count(world: &mut World, killer: u32, asks: impl Fn(&Goal) -> bool) {
                     *kills = goal.count.min(*kills + 1);
                 }
             });
+            prove(world, uid, quest);
             turns::had_turn(world, quest, uid);
             if open(world, uid).any(|(open, goal)| open.id == quest && asks(goal)) {
                 break;
             }
         }
+    }
+}
+
+/// Once the character `uid` has nothing left to hunt for the quest `id`, what it was given with it
+/// becomes the proof of that.
+fn prove(world: &mut World, uid: u32, id: u32) {
+    let proof = quest(world, id).and_then(|quest| quest.proof);
+    let Some([(given, _), (proof, _)]) = proof else {
+        return;
+    };
+    if open(world, uid).all(|(quest, _)| quest.id != id) {
+        hand_in(world, uid, &[given]);
+        find(world, uid, proof);
     }
 }

@@ -69,7 +69,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
     let bag = &character.bag;
-    let alone = !turns::suits(world, uid, quest);
+    let alone = !quest.text(Text::Alone).is_empty() && !turns::in_company(world, uid);
     let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
         let times = |id| journal.map_or(0, |journal| journal.times(id));
         let left = quest.times == 0 || times(quest.id) < quest.times.into();

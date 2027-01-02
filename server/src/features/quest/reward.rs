@@ -4,7 +4,7 @@ use packets::agent::quest::{
     QuestNotice, QuestRewardOffer, QuestRewardRequest, QuestRewardResponse, QUEST_FINISHED,
 };
 
-use super::gather::{hand_in, things};
+use super::gather::{hand_in, lose, things};
 use super::talk::{matter_with, Matter};
 use super::{hearts, journal, quest};
 use crate::features::inventory::api::{give as give_item, tell_gold};
@@ -125,14 +125,15 @@ pub(super) fn give_here(world: &mut World, uid: u32, id: u32) {
 }
 
 /// The character `uid` gets the `items` and all else that the quest `id` gives, from `origin`. The
-/// quest is over with that, and what the character has for it is gone.
+/// quest is over with that, and what the character has for it is gone. Of what it had before, it
+/// keeps what was not asked for.
 fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
     let Some(quest) = quest(world, id) else {
         return;
     };
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
-    let (berserk_level, blue) = (quest.berserk_level, quest.blue);
+    let (berserk_level, blue, trades) = (quest.berserk_level, quest.blue, quest.trades());
     let told = quest
         .visits()
         .filter(|way| way.npc == quest.payer)
@@ -168,6 +169,9 @@ fn give(world: &mut World, uid: u32, origin: u32, id: u32, items: &[Stack]) {
         world.gave_berserk_level(uid, berserk_level);
     }
     journal::finish(world, uid, id);
+    for (item, count) in trades {
+        lose(world, uid, item, count);
+    }
     let over = QuestNotice {
         text: QUEST_FINISHED.to_owned(),
     };

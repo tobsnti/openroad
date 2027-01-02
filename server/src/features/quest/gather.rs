@@ -6,7 +6,7 @@ use packets::agent::inventory::InventoryOperationResult;
 
 use super::journal::{changed, open};
 use super::{hours, quest, turns};
-use crate::features::inventory::api::{answer, TAKEN};
+use crate::features::inventory::api::{answer, take, tell_left, TAKEN};
 use crate::quests::{Goal, Quest, Task};
 use crate::registrar::Registrar;
 use crate::store::Item;
@@ -108,6 +108,16 @@ pub(super) fn hand_in(world: &mut World, uid: u32, items: &[u32]) {
         let slot = item.slot;
         let gone = InventoryOperationResult::Removed { slot, kind: 0 };
         world.send(session, answer(Ok(gone)));
+    }
+}
+
+/// The character `uid` has `count` pieces of `item` less.
+pub(super) fn lose(world: &mut World, uid: u32, item: u32, count: u32) {
+    let Some(session) = world.session_of(uid) else {
+        return;
+    };
+    for left in take(world, uid, item, count) {
+        tell_left(world, session, &left, 0);
     }
 }
 
