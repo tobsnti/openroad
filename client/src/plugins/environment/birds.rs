@@ -33,6 +33,8 @@ use crate::scenes::SceneState;
 /// How far from the player the middle of their circle turns up, and how far away it is left.
 const COMES: f32 = 650.0;
 const LEAVES: f32 = 950.0;
+/// More than anyone walks, rides or dashes in one frame: the player was put somewhere else.
+const JUMP: f32 = 400.0;
 /// How far to one side of the player they pass. Right above nobody sees them: the camera looks
 /// down, and only what is far enough away stands low enough in its sky.
 const ASIDE: Range<f32> = 150.0..350.0;
@@ -233,6 +235,8 @@ struct Air {
     flock: Option<Flock>,
     /// Seconds until the next one comes.
     wait: f32,
+    /// Where the player was a frame ago.
+    last: Vec3,
     /// They always fall the same way after a start.
     chance: StdRng,
 }
@@ -262,6 +266,7 @@ fn set_up(
             mesh: mesh.clone(),
             flock: None,
             wait: 0.0,
+            last: Vec3::ZERO,
             chance: StdRng::seed_from_u64(1),
         },
         Mesh3d(mesh),
@@ -297,6 +302,12 @@ fn fly(
     // A teleport that moves the origin would carry them along.
     if sky.in_dungeon() || origin.is_changed() {
         air.flock = None;
+    }
+    // Whoever arrives finds birds there. The world is entered with such a jump, too: the player
+    // stands at its origin for a few frames.
+    if std::mem::replace(&mut air.last, focus).distance(focus) > JUMP {
+        air.flock = None;
+        air.wait = 0.0;
     }
     if air.flock.is_none() {
         air.wait -= dt;
@@ -450,14 +461,29 @@ mod tests {
         }
     }
 
+    fn put(app: &mut App, place: Vec3) {
+        let world = app.world_mut();
+        let mut players = world.query_filtered::<&mut GlobalTransform, With<Player>>();
+        *players.single_mut(world).unwrap() = GlobalTransform::from_translation(place);
+    }
+
+    #[test]
+    fn who_arrives_finds_others_at_once() {
+        let mut app = lived(TileType::Grass, 0.5);
+        put(&mut app, THERE);
+        pass(&mut app, 0.1);
+        let flock = flock(&mut app).unwrap();
+        assert!(flock.shown < 1.0);
+        assert!((flock.middle - THERE).xz().length() < LEAVES);
+    }
+
     #[test]
     fn who_is_left_behind_goes_and_others_come_later() {
         let mut app = lived(TileType::Grass, 0.5);
-        let mut players = app
-            .world_mut()
-            .query_filtered::<&mut GlobalTransform, With<Player>>();
-        let mut player = players.single_mut(app.world_mut()).unwrap();
-        *player = GlobalTransform::from_translation(THERE);
+        for step in 1..=40 {
+            put(&mut app, HERE.lerp(THERE, step as f32 / 40.0));
+            pass(&mut app, 0.1);
+        }
         pass(&mut app, 2.0 * FADE);
         assert!(flock(&mut app).is_none());
         pass(&mut app, *BREAK.end());
