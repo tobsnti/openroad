@@ -2,15 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::prelude::CloseTalkRequest;
 use packets::agent::quest::QuestAbandonRequest;
 
 use super::{
-    ask, choose, claim, hero_among, last_word, menu, nothing, take_from, talk, talk_to,
+    ask, choose, claim, hero_among, last_word, leave, menu, nothing, take_from, talk, talk_to,
     with_givers, MERCHANT,
 };
 use crate::features::quest::journal::{Finished, Journal, Journals};
-use crate::features::testing::npc;
 use crate::quests::tests::{given_after, given_answers};
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -18,8 +16,7 @@ use crate::world::{SessionId, World};
 /// Whether the merchant has something for the hero. The talk with him ends there.
 fn merchant_asks(world: &mut World, session: SessionId) -> bool {
     let asks = talk_to(world, session, MERCHANT) != [nothing()];
-    let unique_id = npc(world, MERCHANT);
-    ask(world, session, CloseTalkRequest { unique_id }.into());
+    leave(world, session, MERCHANT);
     asks
 }
 
@@ -117,8 +114,8 @@ fn a_quest_waits_until_others_are_done() {
     }
 }
 
-/// The hero did the hunt, and then has all that the merchant asks for. His quest can have the hunt
-/// done again when the hero gives it up, or as well when he pays for it.
+/// The hero did the hunt, and has all that the merchant asks for, who would pay at once. His quest
+/// can have the hunt done again when the hero gives it up, or as well when he pays for it.
 #[test]
 fn a_quest_can_open_the_one_before_it_again() {
     let hunts_again = |sign: &str, paid: bool| {
@@ -128,10 +125,9 @@ fn a_quest_can_open_the_one_before_it_again() {
         world.player_mut(uid).unwrap().character.bag = vec![Item::new(13, 3955, 7)];
         take_from(&mut world, s, MERCHANT);
         if paid {
-            talk_to(&mut world, s, MERCHANT);
-            choose(&mut world, s, 0);
             claim(&mut world, s, 48, vec![]);
         } else {
+            leave(&mut world, s, MERCHANT);
             ask(&mut world, s, QuestAbandonRequest { quest: 48 }.into());
         }
         talk(&mut world, s) != [nothing()]
