@@ -34,6 +34,7 @@ mod matches;
 mod probe;
 mod scene;
 mod shops;
+mod sieges;
 mod skills;
 mod welt;
 
@@ -185,6 +186,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let board = (!scene.ablauf.is_empty()).then(|| {
         let mut board = Board::new(accounts.len());
         board.admin.socket.clone_from(&admin);
+        board.siege.rules.clone_from(&scene.siege);
         Arc::new(board)
     });
     let jobs = scene.jobs.as_ref().map(|rules| Arc::new(Jobs::new(rules)));
@@ -350,6 +352,11 @@ fn run(options: Options) {
     if let Some((skills, admin)) = options.skills.clone().zip(options.admin.clone()) {
         follow(&stats, "the skills", move || skills.watch(&admin));
     }
+    let board = options.board.clone();
+    let board = board.filter(|board| board.siege.rules.is_some());
+    if let Some((board, admin)) = board.zip(options.admin.clone()) {
+        follow(&stats, "the siege", move || board.siege.watch(&admin));
+    }
     let mut threads = Vec::new();
     let pause = options.pause;
     for number in 0..bots {
@@ -392,8 +399,10 @@ fn run(options: Options) {
     let (g, a, j) = (ms(|t| t.gateway), ms(|t| t.agent), ms(|t| t.join));
     println!("log-in ms (min/median/p99/max): gateway {g:?} agent {a:?} join {j:?}");
     let shopped = options.town.as_ref().is_none_or(|town| town.print(bots));
+    let board = options.board.as_ref();
+    let is_taken = board.is_none_or(|board| board.siege.print(board));
     let all_in = stats.failed.load(Ordering::Relaxed) == 0;
-    std::process::exit(i32::from(!(all_in && shopped)));
+    std::process::exit(i32::from(!(all_in && shopped && is_taken)));
 }
 
 /// How often each reason stands in `failures` ("who: why"), the most frequent first.

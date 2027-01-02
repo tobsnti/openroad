@@ -23,7 +23,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address, `BENCH_CAPACITY` that of 1 000 per listener.
 
 ## Scene file
-Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Seven things may stand in it, alone or together:
+Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Eight things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
@@ -47,6 +47,7 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Seven thing
 - **Jobs:** `[jobs]`, bots with a job (section »Jobs«).
 - **Skills:** `[skills]`, bots that cast every skill (section »Skills«).
 - **Shops:** `[shops]`, the code names of the merchants all bots go to: `store` (sells what stacks), `smith` (sells weapons and repairs) and `warehouse` (`szenen/laden.toml`, section »Shops«).
+- **Siege:** `[siege]`, a fortress that one guild of bots holds and another one takes (section »Fortresses«). What they do for it are steps of an ablauf.
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
@@ -85,6 +86,19 @@ How many bots there are, what their accounts are called and what they wear and c
 - A bot takes its next step once the server's answer came; after a refusal it waits 6 seconds, and without an answer it tries again after 10. Who gets no farther goes a little aside first.
 - The program asks the admin socket every second where the characters are and what lies on the ground.
 - At the end one line per job and step: `jobs <Job> <Step>: done <n> (ms p50 … p99 …) not done {…}`, with the refusals by their code. `Deliver` is a whole load, from where its first piece came until its last one is sold; `its animal is gone` counts the loads that got lost.
+
+## Fortresses
+Two guilds of 15 bots: the first holds the fortress, the second takes it. From the town they go to a gate before it, and inside to the outer gate, the towers and the heart, and strike down one after another:
+```
+swarm welt --bots 30 --per-square 15 --vorlage szenen/festung_hotan.json > world.json
+swarm run --welt world.json --bots 30 --scene szenen/festung_hotan.toml --admin <BENCH_ADMIN of the server> --hold 3300
+```
+The others are `szenen/festung_jangan.toml`, `szenen/festung_bijeokdan.toml` and `szenen/festung_jangan_barrikaden.toml`, each with a template of its own. The server needs the text data of the game and its `Data.pk2`: without the one it has no fortress, without the other no walls.
+- `[siege]`: `fortress`, a row of `siegefortress.txt`; `guild`, how many bots are a guild, the first of them its master; `official`, the model of the NPC that takes the applications; `doors`, the buildings before the fortress that lead into it; `targets`, what is struck, in this order and the heart last; `barricades`, what else nobody may get through while it stands. Each `[[siege.ways]]` has points and the links between them, where the straight way is free: one for the ground before the fortress, one for that inside.
+- Steps: `{ siege = "holds" }` gives the fortress to the guild of the bot, by the admin socket. With `returns` the bot goes into it, as who holds it may. `applies` goes to the official and signs the guild up, `goes` to the nearest gate before the fortress. `set_down` puts the bot there, where the town is too far away. `{ siege = { begins = 40 } }` begins a war of 40 minutes once all others are at `war`, and that lasts until the fortress has fallen.
+- Steps for barricades: `{ siege = { crosses = 111 } }` walks over the place of one that is not built yet, and back. `builds` has the war aide hired and, once all places were crossed, the barricades of `[siege.works]` built. `{ siege = { stops_at = 111 } }` walks against the one that stands, which has to hold the bot.
+- A bot plans the shortest way along the links and goes from point to point. Whom it finds within ten metres of the other guild it strikes first. Who attacks strikes a barricade that stops it too; who holds the fortress waits at what falls next. Who is held on the way tries again and then goes to one point after another around it. Who falls gets up in town and comes again.
+- At the end: `siege 3 halt: region … x … z …` for each place where a bot did not get on, with where it was going, how often and which bots. `siege 3 held …` and `siege 3 WENT THROUGH …` name what held bots and what did not. `siege 3 fell: …` has the seconds from the beginning of the war, and the last line says `TAKEN by guild …` or `NOT TAKEN`. Unless the fortress was taken and nobody went through what stood, the program ends with 1.
 
 ## Skills
 Three bots for each mastery cast every skill that a character of the level can have from it, and the program lists what the server made of it (`szenen/faehigkeiten.toml`, all seven masteries of the Chinese and all six of the Europeans):

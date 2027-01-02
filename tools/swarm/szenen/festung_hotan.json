@@ -1,0 +1,64 @@
+{
+  "konto": {
+    "name": "test",
+    "passwort": "test"
+  },
+  "charakter": {
+    "name": "Gilgamesh",
+    "ref": 1907,
+    "level": 110,
+    "exp": 0,
+    "gold": 20000000,
+    "sp": 4000,
+    "hp": 30000,
+    "mp": 5000,
+    "str": 450,
+    "int": 129,
+    "statuspunkte": 0,
+    "steht": {
+      "region": 24199,
+      "x": 1146,
+      "y": 268,
+      "z": 605
+    },
+    "rueckkehrpunkt": 2096,
+    "ausruestung": [
+      {
+        "platz": 6,
+        "codename": "ITEM_CH_SWORD_08_A"
+      }
+    ]
+  },
+  "reihe": [
+    {"steht": {"region": 24199, "x": 1135, "y": 268, "z": 600}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1135, "y": 268, "z": 606}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1129, "y": 268, "z": 606}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1123, "y": 268, "z": 606}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1117, "y": 268, "z": 606}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1111, "y": 268, "z": 606}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1135, "y": 268, "z": 612}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1129, "y": 268, "z": 612}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1123, "y": 268, "z": 612}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1117, "y": 268, "z": 612}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1111, "y": 268, "z": 612}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1135, "y": 268, "z": 618}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1129, "y": 268, "z": 618}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1123, "y": 268, "z": 618}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1117, "y": 268, "z": 618}, "level": 60, "str": 79, "int": 79},
+    {"steht": {"region": 24199, "x": 1157, "y": 268, "z": 600}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1157, "y": 268, "z": 606}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1163, "y": 268, "z": 606}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1169, "y": 268, "z": 606}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1175, "y": 268, "z": 606}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1181, "y": 268, "z": 606}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1157, "y": 268, "z": 612}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1163, "y": 268, "z": 612}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1169, "y": 268, "z": 612}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1175, "y": 268, "z": 612}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1181, "y": 268, "z": 612}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1157, "y": 268, "z": 618}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1163, "y": 268, "z": 618}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1169, "y": 268, "z": 618}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]},
+    {"steht": {"region": 24199, "x": 1175, "y": 268, "z": 618}, "ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_10_C"}]}
+  ]
+}
