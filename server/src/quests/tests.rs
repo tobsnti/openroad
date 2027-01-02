@@ -1784,7 +1784,7 @@ fn the_list_says_what_a_tool_does() {
         (KNIFE, "8,9,0,11,10", "8,9,0,11"),
         (KNIFE, "8,9,0,11,10", "8,9,0,11,15"),
         (KNIFE, "SPECIAL_1_01", "SPECIAL_1_01=x"),
-        (KNIFE, "\t-\t-\t-", "\t-\t12\t-"),
+        (HORN, "\t12\t13", "\t12\t-"),
         (CHARM, " 300", ""),
         (CHARM, "BARUSWOLF", "NOBODY"),
         (CHARM, "0,10\t", "0,15\t"),

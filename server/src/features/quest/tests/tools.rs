@@ -257,7 +257,7 @@ fn a_tool_can_call_monsters() {
 }
 
 /// The shears get the hero a rag, but none while it has one, and a rag calls the wolf with the
-/// skin. Who has rags left gets new shears all the same.
+/// skin. Who has rags left can have new shears all the same, but not on the same day.
 #[test]
 fn a_tool_can_get_the_hero_another() {
     let (mut world, s, uid) = skinner(SHEARS, &[(TOOL, 2)]);
@@ -272,7 +272,7 @@ fn a_tool_can_get_the_hero_another() {
     assert_eq!(world.more_drops(uid, wolves(&world)[0]), [skin]);
     assert_eq!(bag(&world, uid), [(RAG, 1)]);
     talk(&mut world, s);
-    assert_eq!(choose(&mut world, s, 0), [last_word("12")]);
+    assert_eq!(choose(&mut world, s, 0), [last_word("14")]);
 }
 
 /// It does so only for who has none left, and if there is room for it.
