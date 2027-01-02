@@ -140,20 +140,8 @@ pub fn announce(world: &mut World, message: String) {
     world.broadcast(&hearers, Packet::ChatUpdate(ChatUpdate::Notice { message }));
 }
 
-/// The NPC, monster or character `uid` says a text of the players' own files, by its `key`. Whoever
-/// sees the speaker reads it in the chat and over its head [F OpenVSRO, e404152d5:
-/// CGObjChar::SendProxyChat].
-pub fn say_by(world: &mut World, uid: u32, key: &str) {
-    let hearers = world.observers(uid);
-    let line = ChatUpdate::Npc {
-        sender_id: uid,
-        message: key.to_owned(),
-    };
-    world.broadcast(&hearers, Packet::ChatUpdate(line));
-}
-
-/// Every NPC and monster that is `ref_id` in `characterdata` says it ([`say_by`]). `false` if there
-/// is none.
+/// Every NPC and monster that is `ref_id` in `characterdata` says it ([`World::says`]). `false` if
+/// there is none.
 pub fn have_say(world: &mut World, ref_id: u32, key: &str) -> bool {
     let npcs = world.npcs().filter(|(_, npc)| npc.ref_id == ref_id);
     let monsters = world
@@ -162,7 +150,7 @@ pub fn have_say(world: &mut World, ref_id: u32, key: &str) -> bool {
     let speakers = npcs.map(|(uid, _)| uid).chain(monsters.map(|(uid, _)| uid));
     let speakers: Vec<_> = speakers.collect();
     for uid in &speakers {
-        say_by(world, *uid, key);
+        world.says(*uid, key);
     }
     !speakers.is_empty()
 }

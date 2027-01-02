@@ -42,6 +42,7 @@ satisfied above.
 | Arimo (variable) | `assets/fonts/Arimo-Variable.ttf` | OFL-1.1 | `assets/fonts/Arimo-OFL.txt` |
 | Fira Sans (Bold, Medium) | `assets/fonts/FiraSans-*.ttf` | OFL-1.1 | `assets/fonts/Fira-OFL.txt` |
 | Fira Mono (Medium) | `assets/fonts/FiraMono-Medium.ttf` | OFL-1.1 | `assets/fonts/Fira-OFL.txt` |
+| Openroad Symbols, drawn for this project | `assets/fonts/OpenroadSymbols-Regular.ttf` | GPL-3.0-or-later | `LICENSE` |
 | Openroad Caravan, drawn for this project | `tools/film_font/OpenroadCaravan-Regular.ttf` | GPL-3.0-or-later | `LICENSE` |
 
 OFL-1.1 requires its text to travel with the font files.

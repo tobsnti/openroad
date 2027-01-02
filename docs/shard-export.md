@@ -33,6 +33,20 @@ The worlds of which there are copies, such as dungeons and arenas:
 | `refgameworldbindgameworldgroup.tsv` | `_RefGameWorldBindGameWorldGroup` | `RefWorldGroup` | which of them belong together: who was in one is kept out of the others for a while |
 | `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefGameWorldNpc` | where something comes up in a world: the monsters of an arena, for which levels, and what a team gets for killing one, its flags, and the helpers of Haroeris and Seth |
 
+What happens in a world when something else does, such as a gate that opens when the monsters in
+front of it are dead. All of it is a trigger. Where one of these files is missing, the server names
+it at its start, and the doors of the Forgotten World stand open:
+
+| File | Table | Row type (`sro_textdata::trigger`) | Holds |
+|---|---|---|---|
+| `reftrigger.tsv` | `_RefTrigger` | `RefTrigger` | the triggers, and which of them work more than once |
+| `refgameworldbindtriggercategory.tsv` | `_RefGameWorldBindTriggerCategory` | `RefGameWorldBindTriggerCategory` | the categories of triggers that a world has |
+| `reftriggercategorybindtrigger.tsv` | `_RefTriggerCategoryBindTrigger` | `RefTriggerCategoryBindTrigger` | the triggers of a category |
+| `reftriggerbindevent.tsv`, `reftriggerbindcondition.tsv`, `reftriggerbindaction.tsv` | `_RefTriggerBindEvent`, `_RefTriggerBindCondition`, `_RefTriggerBindAction` | named like the tables | what sets a trigger off, what must be true then, and what follows, in its order |
+| `reftriggerevent.tsv`, `reftriggercondition.tsv`, `reftriggeraction.tsv` | `_RefTriggerEvent`, `_RefTriggerCondition`, `_RefTriggerAction` | named like the tables | of which kind each of those is |
+| `reftriggerconditionparam.tsv`, `reftriggeractionparam.tsv` | `_RefTriggerConditionParam`, `_RefTriggerActionParam` | named like the tables | which monsters, which door, which text |
+| `reftriggercommon.tsv` | `_RefTriggerCommon` | `RefTriggerCommon` | the names of the kinds |
+
 The weather:
 
 | File | Table | Row type (`sro_textdata::climate`) | Holds |
@@ -88,6 +102,10 @@ tables or without.
 There are copies of worlds only with the two tables of worlds
 (`server/src/gameworld.rs`), and monsters in them only with the first three of
 the first table as well.
+
+With the tables of the triggers the next monsters of a copy come and its doors open when those
+before them are dead (`server/src/features/monster/trigger.rs`). Without them most of its monsters
+never come, and its doors stay shut.
 
 With the drop tables, monsters drop items as the original's do
 (`server/src/features/loot/roll.rs`), equipment with white values, blue values
@@ -157,6 +175,12 @@ source:
 - `refgameworldbindgameworldgroup.tsv`: 22 rows, one for each world of the
   Forgotten World, all in group 1. `groupworld_config_forclient.txt` knows
   that group alone, with the text and the picture of the Forgotten World.
+- The tables of the triggers: 468 triggers in 130 categories of 29 worlds, each with one event, and
+  with 470 conditions, 2,219 actions and 3,742 values of theirs in all, of 32 kinds. In the 22
+  worlds of the Forgotten World each of the 320 triggers that wait for a hive names one of the
+  same world, each nest that they wake is there and sleeps, each of their 18 texts is in
+  `textuisystem.txt`, and each of their doors is in `eventzonedata.txt`. Played through by the
+  rows, every trigger of each world goes off, and in the end no nest sleeps.
 - `reftactics.tsv`: 1,533 rows. The 15 tactics that OpenVSRO (e404152d5) knows
   by number as those of summoning monsters all belong to monsters of rarity 3
   (unique) or 8 in `characterdata`. It knows 33, 63 and 113 by number too:

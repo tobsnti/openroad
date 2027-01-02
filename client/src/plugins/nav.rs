@@ -14,5 +14,5 @@ pub use index::NavObjectGrid;
 pub use location::{NavLocation, NavStep};
 #[cfg(test)]
 pub(crate) use raycast::tests::{add_deck, spawn_flat_terrain};
-pub use raycast::{NavMeshRaycast, ObjectNavMesh};
+pub use raycast::{NavMeshRaycast, ObjectNavMesh, ShutPlace};
 pub(crate) use sro_nav::OBJECT_BLOCK_Y_BAND;

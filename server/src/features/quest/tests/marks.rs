@@ -13,10 +13,10 @@ use super::{hero, hero_among, kill, refdata, with_givers, HUNTRESS, MERCHANT, SO
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{self, character, npc, send, steps, wire};
 use crate::outfit::SUIT_SLOT;
-use crate::quests::tests::{given_round, given_to};
+use crate::quests::tests::{given_refill, given_round, given_to};
 use crate::refdata::RefData;
 use crate::sight;
-use crate::store::Item;
+use crate::store::{Item, BAG_START};
 use crate::world::{SessionId, World};
 
 const COMPLETE: Option<u8> = Some(QUEST_MARK_COMPLETE);
@@ -160,6 +160,27 @@ fn a_mark_follows_its_quest() {
     };
     send(&mut client.world, client.session, claim);
     assert_eq!(client.marks(), [None, NEW, HARD]);
+}
+
+/// The merchant has the same mark as with a quest while he can have more of what he paid.
+#[test]
+fn who_has_more_of_what_it_paid_is_marked() {
+    let mut client = Client::of(with_givers(given_refill("-")), 5);
+    assert_eq!(client.marks()[2], None);
+    client.talks(SOLDIER, 3);
+    assert_eq!(client.marks()[2], HARD);
+    client.talks(MERCHANT, 3);
+    assert_eq!(client.marks()[2], OPEN);
+
+    let hero = &mut client.world.player_mut(client.uid).unwrap().character;
+    hero.bag = vec![Item::new(BAG_START, 3955, 7)];
+    client.talks(MERCHANT, 1);
+    let claim = QuestRewardRequest {
+        quest: 48,
+        chosen: vec![],
+    };
+    send(&mut client.world, client.session, claim);
+    assert_eq!(client.marks()[2], HARD);
 }
 
 /// The trader and the merchant have a quest of their own, which the hero is too weak for.

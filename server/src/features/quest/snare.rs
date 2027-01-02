@@ -129,7 +129,7 @@ fn spring(world: &mut World, uid: u32, object: &SkillObject, monster: u32) {
         world.remove_skill_object(uid);
         return hold(world, monster, world.steps() + steps(stands));
     }
-    let caught = tools::sprung(world, object.caster, object.skill);
+    let caught = tools::sprung(world, object.caster, object.skill, monster);
     if caught {
         // The client shows what the skill of the snare does, so this comes before that is gone.
         let caught = MonsterCaught {

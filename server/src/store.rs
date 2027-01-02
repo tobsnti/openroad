@@ -241,6 +241,12 @@ impl Character {
     }
 
     /// Whatever it wears and carries.
+    pub(crate) fn items(&self) -> impl Iterator<Item = &Item> {
+        let worn = self.equipment.iter().chain(&self.avatar);
+        worn.chain(&self.bag)
+    }
+
+    /// [`Character::items`]
     pub(crate) fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
         let worn = self.equipment.iter_mut().chain(&mut self.avatar);
         worn.chain(&mut self.bag)

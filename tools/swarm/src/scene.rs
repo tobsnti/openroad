@@ -8,7 +8,8 @@
 //! second one laughs", for scenes in which everybody stands where the world file
 //! put it (`face_step` turns it to the centre by one step). A **fight** (`fight.rs`)
 //! and an **ablauf** (`ablauf.rs`) can stand beside them, and so can **jobs**
-//! (`jobs.rs`), **skills** (`skills.rs`) and **shops** (`shops.rs`).
+//! (`jobs.rs`), **skills** (`skills.rs`), **shops** (`shops.rs`) and a **siege**
+//! (`sieges.rs`).
 //! `bot.rs` only carries an action out.
 
 use std::time::Duration;
@@ -19,6 +20,7 @@ use crate::ablauf::{self, Role};
 use crate::fight::Rules;
 use crate::jobs;
 use crate::shops;
+use crate::sieges;
 use crate::skills;
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +62,8 @@ pub struct Scene {
     pub ablauf: Vec<Role>,
     /// Bots with a job (`jobs.rs`).
     pub jobs: Option<jobs::Rules>,
+    /// Bots that take a fortress (`sieges.rs`): what the steps `siege` of the ablauf go by.
+    pub siege: Option<sieges::Rules>,
     /// Bots that cast every skill (`skills.rs`).
     pub skills: Option<skills::Rules>,
     /// Bots that go shopping (`shops.rs`).
@@ -186,6 +190,8 @@ impl Scene {
         }
         scene.fight.as_ref().map_or(Ok(()), Rules::check)?;
         scene.jobs.as_ref().map_or(Ok(()), jobs::Rules::check)?;
+        let siege = scene.siege.as_ref();
+        siege.map_or(Ok(()), sieges::Rules::check)?;
         let skills = scene.skills.as_ref();
         skills.map_or(Ok(()), skills::Rules::check)?;
         ablauf::check(&scene.ablauf)?;

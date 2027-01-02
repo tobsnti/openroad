@@ -3,8 +3,9 @@
 //!
 //! A session starts in [`Phase::Title`]. With a good ticket it waits in
 //! [`Phase::Loading`] until the store has read the account, and reaches
-//! [`Phase::Lobby`]. A ticket is good for one login, under the account name the
-//! gateway checked the password of; a refused login closes the session.
+//! [`Phase::Lobby`]. A ticket is good for one login, for a short time
+//! ([`crate::ticket`]) and under the account name the gateway checked the
+//! password of; a refused login closes the session.
 
 use packets::agent::prelude::*;
 use packets::global::{KeepAlive, ModuleIdentification};
@@ -47,10 +48,13 @@ const ALREADY_CONNECTED: u8 = 3;
 /// 0x6103. A good ticket has the account loaded, and the answer follows then:
 /// what the account's last session changed is written before it is read. An
 /// account is in the world once, so while it is there no other session gets
-/// in, whatever tickets the gateway gave out before.
+/// in, whatever tickets the gateway gave out before. Nor does an account that
+/// was barred since.
 fn login(world: &mut World, session: SessionId, request: AgentLoginRequest) -> Result<(), Reason> {
     let ticket = world.take_ticket(request.token);
     let refused = match ticket.filter(|ticket| ticket.username == request.username) {
+        // Its client hears why from the gateway, when it logs in again.
+        Some(ticket) if world.login_barred(ticket.account).is_some() => BAD_TICKET,
         Some(ticket) if !world.connected(ticket.account) => {
             world.load(session, ticket.account, welcome);
             return Ok(());

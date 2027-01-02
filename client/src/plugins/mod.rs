@@ -41,6 +41,7 @@ pub mod print_screen;
 pub mod screenshot;
 pub mod settings;
 pub mod shadow_circle;
+pub mod sharp_pictures;
 pub mod siege_sides;
 pub mod skills;
 pub mod skybox;

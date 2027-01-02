@@ -870,6 +870,12 @@ dead, or when the character still lives when the time is up. Whoever dies there 
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
 
+Such a trial can be for a party (`party.rs`, `server/data/quest_parties.tsv`). Its leader uses a key at
+a place and goes there at once, and the clients of the others near it ask whether they come along
+(0x3080, kind 7). The foe and the characters speak before they fight. When the foe is dead, all who are
+there have passed, and the copy closes a minute later. Who leaves the party has to go after five
+seconds.
+
 For some trials the NPC hands over snares. Who steps into one there is not caught: it stands still
 for a while (`stands` in `quest_trials.tsv`), and the snare is gone.
 
@@ -902,6 +908,11 @@ where the character stood until one of these steps into it that fights nobody el
 gives a piece, something else or nothing, and the monster is gone if it gave something (0x330F).
 The snare is gone in any case, and also when its time is up or the character is too far from it. It
 cannot lie in the reach of another one or near a monster.
+
+A tool can also get the character another one (`Goal::first`): the scissors of the witch cut a golden
+apple, and that calls the monster with the piece. At each place a tool can be for something else, it
+can need other things that are gone then, too, and a monster that it called can have a piece for
+everybody in the party who is near.
 
 Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
 traps, and the character throws one at the monster that it has selected. The trap is gone then,
@@ -1117,6 +1128,19 @@ these functions through `travel/api.rs`:
 When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
+What goes on in a copy is in the user's data too: when the monsters before a door are dead, it
+opens and the next ones wake. `server/src/trigger.rs` reads these triggers, and
+`server/src/features/monster/trigger.rs` counts the dead of each copy and does what follows. A
+kind of event, condition or action that the server does not know yet gets a variant in
+`server/src/trigger.rs`; until then a trigger that waits for it is left out. The world that all
+share has triggers as well: an ordinary monster that dies there may bring a pillar, whose helpers
+drop the Dimension Holes.
+
+The doors of a world stand in each copy of it on their own, shut at first (`server/src/door.rs`),
+but open if the user's data lacks the tables of the triggers, as nothing would ever open them.
+`world.switch_door(layer, name, is_open)` opens or shuts the one with this name in
+`eventzonedata.txt`, both for those who walk there and for those who see it (0x351E).
 
 Who may go in is in the world's data too (`entry` and `lock` in `server/src/gameworld.rs`), and
 `server/src/features/travel/entry.rs` holds everybody to it. Who came into a copy of a world with a

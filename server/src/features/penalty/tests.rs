@@ -3,7 +3,9 @@
 use packets::agent::inventory::InventoryOperationRequest;
 
 use super::*;
-use crate::features::testing::{character, frames, on_store, opcodes, send, shard, wire};
+use crate::features::testing::{
+    character, empty_shard, frames, log_in, on_store, opcodes, send, shard, ticket, wire,
+};
 use crate::refdata::RefData;
 use crate::world::{NotAdmitted, SessionId};
 
@@ -136,6 +138,18 @@ fn who_may_not_log_in_is_thrown_out_and_kept_out_until_the_time_is_up() {
     let sentence = sentences.get_mut((ANN.0, Penalty::Login)).unwrap();
     sentence.ends = unix_now();
     assert_eq!(banned(&mut world), None);
+}
+
+/// The gateway gave Ann's client a ticket a moment before.
+#[test]
+fn a_ticket_is_no_way_around_a_ban() {
+    let ann = character("Ann", 969.0, 1419.0);
+    let mut world = empty_shard(RefData::default(), |_| {}, vec![ann]);
+    let ticket = ticket(&mut world, "Ann");
+    punish_ann(&mut world, Penalty::Login, 60);
+    let session = log_in(&mut world, ticket, "Ann");
+    assert_eq!(frames(&mut world, session), [(0xA103, vec![0x02, 0x01])]);
+    assert_eq!(world.phase(session), Some(Phase::Closed));
 }
 
 /// The end of a ban is a `SYSTEMTIME`, whose week begins with a Sunday.

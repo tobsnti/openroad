@@ -1,10 +1,10 @@
 //! The server on sockets: a client walks the gateway and enters the world over
 //! loopback, and a connection's limits hold.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::ops::Range;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -19,6 +19,7 @@ use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
 use server::grant_exp;
+use server::output::say;
 use server::persist::rows::{Change, Row, Table, Value};
 use server::persist::{PATIENCE, STORE_FAILED};
 use server::runtime::{
@@ -368,20 +369,38 @@ fn a_client_whose_socket_is_full_is_cut_off_after_the_idle_time() {
     });
 }
 
+/// Whom the server cut off, one after the other, and why.
+type Ends = Arc<Mutex<Vec<(Option<SocketAddr>, Why)>>>;
+
+/// An empty list of them, and the notice that fills it.
+fn ends() -> (Ends, impl Fn(Notice) + Send + Sync) {
+    let ends = Ends::default();
+    let heard = ends.clone();
+    let notice = move |notice: Notice| {
+        if let Notice::Ended { peer, why, .. } = notice {
+            heard.lock().unwrap().push((peer.address, why));
+        }
+    };
+    (ends, notice)
+}
+
 /// The gateway takes no request before the answer to the last one is out: a
 /// client that asks and asks and never reads leaves it waiting, for the idle
-/// time.
+/// time. Its requests are fewer than it may send at once, so the answers are
+/// long: 10 MB, more than the sockets hold.
 #[test]
 fn a_gateway_client_that_does_not_read_is_cut_off() {
-    let (server, _) = server(1, HANDSHAKE, Duration::from_millis(500));
-    let deaf = Wire::connect(server.gateway);
-    let mut socket = deaf.stream();
-    socket
-        .set_write_timeout(Some(Duration::from_millis(100)))
-        .unwrap();
-    let identify = || deaf.client.send(0x2001, b"\x09\x00SR_Client\x00", false);
-    while socket.write_all(&identify()).is_ok() {}
+    let mut config = config(1, HANDSHAKE, Duration::from_millis(500));
+    config.gateway.shard_name = "x".repeat(20_000);
+    let (ends, notice) = ends();
+    let (server, _) = started(config, notice);
+    let mut deaf = Wire::connect(server.gateway);
+    for _ in 0..500 {
+        deaf.send(0x6101, &[], false);
+    }
     until_a_place_is_free(server.gateway, || {});
+    let deaf = deaf.stream().local_addr().ok();
+    assert_eq!(ends.lock().unwrap()[0], (deaf, Why::Deadline));
 }
 
 /// Nobody waits for clients that do not read, although there is one more of them
@@ -532,18 +551,28 @@ fn the_world_steps_on_while_commands_keep_coming() {
     assert!(stepped >= STEPS_PER_SECOND, "{stepped} steps in 5 s");
 }
 
+/// A world that stood still makes up for one second and not for the others, or
+/// its players would see it race. Here it stands still for three.
+#[test]
+fn a_world_that_stood_still_makes_up_for_one_second() {
+    let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
+    let steps = || server.query(World::steps).expect("the world runs");
+    let (started, before) = (Instant::now(), steps());
+    server.query(|_| thread::sleep(Duration::from_secs(3)));
+    // Time enough for all the steps that it missed.
+    thread::sleep(Duration::from_secs(1));
+    let stepped = (steps() - before) as f64 / STEPS_PER_SECOND as f64;
+    let lost = started.elapsed().as_secs_f64() - stepped;
+    assert!((1.5..2.5).contains(&lost), "{lost} s are lost");
+}
+
 /// While the world stands still, one connection has as many frames waiting as
 /// it may, and another one more: that one is cut off at once, and the first
 /// goes on when the world does.
 #[test]
 fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
-    let ended = Arc::new(Mutex::new(Vec::new()));
-    let heard = ended.clone();
-    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, move |notice| {
-        if let Notice::Ended { peer, why, .. } = notice {
-            heard.lock().unwrap().push((peer.address, why));
-        }
-    });
+    let (ends, notice) = ends();
+    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, notice);
     let (mut full, mut flooding) = (Wire::connect(server.agent), Wire::connect(server.agent));
     identify(&mut full);
     identify(&mut flooding);
@@ -570,7 +599,36 @@ fn a_connection_with_too_many_frames_waiting_is_cut_off_and_no_other() {
     // An answer from behind the waiting frames: the world has taken them.
     server.query(|_| ());
     identify(&mut full);
-    assert_eq!(*ended.lock().unwrap(), [(flooder, Why::Flooded)]);
+    assert_eq!(*ends.lock().unwrap(), [(flooder, Why::Flooded)]);
+}
+
+/// On either listener a client may send some hundred frames at once, and is cut
+/// off when it goes on like that, although each of them was taken at once.
+#[test]
+fn a_client_that_sends_without_end_is_cut_off_and_no_other() {
+    let (ends, notice) = ends();
+    let (server, _) = noticed(10, HANDSHAKE, GATEWAY_IDLE, notice);
+    for listener in [server.gateway, server.agent] {
+        let (mut flooding, mut other) = (Wire::connect(listener), Wire::connect(listener));
+        let flooder = flooding.stream().local_addr().ok();
+        for _ in 0..5 {
+            for _ in 0..100 {
+                flooding.send(0x2002, &[], false);
+            }
+            // Its answer comes when all before it are taken.
+            identify(&mut flooding);
+        }
+        assert!(ends.lock().unwrap().is_empty());
+        let mut socket = flooding.stream();
+        for _ in 0..100 {
+            // The server may be gone before the last one.
+            let _ = socket.write_all(&flooding.client.send(0x2002, &[], false));
+        }
+        let _ = socket.read_to_end(&mut Vec::new());
+        identify(&mut other);
+        let ended = std::mem::take(&mut *ends.lock().unwrap());
+        assert_eq!(ended, [(flooder, Why::Flooded)]);
+    }
 }
 
 /// The server says why it let a connection go, with the seeds the client was
@@ -610,15 +668,20 @@ fn a_connection_ended_over_its_security_bytes_is_noticed_with_its_seeds() {
 /// Set for a child process, a test of this program run by another one.
 const CHILD: &str = "OPENROAD_TEST_CHILD";
 
-/// How the child process `test` ended, for which it has twenty seconds.
-fn end_of(test: &str) -> ExitStatus {
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--ignored"])
+/// The child process `test`, and where what it says to standard error goes.
+fn child(test: &str, says: Stdio) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--ignored", "--nocapture"])
         .env(CHILD, "1")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(says)
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+/// How the child process `test` ended, for which it has twenty seconds.
+fn end_of(test: &str) -> ExitStatus {
+    let mut child = child(test, Stdio::null());
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(20) {
         if let Some(status) = child.try_wait().unwrap() {
@@ -642,6 +705,9 @@ fn a_hundred_clients_run_on_the_threads_of_none() {
 fn the_server_with_a_hundred_clients() {
     if std::env::var_os(CHILD).is_some() {
         let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
+        // The first line of the log starts the thread that writes them all. One comes with the
+        // hundredth client, for its address may have no more.
+        say("a hundred clients come".to_owned());
         let before = threads();
         let connect = |_| {
             let mut client = Wire::connect(server.agent);
@@ -735,6 +801,36 @@ fn the_server_whose_store_hangs() {
         loop {
             server.act(move |world| grant_exp(world, hero, 1));
         }
+    }
+}
+
+/// How long the next server runs before its world hangs.
+const RUNS: Duration = Duration::from_secs(3);
+
+/// The watchdog says what a world hangs over, here something that was asked of it. It counts from
+/// the last step: a world that takes its steps is left alone.
+#[test]
+fn a_server_whose_world_hangs_says_so() {
+    let started = Instant::now();
+    let mut child = child("the_server_whose_world_hangs", Stdio::piped());
+    let said = BufReader::new(child.stderr.take().unwrap()).lines();
+    let line = said.map(Result::unwrap).find(|l| l.contains("no step"));
+    let after = started.elapsed();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let reported = "world: no step for 10 s, it was at a command; the server ends after 60 s";
+    assert_eq!(line.as_deref(), Some(reported));
+    assert!(after > RUNS + Duration::from_secs(9), "after {after:?}");
+}
+
+#[test]
+#[ignore = "a child process of a_server_whose_world_hangs_says_so"]
+fn the_server_whose_world_hangs() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
+        thread::sleep(RUNS);
+        thread::spawn(move || server.act(|_| hang()));
+        thread::sleep(Duration::from_secs(17));
     }
 }
 

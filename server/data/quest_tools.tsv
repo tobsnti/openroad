@@ -4,38 +4,64 @@
 # skill is for steps into it, and what comes of it shows then.
 #
 # line: the line of the journal that asks for the pieces.
-# item: the tool, and after a = how many the NPC hands over with the quest, if it is not one.
+# item: the tool, and after a = how many the NPC hands over with the quest, if it is not one, or 0 if
+#   the character gets it somewhere else.
+#   With a + before each, what else the character needs for it, one of each, which is gone then, too.
 # monsters: who drops the tool, with a + between them, or - if the NPC hands it over.
 # places: where it works, with a / between them: the region, the place there and how far from it the
 #   character may be, or - for anywhere. Where it works on monsters instead, one of which the character
-#   has to select: these, with a + between them, and how far from them it may be.
+#   has to select: these, with a + between them, and how far from them it may be. Where one of it turns
+#   into a piece when the character kills a monster, and it does nothing else: only these.
 # calls: the monsters that come up beside the character and drop the pieces, with a + between them and
 #   after a = how many of each, if it is not one. With - the character gets the piece at once.
-# piece: what the line asks for.
-# chance: how many of 100 times there is a piece.
+# piece: what the line asks for. Where the character needs another tool for that, which this one gets
+#   it, or the key of a trial (quest_parties.tsv), that one, and after a = how many of them it can have
+#   at most.
+# chance: how many of 100 times there is a piece, and after a - how many fewer for each level that the
+#   monster in a snare is above the character. Or all, if everybody in the party of the character who
+#   needs a piece has one as soon as the monster that the tool called is dead.
 # bad: what there is the other times, or - for nothing. After a = stands how many of 100 times, where
 #   there can be nothing at all, too.
 # seconds: how long the character works with the tool before that shows.
 # texts: what the player reads at another place or with another monster, with all the pieces, when there
 #   is nothing, without a free slot in the bag, and when there is the bad one, by the numbers of the
-#   texts as in quests.tsv, 0 for none. One more may follow, for when it gets the tool.
+#   texts as in quests.tsv, 0 for none. Three more may follow: for when it gets the tool, for when it
+#   gets a piece, and for when it uses the tool without the party that the quest asks for.
+# captive: what the piece is where it holds a monster alive, or - if it does not: how many minutes the
+#   character has to bring it to the NPC, and after a space the texts for ten minutes left, for five,
+#   for when the time is over and for when the character dies. A monster may follow after another
+#   space, one of which comes up beside the character every minute until then, outside of towns.
 # again: what the NPC says to give the tool once more to who has none left, as in quests.tsv, or - if
-#   it does not.
+#   it does not. Where it gives none (=0) it can say here where there are more.
 # full: what it says then without a free slot in the bag.
 # tomorrow: what it says to who got them today, or - if it hands them over at any time.
 #
-# quest	line	item	monsters	places	calls	piece	chance	bad	seconds	texts	again	full	tomorrow
-QNO_EU_ADVENTURER_1	1	ITEM_QNO_EU_ADVENTURER_1_01	MOB_AM_ARCHER_CLON	26714 986 20 340 420	MOB_QT_01_CRAB	ITEM_QNO_EU_ADVENTURER_1_02	50	-	0	8,9,0,0,0	-	-	-
-QNO_WC_WAREHOUSE_W_2	1	ITEM_QNO_WC_WAREHOUSE_W_2_01	MOB_WC_EARTHKING+MOB_WC_EARTHKING_CLON	-	-	ITEM_QNO_WC_WAREHOUSE_W_2_02	50	ITEM_QNO_WC_WAREHOUSE_W_2_03	0	0,0,0,0,0	-	-	-
-QNO_WC_WAREHOUSE_W_3	1	ITEM_QNO_WC_WAREHOUSE_W_2_01	MOB_WC_EARTHKING+MOB_WC_EARTHKING_CLON	-	-	ITEM_QNO_WC_WAREHOUSE_W_2_02	50	ITEM_QNO_WC_WAREHOUSE_W_2_03	0	0,0,0,0,0	-	-	-
-QNO_CA_WAREHOUSE_1	1	ITEM_QNO_CA_WAREHOUSE_1_02	MOB_QT_01_ARCHER_CLON	27237 1057 218 634 1000	-	ITEM_QNO_CA_WAREHOUSE_1_01	67	-	10	8,0,9,10,0	-	-	-
-QNO_CA_WAREHOUSE_3	1	ITEM_QNO_CA_WAREHOUSE_3_01	MOB_CA_HUNARCHER_CLON	26219 1525 152 1495 500	-	ITEM_QNO_CA_WAREHOUSE_3_02	50	-	10	10,0,8,11,0	-	-	-
-QNO_CA_TREASURE_5	1	ITEM_QNO_CA_TREASURE_5_01	-	26219 1525 152 1495 400	MOB_QT_01_ONG	ITEM_QNO_CA_TREASURE_5_02	100	-	0	17,0,0,0,0	5>6>7	8	-
-QNO_CH_HWAN_1_3_1	1	ITEM_QNO_CH_HWAN_1_3_02	-	23980 1218 230 706 100	MOB_QT_CH_TOMBSTONE_01	ITEM_QNO_CH_HWAN_1_3_03	100	-	0	10,0,0,0,0	-	-	-
-QNO_EU_HWAN_1_3_1	1	ITEM_QNO_CH_HWAN_1_3_02	-	23980 1218 230 706 100	MOB_QT_CH_TOMBSTONE_01	ITEM_QNO_CH_HWAN_1_3_03	100	-	0	10,0,0,0,0	-	-	-
-QNO_CH_HWAN_1_4_1	1	ITEM_QNO_CH_HWAN_1_4_04=100	-	-	-	ITEM_QNO_CH_HWAN_1_4_01	2	ITEM_QNO_CH_HWAN_1_4_02=28	0	0,0,9,11,14	4	SN_TALK_QNO_EU_EASTEU_14_1_10	5
-QNO_CH_HWAN_2_3	1	ITEM_QNO_CH_WHAN_2_3_01	MOB_RM_GOAT+MOB_RM_GOAT_CLON	MOB_CH_YEOHA+MOB_CH_YEOHA_CLON 300	-	ITEM_QNO_CH_WHAN_2_3_02	100	-	0	9,0,0,0,0,7	-	-	-
-QNO_CH_HWAN_2_4	1	ITEM_QNO_CH_WHAN_2_4_01	MOB_KK_ISHADE+MOB_KK_ISHADE_CLON	25954 1672 180 232 300	-	ITEM_QNO_CH_WHAN_2_4_02	11	-	10	9,0,10,0,0	-	-	-
-QNO_EU_HWAN_1_4_1	1	ITEM_QNO_CH_HWAN_1_4_04=100	-	-	-	ITEM_QNO_CH_HWAN_1_4_01	2	ITEM_QNO_CH_HWAN_1_4_02=28	0	0,0,9,11,14	4	11	5
-QNO_EU_HWAN_2_3	1	ITEM_QNO_CH_WHAN_2_3_01	MOB_RM_GOAT+MOB_RM_GOAT_CLON	MOB_CH_YEOHA+MOB_CH_YEOHA_CLON 300	-	ITEM_QNO_CH_WHAN_2_3_02	100	-	0	9,0,0,0,0,7	-	-	-
-QNO_EU_HWAN_2_4	1	ITEM_QNO_CH_WHAN_2_4_01	MOB_KK_ISHADE+MOB_KK_ISHADE_CLON	25954 1672 180 232 300	-	ITEM_QNO_CH_WHAN_2_4_02	11	-	10	9,0,10,0,0	-	-	-
+# quest	line	item	monsters	places	calls	piece	chance	bad	seconds	texts	captive	again	full	tomorrow
+QNO_EU_ADVENTURER_1	1	ITEM_QNO_EU_ADVENTURER_1_01	MOB_AM_ARCHER_CLON	26714 986 20 340 420	MOB_QT_01_CRAB	ITEM_QNO_EU_ADVENTURER_1_02	50	-	0	8,9,0,0,0	-	-	-	-
+QNO_WC_WAREHOUSE_W_2	1	ITEM_QNO_WC_WAREHOUSE_W_2_01	MOB_WC_EARTHKING+MOB_WC_EARTHKING_CLON	-	-	ITEM_QNO_WC_WAREHOUSE_W_2_02	50	ITEM_QNO_WC_WAREHOUSE_W_2_03	0	0,0,0,0,0	-	-	-	-
+QNO_WC_WAREHOUSE_W_3	1	ITEM_QNO_WC_WAREHOUSE_W_2_01	MOB_WC_EARTHKING+MOB_WC_EARTHKING_CLON	-	-	ITEM_QNO_WC_WAREHOUSE_W_2_02	50	ITEM_QNO_WC_WAREHOUSE_W_2_03	0	0,0,0,0,0	-	-	-	-
+QNO_CA_WAREHOUSE_1	1	ITEM_QNO_CA_WAREHOUSE_1_02	MOB_QT_01_ARCHER_CLON	27237 1057 218 634 1000	-	ITEM_QNO_CA_WAREHOUSE_1_01	67	-	10	8,0,9,10,0	-	-	-	-
+QNO_CA_WAREHOUSE_3	1	ITEM_QNO_CA_WAREHOUSE_3_01	MOB_CA_HUNARCHER_CLON	26219 1525 152 1495 500	-	ITEM_QNO_CA_WAREHOUSE_3_02	50	-	10	10,0,8,11,0	-	-	-	-
+QNO_CA_TREASURE_5	1	ITEM_QNO_CA_TREASURE_5_01	-	26219 1525 152 1495 400	MOB_QT_01_ONG	ITEM_QNO_CA_TREASURE_5_02	100	-	0	17,0,0,0,0	-	5>6>7	8	-
+QNO_CH_HWAN_1_3_1	1	ITEM_QNO_CH_HWAN_1_3_02	-	23980 1218 230 706 100	MOB_QT_CH_TOMBSTONE_01	ITEM_QNO_CH_HWAN_1_3_03	100	-	0	10,0,0,0,0	-	-	-	-
+QNO_EU_HWAN_1_3_1	1	ITEM_QNO_CH_HWAN_1_3_02	-	23980 1218 230 706 100	MOB_QT_CH_TOMBSTONE_01	ITEM_QNO_CH_HWAN_1_3_03	100	-	0	10,0,0,0,0	-	-	-	-
+QNO_CH_HWAN_1_4_1	1	ITEM_QNO_CH_HWAN_1_4_04=100	-	-	-	ITEM_QNO_CH_HWAN_1_4_01	2	ITEM_QNO_CH_HWAN_1_4_02=28	0	0,0,9,11,14	-	4	SN_TALK_QNO_EU_EASTEU_14_1_10	5
+QNO_CH_HWAN_2_3	1	ITEM_QNO_CH_WHAN_2_3_01	MOB_RM_GOAT+MOB_RM_GOAT_CLON	MOB_CH_YEOHA+MOB_CH_YEOHA_CLON 300	-	ITEM_QNO_CH_WHAN_2_3_02	100	-	0	9,0,0,0,0,7	-	-	-	-
+QNO_CH_HWAN_2_4	1	ITEM_QNO_CH_WHAN_2_4_01	MOB_KK_ISHADE+MOB_KK_ISHADE_CLON	25954 1672 180 232 300	-	ITEM_QNO_CH_WHAN_2_4_02	11	-	10	9,0,10,0,0	-	-	-	-
+QNO_EU_HWAN_1_4_1	1	ITEM_QNO_CH_HWAN_1_4_04=100	-	-	-	ITEM_QNO_CH_HWAN_1_4_01	2	ITEM_QNO_CH_HWAN_1_4_02=28	0	0,0,9,11,14	-	4	11	5
+QNO_EU_HWAN_2_3	1	ITEM_QNO_CH_WHAN_2_3_01	MOB_RM_GOAT+MOB_RM_GOAT_CLON	MOB_CH_YEOHA+MOB_CH_YEOHA_CLON 300	-	ITEM_QNO_CH_WHAN_2_3_02	100	-	0	9,0,0,0,0,7	-	-	-	-
+QNO_EU_HWAN_2_4	1	ITEM_QNO_CH_WHAN_2_4_01	MOB_KK_ISHADE+MOB_KK_ISHADE_CLON	25954 1672 180 232 300	-	ITEM_QNO_CH_WHAN_2_4_02	11	-	10	9,0,10,0,0	-	-	-	-
+QNO_EU_EASTEU_14_1	1	ITEM_QNO_EU_EASTEU_14_02=5	-	-	-	ITEM_QNO_EU_EASTEU_14_1_02	50-3	-	0	0,18,20,10,0	20 16,17,15,11	5>12>13	6	14
+QNO_EU_GENERAL_1	1	ITEM_QNO_EU_GENERAL_1_01=5	-	-	-	ITEM_QNO_EU_GENERAL_1_02	50-3	-	0	0,17,19,12,0	20 15,16,14,13	5	9	8
+QNO_EU_GENERAL_2	1	ITEM_QNO_EU_GENERAL_2_01	MOB_AM_ROGUE=champion	25690 773 124 110 700	MOB_QT_01_ROGUE+MOB_QT_01_ROGUE_CLON=4	ITEM_QNO_EU_GENERAL_2_03	100	-	0	9,0,0,0,0,7,0,8	-	-	-	-
+QNO_EU_IVY_1	1	ITEM_QNO_EU_IVY_2_01=0	-	-	-	ITEM_QNO_EU_IVY_1_01	50-3	-	0	0,13,17,8,0,0,7	30 11,12,10,10 MOB_QT_02_PUNISHER_CLON	-	-	-
+QNO_CA_GORIA_6	1	ITEM_QNO_CA_GORIA_6_01=5	-	-	-	ITEM_QNO_CA_GORIA_6_02	50-3	-	0	0,18,20,13,0	20 16,17,15,14	5>6>7	9	8
+QNO_EU_EASTEU_1	2	ITEM_QNO_EU_EASTEU_3_02=0	-	27211 249 24 759 200	-	ITEM_QNO_EU_EASTEU_1_02	50	-	10	9,11,12,10,0	-	4	-	-
+QNO_EU_IVY_2	1	ITEM_QNO_EU_IVY_2_03	MOB_AM_SOLDIER	25950 253 85 449 600	-	ITEM_QNO_EU_IVY_2_02	50	-	10	9,0,10,15,0	-	-	-	-
+QNO_CA_GORIA_2	1	ITEM_QNO_CA_GORIA_2_01=70	-	MOB_CA_GOLEM_CLON	-	ITEM_QNO_CA_GORIA_2_02	100	-	0	0,0,0,8,0	-	-	-	-
+QNO_EU_EASTEU_19	1	ITEM_QNO_EU_EASTEU_19_03=30	-	25420 126 -41 1863 400	-	ITEM_QNO_EU_EASTEU_19_01=20	100	-	10	12,0,0,11,0	-	7>8>9	14	10
+QNO_EU_EASTEU_19	1	ITEM_QNO_EU_EASTEU_19_01=0	-	25420 126 -41 1863 400	MOB_QT_01_LADON	ITEM_QNO_EU_EASTEU_19_02	50	-	0	13,0,0,0,0	-	-	-	-
+QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_01=5	-	27237 1057 218 634 1000	MOB_QT_01_PUNISHER	ITEM_QNO_EU_IVY_3_04=1	all	-	0	25,0,0,0,0,0,0,26	-	16>17>18	5	19
+QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_01=0	-	25954 1661 180 210 700	MOB_QT_03_PUNISHER_CLON	ITEM_QNO_EU_IVY_3_03=1	all	-	0	25,0,0,0,0,0,0,26	-	-	-	-
+QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_01=0	-	25187 646 182 204 600	MOB_QT_01_SOLDIER_CLON	ITEM_QNO_EU_IVY_3_02=1	all	-	0	25,0,0,0,0,0,0,26	-	-	-	-
+QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_05+ITEM_QNO_EU_IVY_3_02+ITEM_QNO_EU_IVY_3_03+ITEM_QNO_EU_IVY_3_04	MOB_AM_PUNISHER	-	-	ITEM_QNO_EU_IVY_3_06=1	100	-	0	0,0,0,0,0	-	-	-	-

@@ -406,6 +406,10 @@ impl Bot {
             let fights = self.fighter.as_mut().is_some_and(|f| f.meets(now, foes));
             out = worker.act(now, signal, fights);
         }
+        let foes = self.ablauf.as_ref().and_then(Runner::foes);
+        if let Some((foes, fighter)) = foes.zip(self.fighter.as_mut()) {
+            fighter.meets(now, foes);
+        }
         if let Some(fighter) = self.fighter.as_mut().filter(|_| out.is_empty()) {
             out = fighter.act(now, signal);
         }

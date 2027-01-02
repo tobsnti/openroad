@@ -19,23 +19,20 @@ mod wearing;
 
 use crate::blue;
 use crate::boosts::Boosts;
+use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::sets;
-use crate::world::World;
+use crate::store::Character;
 
 pub(crate) fn register(r: &mut Registrar) {
     costume::register(r);
     hammer::register(r);
     moving::register(r);
     use_item::register(r);
-    r.boosts(of_what_is_worn);
+    r.lasting_boosts(of_what_is_worn);
 }
 
-fn of_what_is_worn(world: &World, uid: u32) -> Boosts {
-    let Some(player) = world.player(uid) else {
-        return Boosts::default();
-    };
-    let (c, refdata) = (&player.character, world.refdata());
+fn of_what_is_worn(c: &Character, refdata: &RefData) -> Boosts {
     let blue = [&c.equipment, &c.avatar].map(|items| blue::boosts(items, refdata));
     let sets = sets::boosts(&c.equipment, refdata);
     blue.into_iter().chain([sets]).sum()

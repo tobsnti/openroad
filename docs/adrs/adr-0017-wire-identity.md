@@ -63,13 +63,13 @@ allocation of that size.
 
 ## Amendment (2027-01-01): what was built
 
-The table, the two types for the direction, the limits of the lists and the strict decoding are
-there as decided ([`identity.rs`](../../packets/src/identity.rs)). A massive packet may have 1 MiB
-([`stream.rs`](../../sro_net/src/stream.rs)). These parts came out differently:
+The table, the two types for the direction, the limits of the lists, the strict decoding
+([`identity.rs`](../../packets/src/identity.rs)) and the rate budget
+([`budget.rs`](../../server/src/budget.rs)) are there as decided. Each rate class has a budget of its
+own, and a client that sends more is cut off. It is not slowed down, because then it would go on, and
+nobody would hear of it. A massive packet may have 1 MiB ([`stream.rs`](../../sro_net/src/stream.rs)).
+These parts came out differently:
 
-- **Nothing reads the rate class yet** (decisions 1 and 4). What protects the server is the number
-  of frames of one connection that may wait for the world (`INBOUND` in
-  [`runtime.rs`](../../server/src/runtime.rs)). The chat counts its lines by itself.
 - **There are two formats of a recording** (decision 6). The client writes a file for each opcode,
   and the server one for each session, with both directions in their order
   ([what runs when](../architecture/03-runtime.md)).
