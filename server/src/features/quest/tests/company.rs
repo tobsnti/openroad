@@ -60,10 +60,12 @@ fn copy() -> Layer {
     Layer::copy(36, 1)
 }
 
-/// Where the character of `session` is.
+/// Where the character of `session` is, or where its client still loads the place.
 fn layer(world: &World, session: SessionId) -> Layer {
-    let uid = world.uid(session).unwrap();
-    world.player(uid).unwrap().character.position.layer
+    let its = |uid: &u32| world.player(*uid).unwrap().session == session;
+    let mut both = [copy(), Layer::SHARED].into_iter();
+    both.find(|layer| world.characters_in(*layer).iter().any(its))
+        .unwrap()
 }
 
 fn wolf(world: &World) -> u32 {
