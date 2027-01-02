@@ -312,6 +312,13 @@ impl Sieges {
         known.players = players;
     }
 
+    /// Whether the fortress was taken so long ago that every bot is done with the war.
+    pub fn is_over(&self, now: Instant) -> bool {
+        let known = self.known();
+        let taken = known.taken.as_ref();
+        taken.is_some_and(|(when, _)| now > *when + OUSTED + 2 * LOOKS)
+    }
+
     /// What the server told one bot about the fortress.
     fn hears(&self, now: Instant, update: SiegeUpdate) {
         let Some(rules) = &self.rules else {
@@ -1367,8 +1374,11 @@ mod tests {
         hears(&mut bot, now, taken.clone());
         hears(&mut bot, now, SiegeUpdate::WarBegins);
         assert!(!board.siege.print(&board));
+        assert!(!board.siege.is_over(now + SHUT));
         hears(&mut bot, now, taken);
         assert!(board.siege.print(&board));
+        assert!(!board.siege.is_over(now + OUSTED));
+        assert!(board.siege.is_over(now + 2 * OUSTED));
 
         let [before, behind] = [0, 1].map(|side| HashMap::from([(1, gate.spots()[side])]));
         board.siege.moves(before.clone());
