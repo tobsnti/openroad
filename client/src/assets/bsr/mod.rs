@@ -24,7 +24,7 @@ mod probes {
     /// mobile port carries a per-material `_MetalColor`;
     /// our TFACTOR is a constant because the
     /// sampled ModData floats never deviated from 0.5 — this measures the
-    /// whole corpus instead of a sample.) `envmap_mod_alpha_test` validates
+    /// whole corpus instead of a sample.) `envmap_mod` validates
     /// Float0 and then discards it; this dumps the distribution of Float0
     /// and the payload dwords at +8..+36, grouped by resource path prefix.
     /// Run:
@@ -88,7 +88,7 @@ mod probes {
                     .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
             };
 
-            // Same validated scan as `envmap_mod_alpha_test`, but collecting
+            // Same validated scan as `envmap_mod`, but collecting
             // every hit's payload instead of returning the alpha-test bit of
             // the first one.
             let set_headers = scan_mod_set_headers(region);

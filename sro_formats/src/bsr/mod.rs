@@ -159,6 +159,7 @@ pub struct ParsedBsr {
     pub attach_info: Option<ResAttachInfo>,
     /// See `SroResource::alpha_is_sheen` in the client (`client/src/assets/bsr/resource.rs`).
     pub alpha_is_sheen: bool,
+    pub sheen_mtrl: Option<u32>,
     pub sheen_alpha_test: bool,
     /// TexAni UV scroll entries (waterfalls, canal water).
     pub texani_mods: Vec<RawTexAniMod>,
@@ -312,7 +313,7 @@ pub fn parse_bsr(data: &[u8]) -> Result<ParsedBsr, BsrLoaderError> {
 
     let attach_info =
         parse_attach_info(data, mesh_paths.len(), attach_form_is_item(object_info.typ));
-    let envmap = envmap_mod_alpha_test(data, header.mod_palette_offset as usize);
+    let envmap = envmap_mod(data, header.mod_palette_offset as usize);
     let texani_mods = parse_texani_mods(data, header.mod_palette_offset as usize);
     let material_mods = parse_material_mods(data, header.mod_palette_offset as usize);
     let second_textures = parse_second_textures(data, header.mod_palette_offset as usize);
@@ -332,7 +333,8 @@ pub fn parse_bsr(data: &[u8]) -> Result<ParsedBsr, BsrLoaderError> {
         primitive_animation_group,
         attach_info,
         alpha_is_sheen: envmap.is_some(),
-        sheen_alpha_test: envmap.unwrap_or(false),
+        sheen_mtrl: envmap.and_then(|(material, _)| material),
+        sheen_alpha_test: envmap.is_some_and(|(_, alpha_test)| alpha_test),
         texani_mods,
         material_mods,
         second_textures,
@@ -439,7 +441,9 @@ pub const MOD_DATA_ENVMAP: u32 = 0x0004_0000;
 /// of the payload carries no usable per-resource strength: only the
 /// flags dword and one blend-alpha-like byte vary (uniform sheen params
 /// suffice).
-pub fn envmap_mod_alpha_test(data: &[u8], mod_palette_offset: usize) -> Option<bool> {
+///
+/// Gives the one material the entry names (`None` = all) and its alpha-test flag.
+pub fn envmap_mod(data: &[u8], mod_palette_offset: usize) -> Option<(Option<u32>, bool)> {
     let region = data.get(mod_palette_offset..)?;
     let read_u32 = |pos: usize| -> Option<u32> {
         region
@@ -481,7 +485,7 @@ pub fn envmap_mod_alpha_test(data: &[u8], mod_palette_offset: usize) -> Option<b
         // later header fields are validated when present (real files may
         // truncate at the tail, see envmap_truncated_flags_default_off)
         while pos + 8 <= end {
-            let flags = (|| {
+            let entry = (|| {
                 if read_u32(pos)? != MOD_DATA_ENVMAP {
                     return None;
                 }
@@ -499,10 +503,11 @@ pub fn envmap_mod_alpha_test(data: &[u8], mod_palette_offset: usize) -> Option<b
                 {
                     return None;
                 }
-                Some(read_u32(pos + 24).unwrap_or(0))
+                let material = read_u32(pos + 16).filter(|&v| v != u32::MAX);
+                Some((material, read_u32(pos + 24).unwrap_or(0) & 0x2 != 0))
             })();
-            if let Some(flags) = flags {
-                return Some(flags & 0x2 != 0);
+            if entry.is_some() {
+                return entry;
             }
             pos += 1;
         }
@@ -658,7 +663,7 @@ pub fn scan_mod_set_headers(region: &[u8]) -> Vec<(usize, u32, u32, String)> {
 
 /// Scans the mod palette for particle effect entries.
 ///
-/// Like [`envmap_mod_alpha_test`]/[`parse_attach_info`] this does not walk the
+/// Like [`envmap_mod`]/[`parse_attach_info`] this does not walk the
 /// palette (entry sizes are unreliable); it finds `.efp` path strings and
 /// validates the entry layout around them, verified against ALL 5853
 /// Particle entries in Data.pk2 res/ (2026-07-12 census):
@@ -987,7 +992,7 @@ pub fn parse_dyvertex_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawDyV
 /// `i32 mtrlIdx (-1 = all) | i32 0 | i32 0 | u32 0 (4 flag bytes) |`
 /// `u32 0 | u32[4] (1,1|10,1,1) | f32[16] row-major D3D texture transform`.
 /// The ~30 constrained header bytes plus 16 bounded floats make loose-scan
-/// false positives implausible (same rationale as [`envmap_mod_alpha_test`]);
+/// false positives implausible (same rationale as [`envmap_mod`]);
 /// MultiTex (`0x0001 0001`) never matches the exact tag compare.
 pub fn parse_texani_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawTexAniMod> {
     let Some(region) = data.get(mod_palette_offset..) else {
@@ -1088,14 +1093,17 @@ pub struct RawSecondTexture {
     pub mtrl_idx: i32,
     /// Relative to Data.pk2, as stored (backslashes).
     pub path: String,
-    /// How much of the lit first texture's colour it covers, from 0 to 1; `None` = as much as
-    /// its own alpha says. The alpha stays that of the first [F OpenVSRO, e404152d5].
+    /// How much of the lit lower texture's colour the upper one covers, from 0 to 1; `None` = as
+    /// much as its own alpha says. The alpha stays that of the lower [F OpenVSRO, e404152d5].
     pub weight: Option<f32>,
+    /// MultiTexRev: it lies under the material's own texture instead.
+    pub under: bool,
     /// Owning mod set, see [`RawMaterialMod::set`].
     pub set: Option<(u32, u32, String)>,
 }
 
 const MOD_DATA_MULTITEX: u32 = 0x0001_0001;
+const MOD_DATA_MULTITEX_REV: u32 = 0x0001_0002;
 
 /// Scans the mod palette for second textures:
 ///
@@ -1113,14 +1121,15 @@ pub fn parse_second_textures(data: &[u8], mod_palette_offset: usize) -> Vec<RawS
     };
     let set_headers = scan_mod_set_headers(region);
     let entry = |pos: usize| -> Option<RawSecondTexture> {
+        let under = match read_u32(pos)? {
+            MOD_DATA_MULTITEX => false,
+            MOD_DATA_MULTITEX_REV => true,
+            _ => return None,
+        };
         let float0 = read_u32(pos + 4).map(f32::from_bits)?;
         let mtrl_idx = read_u32(pos + 16)? as i32;
         let empty = region.get(pos + 20..pos + 32)?.iter().all(|&b| b == 0);
-        if read_u32(pos)? != MOD_DATA_MULTITEX
-            || !(0.0..=1.0).contains(&float0)
-            || !(-1..=63).contains(&mtrl_idx)
-            || !empty
-        {
+        if !(0.0..=1.0).contains(&float0) || !(-1..=63).contains(&mtrl_idx) || !empty {
             return None;
         }
         let covers_by = read_u32(pos + 32)?;
@@ -1139,6 +1148,7 @@ pub fn parse_second_textures(data: &[u8], mod_palette_offset: usize) -> Vec<RawS
             mtrl_idx,
             path: path.to_owned(),
             weight,
+            under,
             set: owner.map(|(_, typ, anim_type, name)| (*typ, *anim_type, name.clone())),
         })
     };
@@ -1912,6 +1922,11 @@ mod test {
         assert_eq!(found[0].path, "etc\\glow.ddj");
         assert_eq!(found[0].weight, Some(114.0 / 255.0));
         assert_eq!(found[1].weight, None);
+        assert!(!found[1].under);
+        // MultiTexRev is the same entry with the other tag
+        let mut data = entry(1, "etc\\fire.ddj");
+        data[0] = 2;
+        assert!(parse_second_textures(&data, 0)[0].under);
         // cut off in the middle of the path
         assert!(parse_second_textures(&entry(1, "etc\\foam.ddj")[..45], 0).is_empty());
     }
@@ -1947,9 +1962,13 @@ mod test {
         ]
         .into();
 
-        assert_eq!(envmap_mod_alpha_test(&data, 0), Some(false));
+        assert_eq!(envmap_mod(&data, 0), Some((None, false)));
         // offset beyond the tag must not match
-        assert_eq!(envmap_mod_alpha_test(&data, 32), None);
+        assert_eq!(envmap_mod(&data, 32), None);
+        // the same entry for the third material alone
+        let mut data = data;
+        data[43..47].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(envmap_mod(&data, 0), Some((Some(2), false)));
     }
 
     #[test]
@@ -1967,7 +1986,7 @@ mod test {
         ]
         .into();
 
-        assert_eq!(envmap_mod_alpha_test(&data, 0), Some(true));
+        assert_eq!(envmap_mod(&data, 0), Some((None, true)));
     }
 
     #[test]
@@ -1996,7 +2015,7 @@ mod test {
             0x03, 0x00, 0x00, 0x00, // flags dword (+24): alpha test on
         ]);
 
-        assert_eq!(envmap_mod_alpha_test(&data, 0), Some(true));
+        assert_eq!(envmap_mod(&data, 0), Some((None, true)));
     }
 
     #[test]
@@ -2012,7 +2031,7 @@ mod test {
         ]
         .into();
 
-        assert_eq!(envmap_mod_alpha_test(&data, 0), Some(false));
+        assert_eq!(envmap_mod(&data, 0), Some((None, false)));
     }
 
     #[test]
@@ -2030,7 +2049,7 @@ mod test {
         ]
         .into();
 
-        assert_eq!(envmap_mod_alpha_test(&data, 0), None);
+        assert_eq!(envmap_mod(&data, 0), None);
     }
 
     #[test]
@@ -2043,8 +2062,8 @@ mod test {
         ]
         .into();
 
-        assert_eq!(envmap_mod_alpha_test(&data, 0), None);
-        assert_eq!(envmap_mod_alpha_test(&data, 999), None);
+        assert_eq!(envmap_mod(&data, 0), None);
+        assert_eq!(envmap_mod(&data, 999), None);
     }
 
     /// #274: the walk graph is `count, length, points`. Reading the points

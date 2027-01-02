@@ -20,10 +20,10 @@ use bevy::math::{Mat4, Vec2, Vec3};
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 
 use crate::assets::bmt::material::{SroMaterial, JMXVBMT};
-use bevy::pbr::{Material, StandardMaterial};
+use bevy::pbr::StandardMaterial;
 use bevy::prelude::{
-    warn, AlphaMode, AnimationClip, AnimationGraph, Component, Entity, Handle, Mesh, Mesh3d,
-    MeshMaterial3d, Mut, Name, Transform, Visibility, World,
+    warn, AlphaMode, AnimationClip, AnimationGraph, Component, Entity, EntityWorldMut, Handle,
+    Mesh, Mesh3d, MeshMaterial3d, Mut, Name, Transform, Visibility, World,
 };
 use bevy::shape::Aabb3d;
 
@@ -84,10 +84,10 @@ pub struct MeshIndexMap(pub HashMap<u32, Entity>);
 /// bone names for skinning (empty if unskinned), the bind poses, the
 /// per-part LOD cull range (see `mesh_visibility_range`), whether a ray stops at
 /// it (`SroResource::mesh_stops_rays`), and the light that came with it.
-type MeshPartBundle<M> = (
+type MeshPartBundle = (
     u32,
     Mesh3d,
-    MeshMaterial3d<M>,
+    PartMaterial,
     Vec<String>,
     Option<Handle<SkinnedMeshInverseBindposes>>,
     (VisibilityRange, PartLod),
@@ -442,23 +442,6 @@ impl SpawnResource {
             return None;
         };
 
-        // mesh-list index -> UV scroll speed, blend override, second texture for TexAni
-        // resources (waterfalls, canal water); resolved against the applied
-        // material set, which is loaded by now (spawn_resources_when_loaded
-        // gates on is_loaded_with_dependencies). What only blends comes along with
-        // a speed of zero.
-        let only_blends = resource.blend_mods.iter().any(|entry| entry.alone);
-        let scrolls = !resource.texani_mods.is_empty() || !resource.second_textures.is_empty();
-        let uv_scroll_by_mesh: HashMap<u32, UvScrollSpeed> = if !scrolls && !only_blends {
-            HashMap::new()
-        } else {
-            resolve_texani_targets(
-                resource,
-                material_handle.and_then(|handle| world.resource::<Assets<JMXVBMT>>().get(handle)),
-                bms_assets,
-            )
-        };
-
         let asset_server = world.resource::<AssetServer>();
         let (bind_poses, bones, animations) =
             Self::prepare_skeleton(resource, bsk_assets, ban_assets, clip_cache, clips)?;
@@ -592,17 +575,6 @@ impl SpawnResource {
                 SpawnedFromResource(self.resource.clone()),
                 ReversedWinding(self.reverse_winding),
             ));
-
-        // TexAni meshes get their material swapped for the scrolling
-        // variant by apply_uv_scroll_materials once it is loaded; the
-        // static masked cutout in the shadow prepass would be wrong, and
-        // waterfalls shouldn't cast shadows anyway
-        for (mesh_idx, scroll) in uv_scroll_by_mesh {
-            if let Some(&mesh_entity) = mesh_entities.get(&mesh_idx) {
-                let mut mesh_entity = world.entity_mut(mesh_entity);
-                mesh_entity.insert((scroll, NotShadowCaster));
-            }
-        }
 
         for (&index, &part) in mesh_entities.iter().filter(|_| !rest.is_empty()) {
             let resource = world
@@ -844,16 +816,15 @@ impl SpawnResource {
     /// `bind_poses`. Those are usually the resource's own skeleton, but for
     /// attached clothes they belong to the character the item is worn by.
     ///
-    /// Generic over the material asset type because sheen resources use the
-    /// extended [`SroSheenMaterial`]; `material_label` maps a mesh's material
-    /// name to the labeled sub-asset of that type (see [`PreparedMeshGroups`]).
+    /// `material_for` gets the index of a mesh and the name of its material (see
+    /// [`PreparedMeshGroups`]).
     ///
     /// Meshes and bind poses are shared through `mesh_cache`/`bind_pose_cache`
     /// so repeated spawns of the same model reuse one asset (and Bevy can
     /// batch the draws) instead of registering an identical copy per instance.
     /// `skeleton` keys the bind-pose cache: the skeleton `bind_poses` came
     /// from — the resource's own, or the wearing character's for clothes.
-    fn prepare_mesh_groups<M: Material>(
+    fn prepare_mesh_groups(
         resource: &SroResource,
         bms_assets: &Assets<BmsAsset>,
         materials: Option<&JMXVBMT>,
@@ -866,8 +837,8 @@ impl SpawnResource {
         meshes: &mut Assets<Mesh>,
         inverse_bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
         lod: &PartLodContext,
-        material_for: impl Fn(&str) -> Handle<M>,
-    ) -> Vec<(Name, Vec<MeshPartBundle<M>>)> {
+        material_for: impl Fn(u32, &str) -> PartMaterial,
+    ) -> Vec<(Name, Vec<MeshPartBundle>)> {
         // Skill-object resources (the skilleffect.txt arrows —
         // cha_arrow_normal/_critical/_fire/…) list their meshes but carry
         // ZERO primitive groups (corpus-verified 2026-08-03; the equipment
@@ -904,7 +875,7 @@ impl SpawnResource {
                 let skinned = use_skinning && mesh.has_skinning_data();
                 let bone_names = if skinned { mesh.joints() } else { Vec::new() };
 
-                let material: Handle<M> = material_for(&mesh.material);
+                let material = material_for(*i, &mesh.material);
                 // A two-sided part keeps the winding of its file: nothing culls
                 // it, and Bevy finds the side its normal points to from the
                 // winding and the placement (`winding_corrected_front_facing`),
@@ -987,7 +958,7 @@ impl SpawnResource {
                 bundles.push((
                     *i,
                     Mesh3d(mesh_handle),
-                    MeshMaterial3d(material),
+                    material,
                     bone_names,
                     bind_poses_handle,
                     mesh_visibility_range(mesh.bounding_box, lod),
@@ -1033,8 +1004,8 @@ impl SpawnResource {
         }
     }
 
-    fn spawn_mesh_groups<M: Material>(
-        mesh_groups: Vec<(Name, Vec<MeshPartBundle<M>>)>,
+    fn spawn_mesh_groups(
+        mesh_groups: Vec<(Name, Vec<MeshPartBundle>)>,
         resource_entity: &mut ChildSpawner,
         bone_entities: &HashMap<String, Entity>,
     ) -> HashMap<u32, Entity> {
@@ -1049,7 +1020,7 @@ impl SpawnResource {
                 for (
                     mesh_idx,
                     mesh_3d,
-                    mesh_material_3d,
+                    material,
                     bones,
                     inverse_bindposes,
                     visibility_range,
@@ -1060,11 +1031,11 @@ impl SpawnResource {
                     if bones.is_empty() {
                         let mut part = child.spawn((
                             mesh_3d,
-                            mesh_material_3d,
                             Transform::default(),
                             Visibility::default(),
                             visibility_range,
                         ));
+                        material.put_on(&mut part);
                         if !stops_rays {
                             part.insert(SeeThrough);
                         }
@@ -1098,20 +1069,18 @@ impl SpawnResource {
                             warn!("skinned mesh {} has no bind poses; skipping", mesh_idx);
                             continue;
                         };
-                        let e = child
-                            .spawn((
-                                mesh_3d,
-                                mesh_material_3d,
-                                Transform::default(),
-                                Visibility::default(),
-                                visibility_range,
-                                SkinnedMesh {
-                                    joints,
-                                    inverse_bindposes,
-                                },
-                            ))
-                            .id();
-                        mesh_entities.insert(mesh_idx, e);
+                        let mut part = child.spawn((
+                            mesh_3d,
+                            Transform::default(),
+                            Visibility::default(),
+                            visibility_range,
+                            SkinnedMesh {
+                                joints,
+                                inverse_bindposes,
+                            },
+                        ));
+                        material.put_on(&mut part);
+                        mesh_entities.insert(mesh_idx, part.id());
                     }
                 }
             }
@@ -1133,6 +1102,11 @@ fn resolve_texani_targets(
     bmt: Option<&JMXVBMT>,
     bms_assets: &Assets<BmsAsset>,
 ) -> HashMap<u32, UvScrollSpeed> {
+    // What only blends comes along with a speed of zero.
+    let only_blends = resource.blend_mods.iter().any(|entry| entry.alone);
+    if resource.texani_mods.is_empty() && resource.second_textures.is_empty() && !only_blends {
+        return HashMap::new();
+    }
     let Some(bmt) = bmt else {
         warn!(
             "TexAni resource {}: material set not loaded, spawning static",
@@ -1209,6 +1183,7 @@ fn resolve_texani_targets(
             let second = second_by_label.get(&label).map(|entry| SecondTexture {
                 image: entry.image.clone(),
                 weight: entry.weight,
+                under: entry.under,
                 uv_speed: second_speed_by_label
                     .get(&label)
                     .copied()
@@ -1242,20 +1217,35 @@ fn is_character_class_path(path: Option<&AssetPath>) -> bool {
     })
 }
 
-/// The mesh bundles of a resource, prepared with the material type its
-/// alpha semantics demand: sheen resources (weapons, metal armor — texture
-/// alpha is an env-map mask, see [`SroResource::alpha_is_sheen`]) use the
-/// extended [`SroSheenMaterial`] whose fragment shader turns that alpha
-/// into per-texel metallic; character-class resources use the
-/// [`SroRimMaterial`] `.rim` variant when the always-on rim is enabled
-/// (`graphics.rim`, see [`BmtMaterialDefaults`]); everything else uses the
-/// plain alpha-masked [`StandardMaterial`]. The enum bridges the
-/// monomorphizations between the prepare and spawn steps, which run at
-/// different points of [`SpawnResource::apply`].
-enum PreparedMeshGroups {
-    Standard(Vec<(Name, Vec<MeshPartBundle<StandardMaterial>>)>),
-    Rim(Vec<(Name, Vec<MeshPartBundle<SroRimMaterial>>)>),
-    Sheen(Vec<(Name, Vec<MeshPartBundle<SroSheenMaterial>>)>),
+/// The mesh bundles of a resource, each with the material type its part needs: what the EnvMap
+/// entry names (weapons, metal armor — texture alpha is an env-map mask, see
+/// [`SroResource::is_sheen`]) gets the [`SroSheenMaterial`], whose fragment shader turns that
+/// alpha into per-texel metallic; a character-class resource the [`SroRimMaterial`] when the
+/// always-on rim is enabled (`graphics.rim`, see [`BmtMaterialDefaults`]); everything else the
+/// plain alpha-masked [`StandardMaterial`]. What scrolls is swapped from there by
+/// `plugins::texani`.
+struct PreparedMeshGroups(Vec<(Name, Vec<MeshPartBundle>)>);
+
+enum PartMaterial {
+    Standard(Handle<StandardMaterial>),
+    Rim(Handle<SroRimMaterial>),
+    Sheen(Handle<SroSheenMaterial>),
+    Scroll(Handle<StandardMaterial>, UvScrollSpeed),
+}
+
+impl PartMaterial {
+    fn put_on(self, part: &mut EntityWorldMut) {
+        match self {
+            Self::Standard(material) => part.insert(MeshMaterial3d(material)),
+            Self::Rim(material) => part.insert(MeshMaterial3d(material)),
+            Self::Sheen(material) => part.insert(MeshMaterial3d(material)),
+            // The masked cutout in the shadow prepass would be wrong, and neither water nor a
+            // glow casts a shadow.
+            Self::Scroll(material, scroll) => {
+                part.insert((MeshMaterial3d(material), scroll, NotShadowCaster))
+            }
+        };
+    }
 }
 
 impl PreparedMeshGroups {
@@ -1285,85 +1275,50 @@ impl PreparedMeshGroups {
         // Masked material; only valid while rim is enabled
         rim: bool,
     ) -> Self {
-        match variants {
-            // Metallic Sheen off: the plain opaque material, never the
-            // default Masked one (the alpha is a sheen mask, not cutout)
-            Some((variants, sources))
-                if resource.alpha_is_sheen && !sources.defaults.sheen_enabled =>
-            {
-                let cutout = resource.sheen_alpha_test;
-                Self::Standard(SpawnResource::prepare_mesh_groups(
-                    resource,
-                    bms_assets,
-                    materials,
-                    bind_poses,
-                    use_skinning,
-                    reverse_winding,
-                    skeleton,
-                    mesh_cache,
-                    bind_pose_cache,
-                    meshes,
-                    inverse_bindposes,
-                    lod,
-                    |material| variants.unsheened(sources, material_set, material, cutout),
-                ))
+        let scrolls = resolve_texani_targets(resource, materials, bms_assets);
+        let plain = |material: &str| -> Handle<StandardMaterial> {
+            let label = material_label(material);
+            asset_server.load(material_asset_path(material_set_path, label))
+        };
+        let material_for = |index: u32, material: &str| {
+            let sheen = resource.is_sheen(material, materials);
+            // A body that is not see-through stays rimmed or glossy, and its texture still: the
+            // scrolling material knows neither the rim nor the tint of an ailment.
+            let solid = |scroll: &UvScrollSpeed| scroll.alpha_mode.is_none() && (rim || sheen);
+            if let Some(scroll) = scrolls.get(&index).filter(|scroll| !solid(scroll)) {
+                return PartMaterial::Scroll(plain(material), scroll.clone());
             }
-            Some((variants, sources)) if resource.alpha_is_sheen => {
-                // resources with the EnvMap alpha-test flag additionally cut
-                // out exact-zero alpha texels (see SroResource::sheen_alpha_test)
+            let Some((variants, sources)) = variants else {
+                return PartMaterial::Standard(plain(material));
+            };
+            let env_cutout = resource.env_cutout();
+            if sheen && sources.defaults.sheen_enabled {
                 let cutout = resource.sheen_alpha_test;
-                Self::Sheen(SpawnResource::prepare_mesh_groups(
-                    resource,
-                    bms_assets,
-                    materials,
-                    bind_poses,
-                    use_skinning,
-                    reverse_winding,
-                    skeleton,
-                    mesh_cache,
-                    bind_pose_cache,
-                    meshes,
-                    inverse_bindposes,
-                    lod,
-                    |material| variants.sheen(sources, material_set, material, cutout),
-                ))
+                PartMaterial::Sheen(variants.sheen(sources, material_set, material, cutout))
+            } else if rim && !sheen {
+                PartMaterial::Rim(variants.rim(sources, material_set, material, env_cutout))
+            } else if let Some(cutout) = env_cutout {
+                // Never the default Masked one: see `SroResource::env_cutout`.
+                PartMaterial::Standard(variants.unsheened(sources, material_set, material, cutout))
+            } else {
+                PartMaterial::Standard(plain(material))
             }
-            Some((variants, sources)) if rim => Self::Rim(SpawnResource::prepare_mesh_groups(
-                resource,
-                bms_assets,
-                materials,
-                bind_poses,
-                use_skinning,
-                reverse_winding,
-                skeleton,
-                mesh_cache,
-                bind_pose_cache,
-                meshes,
-                inverse_bindposes,
-                lod,
-                |material| variants.rim(sources, material_set, material),
-            )),
-            _ => Self::Standard(SpawnResource::prepare_mesh_groups(
-                resource,
-                bms_assets,
-                materials,
-                bind_poses,
-                use_skinning,
-                reverse_winding,
-                skeleton,
-                mesh_cache,
-                bind_pose_cache,
-                meshes,
-                inverse_bindposes,
-                lod,
-                |material| {
-                    asset_server.load(material_asset_path(
-                        material_set_path,
-                        material_label(material),
-                    ))
-                },
-            )),
-        }
+        };
+        Self(SpawnResource::prepare_mesh_groups(
+            resource,
+            bms_assets,
+            materials,
+            bind_poses,
+            use_skinning,
+            reverse_winding,
+            skeleton,
+            mesh_cache,
+            bind_pose_cache,
+            meshes,
+            inverse_bindposes,
+            lod,
+            material_for,
+        ))
     }
 
     fn spawn(
@@ -1371,17 +1326,7 @@ impl PreparedMeshGroups {
         resource_entity: &mut ChildSpawner,
         bone_entities: &HashMap<String, Entity>,
     ) -> HashMap<u32, Entity> {
-        match self {
-            Self::Standard(groups) => {
-                SpawnResource::spawn_mesh_groups(groups, resource_entity, bone_entities)
-            }
-            Self::Rim(groups) => {
-                SpawnResource::spawn_mesh_groups(groups, resource_entity, bone_entities)
-            }
-            Self::Sheen(groups) => {
-                SpawnResource::spawn_mesh_groups(groups, resource_entity, bone_entities)
-            }
-        }
+        SpawnResource::spawn_mesh_groups(self.0, resource_entity, bone_entities)
     }
 }
 
@@ -1430,7 +1375,7 @@ mod tests {
             ..default()
         };
         let mut meshes = Assets::<Mesh>::default();
-        let groups = SpawnResource::prepare_mesh_groups::<StandardMaterial>(
+        let groups = SpawnResource::prepare_mesh_groups(
             &resource,
             &parts,
             Some(&materials),
@@ -1447,13 +1392,37 @@ mod tests {
                 nature: false,
                 ceiling: 1000.0,
             },
-            |_| default(),
+            |_, _| PartMaterial::Standard(default()),
         );
         let (_, parts) = &groups[0];
         [&parts[0], &parts[1]].map(|(_, mesh, ..)| {
             let mesh = meshes.get(&mesh.0).expect("just built");
             mesh.indices().expect("an indexed mesh").iter().collect()
         })
+    }
+
+    /// The glowing trim of an armor is no metal, though it hangs on the same model.
+    #[test]
+    fn only_the_material_that_the_entry_names_is_glossy() {
+        let material = |name: &str| SroMaterial {
+            name: name.to_owned(),
+            ..default()
+        };
+        let set = JMXVBMT {
+            materials: vec![material("Trim"), material("Plate")],
+            diffuse_textures: default(),
+            labeled_materials: default(),
+        };
+        let mut armor = SroResource {
+            alpha_is_sheen: true,
+            sheen_mtrl: Some(1),
+            ..default()
+        };
+        let glossy =
+            |armor: &SroResource| ["trim", "plate"].map(|it| armor.is_sheen(it, Some(&set)));
+        assert_eq!(glossy(&armor), [false, true]);
+        armor.sheen_mtrl = None;
+        assert_eq!(glossy(&armor), [true, true]);
     }
 
     /// A mirror turns the triangles of a part round, or its front would be
@@ -1474,7 +1443,7 @@ mod tests {
     /// The crossfade `ObjectLodSettings::part_range` asks for only happens if
     /// the material's fragment entry runs the dither. bevy's own `pbr.wesl`
     /// does it for [`StandardMaterial`]; the four shaders that *replace* that
-    /// entry on a mesh part — `PreparedMeshGroups::{Rim, Sheen}` and the swaps
+    /// entry on a mesh part — `PartMaterial::{Rim, Sheen}` and the swaps
     /// in `plugins::texani` and `environment::daylight` — have to call it themselves, and
     /// nothing in a unit test can watch a shader run. So the gate is the
     /// source text, the same way `assets::bmt::rim` gates `alpha_discard`.

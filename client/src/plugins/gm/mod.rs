@@ -23,6 +23,7 @@ use packets::agent::prelude::{body_state_is_invisible, EntityStateUpdate, GmComm
 
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;
+use crate::assets::bmt::uv_scroll::SroUvScrollMaterial;
 use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -32,6 +33,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{BodyState, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::stealth::{Look, Stealth};
+use crate::plugins::texani::UvScrollSpeed;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientCharacterIndex, ClientItemData, ClientItemIndex, Tables,
 };
@@ -88,6 +90,7 @@ enum GhostOriginal {
     Standard(Handle<StandardMaterial>),
     Rim(Handle<SroRimMaterial>),
     Sheen(Handle<SroSheenMaterial>),
+    Scroll(Handle<SroUvScrollMaterial>),
 }
 
 pub struct GmPlugin;
@@ -582,13 +585,16 @@ fn body_state_from_updates(
 #[derive(SystemParam)]
 pub(crate) struct GhostMaterials<'w, 's> {
     children: Query<'w, 's, &'static Children>,
-    std_meshes: Query<'w, 's, &'static MeshMaterial3d<StandardMaterial>>,
+    /// Not what is about to change its material for the scrolling one.
+    std_meshes: Query<'w, 's, &'static MeshMaterial3d<StandardMaterial>, Without<UvScrollSpeed>>,
     rim_meshes: Query<'w, 's, &'static MeshMaterial3d<SroRimMaterial>>,
     sheen_meshes: Query<'w, 's, &'static MeshMaterial3d<SroSheenMaterial>>,
+    scroll_meshes: Query<'w, 's, &'static MeshMaterial3d<SroUvScrollMaterial>>,
     ghosted: Query<'w, 's, &'static GhostOriginal>,
     std_assets: ResMut<'w, Assets<StandardMaterial>>,
     rim_assets: ResMut<'w, Assets<SroRimMaterial>>,
     sheen_assets: ResMut<'w, Assets<SroSheenMaterial>>,
+    scroll_assets: ResMut<'w, Assets<SroUvScrollMaterial>>,
 }
 
 /// A material that can be drawn translucent.
@@ -615,6 +621,21 @@ impl Fades for SroRimMaterial {
 
     fn fade(&mut self, opacity: f32) {
         self.base.fade(opacity);
+    }
+}
+
+/// A glow that is added to what lies behind it stays one.
+impl Fades for SroUvScrollMaterial {
+    fn opacity(&self) -> f32 {
+        self.base.opacity()
+    }
+
+    fn fade(&mut self, opacity: f32) {
+        let adds = self.base.alpha_mode == AlphaMode::Add;
+        self.base.fade(opacity);
+        if adds {
+            self.base.alpha_mode = AlphaMode::Add;
+        }
     }
 }
 
@@ -654,7 +675,7 @@ fn ghost_of<M: Fades>(
 /// Make every mesh under `root` translucent, as opaque as `ghost` says, or restore it.
 ///
 /// One recipe for the local `/invisible` toggle, another GM's invisibility and what only might
-/// be built: the material swap is fiddly (three material types, a remembered original, and
+/// be built: the material swap is fiddly (four material types, a remembered original, and
 /// meshes that stream in *after* the state changed), and copies of it would drift. Idempotent
 /// per mesh — `GhostOriginal` is both the restore record and the "already handled" mark — which
 /// is what lets this run every frame and still catch late-loading body parts.
@@ -695,6 +716,13 @@ pub(crate) fn set_ghosted(
                         .entity(entity)
                         .try_insert((ghost, GhostOriginal::Sheen(mat.0.clone())));
                 }
+            } else if let Ok(mat) = mats.scroll_meshes.get(entity) {
+                let ghost = ghost_of(&mut mats.scroll_assets, &mat.0, is_ghosted, opacity);
+                if let Some(ghost) = ghost {
+                    commands
+                        .entity(entity)
+                        .try_insert((ghost, GhostOriginal::Scroll(mat.0.clone())));
+                }
             }
         } else if is_ghosted {
             // Restore the original material; the translucent clone is dropped.
@@ -710,6 +738,11 @@ pub(crate) fn set_ghosted(
                         .try_insert(MeshMaterial3d(handle.clone()));
                 }
                 Ok(GhostOriginal::Sheen(handle)) => {
+                    commands
+                        .entity(entity)
+                        .try_insert(MeshMaterial3d(handle.clone()));
+                }
+                Ok(GhostOriginal::Scroll(handle)) => {
                     commands
                         .entity(entity)
                         .try_insert(MeshMaterial3d(handle.clone()));
@@ -858,10 +891,14 @@ mod test {
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<SroRimMaterial>>();
         world.init_resource::<Assets<SroSheenMaterial>>();
+        world.init_resource::<Assets<SroUvScrollMaterial>>();
         let body = world.spawn(Player::new()).id();
         let (skin, plain) = mesh(&mut world, body, StandardMaterial::default());
         let (cloth, rim) = mesh(&mut world, body, SroRimMaterial::default());
         let (blade, sheen) = mesh(&mut world, body, SroSheenMaterial::default());
+        let mut glow = SroUvScrollMaterial::default();
+        glow.base.alpha_mode = AlphaMode::Add;
+        let (trim, glow) = mesh(&mut world, body, glow);
 
         world.resource_mut::<GmState>().invisible = true;
         world.run_system_once(render_invisibility).unwrap();
@@ -879,12 +916,18 @@ mod test {
         let ghost = ghost.unwrap();
         assert_eq!(ghost.base.alpha_mode, AlphaMode::Blend);
         assert_eq!(ghost.extension.settings.opacity, GHOST_ALPHA);
+        let ghost = worn::<SroUvScrollMaterial>(&world, trim);
+        let ghost = world.resource::<Assets<SroUvScrollMaterial>>().get(&ghost);
+        let ghost = &ghost.unwrap().base;
+        assert_eq!(ghost.alpha_mode, AlphaMode::Add);
+        assert_eq!(ghost.base_color.alpha(), GHOST_ALPHA);
 
         world.resource_mut::<GmState>().invisible = false;
         world.run_system_once(render_invisibility).unwrap();
         assert_eq!(worn::<StandardMaterial>(&world, skin), plain);
         assert_eq!(worn::<SroRimMaterial>(&world, cloth), rim);
         assert_eq!(worn::<SroSheenMaterial>(&world, blade), sheen);
+        assert_eq!(worn::<SroUvScrollMaterial>(&world, trim), glow);
     }
 
     /// An offer to build pulses: a step of that changes the copy, and makes no other one.
@@ -896,6 +939,7 @@ mod test {
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<SroRimMaterial>>();
         world.init_resource::<Assets<SroSheenMaterial>>();
+        world.init_resource::<Assets<SroUvScrollMaterial>>();
         let skin = StandardMaterial::default();
         let skin = world.resource_mut::<Assets<StandardMaterial>>().add(skin);
         let body = world.spawn_empty().id();
@@ -928,6 +972,7 @@ mod test {
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<SroRimMaterial>>();
         world.init_resource::<Assets<SroSheenMaterial>>();
+        world.init_resource::<Assets<SroUvScrollMaterial>>();
         let skin = StandardMaterial::default();
         let skin = world.resource_mut::<Assets<StandardMaterial>>().add(skin);
         let other = (BodyState::default(), GlobalTransform::default());
