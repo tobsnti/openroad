@@ -240,6 +240,20 @@ mod tests {
         );
     }
 
+    /// From `refsiegeblessbuff.txt`: the speed that the bandits' fortress gives.
+    #[test]
+    fn a_blessing_names_its_fortress_its_skill_and_its_price() {
+        let table = Table::<FortressBlessing>::parse("1\t5\t6\t32091\t120000\t800\r\n").unwrap();
+        let speed = FortressBlessing {
+            id: 5,
+            fortress_id: 6,
+            skill: 32091,
+            gold: 120_000,
+            guild_points: 800,
+        };
+        assert_eq!(table.rows(), [speed]);
+    }
+
     /// Transcribed from `textdata/siegefortressbattlerank.txt`.
     const RANK_ROWS: &str = "1\t1\t???\t45\t21234\tetc\\rank_assault_soilder.ddj\t\n\
          1\t2\t?????\t75\t21235\tetc\\rank_elite_assault_soilder.ddj\t\n\

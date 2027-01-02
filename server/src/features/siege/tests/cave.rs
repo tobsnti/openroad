@@ -15,7 +15,7 @@ use crate::gameworld::{Entry, GameWorld};
 use crate::layer::Layer;
 use crate::tick::STEPS_PER_SECOND;
 
-type Who = (SessionId, u32);
+pub(super) type Who = (SessionId, u32);
 
 const EXIT: u32 = 1900;
 
@@ -53,10 +53,14 @@ fn refdata() -> RefData {
     refdata
 }
 
-/// Everybody has the gold for the cave once. The Reds have the points for it once, and the Blues
-/// have none.
 fn cast() -> (World, [Who; 5]) {
-    let (mut world, cast) = crowd_in(refdata());
+    cast_in(refdata())
+}
+
+/// Everybody has 600,000 gold, the Reds have 3,000 points and the Blues none: what the cave costs
+/// once.
+pub(super) fn cast_in(refdata: RefData) -> (World, [Who; 5]) {
+    let (mut world, cast) = crowd_in(refdata);
     let cast: [Who; 5] = cast[..5].try_into().expect("eight came in");
     let [hero, kiro, zoe, nemo, _] = cast;
     for (who, guild) in [(hero, "Reds"), (zoe, "Blues"), (nemo, "Greens")] {
@@ -74,14 +78,14 @@ fn cast() -> (World, [Who; 5]) {
     (world, cast)
 }
 
-/// The master gives his guild the points for the cave once.
-fn donates(world: &mut World, (session, uid): Who) {
+/// The master gives his guild 3,000 points.
+pub(super) fn donates(world: &mut World, (session, uid): Who) {
     let character = &mut world.player_mut(uid).unwrap().character;
     character.skill_points = 3_000;
     send(world, session, GuildDonateRequest { amount: 3_000 });
 }
 
-fn points(world: &World, uid: u32) -> u32 {
+pub(super) fn points(world: &World, uid: u32) -> u32 {
     let guild = world.guild_of(uid).expect("it is in one");
     world.known_guild(guild).unwrap().points
 }

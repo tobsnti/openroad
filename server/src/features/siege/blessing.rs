@@ -1,10 +1,10 @@
-//! The blessing of a fortress (0x705E 28): a buff for 30 or 60 minutes that its manager sells to who
-//! is of the guild that holds it, or of the union of that. Nobody has two, and the same does not
-//! come again within an hour.
+//! The blessing of a fortress (0x705E 28): a buff for 30 or 60 minutes that its manager sells to
+//! who is of the guild that holds it, or of the union of that. Nobody has two, and the same does
+//! not come again within an hour.
 //!
 //! The checks, their order and their codes are the original's [F OpenVSRO, e404152d5]. **Stated
-//! deviation:** if the guild that holds the fortress is in no union, the original sells it to
-//! everybody else who is in none too.
+//! deviations:** if the guild that holds the fortress is in no union, the original sells it to
+//! everybody else who is in none too; and who is in no guild hears so at once, not after the price.
 
 use packets::agent::guild_leadership::GP_FOR_BLESSING;
 use packets::agent::ingame::ObjectActionUpdate;
