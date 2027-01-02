@@ -719,6 +719,10 @@ hud:
   # orders the rest by kind and grade, move by move as a player would. The
   # original has none; false takes the button away. A style key.
   # bag_sort: true
+  # A search field in the bag and in the storage: what does not match is shaded,
+  # and so are the tabs of the pages without a match. The original has none. A
+  # style key.
+  # item_search: true
   # Frames, buttons and icons stay sharp where they are drawn larger than they
   # are: on a screen with scale factor 2, or with hud_scale over 1. Only those
   # cost more, 16 texel reads per pixel besides the one sample. false is the

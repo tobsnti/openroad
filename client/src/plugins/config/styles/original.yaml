@@ -61,6 +61,8 @@ hud:
   last_hit_told: false
   # the bag has no button that tidies it
   bag_sort: false
+  # the bag and the storage have no search field
+  item_search: false
   # an enlarged picture of the interface is smoothed
   sharp_pictures: false
   # a low life is told on the panel of the player alone

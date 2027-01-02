@@ -59,6 +59,7 @@ use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
 };
 use crate::plugins::hud::inventory::{tidy, tooltip};
+use crate::plugins::hud::item_search::{spawn_field, SearchVeil};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -388,9 +389,11 @@ pub fn spawn_inventory_window(
             state.open = false;
         },
     );
-    commands
-        .entity(window.root)
-        .with_children(|root| tidy::spawn_button(root, &asset_server, &fonts, s));
+    commands.entity(window.root).with_children(|root| {
+        tidy::spawn_button(root, &asset_server, &fonts, s);
+        // at the right end of the title bar, before the button that closes
+        spawn_field(root, &fonts, (246.0, 9.0, 108.0, 16.0), s);
+    });
     // the left column stacks the tab band over the inventory panel; both
     // panels end on one line
     commands.entity(window.content).with_children(|content| {
@@ -497,7 +500,8 @@ fn spawn_tab_strip(
                     },
                     TextColor(Color::WHITE),
                     Pickable::IGNORE,
-                ));
+                ))
+                .with_child(SearchVeil);
             }
         });
 }
@@ -593,6 +597,7 @@ fn spawn_inventory_panel(
                     cell.spawn(SlotPlus::default());
                     cell.spawn(NewDot);
                     locks::spawn_mark(cell);
+                    cell.spawn((SearchVeil, over_slot()));
                 });
             }
         });

@@ -49,7 +49,7 @@ macro_rules! helper {
 
 /// A new helper needs its line here and nothing else to have a row on the Setting tab. The
 /// original has none of them, so the words are ours.
-pub static HELPERS: [Helper; 16] = [
+pub static HELPERS: [Helper; 18] = [
     helper!(
         hud.low_life_edge,
         "Red edge at low life",
@@ -74,6 +74,16 @@ pub static HELPERS: [Helper; 16] = [
         hud.bag_sort,
         "Sort button",
         "Shows the button in the bag that puts your items in order."
+    ),
+    helper!(
+        hud.item_search,
+        "Search field",
+        "A field in the bag and the storage finds an item by its name and darkens the rest."
+    ),
+    helper!(
+        hud.item_locks,
+        "Lock items",
+        "Ctrl and a right click lock an item, so that you cannot sell, drop or dismantle it."
     ),
     helper!(
         chat.idle_fade,

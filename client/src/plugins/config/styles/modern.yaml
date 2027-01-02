@@ -59,6 +59,8 @@ hud:
   last_hit_told: true
   # a button tidies the bag
   bag_sort: true
+  # a field in the bag and the storage finds an item
+  item_search: true
   # an enlarged picture of the interface keeps its edges
   sharp_pictures: true
   # the edge of the picture turns red while the own life is low
