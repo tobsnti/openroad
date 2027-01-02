@@ -80,6 +80,7 @@ pub mod modal_dialog;
 pub mod nameplates;
 pub mod next_target;
 pub mod npc_dialog;
+pub mod own_mark;
 pub mod page_spin;
 pub mod page_strip;
 pub mod party;
@@ -267,6 +268,8 @@ impl Plugin for HudPlugin {
                 marked::MarkedPlugin,
                 // The red at the edge of the picture while the own life is low.
                 life_edge::LifeEdgePlugin,
+                // The player's own flag on both maps.
+                own_mark::OwnMarkPlugin,
             ),
             (
                 // What serves all windows and is none itself.

@@ -2,11 +2,12 @@
 //! buffer, chat networking (0x7025/0xB025/0x3026/0x302D, 0x730D/0xB30D) and
 //! the Enter-toggled input. Split by concern: `model` (data), `net` (packet
 //! consumers), `notice` (0x300C), `blocked` (the two block lists), `ui`
-//! (window/scrolling), `input` (Enter toggle, parsing, sending), `unheard` (lines that
-//! nobody would hear). System wiring lives in the parent `HudPlugin`.
+//! (window/scrolling), `input` (Enter toggle, parsing, sending), `links` (what can
+//! be clicked inside a line), `unheard` (lines that nobody would hear). System wiring lives in the parent `HudPlugin`.
 
 pub mod blocked;
 pub mod input;
+mod links;
 pub mod model;
 pub mod net;
 pub mod notice;

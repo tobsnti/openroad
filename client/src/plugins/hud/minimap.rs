@@ -246,6 +246,13 @@ impl MinimapState {
         self.zoom_idx = idx.min(ZOOM_LEVELS.len() - 1);
     }
 
+    /// Whether the map shows the place that is `away` from the player, at least `margin` within
+    /// its rim.
+    pub fn reaches(&self, away: Vec2, margin: f32) -> bool {
+        let from_middle = away.length() * ZOOM_LEVELS[self.zoom_idx] / REGION_SIZE;
+        from_middle <= VIEWPORT_RECT.2 / 2.0 - margin
+    }
+
     /// Where in the [`MinimapMarkerLayer`] a sign of the size `side` has its middle, for a place
     /// that is `away` from the player to the east and to the north: at the rim if the map does
     /// not reach there.

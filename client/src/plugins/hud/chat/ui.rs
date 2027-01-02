@@ -42,6 +42,7 @@ use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
 
+use super::links;
 use super::model::{
     format_restriction, ChatHistory, ChatState, ChatTab, CANT_CHATTING_FALLBACK, CANT_CHATTING_KEY,
     MAX_RENDERED_LINES,
@@ -1019,6 +1020,7 @@ pub fn refresh_chat_list(
     colors: Res<ChatColors>,
     tables: Res<Tables>,
     vitals: Res<PlayerVitals>,
+    config: Res<ClientConfig>,
     list: Query<Entity, With<ChatMessageList>>,
     fresh: Query<(), Added<ChatMessageList>>,
     mut last_tab: Local<Option<ChatTab>>,
@@ -1044,15 +1046,23 @@ pub fn refresh_chat_list(
     commands.entity(list).despawn_related::<Children>();
     commands.entity(list).with_children(|parent| {
         for line in visible.into_iter().skip(skip) {
+            let text = line.display_with(ui_strings);
+            let mut parts = links::split(&text);
+            if !config.hud.own_mark || parts.iter().all(|(_, link)| link.is_none()) {
+                parts.clear();
+            }
+            let whole = if parts.is_empty() { text.as_str() } else { "" };
+            let font = TextFont {
+                font: font.clone().into(),
+                font_size: FontSize::Px(text_px(MESSAGE_FONT_SIZE, s)),
+                ..default()
+            };
+            let color = line.kind.color(&colors);
             let row = (
                 ChatMessageRow,
-                Text(line.display_with(ui_strings)),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(text_px(MESSAGE_FONT_SIZE, s)),
-                    ..default()
-                },
-                TextColor(line.kind.color(&colors)),
+                Text::new(whole),
+                font.clone(),
+                TextColor(color),
                 TextLayout::new(Justify::Left, LineBreak::WordBoundary),
                 Node {
                     width: percent(100.0),
@@ -1068,7 +1078,8 @@ pub fn refresh_chat_list(
                         && !name.eq_ignore_ascii_case(&vitals.name) =>
                 {
                     let name = name.clone();
-                    parent.spawn((row, Button, Hovered::default())).observe(
+                    let mut row = parent.spawn((row, Button, Hovered::default()));
+                    row.observe(
                         move |_: On<Activate>,
                               mut focus: ResMut<InputFocus>,
                               mut state: ResMut<ChatState>,
@@ -1081,9 +1092,11 @@ pub fn refresh_chat_list(
                             );
                         },
                     );
+                    links::spawn_parts(&mut row, &parts, (&font, color, Pickable::default()));
                 }
                 _ => {
-                    parent.spawn((row, Pickable::IGNORE));
+                    let mut row = parent.spawn((row, Pickable::IGNORE));
+                    links::spawn_parts(&mut row, &parts, (&font, color, Pickable::IGNORE));
                 }
             }
         }
