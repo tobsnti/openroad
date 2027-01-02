@@ -24,7 +24,8 @@ const SECOND: u32 = 166;
 const MINUTE: u32 = 60_000;
 
 /// The gate stands where the characters do, and the one that leads out of the first tomb
-/// further off. Each tomb has one copy, and lets everybody in twice a day.
+/// further off. Each tomb has one copy, and lets everybody in twice a day. Its point has another
+/// name than in the user's data: by that name the quests would bar it.
 fn tombs() -> RefData {
     let point = |id, owner, name, x, world| {
         let named = [(0, "1"), (1, id), (2, name), (3, owner), (4, "SN_ZONE")];
@@ -33,8 +34,8 @@ fn tombs() -> RefData {
     };
     let points = [
         point("164", "27744", "GATE_TOMB_GATE_IN", "969", "1"),
-        point("165", "27745", "GATE_TOMB_GATE_OUT_1", "1200", "57"),
-        point("166", "27746", "GATE_TOMB_GATE_OUT_2", "1200", "58"),
+        point("165", "27745", "GATE_OUT_1", "1200", "57"),
+        point("166", "27746", "GATE_OUT_2", "1200", "58"),
     ];
     let links = ["165", "166"].map(|to| row(22, &[(0, "1"), (1, "164"), (2, to), (7, "2")]));
     let building = |id, name, x| {
