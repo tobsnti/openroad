@@ -272,7 +272,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     settle(stats, total);
     let beats = scene.weights.total() > 0;
     let (mut counted, mut next_act) = ([0; 4], Instant::now());
-    while Instant::now() < until {
+    let is_over = |now| board.is_some_and(|board| board.siege.is_over(now));
+    while Instant::now() < until && !is_over(Instant::now()) {
         let now = Instant::now();
         let ready = *stats.ready_at.lock().expect("ready_at");
         if let Err(why) = bot

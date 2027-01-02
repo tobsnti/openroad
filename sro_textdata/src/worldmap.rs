@@ -204,6 +204,11 @@ impl MapDef {
     pub fn is_fortress(&self) -> bool {
         (1001..2001).contains(&self.id)
     }
+    /// The id of the region in its middle.
+    pub fn middle(&self) -> u16 {
+        let [x, z] = [(self.x1 + self.x2) / 2, (self.z1 + self.z2) / 2];
+        (z << 8 | x) as u16
+    }
     /// The point `offset` map pixels right of and below the NW corner of a region cell, which is
     /// how the tables of the client place what they draw on a map.
     pub fn in_region(&self, (rx, rz): (i32, i32), offset: Vec2) -> Vec2 {

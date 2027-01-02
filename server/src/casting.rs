@@ -183,8 +183,9 @@ pub(crate) fn spend(world: &mut World, uid: u32, mp: u32) {
     if mp == 0 {
         return;
     }
-    let player = world.player_mut(uid).expect("who casts is a player");
-    player.character.mp = player.character.mp.saturating_sub(mp);
+    let (_, has) = world.vitals_mut(uid).expect("who casts is a player");
+    *has = has.saturating_sub(mp);
+    let player = world.player(uid).expect("just seen");
     let bars = EntityBarsUpdate {
         unique_id: uid,
         source: SOURCE_COST,

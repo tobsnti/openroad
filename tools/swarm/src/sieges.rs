@@ -52,6 +52,8 @@ const AT_POINT: f64 = 3.0;
 const TRIES: usize = 2;
 /// The bit of the war aide among the helpers that a fortress hires.
 const AIDE: u8 = 1;
+/// For so long a bot strikes at somebody. The server does not say whom it cannot reach.
+const FIGHTS: Duration = Duration::from_secs(30);
 /// How long a dead bot lies there.
 const LIES: Duration = Duration::from_secs(4);
 
@@ -312,6 +314,13 @@ impl Sieges {
         known.players = players;
     }
 
+    /// Whether the fortress was taken so long ago that every bot is done with the war.
+    pub fn is_over(&self, now: Instant) -> bool {
+        let known = self.known();
+        let taken = known.taken.as_ref();
+        taken.is_some_and(|(when, _)| now > *when + OUSTED + 2 * LOOKS)
+    }
+
     /// What the server told one bot about the fortress.
     fn hears(&self, now: Instant, update: SiegeUpdate) {
         let Some(rules) = &self.rules else {
@@ -479,25 +488,34 @@ fn rows(command: &str, mut answer: Value) -> Result<Vec<Row>, String> {
 /// Whether who went from `was` to `now` in a second went through `its` place: across it, or past
 /// its middle if the scene does not say where its sides are.
 fn passes(was: At, now: At, its: &Target) -> bool {
-    let middle = at(its.at);
     let is_step = (20.0..250.0).contains(&apart(was, now));
-    let on = match its.sides[..] {
-        [before, behind] => {
-            let (before, behind) = (at(before), at(behind));
-            let (x, z) = (behind[0] - before[0], behind[2] - before[2]);
-            let over = |to: At| ((to[0] - middle[0]) * x + (to[2] - middle[2]) * z) / x.hypot(z);
-            let (from, to) = (over(was), over(now));
-            if from * to >= 0.0 {
-                return false;
-            }
-            let part = from / (from - to);
-            [0, 1, 2].map(|axis| was[axis] + (now[axis] - was[axis]) * part)
-        }
-        _ => foot(was, now, middle),
+    let on = match its.sides.len() {
+        2 => crossing(was, now, its),
+        _ => Some(foot(was, now, at(its.at))),
     };
-    let is_between = apart(was, on) > 8.0 && apart(now, on) > 8.0;
-    let is_on = apart(on, middle) < its.wide.max(10.0) && (on[1] - middle[1]).abs() < LEVEL;
-    is_step && is_between && is_on
+    let is_between = |on: At| apart(was, on) > 8.0 && apart(now, on) > 8.0;
+    is_step && on.is_some_and(|on| is_between(on) && is_on(on, its, its.wide.max(10.0)))
+}
+
+/// Where the straight way from `from` to `to` crosses the line of `its` place, which lies between
+/// its two sides.
+fn crossing(from: At, to: At, its: &Target) -> Option<At> {
+    let [before, behind] = its.sides[..] else {
+        return None;
+    };
+    let (before, behind, middle) = (at(before), at(behind), at(its.at));
+    let (x, z) = (behind[0] - before[0], behind[2] - before[2]);
+    let over = |to: At| ((to[0] - middle[0]) * x + (to[2] - middle[2]) * z) / x.hypot(z);
+    let (start, end) = (over(from), over(to));
+    let part = start / (start - end);
+    let on = [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * part);
+    (start * end < 0.0).then_some(on)
+}
+
+/// Whether `on` is on the level of `its` place and not `wide` from its middle.
+fn is_on(on: At, its: &Target, wide: f64) -> bool {
+    let middle = at(its.at);
+    apart(on, middle) < wide && (on[1] - middle[1]).abs() < LEVEL
 }
 
 fn number(data: &[u8], from: usize) -> Option<u32> {
@@ -643,6 +661,8 @@ pub struct Siege {
     returned: Option<Instant>,
     /// Whom it strikes, each with how far it is.
     foes: Vec<(u32, f64)>,
+    /// Since when each bot of the other guild has been near.
+    met: HashMap<u32, Instant>,
     /// The NPC it has selected.
     selected: Option<u32>,
     /// Whether the war aide is hired, and how many barricades are built.
@@ -669,6 +689,7 @@ impl Siege {
             asked: None,
             returned: None,
             foes: Vec::new(),
+            met: HashMap::new(),
             selected: None,
             hires: false,
             built: 0,
@@ -1132,7 +1153,10 @@ impl Siege {
     /// In the fortress: it strikes who is near and no friend, or what stands on its way, and the
     /// guild that holds the fortress waits for them there.
     fn storms(&mut self, now: Instant, rules: &Rules, here: At, guild: usize) -> Goes {
-        let near = self.near(rules, here, guild);
+        let mut near = self.near(rules, here, guild);
+        let since = |uid| (uid, self.met.get(&uid).copied().unwrap_or(now));
+        self.met = near.iter().map(|(uid, _)| since(*uid)).collect();
+        near.retain(|(uid, _)| now < self.met[uid] + FIGHTS);
         if !near.is_empty() {
             self.route = Route::default();
             self.foes = near;
@@ -1196,7 +1220,7 @@ impl Siege {
         Some(WAITS)
     }
 
-    /// The bots of the other guilds that are near.
+    /// The bots of the other guilds that are near, and not behind a gate that is shut.
     fn near(&self, rules: &Rules, here: At, guild: usize) -> Vec<(u32, f64)> {
         let bots = 0..self.board.bots();
         let others = bots.filter(|bot| bot / rules.guild != guild);
@@ -1207,6 +1231,13 @@ impl Siege {
             .into_iter()
             .filter_map(|uid| Some((uid, *known.players.get(&uid)?)));
         let there = there.filter(|(_, at)| (at[1] - here[1]).abs() <= LEVEL);
+        let stands = |its: &&Target| known.stands.get(&its.place) == Some(&true);
+        let shut: Vec<&Target> = rules.all().filter(stands).collect();
+        let parts = |its: &Target, at| {
+            let on = crossing(here, at, its);
+            on.is_some_and(|on| is_on(on, its, NEAR))
+        };
+        let there = there.filter(|(_, at)| !shut.iter().any(|its| parts(its, *at)));
         let there = there.map(|(uid, at)| (uid, apart(at, here)));
         there.filter(|(_, far)| *far <= NEAR).collect()
     }
@@ -1270,21 +1301,21 @@ mod tests {
         bot.again(*now)
     }
 
-    /// The bot is at the NPC with this unique id, selects it, and asks it for `ask`.
+    /// The bot is at the NPC with this unique id and asks it for `ask`, once it has selected it.
     fn asks(bot: &mut Siege, now: &mut Instant, target: u32, ask: SiegeAsk) {
         let here = bot.board.siege.known().npcs[&target].1;
-        let mut goes = looks(bot, now, here);
-        if goes == sends(SelectEntityRequest { unique_id: target }) {
-            let tail = Bytes::new();
+        if bot.selected != Some(target) {
+            let selects = SelectEntityRequest { unique_id: target };
+            assert_eq!(looks(bot, now, here), sends(selects));
             let selected = SelectEntityResponse {
                 result: 1,
                 unique_id: target,
-                tail,
+                tail: Bytes::new(),
             };
             assert_eq!(hears(bot, *now, selected), WAITS);
-            goes = looks(bot, now, here);
         }
-        assert_eq!(goes, sends(SiegeRequest { target, ask }));
+        let asks = SiegeRequest { target, ask };
+        assert_eq!(looks(bot, now, here), sends(asks));
     }
 
     /// The NPCs of these models have them as their unique ids.
@@ -1367,8 +1398,11 @@ mod tests {
         hears(&mut bot, now, taken.clone());
         hears(&mut bot, now, SiegeUpdate::WarBegins);
         assert!(!board.siege.print(&board));
+        assert!(!board.siege.is_over(now + SHUT));
         hears(&mut bot, now, taken);
         assert!(board.siege.print(&board));
+        assert!(!board.siege.is_over(now + OUSTED));
+        assert!(board.siege.is_over(now + 2 * OUSTED));
 
         let [before, behind] = [0, 1].map(|side| HashMap::from([(1, gate.spots()[side])]));
         board.siege.moves(before.clone());
@@ -1423,6 +1457,27 @@ mod tests {
             asks(&mut bot, &mut now, official, ask);
             assert_eq!(hears(&mut bot, now, answer), goes);
         }
+    }
+
+    #[test]
+    fn an_attacker_strikes_at_nobody_behind_a_gate_that_is_shut_and_at_nobody_for_long() {
+        let [rules, ..] = fortresses();
+        let gate = rules.targets[0].place;
+        let [before, behind] = rules.sides(gate).unwrap();
+        let ([_, mut attacker], board) = bots(rules);
+        let mut now = Instant::now();
+        attacker.begin(SiegeStep::War);
+        hears(&mut attacker, now, SiegeUpdate::WarBegins);
+        board.siege.known().players.insert(1, behind);
+        let mut strikes = |is_shut| {
+            board.siege.known().stands.insert(gate, is_shut);
+            looks(&mut attacker, &mut now, before);
+            let foes = attacker.foes().unwrap();
+            foes.iter().any(|(uid, _)| *uid == 1)
+        };
+        assert!(!strikes(true));
+        let times = (0..20).filter(|_| strikes(false)).count();
+        assert_eq!(LOOKS * times as u32, FIGHTS);
     }
 
     #[test]
@@ -1490,9 +1545,10 @@ mod tests {
         assert!(matches!(struck[..], [(900, _)]), "{struck:?}");
     }
 
-    /// From its first point to its last one there is a short way, and a long one.
+    /// From its first point to its last one there is a short way, which comes back beside itself,
+    /// and a long one.
     fn round() -> Map {
-        let points = [[0, 0], [100, 100], [0, 500], [200, 0]];
+        let points = [[0, 0], [400, 0], [0, 500], [200, 10]];
         let points = points.map(|[x, z]| (25000, x, 0, z));
         let links = [[0, 1], [1, 3], [0, 2], [2, 3]];
         serde_json::from_value(json!({ "points": points, "links": links })).unwrap()
@@ -1501,16 +1557,19 @@ mod tests {
     #[test]
     fn a_bot_goes_the_short_way_and_stays_at_its_end() {
         let (map, mut route) = (round(), Route::default());
-        let mut next = |here: usize| route.next(&map, map.at(here), &[map.at(3)]);
-        let goes = [0, 1, 3, 3, 3].map(&mut next);
-        assert_eq!(goes, [Some(map.at(1)), Some(map.at(3)), None, None, None]);
+        let beside = at((25000, 210.0, 0.0, 8.0));
+        let mut next = |here: At| route.next(&map, here, &[map.at(3)]);
+        assert_eq!(next(map.at(0)), Some(map.at(1)));
+        assert_eq!(next(beside), Some(map.at(1)), "the end is nearer here");
+        assert_eq!(next(map.at(1)), Some(map.at(3)));
+        assert_eq!([0; 3].map(|_| next(map.at(3))), [None; 3]);
     }
 
     #[test]
     fn who_is_held_on_its_way_tries_the_other_points_in_turn() {
         let (map, mut route) = (round(), Route::default());
         let goes = [0; 5].map(|here| route.next(&map, map.at(here), &[map.at(3)]));
-        assert_eq!(goes, [1, 1, 1, 3, 2].map(|point| Some(map.at(point))));
+        assert_eq!(goes, [1, 1, 3, 1, 2].map(|point| Some(map.at(point))));
     }
 
     #[test]

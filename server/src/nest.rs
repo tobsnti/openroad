@@ -378,6 +378,8 @@ mod tests {
             ..own
         };
         let told = Nest {
+            id: 36,
+            hive_id: 2,
             position: Position {
                 heading: 49_151,
                 ..plain[0].position

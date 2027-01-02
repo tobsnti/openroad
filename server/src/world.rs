@@ -19,6 +19,7 @@ use packets::judge::Verdict;
 use packets::login::BanInfo;
 use packets::Packet;
 
+use crate::boosts::Boosts;
 use crate::layer::Layer;
 use crate::monster::{self, Monster};
 use crate::outbox::{Clients, Frame};
@@ -898,12 +899,12 @@ impl World {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         let mut entered = Vec::new();
-        for (uid, player) in self.players.iter_mut() {
-            let (walk, from) = (player.walk, player.character.position);
-            if walk::advance(&mut player.walk, &mut player.character.position) {
+        for (uid, going, at) in self.players.walks_mut() {
+            let (walk, from) = (*going, *at);
+            if walk::advance(going, at) {
                 stopped.push(*uid);
             }
-            let to = player.character.position;
+            let to = *at;
             if sight::square(to) != sight::square(from) {
                 crossed.push(*uid);
             }
@@ -1150,6 +1151,22 @@ impl World {
     pub(crate) fn player_mut(&mut self, uid: u32) -> Option<&mut Player> {
         self.saving.touch(uid);
         self.players.get_mut(&uid)
+    }
+
+    /// The HP and MP of a character, to change these alone: that is cheaper than
+    /// [`World::player_mut`], after which its boosts are counted anew.
+    pub(crate) fn vitals_mut(&mut self, uid: u32) -> Option<(&mut u32, &mut u32)> {
+        self.saving.touch(uid);
+        self.players.vitals_mut(&uid)
+    }
+
+    /// [`Players::kept_boosts`]
+    pub(crate) fn kept_boosts(
+        &self,
+        uid: u32,
+        count: impl Fn(&Character) -> Boosts,
+    ) -> Option<Boosts> {
+        self.players.kept_boosts(uid, count)
     }
 
     /// The storage of the account that plays the character `uid`.

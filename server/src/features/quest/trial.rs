@@ -244,8 +244,9 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         return;
     }
     let dead = |uid: &u32| world.player(*uid).is_some_and(|player| player.dead);
-    if let Some(lost) = trial.lost.filter(|_| there.iter().all(dead)) {
-        tell(world, &there, &lost);
+    let lost = trial.lost.as_ref();
+    if let Some(lost) = lost.filter(|_| there.iter().all(dead)) {
+        tell(world, &there, lost);
         return over(world, layer, id, now + FAREWELL);
     }
     let begins = begins(&trial);

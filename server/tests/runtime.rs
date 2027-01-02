@@ -19,6 +19,7 @@ use packets::login::{LoginInfo, LoginRequest, LoginResponse};
 use packets::Packet;
 use server::gateway::Gateway;
 use server::grant_exp;
+use server::output::say;
 use server::persist::rows::{Change, Row, Table, Value};
 use server::persist::{PATIENCE, STORE_FAILED};
 use server::runtime::{
@@ -550,6 +551,21 @@ fn the_world_steps_on_while_commands_keep_coming() {
     assert!(stepped >= STEPS_PER_SECOND, "{stepped} steps in 5 s");
 }
 
+/// A world that stood still makes up for one second and not for the others, or
+/// its players would see it race. Here it stands still for three.
+#[test]
+fn a_world_that_stood_still_makes_up_for_one_second() {
+    let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
+    let steps = || server.query(World::steps).expect("the world runs");
+    let (started, before) = (Instant::now(), steps());
+    server.query(|_| thread::sleep(Duration::from_secs(3)));
+    // Time enough for all the steps that it missed.
+    thread::sleep(Duration::from_secs(1));
+    let stepped = (steps() - before) as f64 / STEPS_PER_SECOND as f64;
+    let lost = started.elapsed().as_secs_f64() - stepped;
+    assert!((1.5..2.5).contains(&lost), "{lost} s are lost");
+}
+
 /// While the world stands still, one connection has as many frames waiting as
 /// it may, and another one more: that one is cut off at once, and the first
 /// goes on when the world does.
@@ -689,6 +705,9 @@ fn a_hundred_clients_run_on_the_threads_of_none() {
 fn the_server_with_a_hundred_clients() {
     if std::env::var_os(CHILD).is_some() {
         let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
+        // The first line of the log starts the thread that writes them all. One comes with the
+        // hundredth client, for its address may have no more.
+        say("a hundred clients come".to_owned());
         let before = threads();
         let connect = |_| {
             let mut client = Wire::connect(server.agent);

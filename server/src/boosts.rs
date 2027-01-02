@@ -1,14 +1,15 @@
 //! What adds to a character's values besides its level, stats, masteries and what its
 //! items have of their kind: the buffs that run on it and the blue values of its items.
 //!
-//! Idea: none of it is kept at the character. Whoever gives such additions says
-//! what they are now ([`Registrar::boosts`]), and whoever reckons with a value
-//! passes its base through [`Boosts::on`], so nothing has to be taken back when
-//! a buff ends or an item is taken off. One table ([`KEYS`]) tells which parameter of a
+//! Idea: whoever gives such additions says what they are now ([`Registrar::boosts`]), and
+//! whoever reckons with a value passes its base through [`Boosts::on`], so nothing has to
+//! be taken back when a buff ends or an item is taken off. What follows from the character
+//! alone ([`Registrar::lasting_boosts`]) is counted again only after that changed. One table ([`KEYS`]) tells which parameter of a
 //! skill boosts which value, and one ([`BLUE`]) which blue value. A third ([`RESISTS`])
 //! tells which blue value is against which state.
 //!
 //! [`Registrar::boosts`]: crate::registrar::Registrar::boosts
+//! [`Registrar::lasting_boosts`]: crate::registrar::Registrar::lasting_boosts
 
 use std::iter::Sum;
 

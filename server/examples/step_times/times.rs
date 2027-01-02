@@ -11,6 +11,10 @@ use server::world::Event;
 const DEAREST: usize = 25;
 /// How many opcodes are printed of those that go out.
 const LOUDEST: usize = 8;
+/// One in so many steps is among the longest, which are looked at on their own.
+const LONGEST: usize = 100;
+/// How many of the dearest parts of those are printed.
+const DEAREST_THEN: usize = 12;
 
 /// What the measured steps took together.
 #[derive(Default)]
@@ -18,7 +22,10 @@ pub struct Times {
     /// The clock when the step began and when the last part of it ended.
     began: Duration,
     last: Duration,
-    steps: Vec<Duration>,
+    /// How long each step took, and each of its parts: what came in, and then `parts`.
+    steps: Vec<(Duration, Vec<Duration>)>,
+    /// The parts of the step that runs.
+    running: Vec<Duration>,
     /// The packets that came in, by opcode: how many, and what the world did with them.
     received: BTreeMap<u16, (usize, Duration)>,
     /// The parts in the order in which every step runs them.
@@ -38,6 +45,7 @@ impl Times {
         self.began = worked();
         self.last = self.began;
         self.place = 0;
+        self.running = vec![Duration::ZERO];
     }
 
     /// The time since the last part ended.
@@ -51,6 +59,7 @@ impl Times {
         let (n, time) = self.received.entry(opcode).or_default();
         *n += 1;
         *time += lap;
+        self.running[0] += lap;
     }
 
     pub fn part(&mut self, part: Part) {
@@ -63,6 +72,7 @@ impl Times {
             None => self.parts.push((part, lap)),
         }
         self.place += 1;
+        self.running.push(lap);
     }
 
     pub fn frames(&mut self) {
@@ -73,7 +83,8 @@ impl Times {
     pub fn end(&mut self) {
         let lap = self.lap();
         self.rest += lap;
-        self.steps.push(self.last - self.began);
+        let parts = std::mem::take(&mut self.running);
+        self.steps.push((self.last - self.began, parts));
     }
 
     /// What went out and what went wrong in the step that has ended.
@@ -99,8 +110,8 @@ impl Times {
     pub fn print(mut self) {
         self.steps.sort();
         let n = self.steps.len();
-        let whole: Duration = self.steps.iter().sum();
-        let at = |percent: usize| self.steps[(n - 1) * percent / 100].as_micros();
+        let whole: Duration = self.steps.iter().map(|(time, _)| *time).sum();
+        let at = |percent: usize| self.steps[(n - 1) * percent / 100].0.as_micros();
         println!(
             "a step takes {:.0} us of its {} on average ({:.1} %): half of the steps up to {}, \
              99 of 100 up to {}, the longest {}",
@@ -155,6 +166,8 @@ impl Times {
             row(name, *time);
         }
 
+        self.print_longest();
+
         let frames: usize = self.sent.values().map(|(n, _)| n).sum();
         let bytes: usize = self.sent.values().map(|(_, bytes)| bytes).sum();
         println!(
@@ -169,6 +182,32 @@ impl Times {
         }
         if !self.amiss.is_empty() {
             println!("amiss: {:?}", self.amiss);
+        }
+    }
+
+    /// Where the time of the longest steps goes. The steps are sorted by now.
+    fn print_longest(&self) {
+        let n = self.steps.len().div_ceil(LONGEST);
+        let longest = &self.steps[self.steps.len() - n..];
+        let whole: Duration = longest.iter().map(|(time, _)| *time).sum();
+        let names = self.parts.iter().map(|(part, _)| match part {
+            Part::Own(name) => (*name).to_owned(),
+            Part::Timer(stage, place) => format!("{stage:?} {}:{}", place.file(), place.line()),
+        });
+        let names = std::iter::once("packets come in".to_owned()).chain(names);
+        let mut parts: Vec<(Duration, String)> = names
+            .enumerate()
+            .map(|(at, name)| (longest.iter().map(|(_, parts)| parts[at]).sum(), name))
+            .collect();
+        parts.sort_by(|a, b| b.cmp(a));
+        println!(
+            "the longest {n} steps take {:.0} us:",
+            whole.as_secs_f64() * 1e6 / n as f64
+        );
+        for (time, name) in parts.iter().take(DEAREST_THEN) {
+            let mean = time.as_secs_f64() * 1e6 / n as f64;
+            let share = 100.0 * time.as_secs_f64() / whole.as_secs_f64();
+            println!("{mean:10.1} us {share:5.1} %  {name}");
         }
     }
 }

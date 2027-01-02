@@ -340,7 +340,7 @@ impl Map {
 
     /// What who is at `from` does to get to `to`, where it does `then`. The server walks it the
     /// last, straight part of the way for that.
-    pub fn leads(&self, walk: &mut Walk, from: At, to: At, then: Does) -> Does {
+    fn leads(&self, walk: &mut Walk, from: At, to: At, then: Does) -> Does {
         if apart(from, to) <= REACHED {
             *walk = Walk::default();
             return then;
