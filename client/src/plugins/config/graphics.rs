@@ -144,7 +144,7 @@ pub struct GraphicsSettings {
     #[serde(default)]
     pub fireworks: Fireworks,
     /// Butterflies, fireflies, drifting dust and falling leaves near the
-    /// player (`environment::critters`). Live.
+    /// player (`environment::critters`), and birds above (`environment::birds`). Live.
     #[serde(default)]
     pub ambient_life: bool,
     /// Bevy's GPU light clustering. Off (the default) assigns the few point

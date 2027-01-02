@@ -437,9 +437,9 @@ graphics:
   # style key.
   # fireworks: new_year
   # Small life around you: butterflies over grass by day, fireflies at night,
-  # dust over sand, and leaves under trees in autumn and in gusts of wind. None
-  # of it in rain, in snow or in a dungeon, and none in v1.188. Off in the low
-  # and minimal presets. Applies live. A style key.
+  # dust over sand, leaves under trees in autumn and in gusts of wind, and birds
+  # high up by day. None of it in rain, in snow or in a dungeon, and none in
+  # v1.188. Off in the low and minimal presets. Applies live. A style key.
   # ambient_life: true
   # Water shader tier: high | low.
   #

@@ -56,7 +56,7 @@ const SHY: f32 = 6.0;
 const FLIGHT: f32 = 40.0;
 
 /// From sunrise to the evening, in [`TimeOfDay::t`].
-const DAY: Range<f32> = 0.25..0.7;
+pub(super) const DAY: Range<f32> = 0.25..0.7;
 /// Where the wind blows to, and how strong a gust is that plucks green leaves.
 const WIND: Vec2 = Vec2::new(0.8, 0.6);
 const PLUCKS: f32 = 0.7;
@@ -349,9 +349,9 @@ impl Critter {
 }
 
 /// A corner of a triangle: where it is, where in the picture, and its color.
-type Corner = (Vec3, [f32; 2], [f32; 4]);
+pub(super) type Corner = (Vec3, [f32; 2], [f32; 4]);
 
-fn write(corners: &[Corner], mesh: &mut Mesh) {
+pub(super) fn write(corners: &[Corner], mesh: &mut Mesh) {
     let places = corners.iter().map(|(at, ..)| at.to_array());
     let uvs = corners.iter().map(|(_, uv, _)| *uv);
     let colors = corners.iter().map(|(.., color)| *color);
@@ -417,7 +417,7 @@ fn set_up(
 
 /// What keeps all of them away.
 #[derive(SystemParam)]
-struct Sky<'w> {
+pub(super) struct Sky<'w> {
     config: Res<'w, ClientConfig>,
     weather: Res<'w, Weather>,
     presence: Res<'w, Presence>,
@@ -425,9 +425,13 @@ struct Sky<'w> {
 }
 
 impl Sky<'_> {
-    fn is_fair(&self) -> bool {
+    pub(super) fn is_fair(&self) -> bool {
         let falls = self.weather.is_overcast() || self.presence.storm;
-        self.config.graphics.ambient_life && !falls && self.dungeon.is_none()
+        self.config.graphics.ambient_life && !falls && !self.in_dungeon()
+    }
+
+    pub(super) fn in_dungeon(&self) -> bool {
+        self.dungeon.is_some()
     }
 }
 
@@ -550,7 +554,7 @@ fn live(
     for (mut swarm, mut place, mut visibility) in &mut swarms {
         let kind = swarm.kind;
         // A teleport that moves the origin would carry them along.
-        if sky.dungeon.is_some() || origin.is_changed() {
+        if sky.in_dungeon() || origin.is_changed() {
             swarm.all.clear();
         }
         let mut corners = Vec::new();
