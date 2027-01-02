@@ -1,3 +1,5 @@
+use std::f32::consts::PI;
+
 use bevy::asset::{AssetEvent, Assets};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::math::{EulerRot, Mat3, Quat, Vec3};
@@ -204,10 +206,9 @@ fn mirror_quat(q: Quat) -> Quat {
 /// exactly once — pre-negating them here double-mirrored authored
 /// asymmetric motion back to the un-mirrored side (pinned by
 /// `authored_vectors_mirror_exactly_once_through_the_hierarchy`).
-/// Rotations still need the conjugation because their visible frame is
-/// re-derived against the camera by `billboard_effect_nodes`, which undoes
-/// the parent affine — mirror included (BRP-verified on the Seal aura's
-/// `compo` +90° yaw and its BAN blade sweep).
+/// Rotations keep the conjugation (BRP-verified on the Seal aura's `compo`
+/// +90° yaw and its BAN blade sweep); only `billboard_effect_nodes` takes it
+/// back, for the spin of a plate below a mirror.
 fn mirror_axis(axis: Vec3) -> Vec3 {
     Vec3::new(axis.x, -axis.y, -axis.z)
 }
@@ -760,9 +761,13 @@ fn sample_texture_slide(
 /// surviving into the plate's world orientation tilts it out of the screen
 /// plane (mirrored lamps' glow halos went edge-on at pitch/yaw-dependent
 /// camera angles). Mapping the camera basis through the inverse affine and
-/// re-orthonormalizing keeps the plate screen-parallel and upright under any
-/// ancestor transform. Under a mirror left and right of its picture change
-/// places (and culling is off).
+/// re-orthonormalizing keeps the plate screen-parallel under any ancestor
+/// transform.
+///
+/// The original's plate has X to the right, Y up and Z away from the camera: a
+/// left-handed frame, which is just what a mirrored parent can give. There the
+/// plate shows its back (nothing culls it), and its frame is the authored one,
+/// so its spin is, too.
 pub fn billboard_effect_nodes(
     cameras: WorldCameras,
     parents: Query<&GlobalTransform>,
@@ -804,13 +809,18 @@ pub fn billboard_effect_nodes(
                 }
                 ViewMode::None => return,
             };
-            let spin = motion.map(EffectMotion::spin).unwrap_or(Quat::IDENTITY);
+            let mut spin = motion.map(EffectMotion::spin).unwrap_or(Quat::IDENTITY);
 
             let parent_linear = parents
                 .get(child_of.parent())
                 .map(|p| bevy::math::Mat3::from(p.affine().matrix3))
                 .unwrap_or(Mat3::IDENTITY);
-            let Some(rotation) = aimed_local_rotation(parent_linear, desired) else {
+            let mut facing = desired;
+            if parent_linear.determinant() < 0.0 {
+                facing *= Quat::from_rotation_y(PI);
+                spin = mirror_quat(spin);
+            }
+            let Some(rotation) = aimed_local_rotation(parent_linear, facing) else {
                 return;
             };
             // Exact equality suppresses idle change ticks without an angular tolerance
@@ -849,7 +859,10 @@ mod tests {
     use super::*;
     use bevy::camera::{Camera, Camera3d, ImageRenderTarget, RenderTarget};
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::math::Mat4;
     use bevy::prelude::{Image, World};
+
+    use crate::assets::efp::format::AxisVector4;
 
     /// One world with a clock, a night-only effect and a plain one, both
     /// starting hidden; returns (night-only entity, plain entity).
@@ -1304,12 +1317,11 @@ mod tests {
     }
 
     /// A plate under a MIRRORED map-object placement (negative-determinant
-    /// parent, `MirroredResource`) must still end up screen-parallel:
-    /// rotation-only compensation let the reflection tilt the plate out of
-    /// the screen plane (edge-on lamp glow halos, observed live via BRP on
-    /// mirrored cj_pal_lamp placements).
+    /// parent, `MirroredResource`) shows its picture as authored: parallel to
+    /// the screen, X to the right, Y up, and an authored quarter turn about Z
+    /// takes its right side up, which is counterclockwise.
     #[test]
-    fn billboards_stay_screen_parallel_under_mirrored_parents() {
+    fn billboards_show_their_picture_as_authored_under_mirrored_parents() {
         let mut world = World::new();
 
         let camera_rotation = Quat::from_euler(EulerRot::YXZ, 2.1, -0.5, 0.0);
@@ -1333,31 +1345,36 @@ mod tests {
                 Transform::IDENTITY,
                 GlobalTransform::IDENTITY,
                 EffectBillboard(ViewMode::Billboard),
+                EffectMotion::default(),
                 ChildOf(parent),
             ))
             .id();
 
-        world
-            .run_system_once(billboard_effect_nodes)
-            .expect("system runs");
-
         // what propagation produces: parent affine * local rotation
-        let local = world.get::<Transform>(plate).unwrap().rotation;
-        let global = parent_matrix * Mat3::from_quat(local);
-        let camera_z = camera_rotation * Vec3::Z;
-        let plate_z = global.z_axis.normalize();
-        assert!(
-            plate_z.dot(camera_z) > 0.999,
-            "plate normal must match the camera view axis, got {plate_z:?} vs {camera_z:?}"
-        );
-        assert!(
-            global.x_axis.normalize().dot(camera_z).abs() < 1e-4,
-            "plate plane must be screen-parallel"
-        );
-        assert!(
-            global.y_axis.normalize().dot(camera_rotation * Vec3::Y) > 0.999,
-            "the plate must not stand on its head"
-        );
+        let mut shown = |degrees: f32| {
+            let mut motion = world.get_mut::<EffectMotion>(plate).unwrap();
+            let turn = EffectCommand::SetShapeRot(AxisVector4 {
+                axis_angle: Vec3::Z.extend(degrees),
+                matrix: Mat4::IDENTITY,
+            });
+            execute(&turn, &mut motion, &mut Transform::IDENTITY);
+            world
+                .run_system_once(billboard_effect_nodes)
+                .expect("system runs");
+            let local = world.get::<Transform>(plate).unwrap().rotation;
+            parent_matrix * Mat3::from_quat(local)
+        };
+        let right = camera_rotation * Vec3::X;
+        let up = camera_rotation * Vec3::Y;
+        let away = camera_rotation * Vec3::NEG_Z;
+        for (degrees, x, y) in [(0.0, right, up), (90.0, up, -right)] {
+            let wanted = Mat3::from_cols(x, y, away);
+            let shown = shown(degrees);
+            assert!(
+                shown.abs_diff_eq(wanted, 1e-5),
+                "{degrees}: {shown} instead of {wanted}"
+            );
+        }
     }
 
     /// `aimed_local_rotation` must recompose the desired world Y and Z through
