@@ -58,7 +58,8 @@ An arrow shows where data goes.
 - **PostgreSQL** is optional. Without it the server keeps everything in memory and forgets it
   at the end ([`server-database.md`](../server-database.md)).
 - **The operator** is whoever runs the server. He sets it up with environment variables and
-  gives commands over a local socket. All are listed at the top of `server/src/main.rs`.
+  gives commands over a local socket or in the console. All are listed at the top of
+  `server/src/main.rs`.
 
 ## What it needs
 
@@ -72,7 +73,7 @@ Nothing of the game is in this repository, not even the key that opens the archi
 | Client | `config.yaml` in the folder it is started from | a copy of `config.example.yaml` | ends and says so |
 | Client | the address of a server | `network_settings.gateway_address`, else the one in the player's `Media.pk2` (`resolve_gateway` in `client/src/plugins/config/network.rs`) | cannot log in; the offline scenes still run |
 | Server | the folder of tables | `OPENROAD_TEXTDATA_DIR` | does not start |
-| Server | the first accounts, the place where a new character stands, a file for events, a socket for commands | `BENCH_FIXTURE`, `BENCH_START_POS`, `BENCH_EVENTS`, `BENCH_ADMIN` | does not start |
+| Server | the first accounts, the place where a new character stands, a file for events, a socket or the console for commands | `BENCH_FIXTURE`, `BENCH_START_POS`, `BENCH_EVENTS`, `BENCH_ADMIN` | does not start |
 | Server | `Data.pk2` and the key | `SRO_PK2_PATH` | runs, but the world is flat and has no walls |
 | Server | a database | `DATABASE_URL` | runs, and warns that nothing outlives it |
 
@@ -89,8 +90,9 @@ How to set up the client is in [`RUNNING.md`](../RUNNING.md), what becomes of th
   ([ADR 0002](../adrs/adr-0002-pk2-access-and-v1188-basis.md)).
 - **One process serves one world.** Gateway, agent and world run together, and a world is not
   spread over machines ([ADR 0015](../adrs/adr-0015-server-runtime.md)).
-- **The server is for macOS and Linux.** Its admin commands come over a Unix socket
-  (`server/src/main.rs`). The client runs on Linux, macOS and Windows.
+- **Nobody has run the server on Windows yet.** It is meant to work there, with the commands
+  typed into the console (`BENCH_ADMIN=-`) because its socket is for Unix alone. The client runs
+  on Linux, macOS and Windows.
 - **Its connections are not secret.** The client sends the password in clear text unless
   `network_settings.outbound_encryption` is on, and the server reaches its database without
   encryption. Use both in a network you trust.

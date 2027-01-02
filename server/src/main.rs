@@ -25,7 +25,8 @@
 //!   `player.joined`, `c2s.rejected`, `session.opened` (a handshake's seeds)
 //!   and `session.ended` (why the server ended a connection, or the client
 //!   left before its handshake was done; also a line on stderr).
-//! - `BENCH_ADMIN`: a Unix socket; one command line in, one JSON line out.
+//! - `BENCH_ADMIN`: a Unix socket; one command line in, one JSON line out. With `-` they go over
+//!   the console, the only way on Windows. The end of that input does not end the server.
 //! - `OPENROAD_TEXTDATA_DIR`: the user's textdata, for the reference data.
 //!   When a `manifest.json` lies next to it (`tools/data_manifest`), a listed
 //!   file that is missing or changed ends the server, naming the file, and an
@@ -67,13 +68,13 @@
 
 use std::env::VarError;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;
-use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use packets::agent::barena::ArenaKind;
@@ -233,20 +234,52 @@ fn run() -> Result<(), String> {
     eprintln!("gateway on {}, agent on {}", running.gateway, running.agent);
     hold_festivals(&running)?;
 
-    let admin = var("BENCH_ADMIN")?;
-    // A socket file an earlier run left behind would make the bind fail.
-    let _ = fs::remove_file(&admin);
-    let admin = UnixListener::bind(&admin).map_err(|e| format!("BENCH_ADMIN {admin}: {e}"))?;
     let addresses =
         json!({"gateway": running.gateway.to_string(), "agent": running.agent.to_string()});
-    events.write("ready", addresses);
+    take_commands(&running, || events.write("ready", addresses))
+}
+
+/// Answers the operator's commands from where `BENCH_ADMIN` says, for as long as the server
+/// runs. Calls `ready` once they can come.
+fn take_commands(running: &Running, ready: impl FnOnce()) -> Result<(), String> {
+    let admin = var("BENCH_ADMIN")?;
+    if admin != "-" {
+        return take_commands_at(&admin, running, ready);
+    }
+    ready();
+    for command in io::stdin().lines().map_while(Result::ok) {
+        let _ = writeln!(io::stdout(), "{}", answer(command.trim(), running));
+    }
+    // No command can come any more, but the game goes on.
+    loop {
+        thread::park();
+    }
+}
+
+/// [`take_commands`] at the Unix socket `path`, one for each connection.
+#[cfg(unix)]
+fn take_commands_at(path: &str, running: &Running, ready: impl FnOnce()) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    // A socket file an earlier run left behind would make the bind fail.
+    let _ = fs::remove_file(path);
+    let admin = UnixListener::bind(path).map_err(|e| format!("BENCH_ADMIN {path}: {e}"))?;
+    ready();
     for stream in admin.incoming().flatten() {
         let mut command = String::new();
         if BufReader::new(&stream).read_line(&mut command).is_ok() {
-            let _ = writeln!(&stream, "{}", answer(command.trim(), &running));
+            let _ = writeln!(&stream, "{}", answer(command.trim(), running));
         }
     }
     Ok(())
+}
+
+#[cfg(not(unix))]
+fn take_commands_at(path: &str, _: &Running, _: impl FnOnce()) -> Result<(), String> {
+    Err(format!(
+        "BENCH_ADMIN {path}: a socket is for Unix alone; `-` is the console"
+    ))
 }
 
 /// Has the festivals that `OPENROAD_FESTIVALS` names, separated by commas, held on their days.

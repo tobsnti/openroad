@@ -678,7 +678,8 @@ fn end_of(test: &str) -> ExitStatus {
     panic!("{test} goes on");
 }
 
-/// Clients cost the server no threads.
+/// Clients cost the server no threads. It is `ps` that counts them, so on Unix alone.
+#[cfg(unix)]
 #[test]
 fn a_hundred_clients_run_on_the_threads_of_none() {
     assert!(end_of("the_server_with_a_hundred_clients").success());
