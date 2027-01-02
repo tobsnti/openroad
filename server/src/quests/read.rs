@@ -1329,11 +1329,12 @@ pub(super) fn means(text: &str, name: &str) -> bool {
 
 /// How often a quest can be done, if the text says it: "Available Once",
 /// "Available 3 Times", "1 time only", or "Can be repeat" for 0, whatever comes
-/// behind a full stop. The client is told in four bits.
+/// behind a full stop. One with "Repetition available" can be taken again until it is
+/// done [F OpenVSRO, e404152d5]. The client is told in four bits.
 pub(super) fn times(text: &str) -> Option<u8> {
     match text.split('.').next()? {
         "Can be repeat" => Some(0),
-        "Available Once" | "1 time only" => Some(1),
+        "Available Once" | "Available once" | "1 time only" | "Repetition available" => Some(1),
         "Available twice" => Some(2),
         often => {
             let often = count(often.strip_prefix("Available ")?)?;

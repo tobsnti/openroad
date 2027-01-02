@@ -1037,6 +1037,12 @@ fn the_users_quests_can_be_given() {
             }
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
+                // What nobody drops is from another quest.
+                Task::Gather { monsters, item } if monsters.is_empty() => {
+                    let mut paid = quests.iter().flat_map(|quest| &quest.items);
+                    assert!(paid.any(|(paid, _)| paid == item), "{code} has no item");
+                    continue;
+                }
                 Task::Gather { monsters, .. } => (monsters, 0),
                 Task::Slay { .. } | Task::Collection(_) => continue,
                 Task::Visit(visit) => {
@@ -2084,6 +2090,8 @@ fn a_text_says_how_often_a_quest_can_be_done() {
     for (text, often) in [
         ("Available Once", Some(1)),
         ("Available Once. Link (2 Quests)", Some(1)),
+        ("Available once", Some(1)),
+        ("Repetition available. Link (2 Quests)", Some(1)),
         ("Available 1 Time Only", Some(1)),
         ("1 time only. Connective (Higher Zenith)", Some(1)),
         ("Available 3 Times", Some(3)),
