@@ -196,7 +196,7 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
     };
     let level = monster.data.level;
     let hunters = turns::in_turn(world, killer, |goal| goal.item() == Some(its.heart));
-    for uid in hunters.into_values().flatten() {
+    for uid in hunters.into_iter().flat_map(|(_, uids)| uids) {
         turns::had_turn(world, its.quest, uid);
         let Some(player) = world.player(uid) else {
             continue;

@@ -2435,10 +2435,11 @@ fn a_kill_can_count_for_everyone_near() {
 /// none of them goes with the quest. Those that it only hunts for him do.
 #[test]
 fn what_it_has_before_stays_its_own() {
-    let tigers = &given().quests()[1];
+    let (hunted, brought) = (given(), given_after("ITEM_QNO_CH_SPECIAL_1"));
+    let tigers = &hunted.quests()[1];
     let molar = tigers.goals[0].item().unwrap();
     assert!(tigers.owns(molar) && tigers.trades().is_empty());
-    let tigers = &given_after("ITEM_QNO_CH_SPECIAL_1").quests()[1];
+    let tigers = &brought.quests()[1];
     assert_eq!(tigers.holds, [[molar]]);
     assert!(!tigers.owns(molar));
     assert_eq!(tigers.trades(), [(molar, 7)]);
@@ -2462,7 +2463,8 @@ fn a_quest_can_open_those_before_it_again() {
 /// What the NPC hands over and what that becomes go with the quest, and it is no tool.
 #[test]
 fn a_hunt_can_have_a_proof() {
-    let weasels = &given_proof().quests()[0];
+    let data = given_proof();
+    let weasels = &data.quests()[0];
     assert_eq!(weasels.proof, Some([(3950, 1), (3951, 1)]));
     assert_eq!(weasels.parcel(), [(3950, 1)]);
     assert!(weasels.owns(3950) && weasels.owns(3951));
