@@ -72,7 +72,7 @@ steps = [
 
 [world]
 party = 4
-gate = { model = 27744, asks = { to = 165 }, at = [19019, 202, 398, 1782] }
+gate = { model = 27744, asks = { to = 165 }, at = [19019, 1690, 600, 1782] }
 out = { model = 27745, asks = { to = 164 }, at = [29631, 1270, 735, 1779] }
 bosses = [38196]
 

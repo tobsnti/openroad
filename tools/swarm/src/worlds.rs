@@ -40,7 +40,7 @@ const FIGHTS: Duration = Duration::from_secs(30);
 /// How near it goes to an NPC or a gate.
 const ASKS_IN: f64 = 150.0;
 /// From this far off the admin socket sets it down at the gate, as the way from a town is long.
-const FAR: f64 = 1000.0;
+const FAR: f64 = 2000.0;
 /// How far from the ways it still looks for monsters.
 const BESIDE: f64 = 260.0;
 /// The layer that all share ([V capture], `server/src/layer.rs`).
@@ -799,5 +799,173 @@ impl Visitor {
             _ => "no answer",
         };
         Some(why.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use packets::agent::ingame::SelectEntityResponse;
+    use serde_json::json;
+
+    use super::*;
+    use crate::ablauf::frame;
+    use crate::scene::Scene;
+
+    const COPY: u32 = 0x0001_0040;
+    const BIG_GATE: u32 = 236;
+
+    fn tomb() -> Rules {
+        let scene = Scene::parse(include_str!("../szenen/grab.toml"));
+        scene.unwrap().world.unwrap()
+    }
+
+    fn village() -> Rules {
+        let scene = Scene::parse(include_str!("../szenen/togui.toml"));
+        scene.unwrap().world.unwrap()
+    }
+
+    /// A bot with the unique id 1.
+    fn bot(rules: Rules) -> Visitor {
+        let mut board = Board::new(1);
+        board.worlds.rules = Some(rules);
+        board.enters(0, "a");
+        board.is(0, 1);
+        Visitor::new(0, &Arc::new(board))
+    }
+
+    fn hears(bot: &mut Visitor, now: Instant, packet: impl Into<Packet>) -> Goes {
+        let (opcode, body) = frame(packet);
+        bot.hear(now, opcode, &body)
+    }
+
+    /// What the bot does next when it finds itself `here` in this layer.
+    fn looks(bot: &mut Visitor, now: &mut Instant, here: At, layer: u32) -> Goes {
+        *now += COMES;
+        let players = HashMap::from([(1, (here, layer))]);
+        bot.board.worlds.known().players = players;
+        bot.again(*now)
+    }
+
+    fn walks(rules: &Rules, to: At) -> Goes {
+        sends(rules.ways.request(to))
+    }
+
+    /// The admin socket says that the bot is in `layer`, and a monster of `model` in the copy.
+    fn sees(bot: &Visitor, layer: u32, monster: Option<(u32, At)>) {
+        let row = |uid: u32, model: u32, [x, y, z]: At, layer: u32| {
+            let (region, hp) = (0, 100);
+            let row = json!({"uid": uid, "ref": model, "region": region, "x": x, "y": y, "z": z,
+                "layer": layer, "hp": hp});
+            serde_json::from_value::<Row>(row).unwrap()
+        };
+        let monsters = monster.map(|(model, here)| row(2, model, here, COPY));
+        let players = vec![row(1, 0, [0.0; 3], layer)];
+        bot.board
+            .worlds
+            .sees(players, monsters.into_iter().collect());
+    }
+
+    #[test]
+    fn a_bot_selects_the_gate_before_it_asks_it_and_takes_its_no() {
+        let (rules, mut now) = (tomb(), Instant::now());
+        let (mut bot, there) = (bot(tomb()), at(rules.gate.at));
+        bot.begin(now, WorldStep::Enters);
+        // It sees none so far.
+        assert_eq!(looks(&mut bot, &mut now, there, SHARED), WAITS);
+
+        bot.around.insert(rules.gate.model, (7, there));
+        let selects = SelectEntityRequest { unique_id: 7 };
+        assert_eq!(looks(&mut bot, &mut now, there, SHARED), sends(selects));
+        let selected = SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::new(),
+        };
+        assert_eq!(hears(&mut bot, now, selected), WAITS);
+        let asks = rules.gate.asks.packet(7);
+        assert_eq!(looks(&mut bot, &mut now, there, SHARED), sends(asks));
+        assert_eq!(bot.hear(now, 0xB05A, &[2, 1, 0]), WAITS);
+        assert_eq!(bot.hear(now, 0xB05A, &[2, 0x2A, 0x1C]), refused(0x1C2A));
+    }
+
+    #[test]
+    fn who_goes_in_again_has_to_come_into_the_copy_that_it_left() {
+        let another = Goes::Not("another copy than before".to_owned());
+        for (copy, goes) in [(COPY, Goes::Done), (COPY + 1, another)] {
+            let (rules, mut now) = (tomb(), Instant::now());
+            let (mut bot, out) = (bot(tomb()), at(rules.out.at));
+            bot.begin(now, WorldStep::Leaves);
+            assert_eq!(looks(&mut bot, &mut now, out, COPY), WAITS);
+            let before = at(rules.gate.at);
+            assert_eq!(looks(&mut bot, &mut now, before, SHARED), Goes::Done);
+            bot.begin(now, WorldStep::Returns);
+            assert_eq!(looks(&mut bot, &mut now, out, copy), goes);
+        }
+    }
+
+    #[test]
+    fn a_door_has_to_hold_while_it_is_shut_and_to_let_through_when_it_is_open() {
+        let (rules, mut now) = (village(), Instant::now());
+        let (its, [before, behind]) = rules.door(BIG_GATE).unwrap();
+        let [x, y, z] = at(its.at);
+        let mut bot = bot(village());
+        bot.doors.insert(BIG_GATE, (9, false));
+        for (ends, goes) in [
+            (before, Goes::Done),
+            (
+                [x + 40.0, y, z],
+                Goes::Not("the big gate let it through while it was shut".to_owned()),
+            ),
+        ] {
+            bot.begin(now, WorldStep::Holds(BIG_GATE));
+            assert_eq!(
+                looks(&mut bot, &mut now, before, COPY),
+                walks(&rules, behind)
+            );
+            assert_eq!(looks(&mut bot, &mut now, ends, COPY), goes);
+        }
+        assert!(!bot.board.worlds.print(true));
+
+        assert_eq!(bot.hear(now, 0x351E, &[9, 0, 0, 0, 16, 1]), WAITS);
+        bot.begin(now, WorldStep::Passes(BIG_GATE));
+        assert_eq!(
+            looks(&mut bot, &mut now, before, COPY),
+            walks(&rules, behind)
+        );
+        assert_eq!(looks(&mut bot, &mut now, behind, COPY), Goes::Done);
+    }
+
+    #[test]
+    fn a_bot_strikes_what_is_near_for_a_while_and_nothing_behind_a_shut_door() {
+        let (rules, mut now) = (village(), Instant::now());
+        let (its, [before, _]) = rules.door(BIG_GATE).unwrap();
+        let [x, y, z] = at(its.at);
+        let beyond = [x + 30.0, y, z];
+        assert!(!rules.reach(beyond, &BTreeSet::new()));
+        assert!(rules.reach(beyond, &BTreeSet::from([BIG_GATE])));
+
+        let mut bot = bot(village());
+        let [x, y, z] = before;
+        let near = [x - 50.0, y, z];
+        sees(&bot, COPY, Some((1, near)));
+        bot.begin(now, WorldStep::Clears(BIG_GATE));
+        assert_eq!(looks(&mut bot, &mut now, before, COPY), WAITS);
+        assert_eq!(bot.foes(), Some(vec![(2, 50.0)]));
+        now += FIGHTS;
+        assert_eq!(looks(&mut bot, &mut now, before, COPY), walks(&rules, near));
+        assert_eq!(bot.foes(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_fight_is_over_when_a_boss_falls_and_not_when_its_copy_closes() {
+        let (rules, mut now) = (tomb(), Instant::now());
+        for (left_in, falls) in [(COPY, 1), (SHARED, 0)] {
+            let (mut bot, here) = (bot(tomb()), rules.ways.at(0));
+            looks(&mut bot, &mut now, here, COPY);
+            bot.begin(now, WorldStep::Fights(600));
+            sees(&bot, COPY, Some((rules.bosses[0], here)));
+            sees(&bot, left_in, None);
+            assert_eq!(bot.fell(COPY), falls);
+        }
     }
 }
