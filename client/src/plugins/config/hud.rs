@@ -183,6 +183,9 @@ pub struct HudSettings {
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
+    /// A skill on the underbar is blue while the MP do not reach for it, and dark while the
+    /// character holds another weapon. The original tells it only after the press.
+    pub slot_shows_lack: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -210,6 +213,7 @@ impl Default for HudSettings {
             window_snap: true,
             raise_on_click: true,
             sharp_pictures: true,
+            slot_shows_lack: true,
             party: PartySettings::default(),
         }
     }
