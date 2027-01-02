@@ -1409,8 +1409,11 @@ mod tests {
         let doors: Vec<_> = doors.collect();
         assert_eq!(doors.len(), 33);
         for (name, door) in doors {
-            // From its middle to its edge it is up to 178 units in the village, 18 in the wreck.
-            let far = if name.contains("TOGUI") { 200.0 } else { 40.0 };
+            // Both ends lie outside of the door. From its middle to its farthest corner it is up to
+            // 178 units with the big ones of the village, 116 with the small ones, and 123 with the
+            // big ones of the wreck; the small ones there are no more than a line.
+            let big = name.contains("BIG_GATE_TOGUI");
+            let far = if big { 200.0 } else { 125.0 };
             let ways_through = |ground: &Ground| {
                 let sides = (0..16).map(|side| side as f32 * FRAC_PI_4 / 2.0);
                 let free = sides.filter(|side| {

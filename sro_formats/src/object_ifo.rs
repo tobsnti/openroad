@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::path::{PathBuf, MAIN_SEPARATOR_STR};
 
+use crate::nvm::REGION_SIZE;
+
 pub struct ObjectInfoIndex(pub HashMap<u32, ObjectInfo>);
 
 pub struct ObjectInfo {
@@ -66,14 +68,17 @@ impl NamedObject {
         let key = bits(words.next()?)?;
         let mut words = words.skip(1);
         let mut square = || words.next()?.parse::<u8>().ok();
-        let (x, z) = (square()?, square()?);
+        let (column, row) = (square()?, square()?);
         let mut float = || Some(f32::from_bits(bits(words.next()?)?));
-        let position = [float()?, float()?, float()?];
+        let [x, y, z] = [float()?, float()?, float()?];
+        // Seven doors of the Forgotten World are written down from the corner of the region next
+        // to theirs, and the `.nvm` of their own has them in it.
+        let position = [x.rem_euclid(REGION_SIZE), y, z.rem_euclid(REGION_SIZE)];
         let yaw = float()?;
         let name = words.next()?.strip_prefix('"')?.strip_suffix('"')?;
         Some(Self {
             name: name.to_owned(),
-            region: u16::from_be_bytes([z, x]),
+            region: u16::from_be_bytes([row, column]),
             key: ((key >> 16) as u16, key as i16),
             position,
             yaw,
@@ -102,6 +107,17 @@ mod tests {
         let heart = NamedObject::parse(row).expect("a row");
         assert_eq!((heart.region, heart.key), (0x4046, (0xFFFF, 0x25)));
         assert_eq!(NamedObject::parse("189"), None);
+    }
+
+    /// A door whose row counts from the region to the right of its own. In `nv_7be5.nvm` it is at
+    /// 692.9, 1318.1.
+    #[test]
+    fn a_named_object_is_in_its_own_region() {
+        let row = "0x7be58805 0x00000000 229 123 0xc4996336 0x44246e74 0x44a4c4c4 0xc096cbe5 \
+                   \"POS_STRUCTURE_GOD_BIG_GATE_TOGUI_3\"";
+        let door = NamedObject::parse(row).expect("a row");
+        assert_eq!(door.region, 0x7be5);
+        assert_eq!(door.position.map(f32::round), [693.0, 658.0, 1318.0]);
     }
 
     /// A real `object.ifo` row.
