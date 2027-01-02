@@ -713,11 +713,6 @@ hud:
   # while you hold the wrong weapon. The original tells you only after the press;
   # false gives that back. A style key.
   # slot_shows_lack: true
-  # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
-  # original ships the whole 8-frame animation in data but NO trigger threshold,
-  # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
-  # 25 lights them at a quarter HP/MP.
-  low_vitals_caution_percent: 0
   # At how many percent of HP or MP their bars flash, yours and those of the
   # party. 30 is the original's level, but there the player has to switch the
   # warning on first [F OpenVSRO, e404152d5]; 0 switches it off, as style
