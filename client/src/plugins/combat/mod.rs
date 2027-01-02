@@ -1189,7 +1189,8 @@ fn look(commands: &mut Commands, body: Entity, angle: f32) {
 
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
 /// actively path-following (walking rotation wins while moving). Ends when
-/// the victim despawns or one of the two dies.
+/// the victim despawns or one of the two dies. What is left of a gate stays, but nobody
+/// looks at it any more.
 #[allow(clippy::too_many_arguments)]
 fn face_attack_targets(
     time: Res<Time>,
@@ -1197,16 +1198,21 @@ fn face_attack_targets(
     players: Query<(), With<Player>>,
     movement: Query<&RemoteMovement>,
     targets: Query<&GlobalTransform>,
-    dead: Query<(), Or<(With<Dying>, With<Fallen>)>>,
+    lives: Query<(Has<Dying>, Has<Fallen>, Option<&EntityVitals>)>,
     mut facing: Query<(Entity, &FaceTarget, &mut Transform)>,
     mut commands: Commands,
 ) {
+    let is_dead = |entity| {
+        lives.get(entity).is_ok_and(|(dying, fallen, vitals)| {
+            dying || fallen || vitals.is_some_and(|vitals| vitals.hp == 0)
+        })
+    };
     for (entity, FaceTarget(target), mut transform) in facing.iter_mut() {
         let Ok(target_gt) = targets.get(*target) else {
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         };
-        if dead.contains(*target) || dead.contains(entity) {
+        if is_dead(*target) || is_dead(entity) {
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         }
@@ -2167,6 +2173,26 @@ mod tests {
         let body = app.world().entity(body);
         assert!(!body.contains::<FaceTarget>());
         assert_eq!(body.get::<Transform>().unwrap().rotation, facing(1.0));
+    }
+
+    /// Who broke a gate turns to its remains no more: with its back to them it stays so.
+    #[test]
+    fn nobody_looks_at_a_gate_that_is_down() {
+        let looks_at_it = |hp| {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<PlayerCommands>()
+                .add_systems(Update, face_attack_targets);
+            let world = app.world_mut();
+            let vitals = EntityVitals { hp, max_hp: 1000 };
+            let gate = world.spawn((vitals, GlobalTransform::from_xyz(0.0, 0.0, 9.0)));
+            let after = (FaceTarget(gate.id()), Transform::default());
+            let who = world.spawn(after).id();
+            app.update();
+            app.world().entity(who).contains::<FaceTarget>()
+        };
+        assert!(looks_at_it(1));
+        assert!(!looks_at_it(0));
     }
 
     /// `residual_delay` should hand back the wait still remaining until the
