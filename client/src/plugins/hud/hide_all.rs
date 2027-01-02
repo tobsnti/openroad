@@ -1,5 +1,6 @@
 //! `F12` takes the HUD away for a clear view, and brings it back
-//! [F OpenVSRO, e404152d5]. It is away as well while a scene of a quest plays.
+//! [F OpenVSRO, e404152d5]. It is away as well while a scene of a quest plays
+//! and in the photo mode.
 //!
 //! Idea: every window keeps its own `Visibility`, so one that opens or closes
 //! meanwhile is right when the HUD is back. What is taken is only what bevy
@@ -19,18 +20,19 @@ pub struct Away {
     /// The player, with the key.
     asked: bool,
     pub scene: bool,
+    pub photo: bool,
 }
 
-/// A node that is there all the same: what a scene shows.
+/// A node that is there all the same: what a scene or the photo mode shows.
 #[derive(Component, Clone, Copy, Default)]
 pub struct Stays;
 
 fn away(away: Res<Away>) -> bool {
-    away.asked || away.scene
+    away.asked || away.scene || away.photo
 }
 
 fn toggle(keys: FixedKeys, mut away: ResMut<Away>) {
-    if keys.pressed(FixedKey::HideHud).is_some() {
+    if keys.pressed(FixedKey::HideHud).is_some() && !keys.held(FixedKey::Shift) {
         away.asked = !away.asked;
     }
 }

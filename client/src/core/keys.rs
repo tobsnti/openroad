@@ -140,7 +140,8 @@ pub enum FixedKey {
     NextSight,
     /// `F10`: asks before it quits [F OpenVSRO, e404152d5].
     Quit,
-    /// `F12`: takes the HUD away and brings it back [F OpenVSRO, e404152d5].
+    /// `F12`: takes the HUD away and brings it back [F OpenVSRO, e404152d5]. With Shift
+    /// it is the photo mode, which is ours (`features::photo`).
     HideHud,
     /// The modifiers, either side. The keymap binds none: its Win32 VK table
     /// (`keycode_to_vk`) has no Shift, Ctrl or Alt.
@@ -195,6 +196,33 @@ impl FixedKeys<'_, '_> {
     pub fn held(&self, key: FixedKey) -> bool {
         self.free()
             .is_some_and(|keys| keys.any_pressed(key.keys().iter().copied()))
+    }
+}
+
+/// The keys for whoever has the keyboard from everybody else: a node with the focus in a modal
+/// tab group keeps it from the actions and from [`FixedKeys`], and its owner reads it here.
+#[derive(SystemParam)]
+pub struct TakenKeys<'w> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+}
+
+impl TakenKeys<'_> {
+    pub fn pressed(&self, key: FixedKey) -> bool {
+        self.keys.any_just_pressed(key.keys().iter().copied())
+    }
+
+    pub fn held(&self, key: FixedKey) -> bool {
+        self.keys.any_pressed(key.keys().iter().copied())
+    }
+
+    pub fn released(&self, code: KeyCode) -> bool {
+        self.keys.just_released(code)
+    }
+
+    /// 1 while a key of `to` is held, -1 while one of `back` is, 0 for both or none.
+    pub fn axis(&self, back: [KeyCode; 2], to: [KeyCode; 2]) -> f32 {
+        let held = |codes| f32::from(u8::from(self.keys.any_pressed(codes)));
+        held(to) - held(back)
     }
 }
 

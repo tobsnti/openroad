@@ -307,6 +307,13 @@ path problem from a data problem.
 Print Screen saves what you see as a JPEG in `screenshots/`, next to `config.yaml`,
 named by the time in UTC. A line in the system messages says where it is.
 
+Shift+F12, or `/photo` in the chat, starts the photo mode. The windows and the names go
+away, the character takes no orders, and the camera flies: the mouse turns it, W, A, S, D or
+the arrows move it, E and Q raise and lower it, Shift makes it faster, and the wheel changes
+the field of view. It stays near the character and above the ground. Shift+F12 or Escape
+ends the mode, and so does a hit, a teleport or the death of the character. The server is
+told nothing of it.
+
 ### When the client crashes
 
 A crash leaves a report in `crash/`, next to `config.yaml` in the directory you
