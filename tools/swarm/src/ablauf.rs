@@ -673,6 +673,23 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_over_when_each_bot_tried_each_step_and_through_when_it_did_them() {
+        let scene = Scene::parse(include_str!("../szenen/grab.toml")).unwrap();
+        for (how, is_through) in [(Ok(Duration::ZERO), true), (Err("no answer".into()), false)] {
+            let board = Board::new(4);
+            for (role, bots) in [(0, 1), (1, 3)] {
+                let steps = scene.ablauf[role].steps.iter().enumerate();
+                for (nth, _) in steps.filter(|(_, step)| !matches!(step, Step::Pause(_))) {
+                    assert!(!board.is_over(&scene));
+                    (0..bots).for_each(|_| board.count(role, nth, how.clone()));
+                }
+            }
+            assert!(board.is_over(&scene));
+            assert_eq!(board.is_through(&scene), is_through);
+        }
+    }
+
+    #[test]
     fn the_other_scenes_of_matches_are_right_too() {
         Scene::parse(include_str!("../szenen/arena_party.toml")).unwrap();
         Scene::parse(include_str!("../szenen/flaggenkrieg.toml")).unwrap();
