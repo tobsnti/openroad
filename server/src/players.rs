@@ -3,9 +3,13 @@
 //! letter. Whoever looks around asks for those in the game by their square. All three are kept,
 //! so that none of these questions looks through every character.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::boosts::Boosts;
 use crate::sight::{self, Square};
+use crate::store::{Character, Position};
+use crate::walk::Walk;
 use crate::world::{Player, SessionId};
 
 #[derive(Default)]
@@ -21,14 +25,20 @@ struct Entry {
     player: Player,
     /// The square that others see it in, while it is in the game.
     seen_in: Option<Square>,
+    /// [`Players::kept_boosts`], until the next [`Players::get_mut`].
+    boosts: OnceCell<Boosts>,
 }
 
 impl Players {
     /// The character is not in the game before [`Players::set_in_game`].
     pub fn insert(&mut self, uid: u32, player: Player) {
         self.uids.insert(player.character.id, uid);
-        let seen_in = None;
-        self.by_uid.insert(uid, Entry { player, seen_in });
+        let entry = Entry {
+            player,
+            seen_in: None,
+            boosts: OnceCell::new(),
+        };
+        self.by_uid.insert(uid, entry);
     }
 
     pub fn remove(&mut self, uid: &u32) -> Option<Player> {
@@ -39,7 +49,10 @@ impl Players {
     }
 
     pub fn set_in_game(&mut self, uid: u32, in_game: bool) {
-        let Some(Entry { player, seen_in }) = self.by_uid.get_mut(&uid) else {
+        let Some(Entry {
+            player, seen_in, ..
+        }) = self.by_uid.get_mut(&uid)
+        else {
             return;
         };
         let to = in_game.then(|| sight::square(player.character.position));
@@ -87,17 +100,38 @@ impl Players {
         self.by_uid.iter().map(|(uid, entry)| (uid, &entry.player))
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&u32, &mut Player)> {
+    /// The walk of each and where it is.
+    pub fn walks_mut(&mut self) -> impl Iterator<Item = (&u32, &mut Option<Walk>, &mut Position)> {
         let all = self.by_uid.iter_mut();
-        all.map(|(uid, entry)| (uid, &mut entry.player))
+        all.map(|(uid, Entry { player, .. })| {
+            (uid, &mut player.walk, &mut player.character.position)
+        })
     }
 
     pub fn get(&self, uid: &u32) -> Option<&Player> {
         Some(&self.by_uid.get(uid)?.player)
     }
 
+    /// Whatever of the character may change now, so what was kept of it is forgotten.
     pub fn get_mut(&mut self, uid: &u32) -> Option<&mut Player> {
-        Some(&mut self.by_uid.get_mut(uid)?.player)
+        let entry = self.by_uid.get_mut(uid)?;
+        entry.boosts.take();
+        Some(&mut entry.player)
+    }
+
+    /// The HP and MP of the character, which nothing that is kept of it depends on.
+    pub fn vitals_mut(&mut self, uid: &u32) -> Option<(&mut u32, &mut u32)> {
+        let c = &mut self.by_uid.get_mut(uid)?.player.character;
+        Some((&mut c.hp, &mut c.mp))
+    }
+
+    /// What `count` makes of the character. It is counted once and kept until the character
+    /// changes, so it may look at nothing else, and not at its place, HP and MP either.
+    pub fn kept_boosts(&self, uid: u32, count: impl Fn(&Character) -> Boosts) -> Option<Boosts> {
+        let Entry { player, boosts, .. } = self.by_uid.get(&uid)?;
+        let kept = *boosts.get_or_init(|| count(&player.character));
+        debug_assert_eq!(kept, count(&player.character), "character {uid} changed");
+        Some(kept)
     }
 
     /// The character with the id `character` in the store, with its unique id.

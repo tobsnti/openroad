@@ -55,6 +55,7 @@ pub mod nvm;
 pub mod o;
 pub mod o2;
 pub mod resinfo;
+mod symbols;
 pub mod t;
 pub mod texture_detail;
 pub mod tile_layers;
@@ -152,7 +153,19 @@ impl Plugin for SroAssetStructsPlugin {
             .init_asset_loader::<IntroSceneLoader>()
             .init_asset::<CharSelectScene>()
             .init_asset_loader::<CharSelectScene>()
-            .add_systems(Update, apply_pk2_face);
+            .add_systems(Update, apply_pk2_face)
+            .add_systems(
+                bevy::app::PostUpdate,
+                symbols::register_symbols
+                    .after(bevy::text::load_font_assets_into_font_collection)
+                    .before(bevy::ui::UiSystems::Content)
+                    .before(bevy::sprite::update_text2d_layout)
+                    .run_if(
+                        bevy::ecs::schedule::common_conditions::resource_exists::<
+                            bevy::text::FontCx,
+                        >,
+                    ),
+            );
     }
 }
 
@@ -212,7 +225,8 @@ impl FontRole {
 /// goes.
 ///
 /// ⚠️ **Latin only.** Arimo carries no Hangul, so a server whose item and NPC
-/// names are Korean wants `fonts.pk2_faces: true` (see [`FontRole`]).
+/// names are Korean wants `fonts.pk2_faces: true` (see [`FontRole`]). The few
+/// signs the English texts need beyond it come from `symbols`.
 pub const BUNDLED_FALLBACK_FACE: &str = "fonts/Arimo-Variable.ttf";
 
 #[derive(AssetCollection, Resource)]

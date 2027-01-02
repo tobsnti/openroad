@@ -439,6 +439,26 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
 /// The three where his trial is for a party. It gets in with his letter where he stands. Then the
 /// wolf says something, and somebody answers.
 pub(crate) fn given_company() -> RefData {
+    with_company("").unwrap()
+}
+
+/// The same where he hands over horns that call the wolf where he stands and a tiger elsewhere.
+/// When one is dead everybody near it has its sign, and the blood of a weasel makes the letter of
+/// both signs.
+pub(crate) fn given_signs() -> RefData {
+    with_company(SIGNS).unwrap()
+}
+
+const SIGNS: &str =
+    "QNO_CH_SOLDIER_EA1_1\t1\tITEM_QNO_CH_SPECIAL_1_01=3\t-\t25000 350 0 1419 100\t\
+    MOB_EU_BARUSWOLF_CLON\tITEM_QNO_EU_SPECIAL_1_01=1\tall\t-\t0\t8,0,0,0,0,0,0,9\t-\t12\t13\t14\n\
+    QNO_CH_SOLDIER_EA1_1\t1\tITEM_QNO_CH_SPECIAL_1_01=0\t-\t25000 950 0 1419 100\t\
+    MOB_CH_TIGER\tITEM_QNO_EU_SPECIAL_1_02=1\tall\t-\t0\t8,0,0,0,0,0,0,9\t-\t-\t-\t-\n\
+    QNO_CH_SOLDIER_EA1_1\t1\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_02+ITEM_QNO_EU_SPECIAL_1_01+ITEM_QNO_EU_SPECIAL_1_02\t\
+    MOB_CH_GYO\t-\t-\tITEM_QNO_CH_SOLDIER_EA1_1_01=1\t100\t-\t0\t0,0,0,0,0\t-\t-\t-\t-\n";
+
+fn with_company(tools: &str) -> Result<RefData, String> {
     let mut tables = errand("Pass the test");
     tables[5] += &talk(WEASELS, 7..=20);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
@@ -455,9 +475,10 @@ pub(crate) fn given_company() -> RefData {
         quests: &list,
         trials: &trial,
         parties: &party,
+        tools,
         ..Lists::default()
     };
-    listed(lists, tables).unwrap()
+    listed(lists, tables)
 }
 
 /// A tool for the quest of the soldier, as the list has it: weasels drop it, and a hero that
@@ -1763,8 +1784,8 @@ fn the_list_says_what_a_tool_does() {
         (KNIFE, "8,9,0,11,10", "8,9,0,11"),
         (KNIFE, "8,9,0,11,10", "8,9,0,11,15"),
         (KNIFE, "SPECIAL_1_01", "SPECIAL_1_01=x"),
-        (KNIFE, "\t-\t-\t-", "\t-\t12\t-"),
-        (CHARM, " 300", ""),
+        (HORN, "\t12\t13", "\t12\t-"),
+        (CHARM, " 300", " x"),
         (CHARM, "BARUSWOLF", "NOBODY"),
         (CHARM, "0,10\t", "0,15\t"),
         (CAGE, "50-3", "50-x"),
@@ -1791,6 +1812,28 @@ fn a_tool_can_get_the_character_another() {
 
     let nowhere = format!("{SHEARS}\n{WEASELS}\t2\t{}", SHEARS.replace("=3", ""));
     assert!(with_tool(&nowhere).is_err());
+}
+
+/// The soldier hands over the horns, but not the letter that they lead to.
+#[test]
+fn a_tool_can_need_others_and_be_for_a_whole_party() {
+    let data = given_signs();
+    let quest = &data.quests()[0];
+    let goal = &quest.goals[0];
+    let tools = goal
+        .tools()
+        .map(|tool| (tool.item, &tool.takes[..], tool.shared));
+    assert!(tools.eq([
+        (3955, &[][..], true),
+        (3955, &[], true),
+        (3951, &[3952, 3953], false)
+    ]));
+    assert_eq!(goal.trial().unwrap().party.as_ref().unwrap().key, 3950);
+    assert_eq!(quest.parcel(), [(3955, 3)]);
+
+    for (said, instead) in [("+ITEM_QNO_EU", "+ITEM_QNO_NO"), ("all", "some")] {
+        assert!(with_company(&SIGNS.replace(said, instead)).is_err());
+    }
 }
 
 #[test]

@@ -339,8 +339,7 @@ pub(super) fn hp(world: &mut World, uid: u32) -> &mut u32 {
 /// The HP of `uid` itself, in the saddle too.
 pub(super) fn own_hp(world: &mut World, uid: u32) -> &mut u32 {
     if world.player(uid).is_some() {
-        let player = world.player_mut(uid).expect("it is there");
-        return &mut player.character.hp;
+        return world.vitals_mut(uid).expect("it is there").0;
     }
     if world.monster(uid).is_some() {
         return &mut world.monster_mut(uid).expect("it is there").hp;

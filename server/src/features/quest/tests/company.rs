@@ -6,21 +6,31 @@ use packets::agent::party::PartyLeave;
 use packets::agent::prelude::{ChatUpdate, QuestNotice};
 
 use super::party::{pair, SHARED};
-use super::tools::{bag, refused, uses, TOOL as LETTER};
+use super::tools::{bag, cannot, fill, refused, uses, RAG, SKIN as BLOOD, TOOL as LETTER};
 use super::trial::with_world;
 use super::*;
 use crate::features::testing::{arrive, found_party, send, teleport};
 use crate::layer::Layer;
-use crate::quests::tests::given_company;
+use crate::quests::tests::{given_company, given_signs};
 
 const WOLF: u32 = 5854;
+const TIGER: u32 = 1947;
+
+/// The horn that calls them, and their signs.
+const HORN: u32 = 3955;
+const SIGNS: [u32; 2] = [RAG, 3953];
 
 /// The client of who walks asks this.
 const WALKS: u16 = 0x7021;
 
 /// Hero and Kiro, who have the letter of the soldier and are in a party that Hero leads.
 fn company() -> (World, [(SessionId, u32); 2]) {
-    let mut refdata = with_world(given_company());
+    company_for(given_company())
+}
+
+/// The two with the quest of `quests`, for which they have what the soldier hands over.
+fn company_for(quests: RefData) -> (World, [(SessionId, u32); 2]) {
+    let mut refdata = with_world(quests);
     refdata.worlds.get_mut(&36).unwrap().players = 8;
     let (mut world, cast) = pair(refdata);
     for (session, _) in cast {
@@ -50,15 +60,22 @@ fn copy() -> Layer {
     Layer::copy(36, 1)
 }
 
-/// Where the character of `session` is.
+/// Where the character of `session` is, or where its client still loads the place.
 fn layer(world: &World, session: SessionId) -> Layer {
-    let uid = world.uid(session).unwrap();
-    world.player(uid).unwrap().character.position.layer
+    let its = |uid: &u32| world.player(*uid).unwrap().session == session;
+    let mut both = [copy(), Layer::SHARED].into_iter();
+    both.find(|layer| world.characters_in(*layer).iter().any(its))
+        .unwrap()
 }
 
 fn wolf(world: &World) -> u32 {
-    let mut wolves = world.monsters().filter(|(_, m)| m.ref_id == WOLF);
-    wolves.next().expect("it has come up").0
+    the(world, WOLF)
+}
+
+/// The monster of this `model`.
+fn the(world: &World, model: u32) -> u32 {
+    let mut those = world.monsters().filter(|(_, m)| m.ref_id == model);
+    those.next().expect("it has come up").0
 }
 
 /// `uid` says the text `number` of the quest.
@@ -174,4 +191,42 @@ fn who_leaves_the_party_has_to_go() {
     assert_eq!(layer(&world, his), copy());
     steps(&mut world, 5 * STEPS_PER_SECOND);
     assert_eq!(layer(&world, his), Layer::SHARED);
+}
+
+/// A horn calls the wolf. Kiro kills it, both have its sign, and from then on the horn is for the
+/// tiger, which comes elsewhere.
+#[test]
+fn a_called_one_has_a_sign_for_both() {
+    let (mut world, [(hers, hero), (_, kiro)]) = company_for(given_signs());
+    uses(&mut world, hers);
+    let wolf = wolf(&world);
+    assert!(world.more_drops(kiro, wolf).is_empty());
+    world.monster_mut(wolf).unwrap().hurt(kiro, 1);
+    world.act(|world| world.killed(kiro, wolf));
+    assert_eq!(bag(&world, hero), [(HORN, 2), (SIGNS[0], 1)]);
+    assert_eq!(bag(&world, kiro), [(HORN, 3), (SIGNS[0], 1)]);
+    assert_eq!(uses(&mut world, hers), refused(notice("08")));
+
+    teleport(&mut world, hers, 950.0, 1419.0);
+    uses(&mut world, hers);
+    the(&world, TIGER);
+}
+
+/// The blood makes the letter of both signs. Who has the letter needs no sign any more, and gets
+/// no new horns.
+#[test]
+fn blood_makes_the_letter_of_the_signs() {
+    let (mut world, [(hers, hero), _]) = company_for(given_signs());
+    let [wolf, tiger] = SIGNS.map(|sign| (sign, 1));
+    fill(&mut world, hero, &[(BLOOD, 1), wolf]);
+    assert_eq!(uses(&mut world, hers), refused(cannot()));
+    fill(&mut world, hero, &[(BLOOD, 1), wolf, tiger]);
+    uses(&mut world, hers);
+    assert_eq!(bag(&world, hero), [(LETTER, 1)]);
+
+    fill(&mut world, hero, &[(HORN, 1), (LETTER, 1)]);
+    assert_eq!(uses(&mut world, hers), refused(cannot()));
+    fill(&mut world, hero, &[(LETTER, 1)]);
+    talk(&mut world, hers);
+    assert_eq!(choose(&mut world, hers, 0), [last_word("04")]);
 }

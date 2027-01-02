@@ -242,6 +242,18 @@ fn floor_label(def: &DungeonMapDef) -> String {
     }
 }
 
+/// The title of `map`. The rows with the names of two fortresses are switched off in the user's
+/// tables; the land in the middle of such a map has the name too.
+fn title_of(map: &MapDef, tables: &Tables) -> String {
+    let key = &map.name_key;
+    if !key.starts_with("SN_") {
+        return tables.ui_strings.get_or(key, "World map").to_string();
+    }
+    let name = tables.text_names.name(key);
+    let name = name.or_else(|| tables.zone_names.name(map.middle()));
+    name.unwrap_or("World map").to_string()
+}
+
 /// The auto-follow toggle's label (text switches with [`WorldMapFollow`]).
 #[derive(Component)]
 pub struct WmFollowLabel;
@@ -263,7 +275,6 @@ pub fn sync_world_map_window(
     mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
-    let names = &tables.text_names;
     let worldmap = &tables.world_map;
     let zone_names = &tables.zone_names;
     let has_new_crests = holders.is_changed() || pictures.is_changed();
@@ -309,14 +320,7 @@ pub fn sync_world_map_window(
             zone_names.name(region).unwrap_or("Dungeon"),
             floor_label(def)
         ),
-        (None, Some(map)) => {
-            let title_key = &map.name_key;
-            if title_key.starts_with("SN_") {
-                names.name(title_key).unwrap_or("World map").to_string()
-            } else {
-                ui_strings.get_or(title_key, "World map").to_string()
-            }
-        }
+        (None, Some(map)) => title_of(map, &tables),
         (None, None) => unreachable!("either a dungeon def or a map def is set"),
     };
 
@@ -1089,6 +1093,8 @@ mod test {
     use sro_textdata::Table;
 
     use super::*;
+    use crate::assets::textdata::zonenames::ZoneNames;
+    use crate::plugins::textdata::ClientZoneNames;
 
     /// Side by side at every size of the map, also where a tile is no whole number of pixels.
     #[test]
@@ -1108,6 +1114,22 @@ mod test {
                 assert_eq!(this.max.x, next.min.x, "{nth} at {zoom}");
             }
         }
+    }
+
+    /// Where the row with the name of a fortress is switched off, its land still has it.
+    #[test]
+    fn the_map_of_a_fortress_has_its_name() {
+        let row = "#section\tWLocalmap\t\t\n\
+            1003\t1\tF\tf.ddj\t1024\t1024\t727\t1024\t727\t1024\t68\t64\t73\t57\t0\t192\t96\t48\tF\tSN_F\t0\txxx\t\n";
+        let maps = WorldMapTable::parse(row, "").unwrap();
+        let map = maps.map(1003).unwrap();
+        let land = ZoneNames::parse("1\t15430\t\t\t\t\t\t\t\tFort F\n").unwrap();
+        let tables = Tables {
+            zone_names: ClientZoneNames::from_table(land),
+            ..default()
+        };
+        assert_eq!(title_of(map, &tables), "Fort F");
+        assert_eq!(title_of(map, &default()), "World map");
     }
 
     /// The names are the rows' own words where the texts are missing, as here.

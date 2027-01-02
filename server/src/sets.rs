@@ -4,7 +4,7 @@
 //! that it wears then, so nothing is given or taken back when one is put on or taken off. A broken
 //! one counts like any other [F OpenVSRO, e404152d5: CSetMagicOptionOP].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::magicoption::MagicOptionRow;
@@ -38,7 +38,7 @@ fn given<'a>(
     equipment: &[Item],
     refdata: &'a RefData,
 ) -> impl Iterator<Item = (u32, &'a MagicOptionRow, u16)> {
-    let mut pieces: HashMap<u32, u8> = HashMap::new();
+    let mut pieces: BTreeMap<u32, u8> = BTreeMap::new();
     for set in equipment.iter().filter_map(|item| set_of(item, refdata)) {
         *pieces.entry(set).or_default() += 1;
     }

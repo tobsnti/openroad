@@ -871,6 +871,12 @@ dead, or when the character still lives when the time is up. Whoever dies there 
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
 
+Such a trial can be for a party (`party.rs`, `server/data/quest_parties.tsv`). Its leader uses a key at
+a place and goes there at once, and the clients of the others near it ask whether they come along
+(0x3080, kind 7). The foe and the characters speak before they fight. When the foe is dead, all who are
+there have passed, and the copy closes a minute later. Who leaves the party has to go after five
+seconds.
+
 For some trials the NPC hands over snares. Who steps into one there is not caught: it stands still
 for a while (`stands` in `quest_trials.tsv`), and the snare is gone.
 
@@ -903,6 +909,11 @@ where the character stood until one of these steps into it that fights nobody el
 gives a piece, something else or nothing, and the monster is gone if it gave something (0x330F).
 The snare is gone in any case, and also when its time is up or the character is too far from it. It
 cannot lie in the reach of another one or near a monster.
+
+A tool can also get the character another one (`Goal::first`): the scissors of the witch cut a golden
+apple, and that calls the monster with the piece. At each place a tool can be for something else, it
+can need other things that are gone then, too, and a monster that it called can have a piece for
+everybody in the party who is near.
 
 Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
 traps, and the character throws one at the monster that it has selected. The trap is gone then,
