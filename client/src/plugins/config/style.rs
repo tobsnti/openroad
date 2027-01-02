@@ -182,6 +182,8 @@ mod tests {
             assert_eq!(graphics.sheen.shine_pow, 2.0, "{name}");
             assert!(graphics.weather.snow_cover, "{name}");
             assert_eq!(graphics.fireworks, Fireworks::NewYear, "{name}");
+            let lives = !matches!(tier, Minimal | Low);
+            assert_eq!(graphics.ambient_life, lives, "{name}");
             assert!(config.combat.target_key_finds_monsters, "{name}");
             assert!(config.combat.gather_all, "{name}");
             assert!(config.hud.window_fades, "{name}");
@@ -262,6 +264,7 @@ mod tests {
         assert_eq!(graphics.effect_soft_fade, 0.0);
         assert!(!graphics.weather.snow_cover);
         assert_eq!(graphics.fireworks, Fireworks::Off);
+        assert!(!graphics.ambient_life);
         assert!(!config.combat.target_key_finds_monsters);
         assert!(!config.combat.gather_all);
         assert!(!config.hud.window_fades);
