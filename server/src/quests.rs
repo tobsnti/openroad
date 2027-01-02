@@ -42,7 +42,8 @@ pub const QUEST_FILES: [&str; 8] = [
 /// experience, skill points, points for a shrine and items, and follows only quests
 /// that are given, too: the user's files say so of every one. The last lists say how often
 /// monsters drop something, what a character can answer to an offer besides yes and no, what
-/// is given only for a time or only to a few, and what an NPC hands over again after a quest.
+/// is given only for a time or only to a few, what an NPC hands over again after a quest, and
+/// which quests lead the character step by step.
 pub const LISTS: Lists = Lists {
     quests: include_str!("../data/quests.tsv"),
     visits: include_str!("../data/quest_visits.tsv"),
@@ -58,6 +59,7 @@ pub const LISTS: Lists = Lists {
     escorts: include_str!("../data/quest_escorts.tsv"),
     bets: include_str!("../data/quest_bets.tsv"),
     gifts: include_str!("../data/quest_gifts.tsv"),
+    steps: include_str!("../data/quest_steps.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -77,6 +79,7 @@ pub struct Lists<'a> {
     pub escorts: &'a str,
     pub bets: &'a str,
     pub gifts: &'a str,
+    pub steps: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -124,16 +127,20 @@ pub struct Quest {
     pub bet: Option<Bet>,
     pub limit: Option<Limit>,
     pub places: Option<Places>,
-    /// The NPC that gives it.
-    pub npc: u32,
-    /// The NPC that takes it back and pays for it: the same, or the one that the
-    /// character is sent to.
-    pub payer: u32,
+    /// The NPC that gives it. One that no NPC gives comes to the character by itself
+    /// ([`Quest::comes`]).
+    pub npc: Option<u32>,
+    /// The NPCs that take it back, each of which pays for it: the one that gives it, or those
+    /// that the character is sent to.
+    pub payers: Vec<u32>,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
     pub texts: [Speech; 14],
     /// What the character can answer besides that to the first words of [`Text::Offer`].
     pub answers: Vec<Answer>,
     pub goals: Vec<Goal>,
+    /// What goes with each of the goals, if the character has to reach them one after the other.
+    /// Else it is empty.
+    pub steps: Vec<Step>,
     pub drops: Drops,
     pub gold: u64,
     pub exp: u32,
@@ -152,6 +159,28 @@ pub struct Quest {
     pub blue: BlueValues,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
+    /// Whether the user's files do not say what it gives, so that the client cannot show it.
+    pub hidden: bool,
+}
+
+/// What goes with a goal that is open only when the character has reached all before it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    /// The number of its line in the journal. Where several steps have the same, the line has the
+    /// text of the one that the character is at.
+    pub line: u8,
+    /// What NPCs say until the goal is reached, by their models. One of them can be the NPC that
+    /// the character is sent to: it says so while something is missing that it wants.
+    pub meanwhile: Vec<(u32, Speech)>,
+}
+
+/// What an NPC pays for a way.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pay {
+    pub gold: u64,
+    pub exp: u32,
+    /// The character gets one of each of these, the one that suits it best.
+    pub items: Vec<Vec<u32>>,
 }
 
 /// A game in the talk with an NPC. The character treats it to drinks, one after the other, until it
@@ -273,7 +302,8 @@ pub type Stack = (u32, u16);
 /// What an NPC says until it has said all, by the keys of the texts: its words, what the
 /// character answers, its next words and so on. With its last words the character can do
 /// what there is to do. [`Text::Reward`] can end with an answer instead, for which a quest
-/// without a reward to show is paid at once. Empty where there is no text.
+/// without a reward to show is paid at once, and so can what an NPC says for a [`Step`]. Empty
+/// where there is no text.
 pub type Speech = Vec<String>;
 
 /// What a character can answer to who offers it a quest, and what that leads to. Where the first
@@ -371,6 +401,11 @@ pub struct Visit {
     pub npc: u32,
     pub takes: Vec<Stack>,
     pub gives: Vec<Stack>,
+    /// What the character has to have with it and keeps. What can be worn, it has to wear.
+    pub shows: Vec<Stack>,
+    /// What the NPC takes of the character's own things, just as many.
+    pub wants: Vec<Stack>,
+    pub pays: Pay,
     /// What it says. The one that pays says [`Text::Reward`] instead.
     pub says: Speech,
     /// The same to one who was with all the others. If this is not empty, only that one
@@ -753,6 +788,11 @@ impl Quest {
         self.goals.iter().any(|goal| goal.visit().is_none())
     }
 
+    /// Whether it comes to the character by itself, once that has the level for it.
+    pub fn comes(&self) -> bool {
+        self.npc.is_none() && !self.payers.is_empty()
+    }
+
     /// Whether it gives anything at all.
     pub fn pays(&self) -> bool {
         let value = [self.exp, self.skill_exp, self.skill_points];
@@ -787,8 +827,11 @@ impl Quest {
 
     /// Whether the NPC `model` has to do with it.
     pub fn concerns(&self, model: u32) -> bool {
-        let mut visits = self.visits();
-        [self.npc, self.payer].contains(&model) || visits.any(|visit| visit.npc == model)
+        let visits = self.visits().map(|visit| visit.npc);
+        let meanwhile = self.steps.iter().flat_map(|step| &step.meanwhile);
+        let others = visits.chain(meanwhile.map(|(npc, _)| *npc));
+        let mut all = self.npc.into_iter().chain(others);
+        self.payers.contains(&model) || all.any(|npc| npc == model)
     }
 
     /// What the character has to have with it: what NPCs take, what goes with its trial,

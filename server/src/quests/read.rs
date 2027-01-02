@@ -16,8 +16,8 @@ use sro_textdata::{LoadError, Table};
 
 use super::{
     Answer, Bad, Bet, Captive, Drink, Drops, Escort, Foe, Goal, Hours, Key, Limit, Lists, Party,
-    Places, Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial,
-    Visit, Wants, HEARTS,
+    Pay, Places, Price, Quest, Refill, Speech, Stack, Step, Suit, Supply, Task, Text, Then, Tool,
+    Trap, Trial, Visit, Wants, HEARTS,
 };
 use crate::blue::{BlueValue, BlueValues};
 use crate::gameworld::{Shrine, SHRINES};
@@ -66,6 +66,7 @@ pub(crate) fn read(
         escorts: BTreeMap::new(),
         bets: BTreeMap::new(),
         gifts: BTreeMap::new(),
+        steps: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -123,6 +124,10 @@ pub(crate) fn read(
         let [quest, bet @ ..] = tsv::columns::<5>(line);
         tables.bets.insert(quest, bet);
     }
+    for line in tsv::lines(lists.steps) {
+        let [quest, step @ ..] = tsv::columns::<10>(line);
+        tables.steps.entry(quest).or_default().push(step);
+    }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
     for (id, row) in &tables.quests.by_id {
@@ -151,8 +156,10 @@ struct Taker {
 /// What the list has for a quest where its texts are wrong or say nothing: its
 /// NPCs, its monsters, and [`Quest::texts`].
 struct Entry<'a> {
+    /// `0` where no NPC gives it.
     npc: Option<&'a str>,
-    payer: Option<&'a str>,
+    /// Those that pay, with a `/` between them.
+    payers: &'a str,
     monsters: Option<&'a str>,
     texts: Option<&'a str>,
 }
@@ -160,10 +167,10 @@ struct Entry<'a> {
 /// The quest in the `line` of the list, and what the list has for it.
 fn entry(line: &str) -> (&str, Entry<'_>) {
     let [quest, npcs, monsters, texts] = tsv::columns::<4>(line);
-    let (npc, payer) = npcs.split_once('>').unwrap_or((npcs, "-"));
+    let (npc, payers) = npcs.split_once('>').unwrap_or((npcs, "-"));
     let entry = Entry {
         npc: listed(npc),
-        payer: listed(payer),
+        payers,
         monsters: listed(monsters),
         texts: listed(texts),
     };
@@ -229,12 +236,16 @@ struct Tables<'a> {
     escorts: BTreeMap<&'a str, [&'a str; 9]>,
     bets: BTreeMap<&'a str, [&'a str; 4]>,
     gifts: BTreeMap<&'a str, [&'a str; 2]>,
+    steps: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
 }
+
+/// The goals of a quest that leads the character step by step, what goes with each of them, and
+/// what the quest gives in the end.
+type Stepped = (Vec<Goal>, Vec<Step>, Pay);
 
 impl Tables<'_> {
     fn quest(&self, id: u32, row: &QuestRow, entry: &Entry) -> Result<Quest, String> {
         let code = row.codename.as_str();
-        let reward = self.rewards.get(id).ok_or("it has no reward")?;
         let often = self.text(row.times_key.as_deref())?;
         // Where the two texts differ, the description agrees with the original server.
         let described = self.text(row.description_key.as_deref())?;
@@ -243,7 +254,17 @@ impl Tables<'_> {
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let before = self.before(code);
-        let gifts = self.gifts(id)?;
+        let (stepped, steps, pays) = self.stepped(row, &before, entry.monsters)?;
+        let listed = QuestRewardRow {
+            gold: pays.gold,
+            exp: pays.exp.into(),
+            ..QuestRewardRow::default()
+        };
+        let known = self.rewards.get(id);
+        let reward = known.or((!steps.is_empty()).then_some(&listed));
+        let reward = reward.ok_or("it has no reward")?;
+        let mut gifts = self.gifts(id)?;
+        gifts.extend(pays.items.iter().filter_map(|one| Some((*one.first()?, 1))));
         let (items, choice) = if reward.choose_one {
             (Vec::new(), gifts)
         } else {
@@ -251,8 +272,12 @@ impl Tables<'_> {
         };
         let [own, blue] = self.gifts.get(code).copied().unwrap_or(["-"; 2]);
 
-        let npc = self.giver(row, entry.npc)?;
-        let mut payer = entry.payer.map_or(Ok(npc), |code| self.model(code))?;
+        let npc = match entry.npc {
+            Some("0") => None,
+            listed => Some(self.giver(row, listed)?),
+        };
+        let payers = parts(entry.payers, '/').map(|code| self.model(code));
+        let mut payers: Vec<u32> = payers.collect::<Result<_, String>>()?;
         let mut visits = self.visits(code)?;
         let trial = self.trial(code)?;
         let trial = trial.map(|(line, trial)| (line, Task::Trial(trial)));
@@ -270,10 +295,12 @@ impl Tables<'_> {
         let mut tasks: BTreeMap<u8, Task> = listed.chain(kills).chain(collection).collect();
         // Without a monster it asks for the way to another NPC, who pays for it.
         let hunted = entry.monsters.or(self.hunted(row)?);
-        if hunted.is_none() && visits.is_empty() && tasks.is_empty() {
-            if entry.payer.is_none() {
-                payer = self.other(row, npc)?;
-            }
+        let sent = hunted.is_none() && visits.is_empty() && tasks.is_empty();
+        if let (true, Some(npc)) = (payers.is_empty(), npc) {
+            payers.push(if sent { self.other(row, npc)? } else { npc });
+        }
+        let payer = *payers.first().ok_or("nobody pays for it")?;
+        if sent {
             let own = self.items(code).into_iter().map(|(_, item)| (item, 1));
             let visit = Visit {
                 npc: payer,
@@ -282,7 +309,7 @@ impl Tables<'_> {
             };
             visits.insert(1, visit);
         }
-        let way = visits.values().find(|visit| visit.npc == payer);
+        let way = visits.values().find(|visit| payers.contains(&visit.npc));
         let mut texts = self.talk(code, entry.texts, way)?;
         if described.contains("(Restricted to once per day)") {
             // The fifth of the seven is not for the full bag.
@@ -291,9 +318,13 @@ impl Tables<'_> {
         let visits = visits.into_iter();
         tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
         let from = contents.least_level;
-        let from = from.unwrap_or(row.required_level.saturating_sub(EARLY));
+        let early = npc.map_or(0, |_| EARLY);
+        let from = from.unwrap_or(row.required_level.saturating_sub(early));
         let taker = self.taker(code, from, &before)?;
-        let mut goals = self.goals(row, &before, entry.monsters, tasks)?;
+        let mut goals = match steps.is_empty() {
+            true => self.goals(row, &before, entry.monsters, tasks)?,
+            false => stepped,
+        };
         for (line, tool) in first {
             let goal = usize::from(line).checked_sub(1);
             let goal = goal.and_then(|goal| goals.get_mut(goal));
@@ -311,10 +342,11 @@ impl Tables<'_> {
             times: times.ok_or_else(|| format!("how often is {often:?}"))?,
             once: contents.once,
             npc,
-            payer,
+            payers,
             texts,
             answers: self.answers(code)?,
             goals,
+            steps,
             drops: self.drops(code)?,
             after: taker.after,
             instead: taker.instead,
@@ -335,10 +367,11 @@ impl Tables<'_> {
             own_country: own == "x",
             blue: self.blue(blue)?,
             choice,
+            hidden: known.is_none(),
         };
         if let Some(mute) = quest
             .visits()
-            .find(|way| way.says.is_empty() && way.npc != payer)
+            .find(|way| way.says.is_empty() && !quest.payers.contains(&way.npc))
         {
             return Err(format!("the NPC {} has nothing to say", mute.npc));
         }
@@ -469,6 +502,81 @@ impl Tables<'_> {
             Ok((line, visit))
         });
         visits.collect()
+    }
+
+    /// What the list has for the quest of `row` if that leads the character step by step. A step
+    /// without an NPC is the hunt for the `monsters` that the quest has in its own list, and what
+    /// that pays the quest gives in the end. `after` are the quests before it.
+    fn stepped(
+        &self,
+        row: &QuestRow,
+        after: &BTreeSet<u32>,
+        monsters: Option<&str>,
+    ) -> Result<Stepped, String> {
+        let code = row.codename.as_str();
+        let (mut goals, mut steps, mut end) = (Vec::new(), Vec::new(), Pay::default());
+        for step in self.steps.get(code).into_iter().flatten() {
+            let [line, npc, shows, wants, pays, says, no_room, told, meanwhile] = *step;
+            let (line, text) = line.split_once('>').unwrap_or((line, line));
+            let text = format!("SN_CON_{code}_{:02}", whole::<u8>(text)?);
+            let text = self.line(&text)?;
+            let say =
+                |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
+            let pays = self.pay(pays)?;
+            match listed(npc) {
+                Some(npc) => {
+                    let visit = Visit {
+                        npc: self.model(npc)?,
+                        shows: self.parcel(shows)?,
+                        wants: self.parcel(wants)?,
+                        pays,
+                        says: self.keys(code, says)?,
+                        no_room: say(no_room)?,
+                        told: say(told)?,
+                        ..Visit::default()
+                    };
+                    if !visit.pays.items.is_empty() && visit.no_room.is_empty() {
+                        return Err(format!("{npc} never says that the bag is full"));
+                    }
+                    goals.push(Goal {
+                        line: text.to_owned(),
+                        first: Vec::new(),
+                        task: Task::Visit(visit),
+                        count: 1,
+                    });
+                }
+                None => {
+                    goals.extend(self.hunts(row, after, monsters, &[text])?);
+                    end = pays;
+                }
+            }
+            let meanwhile = parts(meanwhile, '/').map(|one| {
+                let (npc, said) = one.split_once('=').ok_or_else(|| format!("who says {one}"))?;
+                Ok((self.model(npc)?, self.speech(code, said)?))
+            });
+            steps.push(Step {
+                line: whole(line)?,
+                meanwhile: meanwhile.collect::<Result<_, String>>()?,
+            });
+        }
+        Ok((goals, steps, end))
+    }
+
+    /// What an NPC pays by a `column` of a list: `gold=`, `exp=` and items, with a `/` between
+    /// them, and a `|` between items of which the character gets one.
+    fn pay(&self, column: &str) -> Result<Pay, String> {
+        let mut pay = Pay::default();
+        for part in parts(column, '/') {
+            match part.split_once('=') {
+                Some(("gold", gold)) => pay.gold = whole(gold)?,
+                Some(("exp", exp)) => pay.exp = whole(exp)?,
+                _ => {
+                    let one = part.split('|').map(|name| self.item(name));
+                    pay.items.push(one.collect::<Result<_, String>>()?);
+                }
+            }
+        }
+        Ok(pay)
     }
 
     /// The trial that the list has for the quest `code`, and the number of its goal. More rows are

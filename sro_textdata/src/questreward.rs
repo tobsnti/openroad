@@ -42,7 +42,7 @@ use crate::{LoadError, Row, Table};
 /// [F OpenVSRO, e404152d5]. 8 rows have one, each the last quest of a part of the Hwan
 /// chain: `QNO_CH_HWAN_1_6` has `[16]=1`, `QNO_CH_HWAN_2_6` 2, `QNO_SD_HW_018` 3 and
 /// `QNO_SD_HW_020` 4.
-#[derive(Debug, Clone, PartialEq, Row)]
+#[derive(Debug, Clone, Default, PartialEq, Row)]
 #[row(files = ["refqusetreward.txt"], columns = 25)]
 pub struct QuestRewardRow {
     #[row(key)]

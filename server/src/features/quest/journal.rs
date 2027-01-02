@@ -18,7 +18,7 @@ use packets::Packet;
 
 use super::marks::look_again;
 use super::news::{self, news};
-use super::{catch, quest, text, trial};
+use super::{catch, quest, steps, text, trial};
 use crate::clock;
 use crate::persist::Kept;
 use crate::quests::{Answer, Goal, Quest, Task, Text};
@@ -162,11 +162,22 @@ pub(super) fn open(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Go
         let quests = world.refdata().quests().iter();
         quests.filter_map(move |quest| Some((quest, journal?.counts(world, uid, quest)?)))
     });
-    quests.flat_map(|(quest, counts)| {
-        let goals = quest.goals.iter().zip(counts);
-        let open = goals.filter(|(goal, count)| *count < goal.count);
-        open.map(move |(goal, _)| (quest, goal))
-    })
+    quests.flat_map(|(quest, counts)| left(quest, counts).map(move |(_, goal)| (quest, goal)))
+}
+
+/// The goals of `quest` with their numbers that the character can reach next, by how far it is with
+/// each. Of a quest that leads it step by step that is the first of those that are left.
+pub(super) fn left(
+    quest: &Quest,
+    counts: impl IntoIterator<Item = u32>,
+) -> impl Iterator<Item = (u8, &Goal)> {
+    let left = goals(quest).zip(counts);
+    let left = left.filter(|((_, goal), count)| *count < goal.count);
+    let most = match quest.steps.is_empty() {
+        true => usize::MAX,
+        false => 1,
+    };
+    left.take(most).map(|(goal, _)| goal)
 }
 
 /// How many quests a character can have at once [F OpenVSRO, e404152d5].
@@ -270,26 +281,34 @@ pub(super) fn record(quest: &Quest, times: u32, counts: &[u32]) -> ActiveQuest {
         counted: true,
         tasks: vec![count],
     });
+    let mut objectives: Vec<QuestObjective> = objectives.collect();
+    if !quest.steps.is_empty() {
+        objectives = steps::lines(quest, objectives);
+    }
     let mut record = ActiveQuest {
         ref_id: quest.id,
         achievements: often(quest, times),
         quest_type: QUEST_HAS_STATE | QUEST_HAS_OBJECTIVES,
         state: Some(TAKEN),
-        objectives: objectives.collect(),
+        objectives,
         ..Default::default()
     };
     let mut lines = record.objectives.iter();
     if lines.all(|line| line.state == OBJECTIVE_DONE) {
         record.state = Some(DONE);
-        record.target_npcs = vec![quest.payer];
+        record.target_npcs.clone_from(&quest.payers);
     } else {
         if counts.iter().any(|&count| count > 0) {
             record.state = Some(RUNNING);
         }
-        let ways = quest.goals.iter().zip(counts);
-        let ways = ways.filter(|(_, &count)| count == 0);
-        let npcs = ways.filter_map(|(goal, _)| Some(goal.visit()?.npc));
-        record.target_npcs = npcs.collect();
+        for (_, goal) in left(quest, counts.iter().copied()) {
+            match goal.visit() {
+                Some(way) if quest.payers.contains(&way.npc) && quest.steps.is_empty() => {
+                    record.target_npcs.extend(&quest.payers);
+                }
+                way => record.target_npcs.extend(way.map(|way| way.npc)),
+            }
+        }
     }
     if !record.target_npcs.is_empty() {
         record.quest_type |= QUEST_HAS_NPCS;

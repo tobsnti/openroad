@@ -111,7 +111,7 @@ fn over(world: &World, uid: u32, npc: u32) -> Option<u8> {
 
 /// How many levels above that of a quest a character may be for the NPC to be marked with it.
 /// It is given all the same.
-const EASY: u8 = 6;
+pub(super) const EASY: u8 = 6;
 
 /// The mark for what an NPC of the model `npc` has to do with `quest` for the character `uid`.
 fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
@@ -124,7 +124,8 @@ fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
         Matter::Running(_)
         | Matter::Refill(Some(_))
         | Matter::Tomorrow(Some(_))
-        | Matter::Visited { .. } => QUEST_MARK_OPEN,
+        | Matter::Visited { .. }
+        | Matter::Meanwhile { .. } => QUEST_MARK_OPEN,
         // Where it has more for who did the quest, the mark is that of an offer.
         Matter::Offer { .. }
         | Matter::Alone

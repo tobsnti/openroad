@@ -12,6 +12,7 @@
 mod abandon;
 mod bet;
 mod catch;
+mod coming;
 mod foe;
 mod gather;
 mod hearts;
@@ -23,6 +24,7 @@ mod news;
 mod party;
 mod reward;
 mod snare;
+mod steps;
 mod tables;
 mod talk;
 #[cfg(test)]
@@ -41,6 +43,7 @@ pub(crate) fn register(r: &mut Registrar) {
     abandon::register(r);
     bet::register(r);
     catch::register(r);
+    coming::register(r);
     gather::register(r);
     hearts::register(r);
     hours::register(r);

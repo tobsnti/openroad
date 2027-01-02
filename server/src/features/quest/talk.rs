@@ -6,7 +6,7 @@
 //! function and nothing has to be kept between them.
 
 use super::journal::{self, Journal, Journals};
-use super::{bet, hours, party, quest, reward, text, trial, turns, visit};
+use super::{bet, hours, party, quest, reward, steps, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
@@ -45,6 +45,8 @@ pub(super) enum Matter {
     Visit { goal: u8, last: bool },
     /// The character was there for that goal, and maybe with all the others, too.
     Visited { goal: u8, all: bool },
+    /// It is this NPC, and has something to say until the goal of this number is reached.
+    Meanwhile { goal: u8, npc: u32 },
 }
 
 /// What is left of a quest that is not done.
@@ -102,15 +104,19 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         };
         let more = || more(world, journal?, bag, quest);
         let has = || more().or(can.then_some(offer));
-        return (quest.npc == npc).then(has).flatten();
+        return (quest.npc == Some(npc)).then(has).flatten();
     };
+    if !quest.steps.is_empty() {
+        return steps::matter(world.refdata(), character, npc, quest, &counts);
+    }
 
     let goals = || journal::goals(quest).zip(&counts);
     let done = goals().all(|((_, goal), &count)| match goal.visit() {
-        Some(way) if way.npc == quest.payer => visit::carries(bag, &way.takes),
+        Some(way) if quest.payers.contains(&way.npc) => visit::carries(bag, &way.takes),
         _ => count >= goal.count,
     });
-    if npc == quest.payer && done {
+    let is_payer = quest.payers.contains(&npc);
+    if is_payer && done {
         let alone = alone && !quest.is_hunt();
         return Some(if alone { Matter::Alone } else { Matter::Reward });
     }
@@ -131,7 +137,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     };
     let here: Vec<Matter> = goals()
         .filter_map(here)
-        .filter(|_| npc != quest.payer)
+        .filter(|_| !is_payer)
         .collect();
     let open = here
         .iter()
@@ -172,7 +178,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
             .find_map(refill)
             .unwrap_or(Matter::Running(remains()))
     };
-    let running = (npc == quest.npc).then(refill);
+    let running = (quest.npc == Some(npc)).then(refill);
     open.or(here.first()).copied().or(running)
 }
 
@@ -222,7 +228,8 @@ fn open(world: &mut World, uid: u32, about: u32) {
     let Some((quest, matter)) = matter_with(world, uid, id) else {
         return talk::dismiss(world, uid);
     };
-    let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
+    let room = reward::has_room(world, uid, id);
+    let shows = quest.pays() && !quest.hidden;
     let plays = quest.bet.is_some();
     let trial = quest.trial().map(|(_, trial)| trial);
     let enter = trial.and_then(|trial| trial.enter.clone());
@@ -249,10 +256,11 @@ fn open(world: &mut World, uid: u32, about: u32) {
             };
             vec![first, Entry::new("SN_TALK_COMMON_DENY", deny, id)]
         }
-        Matter::Reward if room && pays => return reward::show(world, uid, id, words),
+        Matter::Reward if room && shows => return reward::show(world, uid, id, words),
         // There is nothing to show, and nothing more to say.
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
         Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
+        Matter::Visit { .. } if words.is_none() => return visit::arrive(world, uid, id),
         Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
         Matter::Refill(_) => vec![Entry::new("SN_TALK_COMMON_OK", visit::refill, id)],
         Matter::Running(_) => match enter {
@@ -291,6 +299,7 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
             visit::of(quest, goal).map_or(NOTHING, |way| &way.after)
         }
         Matter::Stocked => quest.refill.as_ref().map_or(NOTHING, |refill| &refill.left),
+        Matter::Meanwhile { goal, npc } => steps::meanwhile(quest, goal, npc).unwrap_or(NOTHING),
     }
 }
 
@@ -329,8 +338,8 @@ fn accept(world: &mut World, uid: u32, id: u32) {
 }
 
 /// The NPC hands over what goes with the quest, if there is room in the bag, and says
-/// `thanks`. If it can be paid for at once, as a quest that only asks to listen, the talk
-/// goes on.
+/// `thanks`. If it can be paid for at once, as a quest that only asks to listen, or its first step
+/// is to hear more, the talk goes on.
 fn take(world: &mut World, uid: u32, id: u32, thanks: Option<String>) {
     let parcel = quest(world, id).map(Quest::parcel).unwrap_or_default();
     let taken = visit::hand_over(world, uid, &parcel);
@@ -342,7 +351,12 @@ fn take(world: &mut World, uid: u32, id: u32, thanks: Option<String>) {
         true => thanks,
         false => quest(world, id).and_then(full),
     };
-    if let Some((_, Matter::Reward)) = matter_with(world, uid, id) {
+    let more = matter_with(world, uid, id).is_some_and(|(quest, matter)| match matter {
+        Matter::Reward => true,
+        Matter::Visit { .. } => !quest.steps.is_empty(),
+        _ => false,
+    });
+    if more {
         let on = vec![Entry::new("SN_TALK_COMMON_NEXT", open, id)];
         return say(world, uid, words, on);
     }
