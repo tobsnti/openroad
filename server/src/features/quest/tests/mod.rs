@@ -7,6 +7,7 @@ mod cage;
 mod catch;
 mod collection;
 mod company;
+mod escort;
 mod gather;
 mod gifts;
 mod hearts;

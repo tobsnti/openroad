@@ -161,7 +161,7 @@ pub struct Registrar {
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
     matches: Option<(InMatch, Raises)>,
     fortress_npcs: Option<(TaxPercent, TaxIncome, Serves)>,
-    captives: Option<(CatchIt, LeadsOne, PartWith)>,
+    captives: Option<(CatchIt, LeadsOne, PartWith, LeadIt)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// Whom an item of a single kind is thrown at. It goes before its TypeIDs.
@@ -219,6 +219,7 @@ type Serves = fn(&World, u32, u8) -> bool;
 type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
 type LeadsOne = fn(&World, u32, u32) -> bool;
 type PartWith = fn(&mut World, u32, u32);
+type LeadIt = fn(&mut World, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
@@ -1253,12 +1254,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the NPCs");
     }
 
-    /// What a quest has a character catch, and what it leads then. All three get the unique id of
+    /// What a quest has a character catch, and what it leads then. All of them get the unique id of
     /// the character. `catch` has it throw something at what it has selected, to catch a monster
     /// of the first model, which becomes a companion of the second. `leads` says whether it leads
-    /// a captive of the model, and `part_with` lets that go. One module says so.
-    pub fn captives(&mut self, catch: CatchIt, leads: LeadsOne, part_with: PartWith) {
-        let other = self.captives.replace((catch, leads, part_with));
+    /// a captive of the model, and `part_with` lets that go. `lead` gives it one that it did not
+    /// catch. One module says so.
+    pub fn captives(&mut self, catch: CatchIt, leads: LeadsOne, part_with: PartWith, lead: LeadIt) {
+        let other = self.captives.replace((catch, leads, part_with, lead));
         assert!(other.is_none(), "two modules have the captives");
     }
 
@@ -2201,6 +2203,14 @@ impl World {
         })
     }
 
+    /// A companion of the model `captive` goes after the character `uid` from now on, which did not
+    /// catch it ([`Registrar::captives`]).
+    pub(crate) fn lead(&mut self, uid: u32, captive: u32) {
+        if let Some((.., lead)) = self.registrar().captives {
+            lead(self, uid, captive);
+        }
+    }
+
     /// Whom the monster `uid` fights, if it does ([`Registrar::foe_of`]).
     pub(crate) fn foe_of(&self, uid: u32) -> Option<u32> {
         self.registrar().foe_of.and_then(|foe| foe(self, uid))
@@ -2210,13 +2220,13 @@ impl World {
     /// ([`Registrar::captives`]).
     pub(crate) fn leads(&self, uid: u32, captive: u32) -> bool {
         let captives = self.registrar().captives;
-        captives.is_some_and(|(_, leads, _)| leads(self, uid, captive))
+        captives.is_some_and(|(_, leads, ..)| leads(self, uid, captive))
     }
 
     /// The character `uid` lets the captive of the model `captive` go, if it leads one
     /// ([`Registrar::captives`]).
     pub(crate) fn part_with(&mut self, uid: u32, captive: u32) {
-        if let Some((.., part_with)) = self.registrar().captives {
+        if let Some((_, _, part_with, _)) = self.registrar().captives {
             part_with(self, uid, captive);
         }
     }

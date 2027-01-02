@@ -11,9 +11,11 @@ use bevy::prelude::*;
 use bevy::shape::Aabb3d;
 
 use crate::assets::o2::MapObject;
+use crate::assets::textdata::characterdata::StructureKind;
 use crate::plugins::cursor::pickable_mesh_picking::intersect_mesh;
 use crate::plugins::dungeon::{ActiveDungeon, DungeonBlock};
 use crate::plugins::nav::NavMeshRaycast;
+use crate::plugins::player::structure::SiegeStructure;
 
 /// A part of a thing that does not stop the camera, as the leaves of a tree.
 #[derive(Component)]
@@ -25,20 +27,18 @@ type Part = (
     &'static GlobalTransform,
     &'static Mesh3d,
     &'static InheritedVisibility,
+    Has<SkinnedMesh>,
 );
-type Solid = (
-    Without<SkinnedMesh>,
-    Without<NotShadowCaster>,
-    Without<SeeThrough>,
-);
+type Solid = (Without<NotShadowCaster>, Without<SeeThrough>);
 
-/// The things of the map, the rooms of a dungeon and the ground, for a ray to the
-/// camera.
+/// The things of the map, the structures of a fortress, the rooms of a dungeon and the
+/// ground, for a ray to the camera.
 #[derive(SystemParam)]
 pub struct Obstacles<'w, 's> {
     parts: Query<'w, 's, Part, Solid>,
     parents: Query<'w, 's, &'static ChildOf>,
     things: Query<'w, 's, (), With<MapObject>>,
+    structures: Query<'w, 's, &'static SiegeStructure>,
     rooms: Query<'w, 's, &'static DungeonBlock>,
     dungeon: Option<Res<'w, ActiveDungeon>>,
     meshes: Res<'w, Assets<Mesh>>,
@@ -69,7 +69,7 @@ impl Obstacles<'_, '_> {
         let mut near: Vec<(FloatOrd, Entity)> = self
             .parts
             .iter()
-            .filter_map(|(part, aabb, at, _, visible)| {
+            .filter_map(|(part, aabb, at, _, visible, has_bones)| {
                 let reach = length + (aabb.center.abs() + aabb.half_extents).length();
                 let far = at.translation().distance_squared(ray.origin) > reach * reach;
                 if far || !visible.get() {
@@ -77,9 +77,9 @@ impl Obstacles<'_, '_> {
                 }
                 let aabb = Aabb3d::new(aabb.center, aabb.half_extents);
                 let distance = ray_aabb_intersection_3d(ray, &aabb, &at.affine())?;
-                (distance < length).then_some((FloatOrd(distance), part))
+                let stops = distance < length && self.is_of_the_map(part, has_bones);
+                stops.then_some((FloatOrd(distance), part))
             })
-            .filter(|(_, part)| self.is_of_the_map(*part))
             .collect();
         near.sort_unstable_by_key(|(distance, _)| *distance);
         let mut nearest = None;
@@ -87,11 +87,20 @@ impl Obstacles<'_, '_> {
             if nearest.is_some_and(|hit| box_at.0 > hit) {
                 break;
             }
-            let hit = self.parts.get(part).ok().and_then(|(_, _, at, mesh, _)| {
-                let mesh = self.meshes.get(&mesh.0)?;
-                intersect_mesh(mesh, &at.affine(), ray, Backfaces::Include)
-            });
-            let hits = nearest.into_iter().chain(hit.map(|hit| hit.distance));
+            let hit = self
+                .parts
+                .get(part)
+                .ok()
+                .and_then(|(_, _, at, mesh, _, has_bones)| {
+                    // Only the graphics card keeps a mesh with bones, so its box stands for it.
+                    if has_bones {
+                        return Some(box_at.0);
+                    }
+                    let mesh = self.meshes.get(&mesh.0)?;
+                    let hit = intersect_mesh(mesh, &at.affine(), ray, Backfaces::Include)?;
+                    Some(hit.distance)
+                });
+            let hits = nearest.into_iter().chain(hit);
             nearest = hits.min_by(f32::total_cmp);
         }
         nearest
@@ -99,15 +108,25 @@ impl Obstacles<'_, '_> {
 
     /// In a dungeon only the room the character is in counts, not the rooms next to
     /// it and not what stands in it [F OpenVSRO, e404152d5].
-    fn is_of_the_map(&self, part: Entity) -> bool {
+    fn is_of_the_map(&self, part: Entity, has_bones: bool) -> bool {
         let mut above = self.parents.iter_ancestors(part);
         let Some(dungeon) = &self.dungeon else {
-            return above.any(|entity| self.things.contains(entity));
+            return above.any(|entity| match self.structures.get(entity) {
+                Ok(structure) => stops(structure, has_bones),
+                Err(_) => !has_bones && self.things.contains(entity),
+            });
         };
         // A part hangs under its resource, and that of a room under the block.
         let room = above.nth(1).and_then(|entity| self.rooms.get(entity).ok());
-        room.is_some_and(|room| dungeon.current_block == Some(room.index))
+        !has_bones && room.is_some_and(|room| dungeon.current_block == Some(room.index))
     }
+}
+
+/// The original lays the structures of a fortress on the map, all but the barricades
+/// [F OpenVSRO, e404152d5]. The wings of a gate hang on bones. The original tests them as they are
+/// in the file, shut, even while the gate is open; here an open gate does not stop the camera.
+fn stops(structure: &SiegeStructure, has_bones: bool) -> bool {
+    structure.kind() != StructureKind::Barricade && (!has_bones || structure.is_shut())
 }
 
 /// How far from the character the camera sits when something stands `hit` from it.
@@ -118,6 +137,7 @@ fn before(hit: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::SystemState;
+    use packets::agent::entity_spawn::STRUCTURE_OPEN;
 
     use super::*;
     use crate::assets::bms::BmsAsset;
@@ -183,6 +203,32 @@ mod tests {
         assert_eq!(past_a_wall(SeeThrough, of_the_map), Vec3::Z * 100.0);
         let carried = |world: &mut World| world.spawn_empty().id();
         assert_eq!(past_a_wall((), carried), Vec3::Z * 100.0);
+    }
+
+    /// A structure in state `state`, 0 for one that bars the way.
+    fn a_structure(kind: StructureKind, state: u16) -> impl FnOnce(&mut World) -> Entity {
+        move |world| world.spawn(SiegeStructure::new(46, state, kind)).id()
+    }
+
+    #[test]
+    fn a_tower_stops_it_as_a_house_does_and_a_barricade_does_not() {
+        let way = past_a_wall((), a_structure(StructureKind::Tower, 0));
+        assert!(way.abs_diff_eq(Vec3::Z * 45.0, 1e-3), "{way}");
+        let way = past_a_wall((), a_structure(StructureKind::Barricade, 0));
+        assert_eq!(way, Vec3::Z * 100.0);
+    }
+
+    #[test]
+    fn the_wings_of_a_gate_stop_it_only_while_they_are_shut() {
+        let shut = a_structure(StructureKind::Gate, 0);
+        let way = past_a_wall(SkinnedMesh::default(), shut);
+        assert!(way.abs_diff_eq(Vec3::Z * 45.0, 1e-3), "{way}");
+        let open = a_structure(StructureKind::Gate, STRUCTURE_OPEN);
+        let way = past_a_wall(SkinnedMesh::default(), open);
+        assert_eq!(way, Vec3::Z * 100.0);
+        // What a character wears has bones too.
+        let way = past_a_wall(SkinnedMesh::default(), of_the_map);
+        assert_eq!(way, Vec3::Z * 100.0);
     }
 
     #[test]
