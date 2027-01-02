@@ -55,6 +55,8 @@ hud:
   sharp_pictures: false
   # a low life is told on the panel of the player alone
   low_life_edge: false
+  # a slot tells only after the press what the skill lacks
+  slot_shows_lack: false
   # the warning toast has the colour of the quest update (255,119,119,251 ARGB)
   toast_original_warning_color: true
   # always drawn, grey without points (Style=0 and a _disable picture)
