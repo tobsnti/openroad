@@ -72,7 +72,8 @@ flowchart TB
 
 This is `simulate` in `server/src/runtime.rs`. A step is due every 1/30 s (`STEP` in
 `server/src/tick.rs`), however many frames wait. When the world is late, the connections still get
-a short time between two steps (`LATE_SHARE`).
+a short time between two steps (`LATE_SHARE`). It makes up for the steps of one second at most
+(`MADE_UP`): after a longer stop it goes on from where it stood.
 
 The frames leave before the store has written. So a crash can lose the last moments, but never one
 half of an action ([ADR 0018](../adrs/adr-0018-persistence.md) says why).
