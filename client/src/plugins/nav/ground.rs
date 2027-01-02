@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use sro_nav::to_local;
 
 use super::NavLocation;
-use crate::assets::ifo::tile::TileType;
+use crate::assets::ifo::tile::{TileInfo, TileType};
 use crate::assets::ifo::IFOAsset;
 use crate::assets::nvm::NvmAsset;
 use crate::plugins::map::assets::TileAssets;
@@ -28,21 +28,26 @@ impl Ground<'_, '_> {
         if *location != NavLocation::Terrain {
             return None;
         }
+        self.at(place.translation())?.tile_type()
+    }
+
+    /// The tile that lies at this place of the terrain, whatever its height.
+    pub fn at(&self, place: Vec3) -> Option<&TileInfo> {
         let texture = self.regions.iter().find_map(|(origin, nav_mesh)| {
             let nav_mesh = self.nav_meshes.get(&nav_mesh.0)?;
-            let local = to_local(origin.translation(), place.translation());
+            let local = to_local(origin.translation(), place);
             nav_mesh.tile_map.texture_at(local)
         })?;
         let index = self.ifo.get(&self.tiles.as_ref()?.tile_index)?;
         let index = index.tile_info_index.as_ref()?;
-        index.tiles.get(&texture)?.tile_type()
+        index.tiles.get(&texture)
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::assets::ifo::tile::{TileInfo, TileInfoIndex};
+    use crate::assets::ifo::tile::TileInfoIndex;
     use crate::assets::nvm::tile_map::{Tile, TileMap};
     use crate::plugins::nav::spawn_flat_terrain;
 

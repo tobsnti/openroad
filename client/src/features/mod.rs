@@ -16,6 +16,7 @@ mod gates;
 mod honor_ranking;
 pub mod item_sets;
 pub mod missions;
+mod photo;
 pub mod reverse_return;
 mod scene;
 pub mod storage_room;
@@ -34,6 +35,7 @@ plugin_group! {
         honor_ranking:::HonorRankingPlugin,
         item_sets:::ItemSetsPlugin,
         missions:::MissionsPlugin,
+        photo:::PhotoPlugin,
         reverse_return:::ReverseReturnPlugin,
         scene:::ScenePlugin,
         storage_room:::StorageRoomPlugin,

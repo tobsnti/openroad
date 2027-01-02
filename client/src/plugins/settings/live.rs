@@ -258,7 +258,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                animation_culling, map::view_range::cull_distant_characters); \
                so are `fireworks` and `weather.snow_cover` \
                (environment::fireworks and environment::snow_cover::settle \
-               read them each frame). \
+               read them each frame), and `ambient_life` \
+               (environment::critters). \
                `animation_lod` is live too (animation_lod reads it each \
                frame); `gpu_only_culling` reaches regions loaded afterwards \
                (gpu_culling). \
