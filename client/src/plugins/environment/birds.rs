@@ -363,7 +363,9 @@ mod tests {
     use crate::plugins::nav::ground::tests::spawn_ground;
     use crate::plugins::presence::Presence;
 
-    const HERE: Vec3 = Vec3::new(-500.0, 0.0, 500.0);
+    const HERE: Vec3 = Vec3::new(-100.0, 0.0, 500.0);
+    /// On the same ground, and too far away for any flock that came up around [`HERE`].
+    const THERE: Vec3 = Vec3::new(-1800.0, 0.0, 500.0);
 
     /// The world at `t` on ground of one sort, after ten seconds of it.
     fn lived(ground: TileType, t: f32) -> App {
@@ -455,12 +457,12 @@ mod tests {
             .world_mut()
             .query_filtered::<&mut GlobalTransform, With<Player>>();
         let mut player = players.single_mut(app.world_mut()).unwrap();
-        *player = GlobalTransform::from_translation(HERE - Vec3::X * 2.0 * LEAVES);
+        *player = GlobalTransform::from_translation(THERE);
         pass(&mut app, 2.0 * FADE);
         assert!(flock(&mut app).is_none());
         pass(&mut app, *BREAK.end());
         let flock = flock(&mut app).unwrap();
-        assert!((flock.middle.x - HERE.x + 2.0 * LEAVES).abs() < LEAVES);
+        assert!((flock.middle - THERE).xz().length() < LEAVES);
     }
 
     #[test]
