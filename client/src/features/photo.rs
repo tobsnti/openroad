@@ -96,11 +96,12 @@ impl Plugin for PhotoPlugin {
             .add_systems(
                 Update,
                 (
+                    // Each asks for itself: the mode may end in the first.
                     (fly, focus, keep_the_input)
+                        .distributive_run_if(resource_exists::<Photo>)
                         .chain()
                         .before(FocusSystems::Confirm)
-                        .before(FocusSystems::Close)
-                        .run_if(resource_exists::<Photo>),
+                        .before(FocusSystems::Close),
                     // Last, so that the key that starts the mode does not end it at once.
                     begin.run_if(not(resource_exists::<Photo>)),
                 )
