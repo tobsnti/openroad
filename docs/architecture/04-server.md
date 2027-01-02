@@ -49,6 +49,9 @@ connections there may be is in [`capacity.md`](../capacity.md).
 | Frames for a client | `CAPACITY` in `server/src/outbox.rs` | its connection is cut off |
 | Orders for the store | `QUEUE` in `server/src/persist/mod.rs` | the world waits, for `PATIENCE` at most, then the process ends |
 
+A client that sends more than any player is cut off too, before its frames are decoded
+(`server/src/budget.rs`).
+
 ## The loop of the world
 
 ```mermaid
@@ -189,7 +192,7 @@ server cannot use ends it with a message that names it.
 | Subject | Files |
 |---|---|
 | The world and its order | `world.rs`, `tick.rs`, `players.rs`, `registrar/`, `filter.rs` |
-| Connections | `runtime.rs`, `transport.rs`, `outbox.rs`, `gateway.rs`, `wirelog.rs` |
+| Connections | `runtime.rs`, `transport.rs`, `budget.rs`, `outbox.rs`, `gateway.rs`, `wirelog.rs` |
 | Places and sight | `walk.rs`, `ground.rs`, `layer.rs`, `gameworld.rs`, `sight.rs`, `shown.rs` |
 | What stands in the world | `placed.rs`, `nest.rs`, `monster.rs`, `companion.rs`, `mount.rs`, `skill_object.rs` |
 | The values of a character | `values.rs`, `boosts.rs`, `blue.rs`, `sets.rs`, `durability.rs`, `casting.rs`, `waits.rs` |

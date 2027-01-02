@@ -5,7 +5,8 @@
 //! implements the trait for its type. A function over `P: C2s` then refuses a
 //! server's packet at compile time. The other columns become constants of the
 //! trait. They are meant for the transport, the rate budget and the state
-//! filter, so that none of them has to keep a list of opcodes of its own.
+//! filter, so that none of them has to keep a list of opcodes of its own. Who
+//! has an opcode and no type yet asks [`crate::rate`].
 //!
 //! A row without columns stays valid, but its type has no direction and
 //! implements neither trait. The ratchet `opcode_ohne_richtung` counts these
@@ -191,6 +192,24 @@ macro_rules! identity {
     };
 }
 
+/// The rate class of a row's columns as an `Option`. A row that only a server
+/// sends has none.
+macro_rules! rate {
+    (
+        $direction:ident
+        $(, evidence: $evidence:literal)?
+        $(, service: $service:ident)?
+        $(, massive: $massive:literal)?
+        , rate: $rate:ident
+        $($columns:tt)*
+    ) => {
+        Some($crate::identity::Rate::$rate)
+    };
+    ($($columns:tt)*) => {
+        None
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +251,18 @@ mod tests {
             (0x4001, Service::All, true, Rate::Rare, Filter::Free)
         );
         assert_eq!(s2c::<Either>(), (0x4001, Service::All, true));
+    }
+
+    /// The table gives a client's opcode its class: in a row for one direction,
+    /// for both, and for the client's half of an opcode with two bodies.
+    #[test]
+    fn a_clients_opcode_has_a_rate_and_a_servers_has_none() {
+        assert_eq!(crate::rate(0x7025), Some(Rate::Chat));
+        assert_eq!(crate::rate(0x2001), Some(Rate::Rare));
+        assert_eq!(crate::rate(0x3091), Some(Rate::Action));
+        assert_eq!(crate::rate(0xB007), None);
+        assert_eq!(crate::rate(0x6005), None);
+        assert_eq!(crate::rate(0xFFFF), None);
     }
 
     /// A row has to give `evidence` where the range names the wrong side

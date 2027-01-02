@@ -4,8 +4,9 @@
 //! steps it applies what the connections hand it, and after them it gives each
 //! connection the frames the world queued. A step comes when it is due,
 //! however much the connections hand over, and one that hands over more than
-//! the world takes is cut off ([`INBOUND`]). The storage thread owns the store
-//! and does the world's orders ([`crate::persist`]).
+//! the world takes is cut off ([`INBOUND`]), as is one that sends more than any
+//! player ([`crate::budget`]). The storage thread owns the store and does the
+//! world's orders ([`crate::persist`]).
 //!
 //! A connection is a task on tokio's threads, of which there is one for each
 //! core, however many connections there are (ADR 0020). A task may wait for its
@@ -35,6 +36,7 @@ use tokio::sync::{oneshot, Notify};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
+use crate::budget::Budget;
 use crate::busy::Busy;
 use crate::gateway::{Gateway, GatewayConnection, Shard, LOGIN};
 use crate::outbox::Frame;
@@ -158,7 +160,8 @@ pub enum Why {
     Socket(io::ErrorKind),
     /// The client's bytes did not check.
     Broken(Broken),
-    /// More of its frames waited for the world than may ([`INBOUND`]).
+    /// It sent more than it may ([`crate::budget`]), or more of its frames
+    /// waited for the world ([`INBOUND`]).
     Flooded,
 }
 
@@ -550,6 +553,7 @@ async fn serve(mut stream: TcpStream, service: Arc<Service>) {
         socket,
         transport,
         frames: vec![].into_iter(),
+        budget: Budget::new(Instant::now()),
         idle,
     };
     let mut output = Output {
@@ -687,6 +691,7 @@ struct Input<'a> {
     transport: Transport,
     /// The frames that came with the last read and are still to be looked at.
     frames: vec::IntoIter<(u16, Bytes)>,
+    budget: Budget,
     idle: Duration,
 }
 
@@ -694,8 +699,11 @@ impl Input<'_> {
     /// The client's next frame after the handshake.
     async fn frame(&mut self) -> Result<(u16, Bytes), Why> {
         loop {
-            if let Some(frame) = self.frames.next() {
-                return Ok(frame);
+            if let Some((opcode, body)) = self.frames.next() {
+                if !self.budget.allows(opcode, Instant::now()) {
+                    return Err(Why::Flooded);
+                }
+                return Ok((opcode, body));
             }
             self.read().await?;
         }
