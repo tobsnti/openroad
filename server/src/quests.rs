@@ -367,8 +367,9 @@ pub struct Visit {
     /// The same to one who was with all the others. If this is not empty, only that one
     /// is given something.
     pub last: Speech,
-    /// The same to one who was there before.
+    /// The same to one who was there before, and to one who was with all the others, too.
     pub again: Speech,
+    pub after: Speech,
     /// That the bag is too full for what it gives.
     pub no_room: Speech,
     /// What the player reads when it was there, but was not everywhere yet, or was paid

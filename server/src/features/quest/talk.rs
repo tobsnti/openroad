@@ -120,7 +120,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
                 goal: number,
                 last: left == 1,
             }),
-            _ => (!way.again.is_empty()).then_some(Matter::Visited(number)),
+            _ => (!way.again.is_empty()).then_some(Matter::Visited {
+                goal: number,
+                all: left == 0,
+            }),
         }
     };
     let here: Vec<Matter> = goals()
@@ -273,7 +276,12 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
             Some(way) if last && !way.last.is_empty() => &way.last,
             way => way.map_or(NOTHING, |way| &way.says),
         },
-        Matter::Visited(goal) => visit::of(quest, goal).map_or(NOTHING, |way| &way.again),
+        Matter::Visited { goal, all: false } => {
+            visit::of(quest, goal).map_or(NOTHING, |way| &way.again)
+        }
+        Matter::Visited { goal, all: true } => {
+            visit::of(quest, goal).map_or(NOTHING, |way| &way.after)
+        }
         Matter::Stocked => quest.refill.as_ref().map_or(NOTHING, |refill| &refill.left),
     }
 }

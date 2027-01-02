@@ -414,6 +414,7 @@ impl Tables<'_> {
             let say =
                 |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
             let (says, last) = says.split_once('|').unwrap_or((says, "-"));
+            let (again, after) = again.split_once('|').unwrap_or((again, again));
             let visit = Visit {
                 npc: self.model(npc)?,
                 takes: self.parcel(takes)?,
@@ -421,6 +422,7 @@ impl Tables<'_> {
                 says: say(says)?,
                 last: say(last)?,
                 again: say(again)?,
+                after: say(after)?,
                 no_room: say(no_room)?,
                 told: say(told)?,
             };
