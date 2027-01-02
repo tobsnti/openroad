@@ -1671,6 +1671,7 @@ fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
         gives: vec![(3951, 1)],
         says: speech(WEASELS, &[9]),
         again: speech(WEASELS, &[10]),
+        after: speech(WEASELS, &[10]),
         no_room: speech(WEASELS, &[11]),
         ..Default::default()
     };
@@ -1703,6 +1704,7 @@ fn the_list_says_where_a_quest_sends() {
         gives: vec![(3952, 1), (3953, 1)],
         says: speech(WEASELS, &[11, 0, 12]),
         again: speech(WEASELS, &[13]),
+        after: speech(WEASELS, &[13]),
         no_room: speech(WEASELS, &[14]),
         told: speech(WEASELS, &[15]),
         ..Default::default()
