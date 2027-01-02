@@ -25,6 +25,7 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
+use crate::util::mesh::mirrored;
 
 /// The effect that flies and the one it ends in: of EXP, SP-EXP and berserk.
 const EFFECTS: [[&str; 2]; 3] = [
@@ -256,7 +257,7 @@ fn let_go(
             for _ in 0..count {
                 let orb = Orb::new(kind, from, chest, &mut rand::rng());
                 let effect = asset_server.load(EFFECTS[kind][0]);
-                let place = Transform::from_translation(from);
+                let place = mirrored(Transform::from_translation(from));
                 let effect = commands.spawn_effect(effect, place, None);
                 commands.entity(effect).insert(orb);
             }
@@ -286,7 +287,8 @@ fn fly(
         }
         commands.entity(entity).try_despawn();
         let effect = asset_server.load(EFFECTS[orb.kind][1]);
-        let arrival = commands.spawn_effect(effect, Transform::from_translation(chest), None);
+        let place = mirrored(Transform::from_translation(chest));
+        let arrival = commands.spawn_effect(effect, place, None);
         let once = (TimedEffect::new(ARRIVAL_SECS), OneShotEffect);
         commands.entity(arrival).insert(once);
         audio_events::play(
