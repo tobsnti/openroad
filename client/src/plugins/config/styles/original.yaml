@@ -51,6 +51,8 @@ hud:
   window_snap: false
   # only its title bar brings a window to the front
   raise_on_click: false
+  # the bag and the storage have no search field
+  item_search: false
   # an enlarged picture of the interface is smoothed
   sharp_pictures: false
   # the warning toast has the colour of the quest update (255,119,119,251 ARGB)

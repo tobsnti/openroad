@@ -63,6 +63,7 @@ pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
+pub mod item_search;
 pub mod item_waits;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
@@ -272,6 +273,8 @@ impl Plugin for HudPlugin {
                 ui_parking::UiParkingPlugin,
                 // The number of pieces on every slot.
                 slot::SlotPlugin,
+                // What the player looks for in the bag and the storage.
+                item_search::ItemSearchPlugin,
                 // How tall every character is, for what hangs over it.
                 head::HeadPlugin,
                 // The row of marks under the minimap.

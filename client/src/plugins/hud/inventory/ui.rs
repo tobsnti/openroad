@@ -40,6 +40,7 @@ use crate::assets::FontAssets;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::features::devil_spirit::skills::spawn_strip;
 use crate::net::out::NetOut;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::collection;
 use crate::plugins::hud::cooldown::clock;
@@ -55,6 +56,7 @@ use crate::plugins::hud::inventory::paperdoll::{
     PaperDollTarget, PaperDollView, PaperDollYaw, TurnsPaperDoll,
 };
 use crate::plugins::hud::inventory::tooltip;
+use crate::plugins::hud::item_search::{spawn_field, SearchVeil};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -333,6 +335,7 @@ pub fn spawn_inventory_window(
     mut images: ResMut<Assets<Image>>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut state: ResMut<InventoryState>,
+    config: Option<Res<ClientConfig>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
@@ -380,6 +383,12 @@ pub fn spawn_inventory_window(
             state.open = false;
         },
     );
+    if config.is_none_or(|config| config.hud.item_search) {
+        // at the right end of the title bar, before the button that closes
+        commands.entity(window.root).with_children(|root| {
+            spawn_field(root, &fonts, (246.0, 9.0, 108.0, 16.0), s);
+        });
+    }
     // the left column stacks the tab band over the inventory panel; both
     // panels end on one line
     commands.entity(window.content).with_children(|content| {
@@ -486,7 +495,8 @@ fn spawn_tab_strip(
                     },
                     TextColor(Color::WHITE),
                     Pickable::IGNORE,
-                ));
+                ))
+                .with_child(SearchVeil);
             }
         });
 }
@@ -580,6 +590,7 @@ fn spawn_inventory_panel(
                     cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
                     cell.spawn(SlotPlus::default());
+                    cell.spawn((SearchVeil, over_slot()));
                 });
             }
         });
