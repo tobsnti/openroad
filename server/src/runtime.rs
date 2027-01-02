@@ -517,13 +517,16 @@ async fn listen<A, S>(
     loop {
         let (stream, client) = match accept().await {
             Ok(accepted) => accepted,
-            // That client left before its turn; the next one may be there.
-            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
-            Err(e) => {
-                say(format!("a listener could not take a connection: {e}"));
-                sleep(ACCEPT_PAUSE).await;
-                continue;
-            }
+            Err(e) => match e.kind() {
+                // That client left before its turn; the next one may be there. Windows has it as
+                // a reset.
+                io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset => continue,
+                _ => {
+                    say(format!("a listener could not take a connection: {e}"));
+                    sleep(ACCEPT_PAUSE).await;
+                    continue;
+                }
+            },
         };
         addresses.retain(|_, held| Arc::strong_count(held) > 1);
         let held = addresses.entry(client.ip()).or_default();
@@ -858,6 +861,7 @@ mod tests {
             tries.get()
         };
         assert!(tries(io::ErrorKind::ConnectionAborted, ACCEPT_PAUSE / 10) > 1);
+        assert!(tries(io::ErrorKind::ConnectionReset, ACCEPT_PAUSE / 10) > 1);
         assert_eq!(tries(io::ErrorKind::Other, ACCEPT_PAUSE * 3 / 2), 2);
     }
 

@@ -79,8 +79,8 @@ One thread steps the world, and the registrar is the only way in. These parts ca
 - **The settings come from the environment** (decision 5). One that is needed and missing ends the
   start with a message. There is no `--config`. The head of [`main.rs`](../../server/src/main.rs)
   lists them.
-- **The test helpers are commands on a Unix socket** (decision 5), which `BENCH_ADMIN` names, and
-  not a Cargo feature.
+- **The test helpers are commands on a Unix socket** (decision 5), which `BENCH_ADMIN` names, or
+  in the console, and not a Cargo feature.
 - **A panic of the world or of the store ends the process** (decision 6). One in the thread of a
   connection takes only that connection with it (`end_on_panic` in `runtime.rs`).
 - **The watchdog waits longer** (decision 6). After 10 s without a step it says what the world is

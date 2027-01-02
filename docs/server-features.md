@@ -462,7 +462,8 @@ fortress.
 
 ## What the operator can do
 
-The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
+The operator of the server writes a line to the admin socket (`BENCH_ADMIN`), or into the console
+if that is `-`, as it has to be on Windows:
 
 ```text
 notice <text>
