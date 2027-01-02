@@ -282,7 +282,10 @@ fn every_world_can_be_played_to_its_end() {
     for id in 63..=84 {
         let copy = Layer::copy(id, 1);
         world.open(copy);
-        let nests = world.refdata().nests_in(copy).iter();
+        let refdata = world.refdata();
+        let nests = refdata.nests_in(copy).iter();
+        // The NPCs of a world have nests too.
+        let nests = nests.filter(|nest| refdata.monster(nest.ref_id).is_some());
         let all: u32 = nests.map(|nest| nest.count).sum();
         let (mut dead, mut quiet) = (0, 0);
         while quiet < 60 * STEPS_PER_SECOND {
