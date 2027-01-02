@@ -14,6 +14,8 @@
 //! at the gateway, which waits for the store and the hash of the password, has
 //! a thread of its own while it is answered ([`LOGINS`]). tokio stays in this
 //! module: the world and the gateway are synchronous.
+//!
+//! A watchdog ends the process when the world hangs ([`crate::watchdog`]).
 
 use std::collections::HashMap;
 use std::future::{poll_fn, Future};
@@ -45,6 +47,7 @@ use crate::persist::{self, ask_account, Order};
 use crate::store::{verify, AccountId};
 use crate::tick::STEP;
 use crate::transport::{frame, Broken, TooLong, Transport};
+use crate::watchdog::{watch, At, Pulse, LOOK};
 use crate::world::{Event, NotAdmitted, SessionId, World};
 
 /// The handshake is two round trips without user input: twice the 5 s our own
@@ -238,8 +241,8 @@ fn named(thread: &str) -> thread::Builder {
     thread::Builder::new().name(thread.to_owned())
 }
 
-/// Binds both listeners and starts the simulation thread, the storage thread,
-/// which takes the world's store, and the network's threads. `report` hears
+/// Binds both listeners and starts the simulation thread, its watchdog, the
+/// storage thread, which takes the world's store, and the network's. `report` hears
 /// every world event, on the simulation thread; `notice` hears the connections,
 /// on the network's. A store that fails ends the process ([`persist::stop`]).
 pub fn start(
@@ -281,7 +284,10 @@ pub fn start(
     let busy = config
         .step_times
         .map(|every| Busy::new(every, Instant::now()));
-    named(WORLD).spawn(move || simulate(world, inbox, orders, &online, report, busy))?;
+    let pulse = Arc::new(Pulse::default());
+    let watched = Arc::downgrade(&pulse);
+    named(WORLD).spawn(move || simulate(world, inbox, orders, &online, &pulse, report, busy))?;
+    named("watchdog").spawn(move || watch(&watched, LOOK))?;
 
     let (cap, per_address) = (usize::from(config.gateway.capacity), config.per_address);
     let handshake = config.handshake;
@@ -376,6 +382,7 @@ fn simulate(
     inbox: Receiver<Command>,
     orders: SyncSender<Order>,
     online: &AtomicUsize,
+    pulse: &Pulse,
     mut report: impl FnMut(&World, &Event),
     mut busy: Option<Busy>,
 ) {
@@ -390,10 +397,10 @@ fn simulate(
         }
         match command {
             Ok(command) => {
-                apply(&mut world, &mut connections, command);
+                apply(&mut world, &mut connections, pulse, command);
                 while Instant::now() < until {
                     let Ok(command) = inbox.try_recv() else { break };
-                    apply(&mut world, &mut connections, command);
+                    apply(&mut world, &mut connections, pulse, command);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -401,7 +408,9 @@ fn simulate(
         }
         let started = Instant::now();
         if started >= due {
-            world.step();
+            pulse.is_at(At::Step(None));
+            world.step_in_parts(|part| pulse.is_at(At::Step(Some(part))));
+            pulse.stepped(world.steps());
             online.store(world.online(), Ordering::Relaxed);
             due += STEP;
             let line = busy
@@ -411,6 +420,7 @@ fn simulate(
                 say(line);
             }
         }
+        pulse.is_at(At::Turn);
         for session in world.waiting() {
             let connection = connections.get(&session);
             if let Some(connection) = connection.filter(|c| c.takes_more()) {
@@ -447,7 +457,12 @@ fn simulate(
     }
 }
 
-fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, command: Command) {
+fn apply(
+    world: &mut World,
+    connections: &mut HashMap<SessionId, Connection>,
+    pulse: &Pulse,
+    command: Command,
+) {
     match command {
         Command::Connect { connection, reply } => {
             let session = world.connect();
@@ -460,14 +475,19 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
             body,
             waiting,
         } => {
+            pulse.is_at(At::Frame(session, opcode));
             world.receive(session, opcode, body);
             drop(waiting);
         }
         Command::Disconnect(session) => {
+            pulse.is_at(At::HangUp(session));
             world.hang_up(session);
             connections.remove(&session);
         }
-        Command::Query(ask) => world.act(ask),
+        Command::Query(ask) => {
+            pulse.is_at(At::Query);
+            world.act(ask);
+        }
     }
 }
 

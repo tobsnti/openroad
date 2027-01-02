@@ -39,6 +39,8 @@ flowchart LR
 - **Output.** One thread writes what the others report to standard error
   (`server/src/output.rs`). They do not wait for it: it stands still while somebody marks text in
   a Windows console.
+- **Watchdog.** One thread looks every second whether the world still takes its steps
+  (`server/src/watchdog.rs`).
 
 A connection to the gateway never gets into the world. Its requests are answered where they arrive
 (`server/src/gateway.rs`). Only a login asks the store for the account and the world for a ticket.
@@ -188,6 +190,7 @@ server cannot use ends it with a message that names it.
 |---|---|
 | Bytes that do not check, a client that sends too much or does not read, a panic in its task | this connection |
 | A panic in the thread of the world or of the store | the process ([ADR 0024](../adrs/adr-0024-no-request-ends-the-server.md)) |
+| The world takes no step for 60 s | the process; after 10 s the watchdog says what the world is doing |
 | The store fails | the process, with the exit code `STORE_FAILED` |
 
 ## Where to find what in `server/src/`

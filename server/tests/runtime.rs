@@ -1,10 +1,10 @@
 //! The server on sockets: a client walks the gateway and enters the world over
 //! loopback, and a connection's limits hold.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::ops::Range;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -652,15 +652,20 @@ fn a_connection_ended_over_its_security_bytes_is_noticed_with_its_seeds() {
 /// Set for a child process, a test of this program run by another one.
 const CHILD: &str = "OPENROAD_TEST_CHILD";
 
-/// How the child process `test` ended, for which it has twenty seconds.
-fn end_of(test: &str) -> ExitStatus {
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--ignored"])
+/// The child process `test`, and where what it says to standard error goes.
+fn child(test: &str, says: Stdio) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--ignored", "--nocapture"])
         .env(CHILD, "1")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(says)
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+/// How the child process `test` ended, for which it has twenty seconds.
+fn end_of(test: &str) -> ExitStatus {
+    let mut child = child(test, Stdio::null());
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(20) {
         if let Some(status) = child.try_wait().unwrap() {
@@ -777,6 +782,36 @@ fn the_server_whose_store_hangs() {
         loop {
             server.act(move |world| grant_exp(world, hero, 1));
         }
+    }
+}
+
+/// How long the next server runs before its world hangs.
+const RUNS: Duration = Duration::from_secs(3);
+
+/// The watchdog says what a world hangs over, here something that was asked of it. It counts from
+/// the last step: a world that takes its steps is left alone.
+#[test]
+fn a_server_whose_world_hangs_says_so() {
+    let started = Instant::now();
+    let mut child = child("the_server_whose_world_hangs", Stdio::piped());
+    let said = BufReader::new(child.stderr.take().unwrap()).lines();
+    let line = said.map(Result::unwrap).find(|l| l.contains("no step"));
+    let after = started.elapsed();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let reported = "world: no step for 10 s, it was at a command; the server ends after 60 s";
+    assert_eq!(line.as_deref(), Some(reported));
+    assert!(after > RUNS + Duration::from_secs(9), "after {after:?}");
+}
+
+#[test]
+#[ignore = "a child process of a_server_whose_world_hangs_says_so"]
+fn the_server_whose_world_hangs() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
+        thread::sleep(RUNS);
+        thread::spawn(move || server.act(|_| hang()));
+        thread::sleep(Duration::from_secs(17));
     }
 }
 
