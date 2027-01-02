@@ -3,15 +3,16 @@ use bevy::animation::{AnimatedBy, AnimationPlayer};
 use std::collections::HashMap;
 
 use crate::assets::ban::{bone_target_id, BanAsset};
+use crate::assets::o2::MapObject;
 use crate::plugins::camera::obstacle::SeeThrough;
 use crate::plugins::config::graphics::ObjectLodSettings;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::objects::{
-    SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
+    CompoundPart, SroAnimationClips, SroBindPoses, SroMaterialVariants, SroMeshes, VariantSources,
 };
 use crate::plugins::map::view_range::{PartLod, ViewRange};
 use bevy::asset::{AssetPath, AssetServer, Assets, RenderAssetUsages};
-use bevy::camera::visibility::VisibilityRange;
+use bevy::camera::visibility::{DynamicSkinnedMeshBounds, VisibilityRange};
 use bevy::ecs::hierarchy::{ChildOf, ChildSpawner};
 use bevy::ecs::system::Command;
 use bevy::log::trace;
@@ -41,6 +42,7 @@ use bevy::light::NotShadowCaster;
 
 pub mod attach;
 pub mod outfit;
+mod wandering;
 use crate::plugins::nav::ObjectNavMesh;
 
 #[derive(Component)]
@@ -570,6 +572,11 @@ impl SpawnResource {
             library.len()
         );
 
+        let on_map = self.parent.is_some_and(|parent| {
+            world.get::<MapObject>(parent).is_some() || world.get::<CompoundPart>(parent).is_some()
+        });
+        let rest = if on_map { bones.clone() } else { Vec::new() };
+
         let mut bone_entities = HashMap::new();
         let mut mesh_entities = HashMap::new();
         world
@@ -597,6 +604,27 @@ impl SpawnResource {
                     },
                     NotShadowCaster,
                 ));
+            }
+        }
+
+        for (&index, &part) in mesh_entities.iter().filter(|_| !rest.is_empty()) {
+            let resource = world
+                .resource::<Assets<SroResource>>()
+                .get(self.resource.id());
+            let (Some(resource), Some(mesh)) = (resource, world.get::<Mesh3d>(part)) else {
+                continue;
+            };
+            let bms = resource.mesh.get(index as usize);
+            let Some(bms) = bms.and_then(|bms| world.resource::<Assets<BmsAsset>>().get(bms))
+            else {
+                continue;
+            };
+            let bans = world.resource::<Assets<BanAsset>>();
+            let clips = resource.animation.animations.iter();
+            let clips = clips.filter_map(|clip| bans.get(clip).map(|clip| &**clip));
+            let (joints, mesh) = (bms.joints(), &mesh.0);
+            if wandering::has_to_follow(mesh, meshes, &joints, &rest, &bind_poses, clips) {
+                world.entity_mut(part).insert(DynamicSkinnedMeshBounds);
             }
         }
 
