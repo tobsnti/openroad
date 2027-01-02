@@ -55,6 +55,8 @@ hud:
   low_life_edge: true
   # a skill that cannot be used now has another colour on its slot
   slot_shows_lack: true
+  # the bag says how full it is, and a dot marks what came in
+  bag_news: true
   # an amber warning, told apart from the quest update
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend

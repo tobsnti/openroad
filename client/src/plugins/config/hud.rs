@@ -186,6 +186,9 @@ pub struct HudSettings {
     /// A skill on the underbar is blue while the MP do not reach for it, and dark while the
     /// character holds another weapon. The original tells it only after the press.
     pub slot_shows_lack: bool,
+    /// The title of the bag says how many of its places are taken, and a dot lies on what came
+    /// in until the pointer was over it (`hud::inventory::news`). The original has neither.
+    pub bag_news: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -215,6 +218,7 @@ impl Default for HudSettings {
             sharp_pictures: true,
             low_life_edge: true,
             slot_shows_lack: true,
+            bag_news: true,
             party: PartySettings::default(),
         }
     }
