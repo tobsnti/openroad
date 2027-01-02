@@ -180,6 +180,9 @@ pub struct HudSettings {
     /// A left click anywhere in a window brings it to the front (`hud::window_order`). In
     /// the original only its title bar does, which off gives back.
     pub raise_on_click: bool,
+    /// A button in the title bar of the bag tidies it (`hud::inventory::tidy`). The original has
+    /// none.
+    pub bag_sort: bool,
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
@@ -209,6 +212,7 @@ impl Default for HudSettings {
             spread_stall_titles: true,
             window_snap: true,
             raise_on_click: true,
+            bag_sort: true,
             sharp_pictures: true,
             party: PartySettings::default(),
         }

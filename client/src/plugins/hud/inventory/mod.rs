@@ -9,6 +9,7 @@ pub mod model;
 pub mod out_of_reach;
 pub mod paperdoll;
 pub mod split;
+pub mod tidy;
 pub mod tooltip;
 pub mod ui;
 pub mod use_on_item;
@@ -40,6 +41,7 @@ impl Plugin for InventoryPlugin {
             .init_resource::<use_on_item::UseOnItemConfirm>()
             .init_resource::<drop_item::DropConfirm>()
             .init_resource::<split::SplitPrompt>()
+            .init_resource::<tidy::Tidying>()
             .add_message::<drop_item::DroppedOnNothing>()
             .add_message::<wear::DurabilityChanged>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_inventory_window)
@@ -109,6 +111,7 @@ impl Plugin for InventoryPlugin {
                         paperdoll::turn_paperdoll,
                         wear::flash_repaired,
                         wear::wear_from_quickslot,
+                        tidy::tidy_the_bag.after(model::on_inventory_operation_response),
                         split::sync_split_modal,
                         split::watch_split_modal,
                     ),
