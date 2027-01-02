@@ -164,6 +164,7 @@ pub struct ParsedBsr {
     pub texani_mods: Vec<RawTexAniMod>,
     /// Advanced-material entries (D3D blend states).
     pub material_mods: Vec<RawMaterialMod>,
+    pub second_textures: Vec<RawSecondTexture>,
 }
 
 /// One AniGroup entry's walk graph: `count u32, length f32, points`.
@@ -314,6 +315,7 @@ pub fn parse_bsr(data: &[u8]) -> Result<ParsedBsr, BsrLoaderError> {
     let envmap = envmap_mod_alpha_test(data, header.mod_palette_offset as usize);
     let texani_mods = parse_texani_mods(data, header.mod_palette_offset as usize);
     let material_mods = parse_material_mods(data, header.mod_palette_offset as usize);
+    let second_textures = parse_second_textures(data, header.mod_palette_offset as usize);
 
     Ok(ParsedBsr {
         header,
@@ -333,6 +335,7 @@ pub fn parse_bsr(data: &[u8]) -> Result<ParsedBsr, BsrLoaderError> {
         sheen_alpha_test: envmap.unwrap_or(false),
         texani_mods,
         material_mods,
+        second_textures,
     })
 }
 
@@ -558,9 +561,7 @@ pub struct RawTexAniMod {
     /// `ModDataTexAni.UnkUInt06` (+32) is set: the transform drives the
     /// **MultiTex second stage**, not the base diffuse. In 117 of the 118
     /// corpus entries that carry it the file also has a MultiTex
-    /// (`0x0001 0001`) mod on the same `MtrlIdx`. openroad has no MultiTex
-    /// consumer, so applying such a transform would scroll the wrong
-    /// texture; the loader drops these entries.
+    /// (`0x0001 0001`) mod on the same `MtrlIdx`, see [`RawSecondTexture`].
     pub multi_tex_stage: bool,
     /// Owning mod set `(typ, animation_type, name)`, if a valid set header
     /// precedes the entry. See [`scan_mod_set_headers`] for the semantics.
@@ -1076,6 +1077,72 @@ pub fn parse_texani_mods(data: &[u8], mod_palette_offset: usize) -> Vec<RawTexAn
         }
     }
     out
+}
+
+/// A second texture over a material's own (MultiTex ModData entry): the glow that runs through
+/// a trim, the streaks over foam. Both lie on the same UVs, and a [`RawTexAniMod`] with
+/// `multi_tex_stage` moves this one alone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawSecondTexture {
+    /// `-1` = every material of the set, else an index into the .bmt's material list.
+    pub mtrl_idx: i32,
+    /// Relative to Data.pk2, as stored (backslashes).
+    pub path: String,
+    /// How much of the lit first texture's colour it covers, from 0 to 1; `None` = as much as
+    /// its own alpha says. The alpha stays that of the first [F OpenVSRO, e404152d5].
+    pub weight: Option<f32>,
+    /// Owning mod set, see [`RawMaterialMod::set`].
+    pub set: Option<(u32, u32, String)>,
+}
+
+const MOD_DATA_MULTITEX: u32 = 0x0001_0001;
+
+/// Scans the mod palette for second textures:
+///
+/// ```text
+/// u32 tag | f32 Float0 (0.5) | i32 Int0 | i32 Int1 | i32 mtrlIdx | 12 zero bytes |
+/// u32 covers by: 0 = weight, 1 = its alpha | u32 pathLen | path (.ddj) | u32 weight in the top byte
+/// ```
+pub fn parse_second_textures(data: &[u8], mod_palette_offset: usize) -> Vec<RawSecondTexture> {
+    let Some(region) = data.get(mod_palette_offset..) else {
+        return Vec::new();
+    };
+    let read_u32 = |pos: usize| -> Option<u32> {
+        let bytes = region.get(pos..pos + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    let set_headers = scan_mod_set_headers(region);
+    let entry = |pos: usize| -> Option<RawSecondTexture> {
+        let float0 = read_u32(pos + 4).map(f32::from_bits)?;
+        let mtrl_idx = read_u32(pos + 16)? as i32;
+        let empty = region.get(pos + 20..pos + 32)?.iter().all(|&b| b == 0);
+        if read_u32(pos)? != MOD_DATA_MULTITEX
+            || !(0.0..=1.0).contains(&float0)
+            || !(-1..=63).contains(&mtrl_idx)
+            || !empty
+        {
+            return None;
+        }
+        let covers_by = read_u32(pos + 32)?;
+        let end = pos + 40 + read_u32(pos + 36).filter(|len| *len < 260)? as usize;
+        let path = std::str::from_utf8(region.get(pos + 40..end)?).ok()?;
+        if !path.to_ascii_lowercase().ends_with(".ddj") {
+            return None;
+        }
+        let weight = match covers_by {
+            0 => Some((read_u32(end)? >> 24) as f32 / 255.0),
+            1 => None,
+            _ => return None,
+        };
+        let owner = set_headers.iter().take_while(|(at, ..)| *at < pos).last();
+        Some(RawSecondTexture {
+            mtrl_idx,
+            path: path.to_owned(),
+            weight,
+            set: owner.map(|(_, typ, anim_type, name)| (*typ, *anim_type, name.clone())),
+        })
+    };
+    (0..region.len()).filter_map(entry).collect()
 }
 
 /// An advanced-material entry scanned from the mod palette (`0x0000 0000`
@@ -1820,6 +1887,33 @@ mod test {
         assert_eq!(mods[0].set, Some((2, u32::MAX, "ambient".to_string())));
         // the entry sits right in front of the MultiTex tag it belongs to
         assert_eq!(AMALRUN_MOD_PALETTE[267..271], [0x01, 0x00, 0x01, 0x00]);
+    }
+
+    #[test]
+    fn a_second_texture_covers_by_its_weight_or_by_its_alpha() {
+        let entry = |covers_by: u32, path: &str| {
+            let mut data = Vec::new();
+            for word in [MOD_DATA_MULTITEX, 0.5f32.to_bits(), 2, 0x100, 3, 0, 0, 0] {
+                data.extend(word.to_le_bytes());
+            }
+            data.extend(covers_by.to_le_bytes());
+            data.extend((path.len() as u32).to_le_bytes());
+            data.extend(path.as_bytes());
+            data.extend(0x7200_0000u32.to_le_bytes());
+            data
+        };
+        let mut data = entry(0, "etc\\glow.ddj");
+        data.extend(entry(1, "etc\\foam.DDJ"));
+        data.extend(entry(1, "no picture"));
+        data.extend(entry(2, "etc\\glow.ddj"));
+        let found = parse_second_textures(&data, 0);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].mtrl_idx, 3);
+        assert_eq!(found[0].path, "etc\\glow.ddj");
+        assert_eq!(found[0].weight, Some(114.0 / 255.0));
+        assert_eq!(found[1].weight, None);
+        // cut off in the middle of the path
+        assert!(parse_second_textures(&entry(1, "etc\\foam.ddj")[..45], 0).is_empty());
     }
 
     #[test]

@@ -152,12 +152,25 @@ dungeon canals/pools scroll U (±0.02…0.2); a few mobs (sandman,
 redeyeghost) and the nasrun avatar scroll their body textures. The single
 exception (`euro_esteuro_fountain01.bsr`) carries a 2×2 linear block
 (rotation/shear swirl) with zero translation — unhandled (openroad warns
-and skips it). MultiTex (`0x00010001`) / MultiTexRev (`0x00010002`) are
-distinct tags (texture frame-flip) and remain unhandled; none appear in
-the waterfall corpus.
+and skips it).
 
-Openroad runtime: the loader keeps always-on ("ambient" set) entries whose
-`UnkUInt06` is 0 (see below) as `SroResource::texani_mods`; spawn resolves them to mesh indices via the
+**MultiTex** (tag `0x00010001`, 120 entries): a second texture over the
+material's own, on the same UVs. After the 32 bytes up to the zero pad:
+
+```
+u32   covers by       0 = the weight below (x11), 1 = its own alpha (x109)
+u32   path length, then the path (.ddj, relative to Data.pk2)
+u32   weight          in the top byte, 0..255
+```
+
+Its colour, unlit, is mixed over the lit first texture by that share; the alpha
+stays that of the first [F OpenVSRO, e404152d5]. A TexAni with `UnkUInt06 == 1`
+moves it and leaves the first one still; `Data/shader/vss0.c` shows both.
+**MultiTexRev** (`0x00010002`, 10 entries: some monsters, the phoenix wings) puts
+the second texture below the first and is not read yet.
+
+Openroad runtime: the loader keeps always-on ("ambient" set) entries as
+`SroResource::texani_mods` and `second_textures`; spawn resolves them to mesh indices via the
 .bmt material names and `plugins/texani.rs` swaps those meshes onto
 `SroUvScrollMaterial` (`shaders/sro_uv_scroll.wesl`, shader-clock UV
 offset).
@@ -324,12 +337,10 @@ file also carries a **MultiTex** (`0x00010001`) mod, in 117/118 of them on the
 *same* `MtrlIdx` (only exception `res/nature/particle/dun_cen_s02.bsr`, TexAni
 −1 vs MultiTex 0), while only **1 of the 164** `UnkUInt06 == 0` entries sits in
 a MultiTex file. So the flag reads as "the transform applies to the MultiTex
-second stage". openroad has no MultiTex consumer, so
-`client/src/assets/bsr/loader.rs` drops those entries from `texani_mods`
-instead of scrolling the base diffuse in their place; the parser still reports
-them (`RawTexAniMod::multi_tex_stage`) for the census. **UNKNOWN:** the exact
-`CRTModTexAni`/MultiTex stage semantics — revisit when a MultiTex consumer
-exists.
+second stage".
+`client/src/assets/bsr/loader.rs` hands it on as `TexAniModEntry::second`, and
+it moves the second texture alone. What is rimmed or glossy (bodies, what they
+wear, monsters) is not drawn with the scrolling material, so it shows neither.
 
 **BumpEnv (`0x00040001`) does not reach the sheen path:** `envmap_mod_alpha_test`
 (`bsr.rs:436-505`) matches only `0x0004_0000`, and none of the 25 BumpEnv

@@ -34,10 +34,11 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::bsr::PrimitiveAnimationTypeData;
 use crate::assets::bsr::resource::{
-    EffectModOwner, ParticleModEntry, SoundModEntry, SroResource, ANIM_TYPE_STAND,
+    EffectModOwner, ParticleModEntry, SecondTextureEntry, SoundModEntry, SroResource,
+    ANIM_TYPE_STAND,
 };
 use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
-use crate::plugins::texani::UvScrollSpeed;
+use crate::plugins::texani::{SecondTexture, UvScrollSpeed};
 use bevy::light::NotShadowCaster;
 
 pub mod attach;
@@ -441,23 +442,22 @@ impl SpawnResource {
             return None;
         };
 
-        // mesh-list index -> (UV scroll speed, blend override) for TexAni
+        // mesh-list index -> UV scroll speed, blend override, second texture for TexAni
         // resources (waterfalls, canal water); resolved against the applied
         // material set, which is loaded by now (spawn_resources_when_loaded
         // gates on is_loaded_with_dependencies). What only blends comes along with
         // a speed of zero.
         let only_blends = resource.blend_mods.iter().any(|entry| entry.alone);
-        let uv_scroll_by_mesh: HashMap<u32, (Vec2, Option<AlphaMode>)> =
-            if resource.texani_mods.is_empty() && !only_blends {
-                HashMap::new()
-            } else {
-                resolve_texani_targets(
-                    resource,
-                    material_handle
-                        .and_then(|handle| world.resource::<Assets<JMXVBMT>>().get(handle)),
-                    bms_assets,
-                )
-            };
+        let scrolls = !resource.texani_mods.is_empty() || !resource.second_textures.is_empty();
+        let uv_scroll_by_mesh: HashMap<u32, UvScrollSpeed> = if !scrolls && !only_blends {
+            HashMap::new()
+        } else {
+            resolve_texani_targets(
+                resource,
+                material_handle.and_then(|handle| world.resource::<Assets<JMXVBMT>>().get(handle)),
+                bms_assets,
+            )
+        };
 
         let asset_server = world.resource::<AssetServer>();
         let (bind_poses, bones, animations) =
@@ -597,15 +597,10 @@ impl SpawnResource {
         // variant by apply_uv_scroll_materials once it is loaded; the
         // static masked cutout in the shadow prepass would be wrong, and
         // waterfalls shouldn't cast shadows anyway
-        for (mesh_idx, (speed, alpha_mode)) in &uv_scroll_by_mesh {
-            if let Some(&mesh_entity) = mesh_entities.get(mesh_idx) {
-                world.entity_mut(mesh_entity).insert((
-                    UvScrollSpeed {
-                        uv_speed: *speed,
-                        alpha_mode: *alpha_mode,
-                    },
-                    NotShadowCaster,
-                ));
+        for (mesh_idx, scroll) in uv_scroll_by_mesh {
+            if let Some(&mesh_entity) = mesh_entities.get(&mesh_idx) {
+                let mut mesh_entity = world.entity_mut(mesh_entity);
+                mesh_entity.insert((scroll, NotShadowCaster));
             }
         }
 
@@ -1137,7 +1132,7 @@ fn resolve_texani_targets(
     resource: &SroResource,
     bmt: Option<&JMXVBMT>,
     bms_assets: &Assets<BmsAsset>,
-) -> HashMap<u32, (Vec2, Option<AlphaMode>)> {
+) -> HashMap<u32, UvScrollSpeed> {
     let Some(bmt) = bmt else {
         warn!(
             "TexAni resource {}: material set not loaded, spawning static",
@@ -1174,14 +1169,14 @@ fn resolve_texani_targets(
 
     let name = &resource.object_info.name;
     let mut speed_by_label: HashMap<String, Vec2> = HashMap::new();
+    let mut second_speed_by_label: HashMap<String, Vec2> = HashMap::new();
     for entry in &resource.texani_mods {
-        apply_entry(
-            &mut speed_by_label,
-            bmt,
-            name,
-            entry.mtrl_idx,
-            entry.uv_speed,
-        );
+        let speeds = if entry.second {
+            &mut second_speed_by_label
+        } else {
+            &mut speed_by_label
+        };
+        apply_entry(speeds, bmt, name, entry.mtrl_idx, entry.uv_speed);
     }
     let mut blend_by_label: HashMap<String, (AlphaMode, bool)> = HashMap::new();
     for entry in &resource.blend_mods {
@@ -1192,6 +1187,10 @@ fn resolve_texani_targets(
             entry.mtrl_idx,
             (entry.alpha_mode, entry.alone),
         );
+    }
+    let mut second_by_label: HashMap<String, &SecondTextureEntry> = HashMap::new();
+    for entry in &resource.second_textures {
+        apply_entry(&mut second_by_label, bmt, name, entry.mtrl_idx, entry);
     }
 
     let mut by_mesh = HashMap::new();
@@ -1207,9 +1206,22 @@ fn resolve_texani_targets(
             let label = material_label(&mesh.material);
             let speed = speed_by_label.get(&label);
             let blend = blend_by_label.get(&label);
-            if speed.is_some() || blend.is_some_and(|(_, alone)| *alone) {
-                let speed = speed.copied().unwrap_or_default();
-                by_mesh.insert(*i, (speed, blend.map(|(alpha_mode, _)| *alpha_mode)));
+            let second = second_by_label.get(&label).map(|entry| SecondTexture {
+                image: entry.image.clone(),
+                weight: entry.weight,
+                uv_speed: second_speed_by_label
+                    .get(&label)
+                    .copied()
+                    .unwrap_or_default(),
+            });
+            let blends_alone = blend.is_some_and(|(_, alone)| *alone);
+            if speed.is_some() || second.is_some() || blends_alone {
+                let scroll = UvScrollSpeed {
+                    uv_speed: speed.copied().unwrap_or_default(),
+                    alpha_mode: blend.map(|(alpha_mode, _)| *alpha_mode),
+                    second,
+                };
+                by_mesh.insert(*i, scroll);
             }
         }
     }

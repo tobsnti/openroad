@@ -11,8 +11,8 @@ use crate::assets::bsr::bsr::{
 };
 use crate::assets::bsr::resource::AnimationData;
 use crate::assets::bsr::resource::{
-    BlendModEntry, DyVertexModEntry, EffectModOwner, ParticleModEntry, SoundModEntry, SroResource,
-    TexAniModEntry,
+    BlendModEntry, DyVertexModEntry, EffectModOwner, ParticleModEntry, SecondTextureEntry,
+    SoundModEntry, SroResource, TexAniModEntry,
 };
 
 /// Loads a .bsr into an [`SroResource`]: the byte-level section walk lives
@@ -140,12 +140,6 @@ impl AssetLoader for BsrLoaderV2 {
             // only always-on ("ambient" system set / no decodable owner)
             // entries; animation-linked and external sets are not driven yet
             .filter(|raw| matches!(raw.set, Some((2, ..)) | None))
-            // UnkUInt06 == 1 means the transform belongs to the MultiTex
-            // second stage (117 of its 118 corpus carriers also hold a
-            // MultiTex mod on the same MtrlIdx). We have no MultiTex
-            // consumer, so applying it would scroll the base diffuse
-            // instead of the authored overlay — drop until we do.
-            .filter(|raw| !raw.multi_tex_stage)
             .filter(|raw| raw.uv_speed != bevy::math::Vec2::ZERO)
             .map(|raw| {
                 if raw.non_translation {
@@ -157,9 +151,29 @@ impl AssetLoader for BsrLoaderV2 {
                 TexAniModEntry {
                     mtrl_idx: u32::try_from(raw.mtrl_idx).ok(),
                     uv_speed: raw.uv_speed,
+                    second: raw.multi_tex_stage,
                 }
             })
             .collect();
+
+        let mut second_textures = Vec::new();
+        for raw in &parsed.second_textures {
+            if !matches!(raw.set, Some((2, ..)) | None) {
+                continue;
+            }
+            let path = format!("data://{}", raw.path.replace('\\', "/"));
+            // The two of `dun_cen_s0[123].bsr` are not in Data.pk2, and a dependency that fails
+            // would keep the whole model from ever appearing.
+            if load_context.read_asset_bytes(&path).await.is_err() {
+                bevy::log::debug!("{}: no second texture {path}", load_context.path());
+                continue;
+            }
+            second_textures.push(SecondTextureEntry {
+                mtrl_idx: u32::try_from(raw.mtrl_idx).ok(),
+                image: load_context.load(path),
+                weight: raw.weight,
+            });
+        }
 
         // D3DBLEND: 2 = ONE, 5 = SRCALPHA, 6 = INVSRCALPHA. Only the two
         // pairs the corpus actually pairs with TexAni are mapped; anything
@@ -200,6 +214,7 @@ impl AssetLoader for BsrLoaderV2 {
             effect_mods,
             texani_mods,
             blend_mods,
+            second_textures,
             sound_mods,
             dyvertex_mods,
             ..default()
