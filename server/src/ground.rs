@@ -1130,7 +1130,7 @@ mod tests {
         let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
         let beyond = at(600.0, 900.0);
         assert!(is_free(&ground, stairs, beyond));
-        ground.shut("gate", true);
+        ground.shut(Layer::SHARED, "gate", true);
         assert!(!is_free(&ground, stairs, beyond));
         assert!(is_free(&ground, gate, stairs) && is_free(&ground, gate, beyond));
     }

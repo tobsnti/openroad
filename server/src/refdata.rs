@@ -2072,14 +2072,14 @@ impl RefData {
     /// [`RefData::add_drops`]. The rows of the monsters come before
     /// ([`RefData::add_characters`]).
     pub fn add_triggers<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
-        let model = |name: &str| {
-            let mut models = self.monsters.keys().copied();
-            models.find(|model| self.code_name(*model) == Some(name))
-        };
         let missing = trigger::FILES
             .into_iter()
             .filter(|file| text(file).is_empty());
         self.missing_triggers = missing.collect();
+        let model = |name: &str| {
+            let mut models = self.monsters.keys().copied();
+            models.find(|model| self.code_name(*model) == Some(name))
+        };
         self.triggers = trigger::read(text, model)?;
         Ok(())
     }
