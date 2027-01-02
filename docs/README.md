@@ -141,6 +141,7 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0032 | The gate runs on the developer's machine |
 | 0033 | Old ways shrink by a ratchet |
 | 0034 | The cost of a step is counted, and load comes from bots that speak the protocol |
+| 0035 | The server guards itself: nothing may hold it up for long |
 | 0040 | Scenes are states, and leaving one cleans up |
 | 0041 | Packets become messages |
 | 0042 | Net systems run without the HUD |
