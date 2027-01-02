@@ -279,8 +279,6 @@ impl Plugin for HudPlugin {
                 ui_parking::UiParkingPlugin,
                 // The number of pieces on every slot.
                 slot::SlotPlugin,
-                // What the player looks for in the bag and the storage.
-                item_search::ItemSearchPlugin,
                 // How tall every character is, for what hangs over it.
                 head::HeadPlugin,
                 // The row of marks under the minimap.
@@ -309,6 +307,11 @@ impl Plugin for HudPlugin {
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
                 // Puts them on the UI camera and on the layer of their class.
                 crate::core::window_glue::WindowGluePlugin,
+            ),
+            (
+                // What helps the player in more than one window. The groups above are full.
+                // What the player looks for in the bag and the storage.
+                item_search::ItemSearchPlugin,
             ),
         ));
     }
