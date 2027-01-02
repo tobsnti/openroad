@@ -18,10 +18,10 @@ use crate::world::{SessionId, World};
 const WEASEL: u32 = 1936;
 
 /// The party shares its EXP and its items.
-const SHARED: u8 = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
+pub(super) const SHARED: u8 = PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED;
 
 /// Hero and Kiro, who stand side by side.
-fn pair(refdata: RefData) -> (World, [(SessionId, u32); 2]) {
+pub(super) fn pair(refdata: RefData) -> (World, [(SessionId, u32); 2]) {
     let cast = ["Hero", "Kiro"].map(|name| Character {
         level: 13,
         max_level: 13,

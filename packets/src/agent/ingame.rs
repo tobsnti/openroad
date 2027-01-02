@@ -4309,6 +4309,8 @@ pub const PETITION_PARTY_INVITATION: u8 = 3;
 pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
+/// Into the world that the quest of a party has for itself [F OpenVSRO, e404152d5].
+pub const PETITION_INSTANCE: u8 = 7;
 /// As 4, but who says yes stands up in the form of a beast [F OpenVSRO, e404152d5].
 pub const PETITION_REBIRTH: u8 = 8;
 pub const PETITION_ACADEMY: u8 = 9;
@@ -4341,10 +4343,62 @@ pub struct InvitePetition {
     /// Guild war petitions only: the guild that declares the war, and its terms
     /// [F OpenVSRO, e404152d5].
     pub war: Option<GuildWarStartRequest>,
+    /// Instance petitions only.
+    pub instance: Option<InstanceOrder>,
+}
+
+/// What an [`InvitePetition`] into an instance adds: the order with which the original's
+/// server had the world opened, whole. The original's client reads it and uses nothing of it
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceOrder {
+    /// The character id of who goes there first.
+    pub leader: u32,
+    /// Who else may go there: 6 for the `members`, and what is meant by another kind.
+    pub kind: u8,
+    pub subject: u32,
+    /// 2 if they are asked.
+    pub entry: u8,
+    /// UNKNOWN, 1 for the quest of a party.
+    pub unk_u8_0d: u8,
+    /// How many milliseconds the world is open, and how many after everybody left it.
+    pub open: u32,
+    pub empty: u32,
+    /// The character ids of who may go there, the leader among them.
+    pub members: Vec<u32>,
+}
+
+impl InstanceOrder {
+    fn read(r: &mut Reader) -> Result<Self, SerializationError> {
+        Ok(Self {
+            leader: r.u32()?,
+            kind: r.u8()?,
+            subject: r.u32()?,
+            entry: r.u8()?,
+            unk_u8_0d: r.u8()?,
+            open: r.u32()?,
+            empty: r.u32()?,
+            members: (0..r.u16()?).map(|_| r.u32()).collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn write(&self, buf: &mut BytesMut) {
+        buf.put_u32_le(self.leader);
+        buf.put_u8(self.kind);
+        buf.put_u32_le(self.subject);
+        buf.put_u8(self.entry);
+        buf.put_u8(self.unk_u8_0d);
+        buf.put_u32_le(self.open);
+        buf.put_u32_le(self.empty);
+        buf.put_u16_le(self.members.len() as u16);
+        for member in &self.members {
+            buf.put_u32_le(*member);
+        }
+    }
 }
 
 impl InvitePetition {
-    /// What every kind says. A party, an academy and a war say more.
+    /// What every kind says. A party, an academy, a war and an instance say more.
     pub fn new(petition: u8, unique_id: u32) -> Self {
         Self {
             petition,
@@ -4352,6 +4406,7 @@ impl InvitePetition {
             setup: None,
             academy_text: None,
             war: None,
+            instance: None,
         }
     }
 
@@ -4418,6 +4473,9 @@ impl TryFrom<Bytes> for InvitePetition {
         if petition == PETITION_GUILD_WAR {
             invite.war = Some(GuildWarStartRequest::read_from(&mut &value[r.pos..])?);
         }
+        if petition == PETITION_INSTANCE {
+            invite.instance = Some(InstanceOrder::read(&mut r)?);
+        }
         Ok(invite)
     }
 }
@@ -4436,6 +4494,9 @@ impl From<InvitePetition> for Bytes {
         }
         if let Some(war) = p.war {
             war.serialize_to(&mut buf);
+        }
+        if let Some(order) = p.instance {
+            order.write(&mut buf);
         }
         buf.freeze()
     }
@@ -6591,6 +6652,32 @@ mod test {
             crate::judge::judge(0x3080, &academy),
             crate::judge::Verdict::Exact
         );
+    }
+
+    /// Witness: only OpenVSRO, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn a_party_is_asked_into_the_world_of_its_quest() {
+        let head = [7, 0x2A, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 0, 2, 1];
+        let times = [0xE0, 0x39, 0x13, 0, 0x60, 0xEA, 0, 0];
+        let members = [2, 0, 5, 0, 0, 0, 9, 0, 0, 0];
+        let wire = [&head[..], &times, &members].concat();
+        let petition = InvitePetition::try_from(Bytes::from(wire.clone())).unwrap();
+        let order = InstanceOrder {
+            leader: 5,
+            kind: 6,
+            subject: 0,
+            entry: 2,
+            unk_u8_0d: 1,
+            open: 21 * 60_000,
+            empty: 60_000,
+            members: vec![5, 9],
+        };
+        let expected = InvitePetition {
+            instance: Some(order),
+            ..InvitePetition::new(PETITION_INSTANCE, 0x2A)
+        };
+        assert_eq!(petition, expected);
+        assert_eq!(Bytes::from(petition), wire);
     }
 
     /// The party arms carry the extra `setup` byte; capacity is 8 when

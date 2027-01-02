@@ -16,9 +16,12 @@ pub(super) fn of(quest: &Quest, number: u8) -> Option<&Visit> {
     journal::goal(quest, number)?.visit()
 }
 
-/// What the NPC hands over for the goal `number` of `quest`.
-pub(super) fn supply(quest: &Quest, number: u8) -> Option<&Supply> {
-    journal::goal(quest, number)?.supply()
+/// What the NPC hands over for the goal `number` of `quest`, or without one to who did it.
+pub(super) fn supply(quest: &Quest, number: Option<u8>) -> Option<&Supply> {
+    match number {
+        Some(number) => journal::goal(quest, number)?.supply(),
+        None => Some(&quest.refill.as_ref()?.supply),
+    }
 }
 
 /// Whether the `bag` has all of these `things`.
@@ -58,9 +61,12 @@ pub(super) fn refill(world: &mut World, uid: u32, id: u32) {
         return talk::last_word(world, uid, supply.full.last().cloned());
     }
     let today = journal::today(world);
-    journal::advance(world, uid, id, |_, deeds| {
-        deeds.insert(goal, today);
-    });
+    match goal {
+        Some(goal) => journal::advance(world, uid, id, |_, deeds| {
+            deeds.insert(goal, today);
+        }),
+        None => journal::refilled(world, uid, id),
+    }
     crate::talk::dismiss(world, uid);
 }
 

@@ -20,7 +20,7 @@ const WEASEL: u32 = 1937;
 
 /// The `quests` with a trial of the soldier, and with the world for it, of which there is
 /// one copy at a time.
-fn with_world(quests: RefData) -> RefData {
+pub(super) fn with_world(quests: RefData) -> RefData {
     let mut refdata = with_givers(quests);
     let world = GameWorld {
         name: "INS_QNO_CH_SOLDIER_EA1_1".to_owned(),

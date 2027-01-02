@@ -121,10 +121,18 @@ fn kind(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<u8> {
         // Whoever comes back alone from a quest that is no hunt is done with it.
         Matter::Alone if !quest.is_hunt() => QUEST_MARK_COMPLETE,
         Matter::Visit { .. } => QUEST_MARK_NEW,
-        Matter::Running(_) | Matter::Refill(_) | Matter::Tomorrow(_) | Matter::Visited(_) => {
-            QUEST_MARK_OPEN
-        }
-        Matter::Offer { .. } | Matter::Alone | Matter::Full | Matter::Today => match level {
+        Matter::Running(_)
+        | Matter::Refill(Some(_))
+        | Matter::Tomorrow(Some(_))
+        | Matter::Visited(_) => QUEST_MARK_OPEN,
+        // Where it has more for who did the quest, the mark is that of an offer.
+        Matter::Offer { .. }
+        | Matter::Alone
+        | Matter::Full
+        | Matter::Today
+        | Matter::Refill(None)
+        | Matter::Tomorrow(None)
+        | Matter::Stocked => match level {
             _ if level < quest.level => QUEST_MARK_HARD,
             _ if level > quest.level + EASY => return None,
             _ => QUEST_MARK_NEW,

@@ -3,7 +3,8 @@
 //! Idea: a tool calls monsters that drop the pieces ([`super::gather`]), or gives one by
 //! chance: at once, when a monster has stepped into it ([`super::snare`]), or when the
 //! character has worked with it for some seconds. Whatever it does meanwhile, even a teleport,
-//! does not matter: only the player stops the work [F OpenVSRO, e404152d5].
+//! does not matter: only the player stops the work [F OpenVSRO, e404152d5]. Some get the
+//! character another tool.
 
 use std::collections::BTreeMap;
 
@@ -14,12 +15,12 @@ use packets::agent::quest::{
 
 use super::catch::{self, NO_TARGET};
 use super::foe::come_up;
-use super::{journal, snare, trial};
+use super::{journal, party, quest, snare, trial, turns};
 use crate::features::combat::api::stands;
-use crate::features::inventory::api::{stow, tell_given, GIVEN};
-use crate::quests::{Foe, Quest, Tool};
+use crate::features::inventory::api::{held, stow, take, tell_given, tell_left, GIVEN};
+use crate::quests::{Foe, Goal, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
-use crate::store::Item;
+use crate::store::{Item, Position};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::walk::distance;
 use crate::world::{Player, Reason, SessionId, World};
@@ -29,6 +30,8 @@ pub(super) fn register(r: &mut Registrar) {
     r.item_tells((3, 3, 9, 0), may, used);
     r.snares(may, used);
     r.handle(stop, Phases::GAME);
+    r.on_kill(turns_into_a_piece);
+    r.on_kill(shares);
     r.on_kill(|world, _, uid| forget(world, uid));
     r.on_dismiss(forget);
     r.on_items(found);
@@ -69,26 +72,54 @@ struct Called {
     leaves: u64,
 }
 
-/// The tool that `item` is for the character `uid` as long as it needs more pieces, and
-/// the quest that asks for them.
-fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
-    let mut open = journal::open(world, uid);
-    open.find_map(|(quest, goal)| {
-        let tool = goal.tool().filter(|tool| tool.item == item)?;
-        Some((quest, tool))
+/// The tools that the character `uid` uses for what its quests still ask for, as long as it needs
+/// more pieces, with these.
+fn in_use(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, &Tool)> {
+    let open = journal::open(world, uid);
+    open.flat_map(move |(quest, goal)| {
+        let player = world.player(uid);
+        let tools = goal.tools().filter(move |tool| {
+            player.is_some_and(|player| lacks(&player.character.bag, goal, tool))
+        });
+        tools.map(move |tool| (quest, tool))
     })
+}
+
+/// Whether who has this `bag` needs more of what the `tool` gets it for the `goal`. It needs none
+/// for another tool whose own piece it has already.
+fn lacks(bag: &[Item], goal: &Goal, tool: &Tool) -> bool {
+    let mut next = goal.tools().filter(|next| next.takes.contains(&tool.piece));
+    tool.most.is_none_or(|most| held(bag, tool.piece) < most)
+        && next.all(|next| lacks(bag, goal, next))
+}
+
+/// Whether the `tool` works at this `place`.
+fn works(tool: &Tool, place: Position) -> bool {
+    let mut places = tool.places.iter();
+    tool.places.is_empty() || places.any(|(there, reach)| distance(place, *there) <= *reach)
+}
+
+/// The tool that `item` is for the character `uid` as long as it needs more pieces, and the quest
+/// that asks for them. At each place that can be another one.
+fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
+    let place = world.player(uid)?.character.position;
+    let its = in_use(world, uid).filter(|(_, tool)| tool.item == item);
+    its.min_by_key(|(_, tool)| !works(tool, place))
 }
 
 /// Whether the tool `item` is gone when the character `uid` uses it now, or the key of what its
 /// client shows if it cannot be used.
 fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
+    if let Some(opens) = party::opens(world, uid, item) {
+        return opens.map(|()| false);
+    }
     let player = world.player(uid).ok_or(CANNOT)?;
     let character = &player.character;
     let skill = world.refdata().skill_of_item(item);
     if skill.is_some_and(|skill| trial::stands(world, uid, skill).is_some()) {
         return snare::fits(world, uid, item).map(|()| true);
     }
-    let Some((_, tool)) = needed(world, uid, item) else {
+    let Some((quest, tool)) = needed(world, uid, item) else {
         let quests = world.refdata().quests().iter();
         let taken = quests.filter(|quest| journal::state(world, uid, quest.id).is_some());
         let mut tools = taken.flat_map(Quest::tools);
@@ -101,13 +132,22 @@ fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     let mut called = tools.called.values();
     // Who still has the tool would call one monster after the other.
     let waits = tool.stays() && called.any(|called| called.by == character.id);
-    if waits || tools.works.contains_key(&character.id) {
+    if waits || !tool.slain.is_empty() || tools.works.contains_key(&character.id) {
         return Err(CANNOT);
     }
-    let mut places = tool.places.iter();
-    let near = places.any(|(place, reach)| distance(character.position, *place) <= *reach);
-    if !near && !tool.places.is_empty() {
+    let alone = tool.alone.as_deref();
+    if let Some(alone) = alone.filter(|_| !turns::suits(world, uid, quest)) {
+        return Err(alone);
+    }
+    if !works(tool, character.position) {
         return Err(tool.elsewhere.as_deref().unwrap_or(CANNOT));
+    }
+    if tool
+        .takes
+        .iter()
+        .any(|item| held(&character.bag, *item) == 0)
+    {
+        return Err(CANNOT);
     }
     if let Some((monsters, reach)) = &tool.on {
         let target = world.selected(player.session).ok_or(NO_TARGET)?;
@@ -141,9 +181,10 @@ fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
     Err(ITEM_USE_ERROR_QUEST)
 }
 
-/// The character `uid` used the tool `item`, begins to work with it or lays it on the ground.
+/// The character `uid` used the tool `item`, begins to work with it, lays it on the ground or goes
+/// into a trial with it.
 fn used(world: &mut World, uid: u32, item: u32) {
-    if snare::lay(world, uid, item) {
+    if party::used(world, uid, item) || snare::lay(world, uid, item) {
         return;
     }
     let (Some((quest, tool)), Some(player)) = (needed(world, uid, item), world.player(uid)) else {
@@ -151,7 +192,7 @@ fn used(world: &mut World, uid: u32, item: u32) {
     };
     let (quest, seconds) = (quest.id, tool.seconds);
     if seconds == 0 {
-        done(world, uid, item);
+        done(world, uid, item, 0);
         return;
     }
     let (character, session) = (player.character.id, player.session);
@@ -164,25 +205,81 @@ fn used(world: &mut World, uid: u32, item: u32) {
     world.send(session, QuestGatheringBegin { quest, seconds }.into());
 }
 
-/// A monster has stepped into what the character `uid` laid with the `skill` of a tool. Whether
-/// that gives it something.
-pub(super) fn sprung(world: &mut World, uid: u32, skill: u32) -> bool {
+/// The `monster` has stepped into what the character `uid` laid with the `skill` of a tool.
+/// Whether that gives it something.
+pub(super) fn sprung(world: &mut World, uid: u32, skill: u32, monster: u32) -> bool {
     let refdata = world.refdata();
-    let tool = journal::open(world, uid).find_map(|(_, goal)| {
-        let item = goal.tool()?.item;
-        (refdata.skill_of_item(item) == Some(skill)).then_some(item)
-    });
-    tool.is_some_and(|item| done(world, uid, item))
+    let model = world.monster(monster).map(|monster| monster.ref_id);
+    let prey = model.and_then(|model| refdata.monster(model));
+    let prey = prey.map_or(0, |prey| prey.level);
+    let level = world.player(uid).map_or(0, |player| player.character.level);
+    let item = in_use(world, uid)
+        .map(|(_, tool)| tool.item)
+        .find(|item| refdata.skill_of_item(*item) == Some(skill));
+    item.is_some_and(|item| done(world, uid, item, prey.saturating_sub(level)))
 }
 
-/// What the character `uid` used the tool `item` for comes, if it still needs that. Whether it
-/// gets something.
-fn done(world: &mut World, uid: u32, item: u32) -> bool {
+/// The character `killer` killed `monster`, and with that one of the tools that go with such kills
+/// is a piece: that of who is next in turn and has one.
+fn turns_into_a_piece(world: &mut World, killer: u32, monster: u32) {
+    let Some(monster) = world.monster(monster).map(|monster| monster.ref_id) else {
+        return;
+    };
+    let turned = |goal: &Goal| {
+        let mut tools = goal.tools();
+        let tool = tools.find(|tool| tool.slain.contains(&monster));
+        tool.map(|tool| tool.item)
+    };
+    for (id, hunters) in turns::in_turn(world, killer, |goal| turned(goal).is_some()) {
+        let mut goals = quest(world, id).into_iter().flat_map(|quest| &quest.goals);
+        let Some(item) = goals.find_map(turned) else {
+            continue;
+        };
+        let bag = |uid: u32| world.player(uid).map(|player| &player.character.bag);
+        let has = |uid: &u32| bag(*uid).is_some_and(|bag| held(bag, item) > 0);
+        let Some(uid) = hunters.into_iter().find(has) else {
+            continue;
+        };
+        if done(world, uid, item, 0) {
+            lose(world, uid, item);
+            turns::had_turn(world, id, uid);
+        }
+    }
+}
+
+/// The character `killer` killed `monster`, and with that everybody in its party who needs one has
+/// a piece, if it was called with a tool that shares them.
+fn shares(world: &mut World, killer: u32, monster: u32) {
+    let Some(monster) = world.monster(monster).map(|monster| monster.ref_id) else {
+        return;
+    };
+    let called = |tool: &&Tool| {
+        let mut calls = tool.calls.iter();
+        tool.shared && calls.any(|(model, _)| *model == monster)
+    };
+    let asks = |goal: &Goal| goal.tools().any(|tool| called(&tool));
+    for (id, hunters) in turns::in_turn(world, killer, asks) {
+        for uid in hunters {
+            let piece = in_use(world, uid)
+                .filter(|(quest, _)| quest.id == id)
+                .map(|(_, tool)| tool)
+                .find(called)
+                .map(|tool| tool.piece);
+            if let Some(piece) = piece {
+                find(world, uid, piece);
+            }
+        }
+    }
+}
+
+/// What the character `uid` used the tool `item` for comes, if it still needs that, on a monster
+/// that is so many levels `above` it. Whether it gets something.
+fn done(world: &mut World, uid: u32, item: u32, above: u8) -> bool {
     let Some(tool) = needed(world, uid, item).map(|(_, tool)| tool.clone()) else {
         return false;
     };
     if !tool.calls.is_empty() {
-        call(world, uid, &tool.calls);
+        call(world, uid, &tool.calls, AROUND);
         return false;
     }
     let Some(player) = world.player(uid) else {
@@ -193,11 +290,13 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
         return false;
     }
     let dice = world.chance().u8(..100);
+    let harder = tool.harder.saturating_mul(above);
+    let chance = tool.chance.saturating_sub(harder);
     let bad = tool
         .bad
-        .filter(|bad| dice < tool.chance.saturating_add(bad.chance));
+        .filter(|bad| dice < chance.saturating_add(bad.chance));
     let (found, told) = match bad {
-        _ if dice < tool.chance => (tool.piece, None),
+        _ if dice < chance => (tool.piece, tool.gained),
         Some(bad) => (bad.item, bad.told),
         None => {
             tell(world, uid, tool.failed);
@@ -206,9 +305,22 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
     };
     let has = find(world, uid, found);
     if has {
+        for item in tool.takes {
+            lose(world, uid, item);
+        }
         tell(world, uid, told);
     }
     has
+}
+
+/// The character `uid` has one of the item `item` less.
+fn lose(world: &mut World, uid: u32, item: u32) {
+    let Some(session) = world.session_of(uid) else {
+        return;
+    };
+    for left in take(world, uid, item, 1) {
+        tell_left(world, session, &left, 0);
+    }
 }
 
 /// The character `uid` has a piece more of `item`, if its bag has room for that.
@@ -231,16 +343,19 @@ fn found(world: &mut World, uid: u32, ref_id: u32, more: i32) {
     tell(world, uid, text);
 }
 
-/// The monsters `models` come up around the character `uid`, so many of each.
-fn call(world: &mut World, uid: u32, models: &[(u32, u8)]) {
+/// The monsters `models` come up so far `away` from the character `uid`, so many of each.
+pub(super) fn call(world: &mut World, uid: u32, models: &[(u32, u8)], away: [f32; 2]) {
     let Some(player) = world.player(uid) else {
         return;
     };
     let (by, place) = (player.character.id, player.character.position);
     let leaves = world.steps() + STAYS;
     for &(model, count) in models {
-        let away = AROUND;
-        let foe = Foe { model, place, away };
+        let foe = Foe {
+            model,
+            place: Some(place),
+            away,
+        };
         for _ in 0..count {
             let monster = come_up(world, place.layer, &foe);
             let called = &mut world.state_mut::<Tools>().called;
@@ -273,7 +388,7 @@ fn tick(world: &mut World) {
             continue;
         };
         world.state_mut::<Tools>().works.remove(&by);
-        done(world, uid, tool);
+        done(world, uid, tool, 0);
     }
 }
 
