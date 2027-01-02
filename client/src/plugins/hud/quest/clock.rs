@@ -51,10 +51,11 @@ impl QuestClocks {
 #[derive(Component)]
 pub struct TimeLeft(pub u32);
 
-/// Hours, minutes and seconds as the original writes them [F OpenVSRO, 4999d7a2b].
+/// Hours, minutes and seconds [F OpenVSRO, 4999d7a2b]. Ours: the last two have two digits each, as
+/// on every clock. The original writes five minutes and three seconds as 0:5:3.
 fn written(seconds: u64) -> String {
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
-    format!("{hours}:{minutes}:{}", seconds % 60)
+    format!("{hours}:{minutes:02}:{:02}", seconds % 60)
 }
 
 /// Whether the player is told that so many seconds are left: in the last minute every ten of them,
@@ -207,13 +208,13 @@ mod test {
     #[test]
     fn a_clock_counts_minutes_hours_and_days_down() {
         for (limit, passed, expected) in [
-            ([0, 0, 30, 0], 0, "0:30:0"),
-            ([0, 0, 30, 0], 999, "0:30:0"),
+            ([0, 0, 30, 0], 0, "0:30:00"),
+            ([0, 0, 30, 0], 999, "0:30:00"),
             ([0, 0, 30, 0], 1_000, "0:29:59"),
             ([0, 2, 0, 0], 1_000, "1:59:59"),
-            ([1, 1, 0, 5], 0, "25:0:5"),
+            ([1, 1, 0, 5], 0, "25:00:05"),
             ([1, 0, 0, 0], 1_000, "23:59:59"),
-            ([0, 0, 1, 0], 61_000, "0:0:0"),
+            ([0, 0, 1, 0], 61_000, "0:00:00"),
         ] {
             let set = Duration::from_secs(7);
             let mut clocks = QuestClocks::default();
@@ -228,7 +229,7 @@ mod test {
     fn the_window_counts_down_from_what_the_server_said_last() {
         let mut app = comes_in(SHARED, limited([0, 0, 30, 0]));
         let (row, shown) = clock(&mut app);
-        assert_eq!(shown, "0:30:0");
+        assert_eq!(shown, "0:30:00");
         wait(&mut app, 61);
         assert_eq!(clock(&mut app), (row, "0:28:59".into()));
 
@@ -239,7 +240,7 @@ mod test {
         says(&mut app, QUEST_UPDATE_CHANGE, without_a_time);
         assert_eq!(clock(&mut app).1, "0:28:59");
         says(&mut app, QUEST_UPDATE_CHANGE, limited([0, 0, 20, 0]));
-        assert_eq!(clock(&mut app).1, "0:20:0");
+        assert_eq!(clock(&mut app).1, "0:20:00");
 
         let without_a_limit = ActiveQuest {
             time_remain: Some(QUEST_NO_TIME_LIMIT),
@@ -252,9 +253,9 @@ mod test {
     #[test]
     fn a_goal_that_is_reached_ends_the_clock_in_a_world_of_its_own() {
         for (world, state, expected) in [
-            (OF_A_TRIAL, OBJECTIVE_OPEN, "0:30:0"),
+            (OF_A_TRIAL, OBJECTIVE_OPEN, "0:30:00"),
             (OF_A_TRIAL, OBJECTIVE_DONE, ""),
-            (SHARED, OBJECTIVE_DONE, "0:30:0"),
+            (SHARED, OBJECTIVE_DONE, "0:30:00"),
         ] {
             let goal = QuestObjective {
                 id: 1,
