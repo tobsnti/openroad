@@ -15,6 +15,7 @@ use crate::features::testing::fight::{
 };
 use crate::features::testing::{character, send, shard, steps, REGION};
 use crate::ground::Ground;
+use crate::layer::Layer;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
@@ -126,7 +127,7 @@ fn a_leap_ends_at_a_wall() {
         let walled = Ground::flat(REGION, 0.0, vec![wall.into()]);
         let gated = Ground::flat(REGION, 0.0, Vec::new()).with_floor(gate, 0.0, 0);
         let mut gated = gated.with_named_floor("gate", gate);
-        gated.shut("gate", true);
+        gated.shut(Layer::SHARED, "gate", true);
         for ground in [walled, gated] {
             let mut refdata = lair(MANGNYANG, "0");
             refdata.ground = ground;

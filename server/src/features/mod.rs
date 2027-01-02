@@ -54,7 +54,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{companion, mount, outfit, question, skill_object, talk, waits};
+use crate::{companion, door, mount, outfit, question, skill_object, talk, waits};
 
 fn register(r: &mut Registrar) {
     academy::register(r);
@@ -70,6 +70,7 @@ fn register(r: &mut Registrar) {
     companion::register(r);
     consignment::register(r);
     cos::register(r);
+    door::register(r);
     exchange::register(r);
     festival::register(r);
     firework::register(r);

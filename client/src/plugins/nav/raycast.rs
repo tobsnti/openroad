@@ -31,6 +31,11 @@ const REFINE_ITERATIONS: u32 = 10;
 #[derive(Component)]
 pub struct ObjectNavMesh(pub Vec<Handle<BmsAsset>>);
 
+/// A place that is a zone of a floor: of a ship, whose doors are nothing but that. While this is
+/// there, nobody comes into the zones that have the place's name.
+#[derive(Component)]
+pub struct ShutPlace(pub String);
+
 /// Result of a ray cast against the nav mesh (terrain height field or a map
 /// object's walkable triangle mesh).
 #[allow(dead_code)]
@@ -107,6 +112,7 @@ pub struct NavMeshRaycast<'w, 's> {
     structures: Query<'w, 's, &'static SiegeStructure>,
     /// The same for the doors of a world.
     doors: Query<'w, 's, (), With<Door>>,
+    shut_places: Query<'w, 's, &'static ShutPlace>,
     owners: Query<'w, 's, &'static ChildOf>,
 }
 
@@ -284,15 +290,22 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
     }
 
     fn shut(&self, object: Entity) -> u64 {
-        let Ok(owner) = self.owners.get(object).map(ChildOf::parent) else {
-            return 0;
+        let own = match self.owners.get(object).map(ChildOf::parent) {
+            // All of a door is shut. The mesh of a structure's own model is one zone.
+            Ok(owner) if self.doors.contains(owner) => u64::MAX,
+            Ok(owner) => {
+                let structure = self.structures.get(owner);
+                structure.is_ok_and(SiegeStructure::is_shut).into()
+            }
+            Err(_) => 0,
         };
-        // All of a door is shut. The mesh of a structure's own model is one zone.
-        if self.doors.contains(owner) {
-            return u64::MAX;
-        }
-        let structure = self.structures.get(owner);
-        structure.is_ok_and(SiegeStructure::is_shut).into()
+        let zones = |place: &ShutPlace| {
+            let object = self.object(object).into_iter();
+            let meshes = object.flat_map(|(_, meshes)| meshes);
+            meshes.fold(0, |all, mesh| all | mesh.zones_of_place(&place.0))
+        };
+        let places = self.shut_places.iter().map(zones);
+        places.fold(own, |all, zones| all | zones)
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {
@@ -1515,6 +1528,31 @@ pub(super) mod tests {
         let inside = Vec2::new(-110.0, 100.0);
         let entered = run_step(&mut app, outside, inside, NavLocation::Terrain);
         assert!(matches!(entered, NavStep::Blocked));
+    }
+
+    /// The floor of a ship has its doors as zones of its own mesh.
+    #[test]
+    fn a_shut_place_keeps_people_out_of_its_zone() {
+        for (place, is_shut) in [("POS_DOOR_1", false), ("POS_DOOR_2", true)] {
+            let (mut app, object) = app_with_terrain_and_deck(100.0, 100.0);
+            let mut deck = deck_bms(false);
+            let mesh = deck.navmesh.as_mut().unwrap();
+            mesh.events = ["pos_door_1_r000", "pos_door_2_r090"]
+                .map(str::to_owned)
+                .into();
+            for cell in &mut mesh.cells {
+                cell.event_zone = Some(0x41);
+            }
+            let mut meshes = app.world_mut().resource_mut::<Assets<BmsAsset>>();
+            let deck = ObjectNavMesh(vec![meshes.add(deck)]);
+            app.world_mut().entity_mut(object).insert(deck);
+            app.world_mut().spawn(ShutPlace(place.to_owned()));
+
+            let outside = Vec3::new(-130.0, 100.0, 100.0);
+            let inside = Vec2::new(-110.0, 100.0);
+            let entered = run_step(&mut app, outside, inside, NavLocation::Terrain);
+            assert_eq!(matches!(entered, NavStep::Blocked), is_shut);
+        }
     }
 
     /// A deck authored just *below* the ground it meets still wins once the

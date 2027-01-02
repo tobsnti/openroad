@@ -264,6 +264,7 @@ impl World {
         self.gates.retain(|_, gate| gate.position.layer != layer);
         self.ground.retain(|_, item| item.position.layer != layer);
         self.placed_in.retain(|square, _| square.layer() != layer);
+        self.refdata.ground.close(layer);
     }
 
     /// An NPC of the model `ref_id` stands at `position` from now on, for whoever sees that
@@ -830,13 +831,14 @@ impl World {
     }
 
     /// The entities `session`'s client was shown that are NPCs, monsters,
-    /// companions, gate buildings, items or what skills left on the ground.
+    /// companions, gate buildings, doors, items or what skills left on the ground.
     pub(crate) fn shown_placed(&self, session: SessionId) -> Vec<u32> {
         let placed = |uid: &u32| {
             self.npcs.contains_key(uid)
                 || self.monsters.contains_key(uid)
                 || self.companion(*uid).is_some()
                 || self.skill_object(*uid).is_some()
+                || self.door(*uid).is_some()
                 || self.gates.contains_key(uid)
                 || self.ground.contains_key(uid)
         };
@@ -1249,6 +1251,14 @@ impl World {
     /// does again.
     pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
         self.refdata.shut_structure(id, is_shut);
+    }
+
+    /// Nobody in `layer` comes onto the object `name` of the map any more, or everybody does
+    /// again ([`Ground::shut`]).
+    ///
+    /// [`Ground::shut`]: crate::ground::Ground::shut
+    pub(crate) fn shut_object(&mut self, layer: Layer, name: &str, is_shut: bool) {
+        self.refdata.ground.shut(layer, name, is_shut);
     }
 
     /// Steps since the world started.

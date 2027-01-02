@@ -14,6 +14,7 @@ mod recovery;
 mod special;
 #[cfg(test)]
 mod tests;
+mod trigger;
 mod unique;
 mod wander;
 
@@ -39,6 +40,7 @@ pub(crate) fn register(r: &mut Registrar) {
     raid::register(r);
     recovery::register(r);
     special::register(r);
+    trigger::register(r);
     unique::register(r);
 }
 

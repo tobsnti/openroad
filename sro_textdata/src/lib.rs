@@ -58,6 +58,7 @@ pub mod teleport;
 pub mod teleportbuilding;
 pub mod text;
 pub mod tradescale;
+pub mod trigger;
 pub mod uisystem;
 pub mod visualchange;
 pub mod worldmap;
