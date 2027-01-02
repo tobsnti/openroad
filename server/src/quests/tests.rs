@@ -1010,11 +1010,12 @@ fn the_three() -> [Quest; 3] {
             bet: None,
             limit: None,
             places: None,
-            npc: 2033,
-            payer: 2033,
+            npc: Some(2033),
+            payers: vec![2033],
             texts: said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
             answers: Vec::new(),
             goals: vec![hunt("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
+            steps: Vec::new(),
             drops: Drops::default(),
             gold: 1000,
             exp: 2752,
@@ -1026,6 +1027,7 @@ fn the_three() -> [Quest; 3] {
             own_country: false,
             blue: BlueValues::NONE,
             choice: vec![],
+            hidden: false,
         },
         Quest {
             id: 48,
@@ -1045,11 +1047,12 @@ fn the_three() -> [Quest; 3] {
             bet: None,
             limit: None,
             places: None,
-            npc: 2010,
-            payer: 2010,
+            npc: Some(2010),
+            payers: vec![2010],
             texts: said(TIGERS, [2, 2, 3, 4, 5, 0, 6, 7, 0, 0]),
             answers: Vec::new(),
             goals: vec![pieces("SN_CON_QNO_CH_SPECIAL_1", &[1946, 1947], 7, 3955)],
+            steps: Vec::new(),
             drops: Drops::default(),
             gold: 4400,
             exp: 33660,
@@ -1061,6 +1064,7 @@ fn the_three() -> [Quest; 3] {
             own_country: false,
             blue: BlueValues::NONE,
             choice: vec![],
+            hidden: false,
         },
         Quest {
             id: 154,
@@ -1080,11 +1084,12 @@ fn the_three() -> [Quest; 3] {
             bet: None,
             limit: None,
             places: None,
-            npc: 7500,
-            payer: 7500,
+            npc: Some(7500),
+            payers: vec![7500],
             texts: said(WOLVES, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
             answers: Vec::new(),
             goals: vec![hunt("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
+            steps: Vec::new(),
             drops: Drops::default(),
             gold: 950,
             exp: 4160,
@@ -1096,6 +1101,7 @@ fn the_three() -> [Quest; 3] {
             own_country: false,
             blue: BlueValues::NONE,
             choice: vec![],
+            hidden: false,
         },
     ]
 }
@@ -1149,10 +1155,10 @@ fn the_users_quests_can_be_given() {
         for answer in &quest.answers {
             assert!(given(&answer.closes), "an answer to {code} closes another");
         }
-        assert!(
-            placed(&quest.npc) && placed(&quest.payer),
-            "{code} has no NPC"
-        );
+        let meanwhile = quest.steps.iter().flat_map(|step| &step.meanwhile);
+        let others = quest.payers.iter().chain(meanwhile.map(|(npc, _)| npc));
+        let mut npcs = quest.npc.iter().chain(others);
+        assert!(npcs.all(placed), "{code} has an NPC that is nowhere");
         // A tool can call monsters that nobody meets elsewhere, and so can a captive.
         let called = |monster: &u32| {
             quest.tools().any(|tool| {
@@ -1619,13 +1625,13 @@ fn the_list_says_what_the_texts_leave_open() {
     let [quest] = data.quests() else {
         panic!("one quest");
     };
-    assert_eq!([quest.npc, quest.payer], [7500, 7500]);
+    assert_eq!((quest.npc, &quest.payers[..]), (Some(7500), &[7500][..]));
     let line = format!("SN_CON_{WEASELS}");
     assert_eq!(quest.goals, [hunt(&line, &[1947, 1946], 14)]);
     assert_eq!(quest.texts, said(WEASELS, [1, 2, 4, 5, 6, 8, 7, 9, 0, 0]));
     let data = read("->NPC_EU_SPECIAL", tigers, "1>2>4,2,4,5,6,8,7,9,0,0").unwrap();
     let quest = &data.quests()[0];
-    assert_eq!([quest.npc, quest.payer], [2033, 7500]);
+    assert_eq!((quest.npc, &quest.payers[..]), (Some(2033), &[7500][..]));
     assert_eq!(quest.text(Text::Offer), &speech(WEASELS, &[1, 2, 4]));
     let data = read(npc, tigers, "1,2,4,5,6,8,7>9,0,0,0").unwrap();
     let paid = data.quests()[0].text(Text::Reward);
@@ -1795,7 +1801,7 @@ fn a_quest_without_a_monster_sends_to_an_npc() {
         tables[5] += &talk(WEASELS, 7..=texts);
         let data = refdata(tables).unwrap();
         let quest = &data.quests()[0];
-        assert_eq!([quest.npc, quest.payer], [2033, 7500]);
+        assert_eq!((quest.npc, &quest.payers[..]), (Some(2033), &[7500][..]));
         assert_eq!(quest.goals, [way(&letter_and_parcel)]);
         assert_eq!(quest.parcel(), letter_and_parcel);
         assert_eq!(quest.texts, said(WEASELS, order));
@@ -1844,7 +1850,7 @@ fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
 fn the_list_says_where_a_quest_sends() {
     let data = given_round();
     let quest = &data.quests()[0];
-    assert_eq!([quest.npc, quest.payer], [2033, 2033]);
+    assert_eq!((quest.npc, &quest.payers[..]), (Some(2033), &[2033][..]));
     assert_eq!(quest.parcel(), [(3950, 1), (3951, 1)]);
     let ways: Vec<&Visit> = quest.visits().collect();
     let to_tina = Visit {
