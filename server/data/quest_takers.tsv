@@ -10,8 +10,10 @@
 #   them, a / between those of which one is enough, and after a = how often the character has to
 #   have done one, if that is not once. A ! is before one that has to be closed to it: it gave that
 #   up, or closed it with an answer (quest_answers.tsv). A ~ is before one that has to run, a <
-#   before one that the character must not have done yet. An item stands for one piece of it in
-#   the bag, with a / between those of which one is enough. `-` where the files are right.
+#   before one that the character must not have done yet. A ^ is before one that it has to do again
+#   when it gives this one up, and a ^^ before one that it can do again as well once it was paid for
+#   this one, as it can this one. An item stands for one piece of it in the bag, with a / between
+#   those of which one is enough. `-` where the files are right.
 #
 # quest	level	country	suit	after
 QNO_WC_SOLDIER_EA2_3	13	-	-	-
@@ -104,3 +106,18 @@ QNO_CH_POTION_5	-	-	-	QNO_CH_LOTTERY_1+<QNO_CH_LOTTERY_2
 QNO_CH_EUROPE_3	-	-	-	QNO_CH_LOTTERY_1+<QNO_CH_LOTTERY_2
 QNO_CH_LOTTERY_2	-	-	-	QNO_CH_POTION_5/QNO_CH_EUROPE_3+ITEM_QNO_CH_EUROPE_3_04/ITEM_QNO_CH_EUROPE_3_05/ITEM_QNO_CH_EUROPE_3_06/ITEM_QNO_CH_POTION_5_04/ITEM_QNO_CH_POTION_5_05/ITEM_QNO_CH_POTION_5_06
 QNO_CH_BIGMAN_1	-	-	-	~QNO_CH_LOTTERY_2+ITEM_QNO_CH_EUROPE_3_04/ITEM_QNO_CH_EUROPE_3_05/ITEM_QNO_CH_EUROPE_3_06/ITEM_QNO_CH_POTION_5_04/ITEM_QNO_CH_POTION_5_05/ITEM_QNO_CH_POTION_5_06
+QNO_TQ_BAEKRYOUNG_14	-	-	-	^QNO_TQ_BAEKRYOUNG_13
+QNO_TQ_BAEKRYOUNG_16	-	-	-	^QNO_TQ_BAEKRYOUNG_15
+QNO_RM_MEETROC_2	-	-	-	^QNO_RM_MEETROC_1
+QNO_RM_MEETROC_6	-	-	-	^^QNO_RM_MEETROC_1+^^QNO_RM_MEETROC_2
+QNO_RM_MEETROC_ECT_1	-	-	-	ITEM_QNO_RM_MEETROC_ECT_01
+QNO_RM_MEETROC_ECT_2	-	-	-	ITEM_QNO_RM_MEETROC_ECT_02
+QNO_RM_MEETROC_ECT_3	-	-	-	ITEM_QNO_RM_MEETROC_ECT_03
+QNO_RM_ARCHEMY_1	-	-	-	ITEM_QNO_RM_ARCHEMY_1
+QNO_RM_ARCHEMY_2	-	-	-	ITEM_QNO_RM_ARCHEMY_2
+QNO_RM_ARCHEMY_3	-	-	-	ITEM_QNO_RM_ARCHEMY_3
+QNO_RM_ARCHEMY_4	-	-	-	ITEM_QNO_RM_ARCHEMY_4
+QNO_RM_ARCHEMY_5	-	-	-	ITEM_QNO_RM_ARCHEMY_5
+QNO_RM_ARCHEMY_6	-	-	-	ITEM_QNO_RM_ARCHEMY_6
+QNO_RM_ARCHEMY_7	-	-	-	ITEM_QNO_RM_ARCHEMY_7
+QNO_RM_ARCHEMY_8	-	-	-	ITEM_QNO_RM_ARCHEMY_8

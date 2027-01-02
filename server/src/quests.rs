@@ -58,6 +58,7 @@ pub const LISTS: Lists = Lists {
     escorts: include_str!("../data/quest_escorts.tsv"),
     bets: include_str!("../data/quest_bets.tsv"),
     gifts: include_str!("../data/quest_gifts.tsv"),
+    shares: include_str!("../data/quest_shares.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -77,6 +78,7 @@ pub struct Lists<'a> {
     pub escorts: &'a str,
     pub bets: &'a str,
     pub gifts: &'a str,
+    pub shares: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -826,7 +828,7 @@ impl Quest {
 
     /// What it asks for of the things that the character has to have before ([`Quest::holds`]), and
     /// how many: its NPC takes no more than that.
-    pub fn trades(&self) -> Vec<Stack> {
+    pub fn trades(&self) -> Vec<(u32, u32)> {
         let pieces = |goal: &Goal| Some((goal.item()?, goal.count));
         let brought = |item| self.holds.iter().flatten().any(|held| *held == item);
         let pieces = self.goals.iter().filter_map(pieces);
@@ -848,7 +850,7 @@ impl Quest {
         let proof = self.proof.iter().flatten();
         let mut own = self.needs().chain(given).chain(won).chain(proof);
         let own = gathered || own.any(|(owned, _)| *owned == item);
-        own && !held(&self.trades(), item)
+        own && !self.trades().iter().any(|(traded, _)| *traded == item)
     }
 }
 

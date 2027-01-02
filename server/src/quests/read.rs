@@ -16,8 +16,8 @@ use sro_textdata::{LoadError, Table};
 
 use super::{
     Answer, Bad, Bet, Captive, Drink, Drops, Escort, Foe, Goal, Hours, Key, Limit, Lists, Party,
-    Places, Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial,
-    Visit, Wants, HEARTS,
+    Places, Price, Quest, Refill, Share, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap,
+    Trial, Visit, Wants, HEARTS,
 };
 use crate::blue::{BlueValue, BlueValues};
 use crate::gameworld::{Shrine, SHRINES};
@@ -66,6 +66,7 @@ pub(crate) fn read(
         escorts: BTreeMap::new(),
         bets: BTreeMap::new(),
         gifts: BTreeMap::new(),
+        shares: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -123,6 +124,10 @@ pub(crate) fn read(
         let [quest, bet @ ..] = tsv::columns::<5>(line);
         tables.bets.insert(quest, bet);
     }
+    for line in tsv::lines(lists.shares) {
+        let [quest, share] = tsv::columns::<2>(line);
+        tables.shares.insert(quest, share);
+    }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
     for (id, row) in &tables.quests.by_id {
@@ -146,6 +151,8 @@ struct Taker {
     during: Option<u32>,
     until: BTreeSet<u32>,
     holds: Vec<Vec<u32>>,
+    reopens: BTreeSet<u32>,
+    starts_over: BTreeSet<u32>,
 }
 
 /// What the list has for a quest where its texts are wrong or say nothing: its
@@ -229,6 +236,7 @@ struct Tables<'a> {
     escorts: BTreeMap<&'a str, [&'a str; 9]>,
     bets: BTreeMap<&'a str, [&'a str; 4]>,
     gifts: BTreeMap<&'a str, [&'a str; 2]>,
+    shares: BTreeMap<&'a str, &'a str>,
 }
 
 impl Tables<'_> {
@@ -257,6 +265,10 @@ impl Tables<'_> {
         let trial = self.trial(code)?;
         let trial = trial.map(|(line, trial)| (line, Task::Trial(trial)));
         let tools = self.tools(code)?.into_iter();
+        let (proof, tools): (Vec<_>, Vec<_>) = tools.partition(|(line, _)| *line == 0);
+        let proof = proof.first();
+        let proof = proof.map(|(_, tool)| [(tool.item, 1), (tool.piece, 1)]);
+        let tools = tools.into_iter();
         let (first, tools): (Vec<_>, Vec<_>) = tools.partition(|(_, tool)| tool.most.is_some());
         let tools = tools
             .into_iter()
@@ -312,15 +324,19 @@ impl Tables<'_> {
             once: contents.once,
             npc,
             payer,
+            share: self.share(code, &texts)?,
             texts,
             answers: self.answers(code)?,
             goals,
+            proof,
             drops: self.drops(code)?,
             after: taker.after,
             instead: taker.instead,
             during: taker.during,
             until: taker.until,
             holds: taker.holds,
+            reopens: taker.reopens,
+            starts_over: taker.starts_over,
             refill: self.refill(code)?,
             bet: self.bet(code)?,
             limit,
@@ -812,6 +828,8 @@ impl Tables<'_> {
             during: None,
             until: BTreeSet::new(),
             holds: Vec::new(),
+            reopens: BTreeSet::new(),
+            starts_over: BTreeSet::new(),
         };
         let Some([level, country, worn, after]) = self.takers.get(code) else {
             return Ok(taker);
@@ -836,6 +854,16 @@ impl Tables<'_> {
                 }
                 if let Some(later) = codes.strip_prefix('<') {
                     taker.until.insert(self.id(later)?);
+                    continue;
+                }
+                if let Some(again) = codes.strip_prefix('^') {
+                    let over = again.strip_prefix('^');
+                    let before = self.id(over.unwrap_or(again))?;
+                    taker.after.push([(before, 1)].into());
+                    taker.reopens.insert(before);
+                    if over.is_some() {
+                        taker.starts_over.extend([before, self.id(code)?]);
+                    }
                     continue;
                 }
                 if codes.starts_with("ITEM_") {
@@ -1028,7 +1056,17 @@ impl Tables<'_> {
         let contents = self.quests.contents(&row.codename);
         let keys = &contents.ok_or("it has no lines")?.objective_keys;
         let lines: Result<Vec<&str>, String> = keys.iter().map(|key| self.line(key)).collect();
-        let lines = lines?;
+        let mut lines = lines?;
+        // Two of them have more lines than their contents name.
+        let asked = tasks.keys().last().map_or(0, |line| usize::from(*line));
+        let asked = asked.max(listed.map_or(0, |groups| groups.split('/').count()));
+        while lines.len() < asked {
+            let next = format!("SN_CON_{}_{:02}", row.codename, lines.len() + 1);
+            let Some((next, _)) = self.texts.0.get_key_value(&next) else {
+                break;
+            };
+            lines.push(next);
+        }
         let hunts: Vec<&str> = (1..)
             .zip(&lines)
             .filter(|(number, _)| !tasks.contains_key(number))
@@ -1066,7 +1104,7 @@ impl Tables<'_> {
         line.ok_or_else(|| format!("no text for {key}"))
     }
 
-    /// How many pieces the `line` asks for. "Collect manho's wedding ring" is one.
+    /// How many pieces or kills the `line` asks for. "Collect manho's wedding ring" is one.
     fn pieces(&self, line: &str) -> Result<u32, String> {
         let text = self.text(Some(line))?;
         let one = !text.contains(|c: char| c.is_ascii_digit());
@@ -1156,12 +1194,6 @@ impl Tables<'_> {
             if !hunt && item.is_none() {
                 return Err(format!("nothing drops for {line}"));
             }
-            let count = match item {
-                Some(_) => self.pieces(line)?,
-                None => {
-                    count(self.text(Some(line))?).ok_or_else(|| format!("{line} says no number"))?
-                }
-            };
             let rarity = rarities.get(at).copied().flatten();
             goals.push(Goal {
                 line: line.to_owned(),
@@ -1170,7 +1202,7 @@ impl Tables<'_> {
                     Some(item) => Task::Gather { monsters, item },
                     None => Task::Hunt { monsters, rarity },
                 },
-                count,
+                count: self.pieces(line)?,
             });
         }
         Ok(goals)
@@ -1292,6 +1324,18 @@ impl Tables<'_> {
         let texts = texts.map(|texts| texts.map(one));
         let texts = texts.and_then(|texts| widen(texts.to_vec()));
         texts.ok_or_else(|| format!("its NPC has the texts {there:?}"))
+    }
+
+    /// [`Quest::share`] of the quest `code` with these `texts`, from the list, or for a party where
+    /// its NPC has words for who is alone.
+    fn share(&self, code: &str, texts: &[Speech; 14]) -> Result<Share, String> {
+        match self.shares.get(code) {
+            Some(&"near") => Ok(Share::Near),
+            Some(&"party") => Ok(Share::Party),
+            Some(other) => Err(format!("nobody hunts for it {other}")),
+            None if texts[Text::Alone as usize].is_empty() => Ok(Share::InTurn),
+            None => Ok(Share::Party),
+        }
     }
 
     fn text(&self, key: Option<&str>) -> Result<&str, String> {
