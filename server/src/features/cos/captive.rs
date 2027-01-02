@@ -7,19 +7,20 @@
 //! it, so who goes to another place or leaves loses it without a word, and may catch another
 //! [F OpenVSRO, e404152d5: CGObjPC_COSManager::RemoveAll].
 
-use packets::agent::pet::MonsterCaught;
+use packets::agent::pet::{CosKind, MonsterCaught};
 use packets::Packet;
 
 use super::pets::{tell_gone, vanish};
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
+use crate::refdata::MonsterRef;
 use crate::registrar::{CaptiveLost, Catch, Registrar};
 use crate::store::Position;
 use crate::walk::distance;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.captives(catch, leads, part_with);
+    r.captives(catch, leads, part_with, lead);
     r.on_interrupt(lose_all);
     r.on_leave(leaves);
 }
@@ -64,6 +65,32 @@ fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> Catch {
     };
     world.broadcast(&world.observers(target), Packet::MonsterCaught(caught));
     world.dismiss(target);
+    follows(world, uid, captive, (kind, data), place);
+    Catch::Caught
+}
+
+/// A companion of the model `captive` comes up beside the character `uid`, if the user's data have
+/// it, and goes after it from then on.
+fn lead(world: &mut World, uid: u32, captive: u32) {
+    const BESIDE: f32 = 5.0;
+
+    let model = world.refdata().companion(captive);
+    if let Some((player, model)) = world.player(uid).zip(model) {
+        let ground = &world.refdata().ground;
+        let (Ok(place) | Err(place)) = ground.beside(player.character.position, 0.0, BESIDE);
+        follows(world, uid, captive, model, place);
+    }
+}
+
+/// A companion of the model `captive`, which is `(kind, data)`, goes after the character `uid` from
+/// `place`.
+fn follows(
+    world: &mut World,
+    uid: u32,
+    captive: u32,
+    (kind, data): (CosKind, MonsterRef),
+    place: Position,
+) {
     world.add_companion(Companion {
         owner: uid,
         summoner: 0,
@@ -84,7 +111,6 @@ fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> Catch {
         task: Task::Follows,
         rests_until: 0,
     });
-    Catch::Caught
 }
 
 /// Whether a throw of a character of `level` catches a monster whose captive is of the level

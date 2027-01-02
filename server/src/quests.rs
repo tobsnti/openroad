@@ -54,6 +54,7 @@ pub const LISTS: Lists = Lists {
     times: include_str!("../data/quest_times.tsv"),
     refills: include_str!("../data/quest_refills.tsv"),
     parties: include_str!("../data/quest_parties.tsv"),
+    escorts: include_str!("../data/quest_escorts.tsv"),
     bets: include_str!("../data/quest_bets.tsv"),
 };
 
@@ -71,6 +72,7 @@ pub struct Lists<'a> {
     pub times: &'a str,
     pub refills: &'a str,
     pub parties: &'a str,
+    pub escorts: &'a str,
     pub bets: &'a str,
 }
 
@@ -398,14 +400,17 @@ pub struct Trial {
     pub waits: u32,
     pub scene: Option<String>,
     pub foe: Option<Foe>,
-    /// Who comes to help the foe for the first half of the time, and how many seconds
-    /// after one the next comes, 0 if there is only one.
-    pub helper: Option<(Foe, u32)>,
+    /// Who comes to help the foe for the first half of the time, all at once, and how many
+    /// seconds later they come again, 0 if they do not. Where somebody goes with the character they
+    /// come as long as the two are on their way, and not at once.
+    pub helpers: Vec<Foe>,
+    pub every: u32,
     /// How many seconds the character has to live from then on.
     pub lasts: u32,
     /// What the player reads when half of them are over.
     pub half: Option<String>,
-    /// What the player reads when the character is dead, if that ends the trial.
+    /// What the player reads when the character is dead, if that ends the trial, or when it has to
+    /// give up a quest that began in another trial ([`Then::Next`]).
     pub lost: Option<String>,
     /// If the foe is a ghost, what the player reads whose character killed it without being in
     /// Berserk. Such a trial is not passed when the time is up, either.
@@ -419,6 +424,46 @@ pub struct Trial {
     pub stands: u32,
     /// How a party gets there, if it is for one.
     pub party: Option<Party>,
+    /// Who goes with the character, if somebody does.
+    pub escort: Option<Escort>,
+    pub then: Then,
+}
+
+/// What comes after a trial that is passed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Then {
+    /// The way to the NPC that pays.
+    Npc,
+    /// Nothing: the character is paid in the trial.
+    Paid,
+    /// It is paid there, too, and takes the quest of this number at once, whose trial it goes into.
+    /// That quest is only there: who leaves its trial without having passed it gives it up, and has
+    /// to do the one before once more.
+    Next(u32),
+}
+
+/// Who goes with the character through a trial. That is passed when they are where the way ends,
+/// and what is said and played there is over. It is lost when one of them dies, or when the time
+/// is up. The texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Escort {
+    /// The model of the companion.
+    pub companion: u32,
+    /// The places where the way ends, how close to one of them, and whether the companion has to
+    /// be there, or the character.
+    pub ends: Vec<(Position, f32)>,
+    pub brings: bool,
+    /// What the companion says when it comes.
+    pub greets: Option<String>,
+    /// What the player reads then, and when ten minutes are left, and five.
+    pub begins: String,
+    pub late: [String; 2],
+    /// What the companion says when they are there.
+    pub says: Vec<String>,
+    /// The scene that the client plays when they are there, and how many seconds it takes.
+    pub scene: Option<(String, u32)>,
+    /// Where the character goes then, if not back.
+    pub out: Option<Position>,
 }
 
 /// How a party gets into a trial: its leader uses an item, and the others are asked whether they

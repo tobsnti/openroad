@@ -7,27 +7,31 @@
 //! If the strong one is a ghost, a scene comes first, and only who is in Berserk can win.
 //! Without a strong one the scene is all there is.
 //! Against a party ([`super::party`]) it speaks before the fight and after it, and the party has
-//! lost when the time is up.
+//! lost when the time is up. Somebody can go with the character, too ([`escort`]). A trial can lead
+//! to the next one, whose quest is only there.
 //!
 //! In the original who dies in the second half passes all the same
 //! [F OpenVSRO, e404152d5]. The NPCs say that the test is over for who dies, and here it
 //! is.
+
+mod escort;
 
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::BODY_STATE_BERSERK;
 use packets::agent::quest::QuestNotice;
 
+use super::abandon::give_up;
 use super::foe::come_up;
 use super::gather::hand_in;
 use super::talk::{matter_with, Matter};
 use super::visit::hand_over;
-use super::{journal, party, quest};
+use super::{journal, party, quest, reward};
 use crate::features::combat::api::{hold, play_scene};
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
 use crate::outfit::worn_suit;
-use crate::quests::{Quest, Trial};
+use crate::quests::{Quest, Then, Trial};
 use crate::registrar::Registrar;
 use crate::talk;
 use crate::tick::{self, Stage, STEPS_PER_SECOND};
@@ -83,6 +87,8 @@ struct Run {
     ends: Option<u32>,
     /// Whether nobody in it can do anything, for the foe of a party speaks.
     still: bool,
+    /// The second in which the way through it was over, if somebody goes with the character.
+    arrived: Option<u32>,
     /// Who has to leave it, by its unique id, and in which second.
     leaves: BTreeMap<u32, u32>,
 }
@@ -103,6 +109,30 @@ pub(super) fn stands(world: &World, uid: u32, skill: u32) -> Option<u32> {
         let lays = items.any(|(item, _)| refdata.skill_of_item(*item) == Some(skill));
         (lays && trial.stands > 0).then_some(trial.stands)
     })
+}
+
+/// The quest in whose trial the quest `id` begins, if it does ([`Then::Next`]).
+pub(super) fn begun_by(world: &World, id: u32) -> Option<u32> {
+    let leads = |(_, trial): (u8, &Trial)| trial.then == Then::Next(id);
+    let mut quests = world.refdata().quests().iter();
+    let before = quests.find(|quest| quest.trial().is_some_and(leads));
+    before.map(|quest| quest.id)
+}
+
+/// The character `uid` is in the trial of the quest `here`, or in none. It gives up each other one
+/// that began in a trial and that it has not passed.
+fn give_up_others(world: &mut World, uid: u32, here: Option<u32>) {
+    let open = journal::open(world, uid).filter_map(|(quest, goal)| {
+        let lost = &goal.trial()?.lost;
+        begun_by(world, quest.id)?;
+        (Some(quest.id) != here).then(|| (quest.id, lost.clone()))
+    });
+    for (id, lost) in open.collect::<Vec<_>>() {
+        give_up(world, uid, id);
+        if let Some(lost) = lost {
+            tell(world, &[uid], &lost);
+        }
+    }
 }
 
 /// The world of `trial`, if the user's data has it.
@@ -147,6 +177,7 @@ pub(super) fn open(world: &mut World, id: u32, trial: &Trial) -> Option<Layer> {
         foe: None,
         ends: None,
         still: false,
+        arrived: None,
         leaves: BTreeMap::new(),
     };
     world.state_mut::<Trials>().0.insert(layer, run);
@@ -170,6 +201,8 @@ fn is_held(world: &World, uid: u32) -> bool {
 /// maybe with a scene.
 fn entered(world: &mut World, uid: u32) {
     let layer = world.player(uid).map(|p| p.character.position.layer);
+    let here = layer.and_then(|layer| world.state::<Trials>().0.get(&layer));
+    give_up_others(world, uid, here.map(|run| run.quest));
     let trials = &mut world.state_mut::<Trials>().0;
     let run = layer.and_then(|layer| trials.get_mut(&layer));
     let Some(run) = run.filter(|run| run.clock.is_none()) else {
@@ -244,6 +277,9 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
     if ends.is_some() {
         return;
     }
+    if let Some(escort) = &trial.escort {
+        return escort::goes_on(world, layer, (there[0], now), &trial, escort);
+    }
     let dead = |uid: &u32| world.player(*uid).is_some_and(|player| player.dead);
     let lost = trial.lost.as_ref();
     if let Some(lost) = lost.filter(|_| there.iter().all(dead)) {
@@ -287,9 +323,9 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         note(world, layer, |run| run.still = false);
         time_left(world, &there, id, trial.lasts);
     }
-    if let Some((helper, every)) = &trial.helper {
-        let since = now.checked_sub(begins).filter(|_| now < half);
-        if since.is_some_and(|since| since.checked_rem(*every).unwrap_or(since) == 0) {
+    let since = now.checked_sub(begins).filter(|_| now < half);
+    if since.is_some_and(|since| since.checked_rem(trial.every).unwrap_or(since) == 0) {
+        for helper in &trial.helpers {
             come_up(world, layer, helper);
         }
     }
@@ -319,12 +355,14 @@ fn begins(trial: &Trial) -> u32 {
     trial.waits + says.map_or(0, |says| SPEAKS + SAID * says)
 }
 
-/// Nobody in the copy `layer` does anything for so many `seconds`, for its foe speaks
-/// [F OpenVSRO, e404152d5].
+/// Nobody in the copy `layer` does anything for so many `seconds`, for its foe speaks, or who goes
+/// with the character does [F OpenVSRO, e404152d5].
 fn hold_all(world: &mut World, layer: Layer, seconds: u32) {
     let until = world.steps() + u64::from(seconds) * STEPS_PER_SECOND;
-    let foe = world.state::<Trials>().0[&layer].foe;
-    for uid in world.characters_in(layer).into_iter().chain(foe) {
+    let monsters = world.monsters();
+    let monsters = monsters.filter(|(_, monster)| monster.position.layer == layer);
+    let monsters: Vec<u32> = monsters.map(|(uid, _)| uid).collect();
+    for uid in world.characters_in(layer).into_iter().chain(monsters) {
         hold(world, uid, until);
     }
     note(world, layer, |run| run.still = true);
@@ -393,6 +431,16 @@ fn pass(world: &mut World, layer: Layer, id: u32) {
         journal::advance(world, uid, id, |quest, deeds| {
             deeds.extend(quest.trial().map(|(goal, _)| (goal, 1)));
         });
+        if trial.then != Then::Npc {
+            reward::give_here(world, uid, id);
+        }
+        if let Then::Next(next) = trial.then {
+            journal::take(world, uid, next);
+            let trial = of(world, next);
+            if let Some(layer) = open(world, next, &trial) {
+                go_in(world, uid, layer);
+            }
+        }
     }
 }
 

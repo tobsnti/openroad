@@ -455,18 +455,23 @@ pub(super) fn refilled(world: &mut World, uid: u32, id: u32) {
 }
 
 /// The quest `id` leaves the journal of the character `uid`, whose client is told by
-/// the `kind` whether it is finished or given up. What it caught for it goes.
+/// the `kind` whether it is finished or given up. What it caught for it goes. If it began in the
+/// trial of another, that has to be done again.
 pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
     let Some(player) = world.player(uid) else {
         return;
     };
     let (character, session) = (player.character.id, player.session);
     let once = quest(world, id).is_some_and(|quest| quest.once);
+    let before = trial::begun_by(world, id);
     if let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) {
         journal.taken.remove(&id);
         journal.left.remove(&id);
         if once && kind == QUEST_UPDATE_ABANDON {
             journal.lost.insert(id);
+        }
+        if let Some(before) = before.filter(|_| kind == QUEST_UPDATE_ABANDON) {
+            journal.finished.remove(&before);
         }
     }
     let update = QuestJournalUpdate {

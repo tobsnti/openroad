@@ -13,9 +13,9 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Bet, Captive, Drink, Drops, Foe, Goal, Hours, Limit, Lists, Party, Places, Price,
-    Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, Wants,
-    HEARTS,
+    Answer, Bad, Bet, Captive, Drink, Drops, Escort, Foe, Goal, Hours, Limit, Lists, Party, Places,
+    Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial, Visit,
+    Wants, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -58,6 +58,7 @@ pub(crate) fn read(
         times: BTreeMap::new(),
         refills: BTreeMap::new(),
         parties: BTreeMap::new(),
+        escorts: BTreeMap::new(),
         bets: BTreeMap::new(),
     };
     for table in texts {
@@ -69,7 +70,7 @@ pub(crate) fn read(
         tables.visits.entry(quest).or_default().push(visit);
     }
     for line in tsv::lines(lists.trials) {
-        let [quest, trial @ ..] = tsv::columns::<18>(line);
+        let [quest, trial @ ..] = tsv::columns::<20>(line);
         tables.trials.insert(quest, trial);
     }
     for line in tsv::lines(lists.takers) {
@@ -103,6 +104,10 @@ pub(crate) fn read(
     for line in tsv::lines(lists.parties) {
         let [quest, party @ ..] = tsv::columns::<12>(line);
         tables.parties.insert(quest, party);
+    }
+    for line in tsv::lines(lists.escorts) {
+        let [quest, escort @ ..] = tsv::columns::<10>(line);
+        tables.escorts.insert(quest, escort);
     }
     for line in tsv::lines(lists.bets) {
         let [quest, bet @ ..] = tsv::columns::<5>(line);
@@ -210,6 +215,7 @@ struct Tables<'a> {
     times: BTreeMap<&'a str, [&'a str; 6]>,
     refills: BTreeMap<&'a str, [&'a str; 6]>,
     parties: BTreeMap<&'a str, [&'a str; 11]>,
+    escorts: BTreeMap<&'a str, [&'a str; 9]>,
     bets: BTreeMap<&'a str, [&'a str; 4]>,
 }
 
@@ -440,7 +446,8 @@ impl Tables<'_> {
             return Ok(None);
         };
         let [line, open, enter, suit, cargo, waits, scene, foe, rest @ ..] = *row;
-        let [helper, every, lasts, half, lost, calm, takes, gives, stands] = rest;
+        let [helpers, every, lasts, half, lost, calm, rest @ ..] = rest;
+        let [takes, gives, stands, world, then] = rest;
         let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
         let time = |column: &str| {
             let time: Result<u32, _> = column.parse();
@@ -448,11 +455,12 @@ impl Tables<'_> {
         };
         let text = |said: &str| listed(said).map(|said| self.key(code, said)).transpose();
         let party = self.parties.get(code);
+        let escort = self.escorts.get(code);
         let again = party.map_or(["-"; 3], |[.., again, full, tomorrow]| {
             [*again, *full, *tomorrow]
         });
         let trial = Trial {
-            world: format!("INS_{}", spelled(code)),
+            world: listed(world).map_or_else(|| format!("INS_{}", spelled(code)), str::to_owned),
             open: time(open)? * 60_000,
             enter: text(enter)?,
             suit: text(suit)?,
@@ -460,10 +468,10 @@ impl Tables<'_> {
             waits: time(waits)?,
             scene: listed(scene).map(str::to_owned),
             foe: listed(foe).map(|foe| self.foe(foe)).transpose()?,
-            helper: match listed(helper) {
-                Some(helper) => Some((self.foe(helper)?, time(every)?)),
-                None => None,
-            },
+            helpers: parts(helpers, '+')
+                .map(|helper| self.foe(helper))
+                .collect::<Result<_, _>>()?,
+            every: time(every)?,
             lasts: time(lasts)? * 60,
             half: text(half)?,
             lost: text(lost)?,
@@ -472,8 +480,51 @@ impl Tables<'_> {
             gives: self.parcel(gives)?,
             stands: listed(stands).map_or(Ok(0), time)? * 1_000,
             party: party.map(|row| self.party(code, row)).transpose()?,
+            escort: escort.map(|row| self.escort(code, row)).transpose()?,
+            then: match then {
+                "-" => Then::Npc,
+                "paid" => Then::Paid,
+                next => Then::Next(self.id(next)?),
+            },
         };
         Ok(Some((line, trial)))
+    }
+
+    /// Who goes with the character through the trial of the quest `code`, as a `row` of the list
+    /// says it.
+    fn escort(&self, code: &str, row: &[&str; 9]) -> Result<Escort, String> {
+        let [companion, ends, arrives, greets, begins, late, says, scene, out] = *row;
+        let text = |said: &str| self.key(code, said);
+        let no_place = |at: &str| format!("no place is {at}");
+        let ends = parts(ends, '/').map(|at| {
+            let (at, [reach]) = place(at).ok_or_else(|| no_place(at))?;
+            Ok((at, reach))
+        });
+        let (ten, five) = late.split_once(',').ok_or("it is late only once")?;
+        let out = listed(out).map(|at| place(at).ok_or_else(|| no_place(at)));
+        let out = out.transpose()?.map(|(out, [])| out);
+        let scene = listed(scene).map(|scene| {
+            let (name, seconds) = scene.split_once(' ')?;
+            Some((name.to_owned(), seconds.parse().ok()?))
+        });
+        Ok(Escort {
+            companion: self.model(companion)?,
+            ends: ends.collect::<Result<_, String>>()?,
+            brings: match arrives {
+                "companion" => true,
+                "character" => false,
+                _ => return Err(format!("nobody arrives as {arrives}")),
+            },
+            greets: listed(greets).map(text).transpose()?,
+            begins: text(begins)?,
+            late: [text(ten)?, text(five)?],
+            says: parts(says, '+').map(text).collect::<Result<_, _>>()?,
+            scene: match scene {
+                Some(scene) => Some(scene.ok_or("a scene without its seconds")?),
+                None => None,
+            },
+            out,
+        })
     }
 
     /// How a party gets into the trial of the quest `code`, as a `row` of the list says it.
