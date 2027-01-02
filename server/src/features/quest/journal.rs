@@ -18,7 +18,7 @@ use packets::Packet;
 
 use super::marks::look_again;
 use super::news::{self, news};
-use super::{catch, quest, text, trial};
+use super::{catch, quest, text};
 use crate::clock;
 use crate::persist::Kept;
 use crate::quests::{Answer, Goal, Quest, Task, Text};
@@ -455,22 +455,26 @@ pub(super) fn refilled(world: &mut World, uid: u32, id: u32) {
 }
 
 /// The quest `id` leaves the journal of the character `uid`, whose client is told by
-/// the `kind` whether it is finished or given up. What it caught for it goes. If it began in the
-/// trial of another, that has to be done again.
+/// the `kind` whether it is finished or given up. What it caught for it goes. Some quests before it
+/// have to be done again then.
 pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
     let Some(player) = world.player(uid) else {
         return;
     };
     let (character, session) = (player.character.id, player.session);
-    let once = quest(world, id).is_some_and(|quest| quest.once);
-    let before = trial::begun_by(world, id);
+    let quest = quest(world, id);
+    let lost = kind == QUEST_UPDATE_ABANDON && quest.is_some_and(|quest| quest.once);
+    let again = quest.map(|quest| match kind {
+        QUEST_UPDATE_ABANDON => quest.reopens.clone(),
+        _ => quest.starts_over.clone(),
+    });
     if let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) {
         journal.taken.remove(&id);
         journal.left.remove(&id);
-        if once && kind == QUEST_UPDATE_ABANDON {
+        if lost {
             journal.lost.insert(id);
         }
-        if let Some(before) = before.filter(|_| kind == QUEST_UPDATE_ABANDON) {
+        for before in again.unwrap_or_default() {
             journal.finished.remove(&before);
         }
     }
