@@ -318,7 +318,7 @@ mod tests {
 
     use super::*;
     use crate::features::testing::fight::arena;
-    use crate::gameworld::GameWorld;
+    use crate::gameworld::{Entry, GameWorld};
     use crate::layer::Layer;
     use crate::refdata::RefData;
 
@@ -449,6 +449,35 @@ mod tests {
         let limited = (false, false, Some((6, 10)));
         assert_eq!(here, [(true, false, None), (false, true, None), limited]);
         assert_eq!(data.nests, []);
+    }
+
+    /// Two rows of `npcpos.txt`, of which the second is in a world that each party has for
+    /// itself.
+    #[test]
+    fn the_nests_of_a_world_of_parties_sleep_in_the_world_that_all_share() {
+        let mut data = RefData::default();
+        let rows = "1933\t25000\t979.0\t0.0\t1419.0\r\n1933\t25000\t100.0\t0.0\t100.0\r\n";
+        data.add_npcs(rows).unwrap();
+        let entry = Entry {
+            in_party: true,
+            ..Entry::default()
+        };
+        let world = GameWorld {
+            entry,
+            ..GameWorld::default()
+        };
+        data.worlds.insert(57, world);
+        let nests = "1\t5\t1\t25000\t979\t0\t1419\t0\t400\t0\t0\t0\t0\t3\t0\t1\t0\n\
+                     2\t6\t1\t25000\t100\t0\t100\t0\t400\t0\t0\t0\t0\t3\t0\t1\t0\n";
+        let hives = "5\t0\t0\t0\t0\t0\t0\t1\t1\tname\n6\t0\t0\t0\t0\t0\t0\t57\t1\tname\n";
+        let tactics = tactics("1", "100", "0", "0");
+        data.add_nests([nests, hives, &tactics, ""]).unwrap();
+        let asleep = |nests: &[Nest]| -> Vec<(u32, bool)> {
+            nests.iter().map(|nest| (nest.id, nest.asleep)).collect()
+        };
+        assert_eq!(asleep(&data.nests), [(1, false), (2, true)]);
+        let inside = data.nests_in(Layer::copy(57, 1));
+        assert_eq!(asleep(inside), [(2, false)]);
     }
 
     /// Without the tables the Tiger Woman lives in one of her nests at a time and
