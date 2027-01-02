@@ -43,6 +43,7 @@ use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy, KeeperLines};
 use crate::plugins::hud::npc_dialog::arena::{self, ArenaLine, ArenaManager, ChooseArena};
+use crate::plugins::hud::npc_dialog::blessing;
 use crate::plugins::hud::npc_dialog::cave;
 use crate::plugins::hud::npc_dialog::flag_war::{self, ChooseFlagWar, FlagWarHost};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
@@ -162,6 +163,8 @@ enum DialogAction {
     Siege(SiegeAsk),
     /// Does so once the player has said yes, or nothing.
     Hire(Option<staff::Hire>),
+    /// Opens the page of the blessings.
+    Blessings,
     /// Asks how both sides stand in the war for the shrines.
     ShrineWar,
     ReturnPoint(ReturnPointLine),
@@ -297,6 +300,10 @@ pub fn sync_dialog_window(
         DialogPage::Staff(_) => ui_strings.get_or(staff::WHO.0, staff::WHO.1).to_owned(),
         DialogPage::Cave(cave) => {
             cave::speech(&tables, place.fortress().unwrap_or_default(), *cave)
+        }
+        DialogPage::Blessings => {
+            let (key, fallback) = blessing::WHICH;
+            ui_strings.get_or(key, fallback).to_owned()
         }
         DialogPage::Arena(round) => {
             let key = arena::rules(round.kind);
@@ -520,15 +527,22 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Helpers { fortress_id });
                             let holds = holders.post(fortress_id, &roster, &vitals.name);
                             lines.push((ui(key, fallback), action, holds.is_some()));
-                            for ((key, fallback), ask) in [
-                                (schedule::LINE, SiegeAsk::Schedule { fortress_id }),
-                                (greeting::TITLE, SiegeAsk::Greeting { fortress_id }),
+                            for ((key, fallback), action) in [
+                                (
+                                    schedule::LINE,
+                                    DialogAction::Siege(SiegeAsk::Schedule { fortress_id }),
+                                ),
+                                (blessing::BLESSING, DialogAction::Blessings),
+                                (
+                                    greeting::TITLE,
+                                    DialogAction::Siege(SiegeAsk::Greeting { fortress_id }),
+                                ),
                                 (
                                     GuildLine::History.label(),
-                                    SiegeAsk::PointHistory { fortress_id },
+                                    DialogAction::Siege(SiegeAsk::PointHistory { fortress_id }),
                                 ),
                             ] {
-                                lines.push((ui(key, fallback), DialogAction::Siege(ask), true));
+                                lines.push((ui(key, fallback), action, true));
                             }
                             if cave::of(&tables, fortress_id).is_some() {
                                 let (key, fallback) = cave::CAVE;
@@ -651,6 +665,12 @@ pub fn sync_dialog_window(
                                 None => DialogAction::Siege(line.ask),
                             };
                             lines.push((line.label, action, line.is_open));
+                        }
+                    }
+                    DialogPage::Blessings => {
+                        let fortress_id = place.fortress().unwrap_or_default();
+                        for (label, buy) in blessing::lines(&tables, fortress_id) {
+                            lines.push((label, DialogAction::Hire(Some(buy)), true));
                         }
                     }
                     DialogPage::Arena(round) => {
@@ -894,6 +914,11 @@ fn on_dialog_line(
             }
         }
         DialogAction::Hire(None) => {}
+        DialogAction::Blessings => {
+            if let NpcDialogState::Open { page, .. } = &mut *state {
+                *page = DialogPage::Blessings;
+            }
+        }
         DialogAction::ShrineWar => {
             if let Ok(id) = ids.get(npc) {
                 out.send(ShrineWarRequest::Npc { unique_id: id.0 });
@@ -1018,6 +1043,7 @@ mod test {
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::npc_dialog::arena::ArenaRound;
+    use crate::plugins::hud::npc_dialog::blessing::test::blessed;
     use crate::plugins::hud::npc_dialog::taxes::NpcTax;
     use crate::plugins::hud::siege::test::hear;
     use crate::plugins::hud::window_smoke::hud_app;
@@ -1416,23 +1442,25 @@ mod test {
     }
 
     /// The guild that holds the fortress in which the manager stands gets to its taxes, to who
-    /// works there, to its greeting, to its points and to its cave.
+    /// works there, to its greeting, to its points and to its cave. Line 4 opens a page of its own
+    /// ([`a_blessing_is_asked_for_by_its_price`]).
     ///
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0, 3, 5,
     /// 25, 27 or 29 and the fortress.
     #[test]
     fn the_manager_of_a_fortress_is_asked_for_what_he_does() {
-        for (line, kind) in [(0, 0), (1, 3), (2, 5), (3, 25), (4, 27), (5, 29)] {
+        for (line, kind) in [(0, 0), (1, 3), (2, 5), (4, 25), (5, 27), (6, 29)] {
             let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER, line);
             assert_eq!(to_others, ["1. End conversation."]);
             let own = [
                 "1. Tax management",
                 "2. Employing fortress NPC",
                 "3. Jobs for Fortress War",
-                "4. About Guild",
-                "5. GP Usage History",
-                "6. Cave of Discipline (fortress dungeon)",
-                "7. End conversation.",
+                "4. Fortress War Blessing Buff",
+                "5. About Guild",
+                "6. GP Usage History",
+                "7. Cave of Discipline (fortress dungeon)",
+                "8. End conversation.",
             ];
             assert_eq!(to_own, own);
             assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
@@ -1493,6 +1521,36 @@ mod test {
         assert_eq!(request, SiegeRequest { target: 7, ask });
         let price = "It costs [600,000] gold and [3000] GP.";
         assert_eq!(lines[1], price);
+    }
+
+    /// The player is asked for its price first, and who has got it is back at the options.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The fortress and the number
+    /// of the blessing.
+    #[test]
+    fn a_blessing_is_asked_for_by_its_price() {
+        let mut app = at_the_manager();
+        blessed(&mut app.world_mut().resource_mut::<Tables>());
+        app.update();
+        let (options, offered) = lines(&mut app);
+        app.world_mut().trigger(Activate { entity: options[3] });
+        app.update();
+        let (options, sold) = lines(&mut app);
+        let line = "1. Wisdom (700,000 gold, 1800 GP)";
+        assert_eq!(sold, [line, "2. End conversation."]);
+        app.world_mut().trigger(Activate { entity: options[0] });
+        let asked = app.world_mut().resource_mut::<PendingPetition>().0.take();
+        let Some(Question::Fortress { request, .. }) = asked else {
+            panic!("a blessing asks first");
+        };
+        let ask = SiegeAsk::BuyBlessing {
+            fortress_id: 1,
+            blessing: 2,
+        };
+        assert_eq!(request, SiegeRequest { target: 7, ask });
+
+        hear(&mut app, SiegeDone::BlessingBought);
+        assert_eq!(lines(&mut app).1, offered);
     }
 
     /// The teleporter in a cave takes out whoever is in it, of whatever guild.
