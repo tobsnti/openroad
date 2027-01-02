@@ -6,7 +6,7 @@
 //! ([`Worlds`]). What is not as it has to be is one line `amiss` at the end, and the swarm ends
 //! with 1 then.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -22,20 +22,25 @@ use serde::Deserialize;
 use crate::ablauf::{Board, WITHIN};
 use crate::fight::ask;
 use crate::groups::{refused, sends, Goes, WAITS};
-use crate::matches::{apart, At, Map, LEVEL, NEAR, REACHED};
-use crate::sieges::{at, building, crosses, number, passes, rows, Route, Row, Target};
+use crate::matches::{apart, foot, nearest, At, Map, LEVEL, NEAR, REACHED};
+use crate::sieges::{at, building, number, passes, rows, spot, Route, Row, Target};
 
-/// How often a bot looks where it is and what it does next.
-const LOOKS: Duration = Duration::from_secs(1);
-/// How long it waits for an answer before it asks again, and how long for a member that it called.
+/// How often a bot looks where it is and what it does next. Where everybody is, is a second old.
+const LOOKS: Duration = Duration::from_secs(2);
+/// How long it waits for an answer before it asks again.
 const ASKS: Duration = Duration::from_secs(4);
-const COMES: Duration = Duration::from_secs(25);
+/// How long it waits for somebody on the way, 5 seconds of it until the teleport.
+const COMES: Duration = Duration::from_secs(10);
 /// How long the dead lie.
 const LIES: Duration = Duration::from_secs(4);
 /// How long it walks against a door.
 const AGAINST: Duration = Duration::from_secs(6);
+/// For so long it strikes at what loses no HP by it, for as long it walks on then, and so on.
+const FIGHTS: Duration = Duration::from_secs(30);
 /// How near it goes to an NPC or a gate.
-const ASKS_IN: f64 = 40.0;
+const ASKS_IN: f64 = 150.0;
+/// From this far off the admin socket sets it down at the gate, as the way from a town is long.
+const FAR: f64 = 1000.0;
 /// How far from the ways it still looks for monsters.
 const BESIDE: f64 = 260.0;
 /// The layer that all share ([V capture], `server/src/layer.rs`).
@@ -50,7 +55,7 @@ pub struct Rules {
     pub hole: Option<Vec<u8>>,
     pub gate: Way,
     pub out: Way,
-    /// The model of the NPC in the world at which the leader calls the others, and where it is.
+    /// The NPC in the world at which the leader calls the others.
     pub caller: Option<Way>,
     /// The models of the monsters whose end is that of a fight.
     #[serde(default)]
@@ -61,14 +66,43 @@ pub struct Rules {
     pub ways: Map,
 }
 
-/// A gate or an NPC that lets a bot in or out.
+/// A gate or an NPC that a bot asks for something.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Way {
     /// Its row in `characterdata` or `teleportbuilding.txt`.
     pub model: u32,
-    /// Where the gate leads, a number in `teleportdata.txt`. Without one it leads to one place.
-    pub to: Option<u32>,
+    pub asks: Ask,
     pub at: (u16, f64, f64, f64),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    /// Through the gate to this place, a number in `teleportdata.txt`.
+    To(u32),
+    /// Through the gate that a hole opened.
+    Through,
+    /// Who of the party can come.
+    Who,
+    /// Out of the world.
+    Out,
+}
+
+impl Ask {
+    fn packet(self, npc_unique_id: u32) -> Packet {
+        let gate = |kind, destination_id, extra| TeleportRequest {
+            npc_unique_id,
+            kind,
+            destination_id,
+            extra,
+        };
+        match self {
+            Ask::To(place) => gate(2, Some(place), None).into(),
+            Ask::Through => gate(3, None, Some(0)).into(),
+            Ask::Who => PartyCallListRequest { npc_unique_id }.into(),
+            Ask::Out => WorldExitRequest { npc_unique_id }.into(),
+        }
+    }
 }
 
 /// One step of a bot in such a world. A door is named by its number in `eventzonedata.txt`.
@@ -127,6 +161,18 @@ impl Rules {
         let its = its.ok_or_else(|| format!("no door {place} in the scene"))?;
         Ok((its, [at(its.sides[0]), at(its.sides[1])]))
     }
+
+    /// Whether somebody comes to `place` from the ways: it is not far from them, and none of the
+    /// doors that are not `open` is between.
+    fn reach(&self, place: At, open: &BTreeSet<u32>) -> bool {
+        let links = self.ways.links.iter();
+        let feet = links.map(|[a, b]| foot(self.ways.at(*a), self.ways.at(*b), place));
+        let Some(from) = nearest(feet, |foot| apart(*foot, place)) else {
+            return false;
+        };
+        let mut shut = self.doors.iter().filter(|door| !open.contains(&door.place));
+        apart(from, place) < BESIDE && !shut.any(|door| passes(from, place, door))
+    }
 }
 
 /// What the bots know together of the worlds.
@@ -143,6 +189,10 @@ struct Known {
     monsters: HashMap<u32, Row>,
     /// How many bosses fell, by the layer.
     fell: BTreeMap<u32, usize>,
+    /// By the layer the doors that somebody sees open.
+    open: BTreeMap<u32, BTreeSet<u32>>,
+    /// The account of whom a leader called last.
+    called: u32,
     /// How often a bot died, and what was not as it has to be, with how often that was.
     deaths: usize,
     amiss: BTreeMap<String, usize>,
@@ -159,7 +209,7 @@ impl Worlds {
             let players = rows("players", ask(socket, "players")?)?;
             let monsters = rows("mobs", ask(socket, "mobs")?)?;
             self.sees(players, monsters);
-            std::thread::sleep(LOOKS);
+            std::thread::sleep(Duration::from_secs(1));
         }
     }
 
@@ -180,18 +230,546 @@ impl Worlds {
                 *known.fell.entry(one.layer).or_default() += 1;
             }
         }
+        let layers: BTreeSet<u32> = known.players.values().map(|(_, layer)| *layer).collect();
+        known.open.retain(|layer, _| layers.contains(layer));
     }
 
-    /// What became of it. Whether all was as it has to be.
-    pub fn print(&self) -> bool {
-        let known = self.known();
+    /// What became of it. Whether all was as it has to be, and every bot `is_through` its steps.
+    pub fn print(&self, is_through: bool) -> bool {
         if self.rules.is_none() {
             return true;
         }
-        println!("world: {} bosses fell, {} bots died", known.fell.values().sum::<usize>(), known.deaths);
+        let known = self.known();
+        let (fell, died) = (known.fell.values().sum::<usize>(), known.deaths);
+        println!("world: {fell} bosses fell, {died} times a bot died");
         for (what, times) in &known.amiss {
             println!("world amiss: {what}: {times} times");
         }
-        known.amiss.is_empty()
+        if !is_through {
+            println!("world amiss: not every bot did each of its steps");
+        }
+        is_through && known.amiss.is_empty()
+    }
+}
+
+/// The unique id of a door in a spawn packet and whether it is open: its model, its id, where it
+/// is, its state, what opened it, and its place.
+fn seen(data: &[u8], door: &Target) -> Option<(u32, bool)> {
+    (0..data.len()).find_map(|from| {
+        let is_it = number(data, from + 36)? == door.place;
+        let there = is_it.then(|| spot(data, from + 8)).flatten()?;
+        let is_there = apart(at(there), at(door.at)) < 2.0;
+        is_there.then_some((number(data, from + 4)?, *data.get(from + 25)? == 1))
+    })
+}
+
+/// One bot in such a world.
+pub struct Visitor {
+    me: usize,
+    board: Arc<Board>,
+    doing: Option<WorldStep>,
+    /// When it began its step, and when it looks again.
+    since: Option<Instant>,
+    again: Option<Instant>,
+    /// Since when it is dead.
+    died: Option<Instant>,
+    /// Where it was when it looked last, and the copy it was in last.
+    was: Option<At>,
+    copy: Option<u32>,
+    route: Route,
+    /// What it goes to: a monster, with where that was.
+    goal: Option<(u32, At)>,
+    /// Whom it strikes, each with how far it is.
+    foes: Vec<(u32, f64)>,
+    /// The monsters near it: since when it strikes each in vain, and the HP that one had then.
+    met: HashMap<u32, (Instant, u32)>,
+    /// The gates and the NPCs of the scene that it has seen, by their models.
+    around: HashMap<u32, (u32, At)>,
+    /// The doors that it has seen, by their places: the unique id, and whether it is open.
+    doors: HashMap<u32, (u32, bool)>,
+    /// What it has selected, and whether it waits for an answer.
+    selected: Option<u32>,
+    asked: bool,
+    /// Since when it walks against a door.
+    against: Option<Instant>,
+    /// How many bosses had fallen in its copy when its step began.
+    fallen: usize,
+}
+
+impl Visitor {
+    pub fn new(me: usize, board: &Arc<Board>) -> Visitor {
+        Visitor {
+            me,
+            board: Arc::clone(board),
+            doing: None,
+            since: None,
+            again: None,
+            died: None,
+            was: None,
+            copy: None,
+            route: Route::default(),
+            goal: None,
+            foes: Vec::new(),
+            met: HashMap::new(),
+            around: HashMap::new(),
+            doors: HashMap::new(),
+            selected: None,
+            asked: false,
+            against: None,
+            fallen: 0,
+        }
+    }
+
+    /// Whom the bot strikes, `None` while its step is none in which it does.
+    pub fn foes(&self) -> Option<Vec<(u32, f64)>> {
+        self.strikes().then(|| self.foes.clone())
+    }
+
+    fn strikes(&self) -> bool {
+        let fights = |step: WorldStep| {
+            use WorldStep::{Clears, Fights, Holds, Passes};
+            matches!(step, Fights(_) | Clears(_) | Holds(_) | Passes(_))
+        };
+        self.doing.is_some_and(fights)
+    }
+
+    /// The bot takes `step` on.
+    pub fn begin(&mut self, now: Instant, step: WorldStep) -> Goes {
+        if self.board.worlds.rules.is_none() {
+            return Goes::Not("the scene has no [world]".to_owned());
+        }
+        self.doing = Some(step);
+        self.since = Some(now);
+        self.again = None;
+        self.against = None;
+        self.goal = None;
+        self.fallen = self.copy.map_or(0, |copy| self.fell(copy));
+        WAITS
+    }
+
+    fn fell(&self, copy: u32) -> usize {
+        let known = self.board.worlds.known();
+        known.fell.get(&copy).copied().unwrap_or_default()
+    }
+
+    /// A step that is over is not taken any more.
+    fn ends(&mut self, goes: Goes) -> Goes {
+        if !matches!(goes, Goes::On(_)) {
+            self.doing = None;
+            self.asked = false;
+            self.foes.clear();
+        }
+        goes
+    }
+
+    /// A packet came in.
+    pub fn hear(&mut self, now: Instant, opcode: u16, data: &[u8]) -> Goes {
+        let board = Arc::clone(&self.board);
+        let Some(rules) = &board.worlds.rules else {
+            return WAITS;
+        };
+        match opcode {
+            0x3011 if self.died.is_none() => {
+                board.worlds.known().deaths += 1;
+                self.died = Some(now);
+            }
+            // It is in another world now, and nothing that it saw is there.
+            0x3020 => {
+                self.died = None;
+                self.was = None;
+                self.selected = None;
+                self.around.clear();
+                self.doors.clear();
+            }
+            0x3015 | 0x3019 => self.sees(rules, data),
+            0x351E => {
+                let mut doors = self.doors.values_mut();
+                let its = doors.find(|(uid, _)| number(data, 0) == Some(*uid));
+                if let (Some((_, is_open)), [.., now_open]) = (its, data) {
+                    *is_open = *now_open == 1;
+                }
+            }
+            0x751A => {
+                let Some(call_id) = number(data, 0) else {
+                    return WAITS;
+                };
+                // By this account the leader has just called it.
+                let member_id = board.worlds.known().called;
+                return sends(PartyCallAnswer {
+                    call_id,
+                    member_id,
+                    accept: 1,
+                });
+            }
+            0xB519 if self.asked => {
+                let read = Packet::deserialize(opcode, Bytes::copy_from_slice(data));
+                if let Ok(Packet::PartyCallListResponse(list)) = read {
+                    let goes = self.calls(now, list);
+                    return self.ends(goes);
+                }
+            }
+            0xB045 | 0xB04C | 0xB05A | 0xB51A | 0xB51D if self.asked => match data {
+                // 1 is no refusal at a gate: who gets through is told so too.
+                [2, 1, 0, ..] if opcode == 0xB05A => {}
+                [2, lo, hi, ..] => {
+                    return self.ends(refused(u16::from_le_bytes([*lo, *hi])));
+                }
+                _ if opcode == 0xB045 => {
+                    self.selected = number(data, 1);
+                    self.again = None;
+                }
+                _ if self.doing == Some(WorldStep::Opens) => return self.ends(Goes::Done),
+                _ => {}
+            },
+            _ => {}
+        }
+        WAITS
+    }
+
+    /// What a spawn packet shows it of the gates, the NPCs and the doors of the scene.
+    fn sees(&mut self, rules: &Rules, data: &[u8]) {
+        let ways = [Some(&rules.gate), Some(&rules.out), rules.caller.as_ref()];
+        for way in ways.into_iter().flatten() {
+            if let Some(its) = building(data, way.model, way.at.0) {
+                self.around.insert(way.model, its);
+            }
+        }
+        for door in &rules.doors {
+            if let Some(its) = seen(data, door) {
+                self.doors.insert(door.place, its);
+            }
+        }
+    }
+
+    /// The leader has asked who can come: it calls the next one, until all are there.
+    fn calls(&mut self, now: Instant, list: PartyCallListResponse) -> Goes {
+        let members = match list {
+            PartyCallListResponse::Members { members } => members,
+            PartyCallListResponse::Refused { code } => return refused(code),
+        };
+        if members.iter().all(|one| one.state == Callable::IsHere) {
+            return Goes::Done;
+        }
+        let Some(next) = members.iter().find(|one| one.state == Callable::Yes) else {
+            return Goes::Not("a member cannot come".to_owned());
+        };
+        self.again = Some(now + COMES);
+        let member_id = next.member_id;
+        self.board.worlds.known().called = member_id;
+        sends(PartyCallRequest { member_id })
+    }
+
+    fn uid(&self) -> Option<u32> {
+        self.board.who(self.me)?.0
+    }
+
+    /// Where a bot is, and the copy that it is in.
+    fn place_of(&self, bot: usize) -> Option<(At, Option<u32>)> {
+        let uid = self.board.who(bot)?.0?;
+        let (here, layer) = *self.board.worlds.known().players.get(&uid)?;
+        Some((here, (layer != SHARED).then_some(layer)))
+    }
+
+    /// What it does now.
+    pub fn again(&mut self, now: Instant) -> Goes {
+        if self.doing.is_none() && self.died.is_none() {
+            return WAITS;
+        }
+        if self.again.is_some_and(|at| now < at) {
+            return WAITS;
+        }
+        self.again = Some(now + LOOKS);
+        if let Some(since) = self.died {
+            self.foes.clear();
+            // It asks again after a while, should it still lie there.
+            if now >= since + LIES {
+                self.died = Some(now);
+                return sends(GetUpRequest::return_to_town());
+            }
+            return WAITS;
+        }
+        let board = Arc::clone(&self.board);
+        let (Some(rules), Some(step)) = (&board.worlds.rules, self.doing) else {
+            return WAITS;
+        };
+        let Some((here, copy)) = self.place_of(self.me) else {
+            return WAITS;
+        };
+        let goes = match copy {
+            Some(copy) => {
+                self.looks_at_doors(rules, here, copy);
+                let last = self.copy.replace(copy);
+                self.does_inside(now, rules, step, here, copy, last)
+            }
+            None => self.does_outside(now, rules, step, here),
+        };
+        self.was = Some(here);
+        self.ends(goes)
+    }
+
+    fn does_outside(&mut self, now: Instant, rules: &Rules, step: WorldStep, here: At) -> Goes {
+        match step {
+            WorldStep::Opens => self.opens(now, rules),
+            WorldStep::Fights(seconds) if self.is_up(now, seconds) => Goes::Done,
+            // Who died in the fight goes in again.
+            WorldStep::Enters | WorldStep::Returns | WorldStep::Fights(_) => {
+                self.goes_in(now, rules, here)
+            }
+            WorldStep::Together => WAITS,
+            WorldStep::Leaves => Goes::Done,
+            _ => Goes::Not("it is not in the world".to_owned()),
+        }
+    }
+
+    /// In the copy `copy` of the world, and the one before was `last`.
+    fn does_inside(
+        &mut self,
+        now: Instant,
+        rules: &Rules,
+        step: WorldStep,
+        here: At,
+        copy: u32,
+        last: Option<u32>,
+    ) -> Goes {
+        match step {
+            WorldStep::Opens => self.opens(now, rules),
+            WorldStep::Enters => Goes::Done,
+            WorldStep::Returns if last == Some(copy) => Goes::Done,
+            WorldStep::Returns => Goes::Not("another copy than before".to_owned()),
+            WorldStep::Calls => match &rules.caller {
+                Some(caller) => self.asks(now, rules, here, caller),
+                None => Goes::Not("the scene has no caller".to_owned()),
+            },
+            WorldStep::Together => self.together(rules, copy),
+            WorldStep::Fights(seconds) => {
+                if self.is_up(now, seconds) || self.fell(copy) > self.fallen {
+                    return Goes::Done;
+                }
+                self.hunts(now, rules, here, copy).unwrap_or(WAITS)
+            }
+            WorldStep::Clears(door) => self.clears(now, rules, here, copy, door),
+            WorldStep::Holds(door) => self.holds(now, rules, here, copy, door),
+            WorldStep::Passes(door) => self.passes(now, rules, here, copy, door),
+            WorldStep::Leaves => self.asks(now, rules, here, &rules.out),
+        }
+    }
+
+    /// Whether its step has taken so many seconds.
+    fn is_up(&self, now: Instant, seconds: u32) -> bool {
+        let took = self.since.map(|since| now.saturating_duration_since(since));
+        took.is_some_and(|took| took.as_secs() >= seconds.into())
+    }
+
+    fn opens(&mut self, now: Instant, rules: &Rules) -> Goes {
+        let Some(hole) = &rules.hole else {
+            return Goes::Not("the scene has no hole".to_owned());
+        };
+        self.again = Some(now + WITHIN);
+        self.asked = true;
+        Goes::On(Some((0x704C, Bytes::from(hole.clone()))))
+    }
+
+    /// Through the gate. Who is far from it is set down there.
+    fn goes_in(&mut self, now: Instant, rules: &Rules, here: At) -> Goes {
+        let gate = &rules.gate;
+        if apart(here, at(gate.at)) < FAR {
+            return self.asks(now, rules, here, gate);
+        }
+        let Some(own) = self.uid() else {
+            return WAITS;
+        };
+        let (region, x, y, z) = gate.at;
+        // Not all in one place.
+        let x = x + (self.me % 8) as f64 * 6.0;
+        self.again = Some(now + COMES);
+        let answer = self.board.admin.ask(&format!("teleport {own} {region} {x} {y} {z}"));
+        match answer {
+            Ok(answer) if answer["error"].is_null() => WAITS,
+            Ok(answer) => Goes::Not(answer["error"].to_string()),
+            Err(why) => Goes::Not(why),
+        }
+    }
+
+    /// It goes to the gate or the NPC `way`, selects it as who clicks on it does, and asks it.
+    fn asks(&mut self, now: Instant, rules: &Rules, here: At, way: &Way) -> Goes {
+        let its = self.around.get(&way.model).copied();
+        let there = its.map_or(at(way.at), |(_, there)| there);
+        if apart(here, there) > ASKS_IN {
+            return self.goes(rules, here, there);
+        }
+        let Some((target, _)) = its else {
+            return WAITS;
+        };
+        self.again = Some(now + ASKS);
+        self.asked = true;
+        if self.selected != Some(target) {
+            return sends(SelectEntityRequest { unique_id: target });
+        }
+        sends(way.asks.packet(target))
+    }
+
+    /// It goes on to `to` along the ways, if it is near them, and straight on the last part.
+    fn goes(&mut self, rules: &Rules, here: At, to: At) -> Goes {
+        let is_on_them = rules.ways.off(here) < 2.0 * BESIDE;
+        let next = is_on_them.then(|| self.route.next(&rules.ways, here, &[to]));
+        sends(rules.ways.request(next.flatten().unwrap_or(to)))
+    }
+
+    fn together(&self, rules: &Rules, copy: u32) -> Goes {
+        let first = self.me - self.me % rules.party;
+        let mut party = first..first + rules.party;
+        if party.all(|bot| self.place_of(bot).is_some_and(|(_, its)| its == Some(copy))) {
+            return Goes::Done;
+        }
+        WAITS
+    }
+
+    /// It sees which doors are open, and has not gone through one that is shut.
+    fn looks_at_doors(&mut self, rules: &Rules, here: At, copy: u32) {
+        let mut known = self.board.worlds.known();
+        for door in &rules.doors {
+            match self.doors.get(&door.place) {
+                Some((_, true)) => {
+                    known.open.entry(copy).or_default().insert(door.place);
+                }
+                Some((_, false)) if self.was.is_some_and(|was| passes(was, here, door)) => {
+                    let amiss = format!("a bot went through {} while it was shut", door.name);
+                    *known.amiss.entry(amiss).or_default() += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// It strikes the monsters near it, or goes to another one. `None` if there is none.
+    fn hunts(&mut self, now: Instant, rules: &Rules, here: At, copy: u32) -> Option<Goes> {
+        let there = self.monsters(rules, copy);
+        if self.strikes_near(now, here, &there) {
+            self.goal = None;
+            return Some(WAITS);
+        }
+        let goes_on = |(uid, to): &(u32, At)| {
+            apart(here, *to) > REACHED && there.iter().any(|(its, ..)| its == uid)
+        };
+        if !self.goal.as_ref().is_some_and(goes_on) {
+            let off = |(_, at, _): &&(u32, At, u32)| apart(here, *at) + (here[1] - at[1]).abs();
+            self.goal = nearest(there.iter(), off).map(|(uid, at, _)| (*uid, *at));
+        }
+        let (_, to) = self.goal?;
+        Some(self.goes(rules, here, to))
+    }
+
+    /// The monsters in its copy to which there is a way: the unique id, where it is, and its HP.
+    fn monsters(&self, rules: &Rules, copy: u32) -> Vec<(u32, At, u32)> {
+        let known = self.board.worlds.known();
+        let none = BTreeSet::new();
+        let open = known.open.get(&copy).unwrap_or(&none);
+        let there = known.monsters.values().filter(|one| one.layer == copy);
+        let there = there.map(|one| (one.uid, one.at(), one.hp));
+        there.filter(|(_, at, _)| rules.reach(*at, open)).collect()
+    }
+
+    fn is_open(&self, copy: u32, door: u32) -> bool {
+        let known = self.board.worlds.known();
+        known.open.get(&copy).is_some_and(|open| open.contains(&door))
+    }
+
+    /// Whether monsters are near that it strikes: each until it has lost no HP for a while.
+    fn strikes_near(&mut self, now: Instant, here: At, there: &[(u32, At, u32)]) -> bool {
+        let is_near = |at: At| apart(at, here) <= NEAR && (at[1] - here[1]).abs() < LEVEL;
+        let near = there.iter().filter(|(_, at, _)| is_near(*at));
+        let mut met = HashMap::new();
+        self.foes.clear();
+        for (uid, at, hp) in near {
+            let (since, had) = self.met.get(uid).copied().unwrap_or((now, *hp));
+            let (since, had) = if *hp < had { (now, *hp) } else { (since, had) };
+            met.insert(*uid, (since, had));
+            let turns = now.saturating_duration_since(since).as_secs() / FIGHTS.as_secs();
+            if turns % 2 == 0 {
+                self.foes.push((*uid, apart(*at, here)));
+            }
+        }
+        self.met = met;
+        !self.foes.is_empty()
+    }
+
+    /// Until somebody sees the door open. If no monster is left, it goes to the door to see it.
+    fn clears(&mut self, now: Instant, rules: &Rules, here: At, copy: u32, door: u32) -> Goes {
+        if self.is_open(copy, door) {
+            return Goes::Done;
+        }
+        if let Some(goes) = self.hunts(now, rules, here, copy) {
+            return goes;
+        }
+        match rules.door(door) {
+            Ok((_, [before, _])) if apart(here, before) > REACHED => {
+                self.goes(rules, here, before)
+            }
+            Ok(_) => WAITS,
+            Err(why) => Goes::Not(why),
+        }
+    }
+
+    /// It walks against the door for a while, and has to be before it still.
+    fn holds(&mut self, now: Instant, rules: &Rules, here: At, copy: u32, door: u32) -> Goes {
+        let (its, [before, behind]) = match rules.door(door) {
+            Ok(door) => door,
+            Err(why) => return Goes::Not(why),
+        };
+        if self.is_open(copy, door) {
+            return Goes::Not(format!("{} is open", its.name));
+        }
+        let Some(since) = self.against else {
+            if self.strikes_near(now, here, &self.monsters(rules, copy)) {
+                return WAITS;
+            }
+            if apart(here, before) > REACHED {
+                return self.goes(rules, here, before);
+            }
+            if !self.doors.contains_key(&door) {
+                return Goes::Not(format!("{} is not to be seen", its.name));
+            }
+            self.against = Some(now);
+            return sends(rules.ways.request(behind));
+        };
+        if now < since + AGAINST {
+            return WAITS;
+        }
+        if apart(here, behind) < apart(here, before) {
+            return Goes::Not(format!("{} let it through while it was shut", its.name));
+        }
+        Goes::Done
+    }
+
+    fn passes(&mut self, now: Instant, rules: &Rules, here: At, copy: u32, door: u32) -> Goes {
+        let [before, behind] = match rules.door(door) {
+            Ok((_, sides)) => sides,
+            Err(why) => return Goes::Not(why),
+        };
+        if apart(here, behind) <= REACHED {
+            return Goes::Done;
+        }
+        if self.strikes_near(now, here, &self.monsters(rules, copy)) {
+            return WAITS;
+        }
+        if self.against.is_none() && apart(here, before) > REACHED {
+            return self.goes(rules, here, before);
+        }
+        self.against.get_or_insert(now);
+        sends(rules.ways.request(behind))
+    }
+
+    /// The time of its step is up: what it waited for.
+    pub fn gives_up(&mut self) -> Option<String> {
+        let step = self.doing.take()?;
+        self.asked = false;
+        self.foes.clear();
+        let why = match step {
+            WorldStep::Together => "not all of its party are there",
+            WorldStep::Clears(_) => "the door is still shut",
+            WorldStep::Holds(_) | WorldStep::Passes(_) => "it did not get there",
+            _ => "no answer",
+        };
+        Some(why.to_owned())
     }
 }
