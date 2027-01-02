@@ -9,7 +9,7 @@
 #   between them as it does there, and a `+` between those that count for the same line. Where a
 #   quest tells ordinary ones, champions and giants apart, they are followed by `=normal`,
 #   `=champion` or `=giant`. After a `>` stands what they drop for the line, where the quest has
-#   no item of its own for it.
+#   no item of its own for it. A `-` before the `>` is for what no monster drops.
 # texts: the numbers of what is said, or the keys, where they are not in the usual order: the offer,
 #   the offer to one who has done the quest, that it is taken, denied and not done yet, that the bag
 #   is full, that the quest is paid, what the player reads when it is done and when it is taken, and
@@ -89,6 +89,8 @@ QNO_EU_GENERAL_2	-	-	1,1,2,3,4,5,6,11,0,10
 QNO_EU_GENERAL_3	->NPC_EU_PRIEST	-	1,1,2,3,4,7,5,0,6,0
 QNO_EU_GENERAL_4	-	-	-
 QNO_EU_GENERAL_5	-	-	-
+QNO_EU_WITCH_1	-	-	1,1,2,3,4,5,7,8,0,0
+QNO_EU_WITCH_1_1	->NPC_EU_GENERAL	-	1,1,2,3,4,6,7,0,8,0,0,0,5
 QNO_EU_SOLDIER_EA2_1	-	-	-
 QNO_EU_WAREHOUSE_1	-	-	-
 QNO_EU_GENERAL_6	-	MOB_AM_ARCHER=normal/MOB_AM_ARCHER=champion/MOB_AM_ARCHER=giant	1,2,3,4,5,0,6,7,0,0
@@ -212,6 +214,7 @@ QNO_KT_SOLDIER_WE1_1	-	-	-
 QNO_KT_WAREHOUSE_1	-	-	1,1,2,3,4,0,5,6,0,0
 QNO_RM_FLYSHIP1_1	-	-	-
 QNO_RM_FLYSHIP2_1	-	MOB_RM_WINGTRIBE	-
+QNO_RM_FLYSHIP2_2	-	-	1,1,2,3,4,5,7,8,0,6
 QNO_RM_SLAVE1_1	-	-	1,6,2,3,4,0,5,7,0,0
 QNO_RM_FLYSHIP1_2	-	-	1,1,2,3,4,5,9,10,0,0
 QNO_RM_FLYSHIP1_3	-	-	1,1,2,3,4,7,8,9,0,0
@@ -245,6 +248,8 @@ QNO_TQ_MAGICPOWDER_2	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_MAGICPOWDER_3	-	-	1,2,3,4,5,8,6,7,0,0
 QNO_TQ_OLDMAN_1	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_ORNAMENT_1	-	-	-
+QNO_TQ_ORNAMENT_2	-	-	1,1,2,3,4,5,9,11,10,0
+QNO_TQ_ORNAMENT_3	-	-	1,1,2,3,4,8,10,11,0,0
 QNO_TQ_PIETY_1	NPC_CH_SOLDIER_EM1	MOB_TQ_SNAKEDEMON_CLON2	-
 QNO_TQ_PRESENT_1	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_PRESENT_2	-	-	1,2,3,4,5,0,6,7,0,0
@@ -642,3 +647,8 @@ QNO_FW_RS2_007	-	MOB_GOD_GHOST_COMMANDER_B1+MOB_GOD_GHOST_COMMANDER_B2+MOB_GOD_G
 QNO_FW_RS2_008	-	MOB_GOD_GHOST_COMMANDER_B1+MOB_GOD_GHOST_COMMANDER_B2+MOB_GOD_GHOST_COMMANDER_B3+MOB_GOD_GHOST_COMMANDER_B4	-
 QNO_FW_RS2_009	-	MOB_GOD_GHOST_SPECTER_B1+MOB_GOD_GHOST_SPECTER_B2+MOB_GOD_GHOST_SPECTER_B3+MOB_GOD_GHOST_SPECTER_B4	-
 QNO_FW_RS2_010	-	MOB_GOD_GHOST_WRECK_B1+MOB_GOD_GHOST_WRECK_B2+MOB_GOD_GHOST_WRECK_B3+MOB_GOD_GHOST_WRECK_B4	-
+QNO_CH_LOTTERY_1	->NPC_CH_LOTTERY	-	1>2>3>4>5,1>2>3>4>5,6,7,0,0,0,0,0,0
+QNO_CH_POTION_5	-	MOB_WC_HYEONGCHEON/MOB_OA_ONG/MOB_OA_REDSCORPION_CLON	1>2>3,1>2>3,4,5,6,7,8,11,0,0
+QNO_CH_EUROPE_3	-	MOB_WC_EARTHKING_CLON/MOB_OA_DESERTTRUNKZ/MOB_OA_REDSCORPION	1,1,2,3,4,5,6,9,0,0
+QNO_CH_LOTTERY_2	-	->ITEM_QNO_CH_BIGMAN_1_01	1,1,2,3,4,5,6,0,0,0
+QNO_CH_BIGMAN_1	-	->ITEM_QNO_CH_BIGMAN_1_01	1,1,0,0,0,35,0,0,0,0

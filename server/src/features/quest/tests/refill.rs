@@ -3,15 +3,14 @@
 use super::tools::{bag, fill, TOOL};
 use super::*;
 use crate::clock::GAME_MINUTE_STEPS;
-use crate::quests::tests::given_refill;
+use crate::quests::tests::{given_refill, given_refill_until};
 
 const MOLAR: u32 = 3955;
 const POTION: u32 = 4;
 
-/// A hero that hunts weasels and has the nets for seven molars. `paid` is as in
-/// [`given_refill`].
-fn trapper(paid: &str) -> (World, SessionId, u32) {
-    let (mut world, s, uid) = hero_among(with_givers(given_refill(paid)), 5);
+/// A hero that hunts weasels and has the nets for seven molars.
+fn trapper(refdata: RefData) -> (World, SessionId, u32) {
+    let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
     take(&mut world, s);
     take_from(&mut world, s, MERCHANT);
     fill(&mut world, uid, &[(MOLAR, 7)]);
@@ -33,20 +32,38 @@ fn word(number: &str) -> (u16, Vec<u8>) {
     menu(&text, &["SN_TALK_COMMON_OK"])
 }
 
+/// The hero, with an empty bag, is done with the weasels.
+fn done_with_weasels(world: &mut World, session: SessionId, uid: u32) {
+    fill(world, uid, &[]);
+    for _ in 0..14 {
+        kill(world, session, uid, 1936);
+    }
+    talk(world, session);
+    choose(world, session, 0);
+    claim(world, session, 5, vec![]);
+}
+
 /// The merchant has nothing for the hero before the hunt for weasels, nor after it.
 #[test]
 fn a_quest_can_be_there_only_for_another() {
     let (mut world, s, _) = hero_among(with_givers(given_refill("-")), 5);
     assert_eq!(talk_to(&mut world, s, MERCHANT), [nothing()]);
 
-    let (mut world, s, uid) = trapper("-");
-    fill(&mut world, uid, &[]);
-    for _ in 0..14 {
-        kill(&mut world, s, uid, 1936);
-    }
-    talk(&mut world, s);
+    let (mut world, s, uid) = trapper(given_refill("-"));
+    done_with_weasels(&mut world, s, uid);
+    assert_eq!(talk_to(&mut world, s, MERCHANT), [nothing()]);
+}
+
+/// Or only until the hunt is done. Here he hands over more to who has some left, too.
+#[test]
+fn a_quest_can_be_there_until_another_is_done() {
+    let (mut world, s, uid) = trapper(given_refill_until());
+    assert_eq!(asked(&mut world, s), [word("10")]);
     choose(&mut world, s, 0);
-    claim(&mut world, s, 5, vec![]);
+    assert_eq!(bag(&world, uid), [(TOOL, 3), (TOOL, 3)]);
+    assert_eq!(asked(&mut world, s), [word("12")]);
+    choose(&mut world, s, 0);
+    done_with_weasels(&mut world, s, uid);
     assert_eq!(talk_to(&mut world, s, MERCHANT), [nothing()]);
 }
 
@@ -55,7 +72,7 @@ fn a_quest_can_be_there_only_for_another() {
 fn an_npc_hands_over_more_of_what_it_paid() {
     const DAY: u64 = 1440 * GAME_MINUTE_STEPS;
 
-    let (mut world, s, uid) = trapper("-");
+    let (mut world, s, uid) = trapper(given_refill("-"));
     assert_eq!(asked(&mut world, s), [word("09")]);
     choose(&mut world, s, 0);
 
@@ -81,7 +98,7 @@ fn an_npc_hands_over_more_of_what_it_paid() {
 /// Also when the server starts again. The day on which he paid counts here.
 #[test]
 fn an_npc_knows_on_which_day_it_handed_over_something() {
-    let (mut world, s, uid) = trapper("x");
+    let (mut world, s, uid) = trapper(given_refill("x"));
     fill(&mut world, uid, &[]);
     world.disconnect(s);
     let refdata = with_givers(given_refill("x"));
