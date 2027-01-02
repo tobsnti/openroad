@@ -488,11 +488,12 @@ pub struct Tool {
     pub item: u32,
     /// What else the character needs for it, which is gone then, too.
     pub takes: Vec<u32>,
-    /// The monsters that drop it, as long as there are pieces to get, and the rarity that they
-    /// must have, if only those do.
+    /// The monsters that drop it, as long as there are pieces to get.
     pub monsters: Vec<u32>,
+    /// The rarity that a monster must have to drop it or to be one of the `slain`, if only such
+    /// count.
     pub rarity: Option<u8>,
-    /// What the NPC hands over where no monster drops it.
+    /// What the NPC hands over where no monster drops it, and of what it `takes`.
     pub supply: Supply,
     /// The places where it works, and how far from there it does. It works anywhere if
     /// there are none.
@@ -562,7 +563,7 @@ pub struct Bad {
 impl Tool {
     /// Whether it is not gone when it is used: the NPC hands it over only once.
     pub fn stays(&self) -> bool {
-        !self.supply.things.is_empty() && self.supply.again.is_empty()
+        held(&self.supply.things, self.item) && self.supply.again.is_empty()
     }
 }
 

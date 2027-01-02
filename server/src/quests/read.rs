@@ -167,6 +167,11 @@ fn parts(column: &str, between: char) -> impl Iterator<Item = &str> {
         .flat_map(move |parts| parts.split(between))
 }
 
+/// The code name of an `item` of a list, without how many there are.
+fn name_of(item: &str) -> &str {
+    item.split_once('=').map_or(item, |(name, _)| name)
+}
+
 /// The number that a `column` of a list is.
 fn whole<T: FromStr>(column: &str) -> Result<T, String> {
     let number = column.parse();
@@ -519,21 +524,22 @@ impl Tables<'_> {
         let tools = rows.map(|row| {
             let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, captive, says @ ..] =
                 *row;
-            let (item, takes) = item.split_once('+').unwrap_or((item, "-"));
-            let takes = parts(takes, '+').map(|code| self.item(code));
-            let (name, _) = item.split_once('=').unwrap_or((item, "1"));
-            let given = match listed(monsters) {
+            let (item, others) = item.split_once('+').unwrap_or((item, "-"));
+            let takes = parts(others, '+').map(|other| self.item(name_of(other)));
+            let mut given = match listed(monsters) {
                 Some(_) => Vec::new(),
                 None => self.parcel(item)?,
             };
-            let (monsters, rarity) = rarity(monsters)?;
-            let monsters = parts(monsters, '+').map(|code| self.monster(code));
-            let monsters: Result<Vec<_>, String> = monsters.collect();
+            for other in parts(others, '+').filter(|other| other.contains('=')) {
+                given.extend(self.parcel(other)?);
+            }
             let (on, slain, places) = match places.split_once(' ') {
                 Some((on, reach)) if on.starts_with("MOB_") => (Some((on, reach)), "-", "-"),
                 None if places.starts_with("MOB_") => (None, places, "-"),
                 _ => (None, "-", places),
             };
+            let (slain, killed) = rarity(slain)?;
+            let (monsters, rarity) = rarity(monsters)?;
             let models = |codes| {
                 let models = parts(codes, '+').map(|code| self.monster(code));
                 let models: Result<Vec<_>, String> = models.collect();
@@ -573,10 +579,10 @@ impl Tables<'_> {
                 Ok::<_, String>(Bad { item, chance, told })
             });
             let tool = Tool {
-                item: self.item(name)?,
+                item: self.item(name_of(item))?,
                 takes: takes.collect::<Result<_, _>>()?,
-                monsters: monsters?.concat(),
-                rarity,
+                monsters: models(monsters)?,
+                rarity: rarity.or(killed),
                 supply: self.supply(code, given, says)?,
                 places: places.collect::<Result<_, _>>()?,
                 on: on.transpose()?,
