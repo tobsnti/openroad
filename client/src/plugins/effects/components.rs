@@ -512,8 +512,8 @@ pub struct EffectMotion {
     pub origin: Vec3,
     pub origin_rotation: Quat,
     pub velocity: Vec3,
-    /// Euler rotation velocity in degrees/second (SetRVelocity).
-    pub rvel_deg: Vec3,
+    /// Turn per effect frame, as axis times radians (SetRVelocity).
+    pub turn_vel: Vec3,
     /// Base orientation from SetRotation-style commands.
     pub base_rotation: Quat,
     /// Shape spin (SetShapeRot/SetShapeRotVel), composed after billboarding.
@@ -530,7 +530,7 @@ impl Default for EffectMotion {
             origin: Vec3::ZERO,
             origin_rotation: Quat::IDENTITY,
             velocity: Vec3::ZERO,
-            rvel_deg: Vec3::ZERO,
+            turn_vel: Vec3::ZERO,
             base_rotation: Quat::IDENTITY,
             spin_axis: Vec3::Y,
             spin_deg: 0.0,

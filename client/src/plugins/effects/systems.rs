@@ -2,7 +2,7 @@ use std::f32::consts::PI;
 
 use bevy::asset::{AssetEvent, Assets};
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::math::{EulerRot, Mat3, Quat, Vec3};
+use bevy::math::{Mat3, Mat4, Quat, Vec3};
 use bevy::mesh::MeshTag;
 use bevy::prelude::{
     Children, Commands, DetectChangesMut, Entity, GlobalTransform, Handle, Has, MessageReader,
@@ -185,32 +185,15 @@ pub fn toggle_night_only_effects(
     }
 }
 
-/// SRO→Bevy handedness fix for authored rotations: every SRO resource
-/// renders under the X-mirror placement (`scale.x = -1`, see
-/// `MirroredResource`), and a reflection reverses rotation handedness —
-/// an authored +90° yaw must visually turn the other way in the mirrored
-/// hierarchy to land where the original client puts it (e.g. the Seal
-/// aura's `compo` node yaws its BAN sweep onto the blade axis). Conjugating
-/// by the mirror negates a quaternion's y/z components.
-fn mirror_quat(q: Quat) -> Quat {
-    Quat::from_xyzw(q.x, -q.y, -q.z, q.w)
-}
-
-/// Axis-angle form of [`mirror_quat`]: same angle, axis y/z negated.
-/// (Rotation axes are pseudovectors — they mirror differently from plain
-/// displacement vectors, see below.)
+/// An authored rotation, as the file has it: every effect hangs below the X
+/// mirror (`scale.x = -1`), which mirrors what is below it just once, rotations
+/// like positions. To reverse one here as well would show it unmirrored.
 ///
-/// Plain displacement vectors (SetPosition/SetVelocity/Force) are NOT
-/// conjugated: node transforms are descendants of the mirrored wrapper, so
-/// transform propagation applies the SRO→Bevy X-negation to translations
-/// exactly once — pre-negating them here double-mirrored authored
-/// asymmetric motion back to the un-mirrored side (pinned by
-/// `authored_vectors_mirror_exactly_once_through_the_hierarchy`).
-/// Rotations keep the conjugation (BRP-verified on the Seal aura's `compo`
-/// +90° yaw and its BAN blade sweep); only `billboard_effect_nodes` takes it
-/// back, for the spin of a plate below a mirror.
-fn mirror_axis(axis: Vec3) -> Vec3 {
-    Vec3::new(axis.x, -axis.y, -axis.z)
+/// The file keeps the matrix beside the angles. The original makes it of X, then
+/// Y, then Z, with Y the other way round than X and Z [F OpenVSRO, e404152d5],
+/// which fits all 19,067 rotations of nodes in the user's effects.
+fn authored(matrix: &Mat4) -> Quat {
+    Quat::from_mat3(&Mat3::from_mat4(*matrix))
 }
 
 fn random_in_ellipsoid(semi_axes: Vec3) -> Vec3 {
@@ -279,7 +262,7 @@ pub fn run_programs(
             if cache.motion.is_empty()
                 && cache.ban.is_none()
                 && motion.velocity == Vec3::ZERO
-                && motion.rvel_deg == Vec3::ZERO
+                && motion.turn_vel == Vec3::ZERO
                 && motion.spin_deg_vel == 0.0
             {
                 return;
@@ -350,7 +333,7 @@ pub fn run_program(
             }
             Some(C::SetBanRot(keys)) => {
                 if let Some(rotation) = sample_mat_rotation(keys, frac) {
-                    motion.base_rotation = mirror_quat(rotation);
+                    motion.base_rotation = rotation;
                 }
             }
             _ => {}
@@ -363,14 +346,11 @@ pub fn run_program(
     // trajectory.
     let frames = EFFECT_FPS * dt;
     place.translation += motion.velocity * frames;
-    if motion.rvel_deg.length_squared() > f32::EPSILON {
-        let rvel = motion.rvel_deg * frames;
-        motion.base_rotation *= Quat::from_euler(
-            EulerRot::XYZ,
-            rvel.x.to_radians(),
-            rvel.y.to_radians(),
-            rvel.z.to_radians(),
-        );
+    if motion.turn_vel != Vec3::ZERO {
+        // About the axes of what carries it, not about its own.
+        let turn = Quat::from_scaled_axis(motion.turn_vel * frames);
+        let origin = motion.origin_rotation;
+        motion.base_rotation = origin.inverse() * turn * origin * motion.base_rotation;
     }
     motion.spin_deg += motion.spin_deg_vel * frames;
     place.rotation = motion.origin_rotation * motion.base_rotation;
@@ -403,47 +383,35 @@ fn execute(command: &EffectCommand, motion: &mut EffectMotion, place: &mut Trans
             motion.velocity = dir * cone_speed(cone.degrees);
         }
         C::SetRotation(rot) => {
-            motion.base_rotation = mirror_quat(Quat::from_euler(
-                EulerRot::XYZ,
-                rot.euler_degrees.x.to_radians(),
-                rot.euler_degrees.y.to_radians(),
-                rot.euler_degrees.z.to_radians(),
-            ));
+            motion.base_rotation = authored(&rot.matrix);
         }
         C::SetRotationAxis(axis) => {
-            let a = axis.axis_angle;
-            motion.base_rotation = mirror_quat(Quat::from_axis_angle(
-                a.truncate().try_normalize().unwrap_or(Vec3::Y),
-                a.w.to_radians(),
-            ));
+            motion.base_rotation = authored(&axis.matrix);
         }
         C::SetRotationMat(mat) => {
-            motion.base_rotation = mirror_quat(Quat::from_mat3(&Mat3::from_mat4(*mat)));
+            motion.base_rotation = authored(mat);
         }
         C::SetRVelocity(rot) => {
-            // Mirror-conjugated like the quats: rotations about
-            // the mirrored X axis keep their sense, Y/Z reverse.
-            let e = rot.euler_degrees;
-            motion.rvel_deg = Vec3::new(e.x, -e.y, -e.z);
+            motion.turn_vel = authored(&rot.matrix).to_scaled_axis();
         }
         C::SetRVelocityAxis(axis) => {
             let a = axis.axis_angle;
-            motion.spin_axis = mirror_axis(a.truncate());
+            motion.spin_axis = a.truncate();
             motion.spin_deg_vel = a.w;
         }
         C::SetRVelocityMat(mat) => {
             // Matrix form of rotational velocity: decompose to an
             // axis-angle spin (the sibling of SetRVelocityAxis).
-            let (axis, angle) = Quat::from_mat3(&Mat3::from_mat4(*mat)).to_axis_angle();
-            motion.spin_axis = mirror_axis(axis);
+            let (axis, angle) = authored(mat).to_axis_angle();
+            motion.spin_axis = axis;
             motion.spin_deg_vel = angle.to_degrees();
         }
         C::SetShapeRot(axis) => {
-            motion.spin_axis = mirror_axis(axis.axis_angle.truncate());
+            motion.spin_axis = axis.axis_angle.truncate();
             motion.spin_deg = axis.axis_angle.w;
         }
         C::SetShapeRotVel(axis) => {
-            motion.spin_axis = mirror_axis(axis.axis_angle.truncate());
+            motion.spin_axis = axis.axis_angle.truncate();
             motion.spin_deg_vel = axis.axis_angle.w;
         }
         C::Force(v) => {
@@ -477,12 +445,12 @@ fn execute(command: &EffectCommand, motion: &mut EffectMotion, place: &mut Trans
 fn sample_mat_rotation(keys: &[bevy::math::Mat4], frac: f32) -> Option<Quat> {
     match keys.len() {
         0 => None,
-        1 => Some(Quat::from_mat3(&Mat3::from_mat4(keys[0]))),
+        1 => Some(authored(&keys[0])),
         n => {
             let pos = frac.clamp(0.0, 1.0) * (n - 1) as f32;
             let idx = (pos.floor() as usize).min(n - 2);
-            let a = Quat::from_mat3(&Mat3::from_mat4(keys[idx]));
-            let b = Quat::from_mat3(&Mat3::from_mat4(keys[idx + 1]));
+            let a = authored(&keys[idx]);
+            let b = authored(&keys[idx + 1]);
             Some(a.slerp(b, pos - idx as f32))
         }
     }
@@ -531,7 +499,7 @@ fn apply_ban_controller(
         (ta.lerp(tb, s), ra.slerp(rb, s))
     };
     transform.translation = motion.origin + motion.origin_rotation * translation;
-    motion.base_rotation = mirror_quat(rotation);
+    motion.base_rotation = rotation;
 }
 
 /// Scale the RGB channels of a packed `0xAARRGGBB` tint by `factor` (alpha and
@@ -809,7 +777,7 @@ pub fn billboard_effect_nodes(
                 }
                 ViewMode::None => return,
             };
-            let mut spin = motion.map(EffectMotion::spin).unwrap_or(Quat::IDENTITY);
+            let spin = motion.map(EffectMotion::spin).unwrap_or(Quat::IDENTITY);
 
             let parent_linear = parents
                 .get(child_of.parent())
@@ -818,7 +786,6 @@ pub fn billboard_effect_nodes(
             let mut facing = desired;
             if parent_linear.determinant() < 0.0 {
                 facing *= Quat::from_rotation_y(PI);
-                spin = mirror_quat(spin);
             }
             let Some(rotation) = aimed_local_rotation(parent_linear, facing) else {
                 return;
@@ -859,10 +826,10 @@ mod tests {
     use super::*;
     use bevy::camera::{Camera, Camera3d, ImageRenderTarget, RenderTarget};
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::math::Mat4;
+    use bevy::math::EulerRot;
     use bevy::prelude::{Image, World};
 
-    use crate::assets::efp::format::AxisVector4;
+    use crate::assets::efp::format::{AxisVector4, RotVector};
 
     /// One world with a clock, a night-only effect and a plain one, both
     /// starting hidden; returns (night-only entity, plain entity).
@@ -1374,6 +1341,29 @@ mod tests {
                 shown.abs_diff_eq(wanted, 1e-5),
                 "{degrees}: {shown} instead of {wanted}"
             );
+        }
+    }
+
+    /// Angles and matrices as they stand in three effects: the `compo` node of
+    /// the Seal aura, a ring that lies flat (two axes), a turn about Z.
+    #[test]
+    fn a_node_turns_as_its_file_says() {
+        for (degrees, x, y, z) in [
+            ([0.0, 270.0, 0.0], Vec3::NEG_Z, Vec3::Y, Vec3::X),
+            ([90.0, 90.0, 0.0], Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y),
+            ([0.0, 0.0, 90.0], Vec3::Y, Vec3::NEG_X, Vec3::Z),
+        ] {
+            let rotation = RotVector {
+                euler_degrees: degrees.into(),
+                matrix: Mat4::from_mat3(Mat3::from_cols(x, y, z)),
+            };
+            let mut motion = EffectMotion::default();
+            let place = &mut Transform::IDENTITY;
+            execute(&EffectCommand::SetRotation(rotation), &mut motion, place);
+            for (axis, wanted) in [(Vec3::X, x), (Vec3::Y, y), (Vec3::Z, z)] {
+                let shown = motion.base_rotation * axis;
+                assert!(shown.abs_diff_eq(wanted, 1e-5), "{degrees:?}: {shown}");
+            }
         }
     }
 

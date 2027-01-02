@@ -720,7 +720,7 @@ pub mod tests {
     #[test]
     fn a_particle_follows_the_one_its_depth_names() {
         let along = |x| EffectCommand::SetPosition(Vec3::X * x);
-        let turned = EffectCommand::SetRotationMat(Mat4::from_rotation_z(-FRAC_PI_2));
+        let turned = EffectCommand::SetRotationMat(Mat4::from_rotation_z(FRAC_PI_2));
         let one = |children: &[usize]| node([0, 1, 1, 1], 20, children);
         let line = |timeline| {
             Stage::new(effect([
