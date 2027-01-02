@@ -19,6 +19,7 @@
 
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
+use bevy::shape::{Aabb3d, BoundingVolume};
 
 use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::config::graphics::{ObjectLodSettings, ViewSettings};
@@ -269,11 +270,22 @@ pub fn cull_distant_characters(
 /// to parts spawned afterwards (`commands::mesh_visibility_range`).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PartLod {
-    /// The part's largest bounding-box dimension.
-    pub extent: f32,
+    /// The box around the part, in its own space.
+    pub bounds: Aabb3d,
     /// Whether the part belongs to a `res/nature/` resource, which
     /// `nature_view_distance` caps.
     pub nature: bool,
+}
+
+impl PartLod {
+    /// How far the part is drawn when the fog hides everything past `cull`. The range is
+    /// measured to the part's origin, and a wall comes up to its farthest corner closer than
+    /// that, so that much is added.
+    pub fn range(&self, lod: &ObjectLodSettings, cull: f32) -> VisibilityRange {
+        let extent = 2.0 * self.bounds.half_size().max_element();
+        let reach = self.bounds.min.abs().max(self.bounds.max.abs()).length();
+        lod.part_range(extent, self.nature, cull + reach)
+    }
 }
 
 /// Recomputes every map-object part's `VisibilityRange` when its inputs
@@ -307,7 +319,7 @@ pub fn apply_object_lod(
     }
     let (ceiling, lod) = inputs;
     for (part, mut range) in &mut parts {
-        range.set_if_neq(lod.part_range(part.extent, part.nature, ceiling));
+        range.set_if_neq(part.range(&lod, ceiling));
     }
 }
 

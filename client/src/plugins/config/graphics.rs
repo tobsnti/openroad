@@ -967,12 +967,11 @@ impl ObjectLodSettings {
     ///
     /// [`fade`]: ObjectLodSettings::fade
     ///
-    /// `ceiling` is the cull distance (`ViewRange::static_cull`), which no part
-    /// outlives. For a `nature` part, `nature_view_distance` lowers that
+    /// `ceiling` is the cull distance and what the part reaches out of its
+    /// origin (`PartLod::range`). For a `nature` part, `nature_view_distance` lowers that
     /// ceiling when set. `use_aabb` is false, so the distance is measured to
     /// the part's origin. That origin equals the object's world anchor, since
-    /// every level in between carries a default transform, which matches how
-    /// the whole-object and animation culls measure.
+    /// every level in between carries a default transform.
     pub fn part_range(
         &self,
         extent: f32,
