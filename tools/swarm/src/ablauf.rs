@@ -42,7 +42,7 @@ use crate::sieges::{Siege, SiegeStep, Sieges};
 /// (`server/src/features/travel/loading.rs`).
 const OWN_ID: u16 = 0x3020;
 /// A question to the bot, its kind in the first byte.
-const PETITION: u16 = 0x3080;
+pub const PETITION: u16 = 0x3080;
 /// What says that a request went through: an opcode and the first bytes it may
 /// lead with, [`ANY`] for every packet of the opcode. The founder hears 0xB060
 /// with a 1, who talks 0xB025 with a 1 (`server/src/features/chat/mod.rs`).

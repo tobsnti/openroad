@@ -22,7 +22,7 @@ use packets::login::{LoginRequest, LoginResponse};
 use packets::region::REGION_SIZE;
 use packets::Packet;
 
-use crate::ablauf::Runner;
+use crate::ablauf::{Runner, PETITION};
 use crate::accounts::{Account, Place};
 use crate::fight::Fighter;
 use crate::jobs::Worker;
@@ -302,7 +302,9 @@ impl Bot {
                 None => break,
                 Some((opcode, data)) => {
                     self.seen.insert(opcode);
-                    if let Some(fighter) = &mut self.fighter {
+                    // Its part in the ablauf answers an invitation. The server turns a second answer down.
+                    let answered = opcode == PETITION && self.ablauf.is_some();
+                    if let Some(fighter) = self.fighter.as_mut().filter(|_| !answered) {
                         fighter.hear(Instant::now(), opcode, &data);
                     }
                     if let Some(ablauf) = &mut self.ablauf {
