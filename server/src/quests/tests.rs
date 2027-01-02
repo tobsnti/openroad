@@ -7,6 +7,7 @@ use packets::agent::job::Job;
 
 use super::read::{means, times};
 use super::*;
+use crate::blue::tests::with_more_rows;
 use crate::features::testing::row;
 use crate::nest::NEST_FILES;
 use crate::refdata::RefData;
@@ -148,6 +149,40 @@ pub(crate) fn given_a_choice() -> RefData {
     tables[3] += &gift("ITEM_QNO_CH_SOLDIER_EA1_1_02", 1);
     tables[5] += &talk(WEASELS, 7..=7);
     refdata(tables).unwrap()
+}
+
+/// The rings that [`given_rings`] has, one for each country.
+pub(crate) const RINGS: [u32; 2] = [1828, 14688];
+
+/// The quests that are given where the hunt for weasels gives the ring of the hero's country, with
+/// two blue values.
+pub(crate) fn given_rings() -> RefData {
+    with_rings("x\tMATTR_LUCK 3+MATTR_ATHANASIA 3").unwrap()
+}
+
+/// The quests that are given where the hunt for weasels gives two rings, for which the list has
+/// `gifts`.
+fn with_rings(gifts: &str) -> Result<RefData, String> {
+    let options = "
+        49  MATTR_ATHANASIA 3 0,3 atha 65538 196612 327686 accessory
+        61  MATTR_LUCK      3 0,3 luck 65538 196612 327686 accessory";
+    let mut data = with_more_rows(known(), options);
+    let mut tables = tables();
+    for (id, country) in RINGS.iter().zip(["CH", "EU"]) {
+        let (id, code) = (id.to_string(), format!("ITEM_{country}_RING_10_C"));
+        let country = if country == "EU" { "1" } else { "0" };
+        let kind = [(9, "3"), (10, "1"), (11, "5"), (12, "3"), (57, "1")];
+        let ring = [&[(1, &*id), (2, &*code), (14, country)], &kind[..]].concat();
+        data.add_items(&row(161, &ring)).unwrap();
+        tables[3] += &gift(&code, 1);
+    }
+    tables[5] += &talk(WEASELS, 7..=7);
+    let lists = Lists {
+        quests: THREE,
+        gifts: &format!("{WEASELS}\t{gifts}\n"),
+        ..Lists::default()
+    };
+    with_quests(data, lists, tables)
 }
 
 /// The quests that are given, with their NPCs and monsters.
@@ -988,6 +1023,8 @@ fn the_three() -> [Quest; 3] {
             shrine_points: None,
             berserk_level: 0,
             items: vec![],
+            own_country: false,
+            blue: BlueValues::NONE,
             choice: vec![],
         },
         Quest {
@@ -1021,6 +1058,8 @@ fn the_three() -> [Quest; 3] {
             shrine_points: None,
             berserk_level: 0,
             items: vec![],
+            own_country: false,
+            blue: BlueValues::NONE,
             choice: vec![],
         },
         Quest {
@@ -1054,6 +1093,8 @@ fn the_three() -> [Quest; 3] {
             shrine_points: None,
             berserk_level: 0,
             items: vec![],
+            own_country: false,
+            blue: BlueValues::NONE,
             choice: vec![],
         },
     ]
@@ -1268,7 +1309,23 @@ fn a_quest_can_leave_its_items_to_choose_from() {
     let quest = &data.quests()[0];
     assert!(quest.items.is_empty());
     assert_eq!(quest.choice, [(4, 1), (3951, 1)]);
-    assert_eq!(quest.slots(), 1);
+}
+
+/// Behind the name is which degree of it, and how much. Nobody can have one that is not there.
+#[test]
+fn the_items_of_a_quest_can_have_blue_values() {
+    let data = given_rings();
+    let quest = &data.quests()[0];
+    assert!(quest.own_country);
+    let blue = quest.blue.iter().map(|value| (value.option, value.amount));
+    assert_eq!(Vec::from_iter(blue), [(61, 3), (49, 3)]);
+
+    let data = with_rings("-\t-").unwrap();
+    let quest = &data.quests()[0];
+    assert_eq!((quest.own_country, quest.blue), (false, BlueValues::NONE));
+    for wrong in ["MATTR_LUCK", "MATTR_LUCK 4", "MATTR_LUK 3"] {
+        assert!(with_rings(&format!("-\t{wrong}")).is_err(), "{wrong}");
+    }
 }
 
 /// Without a number, with a monster nobody is called or an item there is not,

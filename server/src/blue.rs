@@ -21,7 +21,7 @@ pub(crate) const HIT: &str = "hr";
 pub(crate) const PARRY: &str = "er";
 
 /// One blue value: the id of its row and how much of it there is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlueValue {
     pub option: u32,
     pub amount: u16,
@@ -29,7 +29,7 @@ pub struct BlueValue {
 
 /// The blue values of an item in the order it got them. The option 0 is none, and so is
 /// everything behind it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct BlueValues([BlueValue; MOST]);
 
 impl BlueValues {

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::job::Job;
 
+use crate::blue::BlueValues;
 use crate::gameworld::Shrine;
 use crate::store::Position;
 
@@ -56,6 +57,7 @@ pub const LISTS: Lists = Lists {
     parties: include_str!("../data/quest_parties.tsv"),
     escorts: include_str!("../data/quest_escorts.tsv"),
     bets: include_str!("../data/quest_bets.tsv"),
+    gifts: include_str!("../data/quest_gifts.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -74,6 +76,7 @@ pub struct Lists<'a> {
     pub parties: &'a str,
     pub escorts: &'a str,
     pub bets: &'a str,
+    pub gifts: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -143,6 +146,10 @@ pub struct Quest {
     pub berserk_level: u8,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
+    /// Whether the character gets only those of them that are for its country.
+    pub own_country: bool,
+    /// The blue values that they have.
+    pub blue: BlueValues,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
 }
@@ -749,12 +756,12 @@ impl Quest {
     /// Whether it gives anything at all.
     pub fn pays(&self) -> bool {
         let value = [self.exp, self.skill_exp, self.skill_points];
-        self.gold > 0 || value.iter().any(|value| *value > 0) || self.slots() > 0
+        self.gold > 0 || value.iter().any(|value| *value > 0) || self.pays_in_items()
     }
 
-    /// How many slots of the bag it takes to be paid.
-    pub fn slots(&self) -> usize {
-        self.items.len() + usize::from(!self.choice.is_empty())
+    /// Whether it gives items, or one that the character chooses.
+    pub fn pays_in_items(&self) -> bool {
+        !self.items.is_empty() || !self.choice.is_empty()
     }
 
     /// The NPCs that the character is sent to.

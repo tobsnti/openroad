@@ -8,6 +8,7 @@ use packets::agent::job::Job;
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::collectionbook::CollectionTheme;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
+use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::names::TextdataNames;
 use sro_textdata::quest::{QuestRow, QuestTable};
 use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
@@ -18,6 +19,7 @@ use super::{
     Places, Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial,
     Visit, Wants, HEARTS,
 };
+use crate::blue::{BlueValue, BlueValues};
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
 use crate::store::Position;
@@ -37,6 +39,7 @@ pub(crate) fn read(
     items: &ItemData,
     nests: &[Nest],
     themes: &[CollectionTheme],
+    options: &MagicOptionData,
 ) -> Result<Vec<Quest>, String> {
     let failed = |error: LoadError| error.to_string();
     let [quests, lines, rewards, reward_items, texts @ ..] = tables;
@@ -49,6 +52,7 @@ pub(crate) fn read(
         items,
         nests,
         themes,
+        options,
         visits: BTreeMap::new(),
         trials: BTreeMap::new(),
         takers: BTreeMap::new(),
@@ -61,6 +65,7 @@ pub(crate) fn read(
         parties: BTreeMap::new(),
         escorts: BTreeMap::new(),
         bets: BTreeMap::new(),
+        gifts: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -105,6 +110,10 @@ pub(crate) fn read(
     for line in tsv::lines(lists.parties) {
         let [quest, party @ ..] = tsv::columns::<12>(line);
         tables.parties.entry(quest).or_default().push(party);
+    }
+    for line in tsv::lines(lists.gifts) {
+        let [quest, gifts @ ..] = tsv::columns::<3>(line);
+        tables.gifts.insert(quest, gifts);
     }
     for line in tsv::lines(lists.escorts) {
         let [quest, escort @ ..] = tsv::columns::<10>(line);
@@ -204,6 +213,7 @@ struct Tables<'a> {
     items: &'a ItemData,
     nests: &'a [Nest],
     themes: &'a [CollectionTheme],
+    options: &'a MagicOptionData,
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
@@ -218,6 +228,7 @@ struct Tables<'a> {
     parties: BTreeMap<&'a str, Vec<[&'a str; 11]>>,
     escorts: BTreeMap<&'a str, [&'a str; 9]>,
     bets: BTreeMap<&'a str, [&'a str; 4]>,
+    gifts: BTreeMap<&'a str, [&'a str; 2]>,
 }
 
 impl Tables<'_> {
@@ -238,6 +249,7 @@ impl Tables<'_> {
         } else {
             (gifts, Vec::new())
         };
+        let [own, blue] = self.gifts.get(code).copied().unwrap_or(["-"; 2]);
 
         let npc = self.giver(row, entry.npc)?;
         let mut payer = entry.payer.map_or(Ok(npc), |code| self.model(code))?;
@@ -320,6 +332,8 @@ impl Tables<'_> {
             shrine_points: shrine_points(reward)?,
             berserk_level: reward.berserk_level,
             items,
+            own_country: own == "x",
+            blue: self.blue(blue)?,
             choice,
         };
         if let Some(mute) = quest
@@ -328,7 +342,7 @@ impl Tables<'_> {
         {
             return Err(format!("the NPC {} has nothing to say", mute.npc));
         }
-        let gives = quest.slots() > 0 || !quest.parcel().is_empty();
+        let gives = quest.pays_in_items() || !quest.parcel().is_empty();
         if gives && quest.text(Text::NoRoom).is_empty() {
             return Err("its NPC never says that the bag is full".to_owned());
         }
@@ -373,6 +387,22 @@ impl Tables<'_> {
             gifts.extend(self.stacks(name, count)?);
         }
         Ok(gifts)
+    }
+
+    /// [`Quest::blue`], as the list has it.
+    fn blue(&self, column: &str) -> Result<BlueValues, String> {
+        let values = parts(column, '+').map(|value| {
+            let (name, number) = value.split_once(' ').unwrap_or((value, ""));
+            let amount = whole(number)?;
+            let degrees = self.options.degrees(name);
+            let row = degrees.iter().find(|row| u16::from(row.degree) == amount);
+            let option = row
+                .ok_or_else(|| format!("there is no blue value {value}"))?
+                .id;
+            Ok(BlueValue { option, amount })
+        });
+        let values = values.collect::<Result<Vec<_>, String>>()?;
+        BlueValues::of(&values).ok_or_else(|| "it gives too many blue values".to_owned())
     }
 
     /// The item with the code name `name`.
