@@ -690,6 +690,11 @@ hud:
   # top. The original draws each over its stall, whatever it covers; false gives
   # that back. A style key.
   # spread_stall_titles: true
+  # A right click on the world map puts a flag there, a right click on the flag
+  # takes it away. The minimap shows the way to it, /mark writes its place into
+  # the chat, and a click on such a place, (6433, 1102), puts your flag there.
+  # The original has no such thing; false gives that back. A style key.
+  # own_mark: true
   # A window that is let go within 8 pixels of the edge of the screen or of
   # another window goes onto it; hold Shift to leave it where it is. The original
   # has no such thing; false gives that back. A style key.

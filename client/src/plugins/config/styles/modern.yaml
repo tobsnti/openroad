@@ -45,6 +45,8 @@ hud:
   item_plus: true
   # the titles of the stalls do not cover each other
   spread_stall_titles: true
+  # a right click on the world map puts a flag there
+  own_mark: true
   # a window let go near an edge goes onto it
   window_snap: true
   # a click anywhere in a window brings it to the front

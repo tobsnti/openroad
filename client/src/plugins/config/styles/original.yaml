@@ -47,6 +47,8 @@ hud:
   item_plus: false
   # each title is over its stall, whatever it covers
   spread_stall_titles: false
+  # the maps have no flag of the player's own
+  own_mark: false
   # a window stays where it is let go
   window_snap: false
   # only its title bar brings a window to the front

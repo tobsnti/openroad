@@ -514,6 +514,19 @@ pub struct GameOptions {
     /// original too, saved at every click [F OpenVSRO, e404152d5].
     #[serde(default)]
     pub message_filter: MessageFilter,
+    /// The place each character has marked on the map, by its name (`hud::own_mark`).
+    #[serde(default)]
+    pub marks: BTreeMap<String, MapMark>,
+}
+
+/// A place on a map, in world units as `world_map::model::player_global_xz` has it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MapMark {
+    pub x: f32,
+    pub z: f32,
+    /// The region of the dungeon it is in, whose places count from its own middle.
+    #[serde(default)]
+    pub dungeon: Option<u16>,
 }
 
 /// The five boxes of the message filter in their order on the board: acquisition, combat,

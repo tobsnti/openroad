@@ -315,6 +315,14 @@ blurs the rest; F at the sky makes everything sharp again. The camera stays near
 Shift+F12 or Escape ends the mode, and so does a hit, a teleport or the death of the
 character. The server is told nothing of it.
 
+### A mark of your own on the map
+
+A right click on the world map puts a flag there, a right click on the flag takes it away. The
+minimap shows it too, or at its rim an arrow that points there, until you are nearer than 30.
+Each character has one mark, and `user_settings.yaml` keeps it. `/mark` writes its place into the
+chat input, or without a mark the place you stand on. Whoever clicks on a place in the chat,
+such as `(6433, 1102)`, gets their own mark there. `hud.own_mark: false` switches it all off.
+
 ### When the client crashes
 
 A crash leaves a report in `crash/`, next to `config.yaml` in the directory you

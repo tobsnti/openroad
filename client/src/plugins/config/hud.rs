@@ -173,6 +173,9 @@ pub struct HudSettings {
     /// The titles of the stalls that cover each other move apart, and farther ones are smaller
     /// (`hud::nameplates`). The original's lie over each other.
     pub spread_stall_titles: bool,
+    /// A right click on the world map puts a flag of the player's own on both maps, and a place
+    /// in the chat can be clicked (`hud::own_mark`). The original has no such thing.
+    pub own_mark: bool,
     /// A window that is let go within 8 pixels of the edge of the screen or of another
     /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
     /// stays where it is, which off gives back.
@@ -207,6 +210,7 @@ impl Default for HudSettings {
             buff_time: true,
             item_plus: true,
             spread_stall_titles: true,
+            own_mark: true,
             window_snap: true,
             raise_on_click: true,
             sharp_pictures: true,

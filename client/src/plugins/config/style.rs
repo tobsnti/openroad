@@ -195,6 +195,7 @@ mod tests {
             assert!(config.hud.buff_time, "{name}");
             assert!(config.hud.item_plus, "{name}");
             assert!(config.hud.spread_stall_titles, "{name}");
+            assert!(config.hud.own_mark, "{name}");
             assert!(config.hud.window_snap, "{name}");
             assert!(config.hud.raise_on_click, "{name}");
             assert!(config.hud.sharp_pictures, "{name}");
@@ -277,6 +278,7 @@ mod tests {
         assert!(!config.hud.buff_time);
         assert!(!config.hud.item_plus);
         assert!(!config.hud.spread_stall_titles);
+        assert!(!config.hud.own_mark);
         assert!(!config.hud.window_snap);
         assert!(!config.hud.raise_on_click);
         assert!(!config.hud.sharp_pictures);

@@ -39,6 +39,7 @@ use crate::assets::textdata::worldmap::{
 use crate::assets::FontAssets;
 use crate::plugins::cursor::TakesWheel;
 use crate::plugins::hud::game_window::{self, abs_node};
+use crate::plugins::hud::own_mark::plant;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_positions::PersistedWindow;
 use crate::plugins::hud::world_map::crests::spawn_crests;
@@ -145,6 +146,20 @@ impl WmCanvas {
             && (map.bottom_du()..=map.top_du()).contains(&gz);
         let at = map.project(gx, gz) / Vec2::new(map.logical_w, map.logical_h);
         Some((is_on_map, at))
+    }
+
+    /// The place that [`Self::share`] puts there. Each axis of a map has one scale, so two places
+    /// tell it.
+    pub fn place(&self, maps: &WorldMapTable, share: Vec2) -> Option<(f32, f32)> {
+        const FAR: f32 = 100_000.0;
+        let (_, zero) = self.share(maps, (0.0, 0.0))?;
+        let (_, far) = self.share(maps, (FAR, FAR))?;
+        Some(((share - zero) / (far - zero) * FAR).into())
+    }
+
+    /// The region of the dungeon whose map it is.
+    pub fn dungeon(&self) -> Option<u16> {
+        self.shows.1.map(|(region, _)| region)
     }
 }
 
@@ -385,6 +400,7 @@ pub fn sync_world_map_window(
             .observe(on_pan_start)
             .observe(on_pan)
             .observe(on_wheel)
+            .observe(plant)
             .with_children(|viewport| {
                 viewport
                     .spawn((canvas, canvas_node, Pickable::IGNORE))
@@ -435,6 +451,7 @@ pub fn sync_world_map_window(
                                                 ..default()
                                             },
                                         ))
+                                        .observe(plant)
                                         .with_children(|sign| {
                                             if marker.name.is_empty() {
                                                 return;
@@ -868,13 +885,17 @@ fn on_city_button(
     }
 }
 
-/// Drag-to-pan: remember the canvas offset, then move it with the pointer.
+/// Drag-to-pan: remember the canvas offset, then move it with the pointer. Not with the right
+/// button, which puts the mark of the player ([`plant`]).
 fn on_pan_start(
-    _: On<PointerDragStart>,
+    drag: On<PointerDragStart>,
     viewports: Query<Entity, With<WmViewport>>,
     canvases: Query<&Node, With<WmCanvas>>,
     mut commands: Commands,
 ) {
+    if drag.button == PointerButton::Secondary {
+        return;
+    }
     let (Ok(viewport), Ok(node)) = (viewports.single(), canvases.single()) else {
         return;
     };
@@ -893,6 +914,9 @@ fn on_pan(
     mut follow: ResMut<WorldMapFollow>,
     screen: UiScreen,
 ) {
+    if drag.button == PointerButton::Secondary {
+        return;
+    }
     let Ok(start) = starts.get(drag.entity) else {
         return;
     };
@@ -1114,6 +1138,26 @@ mod test {
                 assert_eq!(this.max.x, next.min.x, "{nth} at {zoom}");
             }
         }
+    }
+
+    /// A click on the map finds the place that is drawn there.
+    #[test]
+    fn a_place_of_the_map_is_where_it_is_drawn() {
+        let row = "#section\tWLocalmap\t\t\n\
+            1003\t1\tF\tf.ddj\t1024\t1024\t727\t1024\t727\t1024\t68\t64\t73\t57\t0\t192\t96\t48\tF\tSN_F\t0\txxx\t\n";
+        let maps = WorldMapTable::parse(row, "").unwrap();
+        let canvas = WmCanvas {
+            whole: Vec2::new(727.0, 1024.0),
+            zoom: 1.0,
+            shows: (1003, None),
+        };
+        let place = (70.3 * 1920.0, 60.8 * 1920.0);
+        let (_, share) = canvas.share(&maps, place).unwrap();
+        let (x, z) = canvas.place(&maps, share).unwrap();
+        assert!(
+            (x - place.0).abs() < 2.0 && (z - place.1).abs() < 2.0,
+            "{x} {z}"
+        );
     }
 
     /// Where the row with the name of a fortress is switched off, its land still has it.
