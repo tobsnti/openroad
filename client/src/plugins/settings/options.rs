@@ -514,6 +514,17 @@ pub struct GameOptions {
     /// original too, saved at every click [F OpenVSRO, e404152d5].
     #[serde(default)]
     pub message_filter: MessageFilter,
+    /// What each character has locked in its bag, by slot (`hud::inventory::locks`).
+    #[serde(default)]
+    pub item_locks: BTreeMap<String, BTreeMap<u8, LockedItem>>,
+}
+
+/// What an item is known by. It has no number of its own on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockedItem {
+    pub ref_id: u32,
+    pub plus: u8,
+    pub variance: u64,
 }
 
 /// The five boxes of the message filter in their order on the board: acquisition, combat,

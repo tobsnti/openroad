@@ -41,10 +41,12 @@ use crate::plugins::hud::modal_dialog::{
     modal_interior, modal_plate_node, modal_scrim_node, spawn_modal_frame,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
+use super::locks::{ItemLocks, IS_LOCKED};
 use super::model::InventoryState;
 
 /// The player released a carried item on nothing that would take it.
@@ -155,6 +157,8 @@ pub fn on_ground_drop_release(
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
     ghosts: Query<Entity, With<super::ui::DragGhost>>,
+    locks: ItemLocks,
+    mut log: ResMut<SystemMessageLog>,
     mut confirm: ResMut<DropConfirm>,
     mut commands: Commands,
 ) {
@@ -180,6 +184,11 @@ pub fn on_ground_drop_release(
         super::ui::end_carry(&mut state, &ghosts, &mut commands);
         return;
     };
+    if locks.holds(slot) {
+        super::ui::end_carry(&mut state, &ghosts, &mut commands);
+        log.tell(IS_LOCKED);
+        return;
+    }
     let name = item_data
         .get(&(item.ref_id as i32))
         .and_then(|row| row.name_key())
@@ -390,6 +399,8 @@ pub fn cancel_drop_confirm(
 mod test {
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
+    use crate::plugins::hud::player_mini_info::PlayerVitals;
+    use crate::plugins::settings::options::{GameOptions, LockedItem};
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
     use std::collections::HashMap;
 
@@ -421,6 +432,9 @@ mod test {
                 ..Default::default()
             })
             .init_resource::<DropConfirm>()
+            .init_resource::<SystemMessageLog>()
+            .init_resource::<GameOptions>()
+            .init_resource::<PlayerVitals>()
             .add_systems(Update, on_ground_drop_release);
         app.world_mut().spawn((
             Player,
@@ -487,6 +501,21 @@ mod test {
         // no itemdata row in this fixture, so the name falls back to the ref id
         // rather than rendering an empty line
         assert!(prompt.name.contains("42"), "{}", prompt.name);
+    }
+
+    #[test]
+    fn a_locked_item_is_not_asked_about() {
+        let mut app = app_with_carry(Some(13));
+        let sword = LockedItem {
+            ref_id: SWORD_REF,
+            plus: 0,
+            variance: 0,
+        };
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.item_locks = [(String::new(), [(13, sword)].into())].into();
+        release(&mut app);
+        assert!(app.world().resource::<DropConfirm>().prompt.is_none());
+        assert_eq!(app.world().resource::<InventoryState>().drag, None);
     }
 
     /// A ground release with nothing in hand is an ordinary click. It must not

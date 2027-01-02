@@ -177,6 +177,9 @@ pub struct HudSettings {
     /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
     /// stays where it is, which off gives back.
     pub window_snap: bool,
+    /// Ctrl and a right-click lock an item of the bag, which then cannot be sold, dropped,
+    /// taken apart or put into the stall (`hud::inventory::locks`). The original has no locks.
+    pub item_locks: bool,
     /// A left click anywhere in a window brings it to the front (`hud::window_order`). In
     /// the original only its title bar does, which off gives back.
     pub raise_on_click: bool,
@@ -208,6 +211,7 @@ impl Default for HudSettings {
             item_plus: true,
             spread_stall_titles: true,
             window_snap: true,
+            item_locks: true,
             raise_on_click: true,
             sharp_pictures: true,
             party: PartySettings::default(),
