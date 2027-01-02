@@ -36,6 +36,9 @@ flowchart LR
   a connection, or a function to run.
 - **Store.** One thread does the orders of the world, one after the other
   (`server/src/persist/mod.rs`). The world does not wait for it.
+- **Output.** One thread writes what the others report to standard error
+  (`server/src/output.rs`). They do not wait for it: it stands still while somebody marks text in
+  a Windows console.
 
 A connection to the gateway never gets into the world. Its requests are answered where they arrive
 (`server/src/gateway.rs`). Only a login asks the store for the account and the world for a ticket.
