@@ -177,6 +177,9 @@ pub struct HudSettings {
     /// A left click anywhere in a window brings it to the front (`hud::window_order`). In
     /// the original only its title bar does, which off gives back.
     pub raise_on_click: bool,
+    /// The box of the dead says what struck last, and how hard (`hud::death`). The original's
+    /// does not.
+    pub last_hit_told: bool,
     /// A picture of the interface that is drawn larger than it is keeps its edges
     /// (`plugins::sharp_pictures`). Off is the plain linear smoothing.
     pub sharp_pictures: bool,
@@ -212,6 +215,7 @@ impl Default for HudSettings {
             spread_stall_titles: true,
             window_snap: true,
             raise_on_click: true,
+            last_hit_told: true,
             sharp_pictures: true,
             low_life_edge: true,
             slot_shows_lack: true,
