@@ -193,7 +193,8 @@ it. A `config.yaml` copied from an older example sets several of these keys itse
 `low_vitals_caution_percent`): delete those lines, or the style cannot
 change them. The options window's Video tab has the same choice as the row
 "Style (openroad)"; it is saved in `user_settings.yaml` and wins over `config.yaml`.
-Both take effect at the next start.
+Both take effect at the next start. The Setting tab switches our helpers one by one and at
+once (list "Helpers"); one you have not touched there follows the style.
 
 Every preset also runs a sharpening pass over the 3D view. It gives back the
 drawing that edge smoothing and a reduced render resolution take away, so it is

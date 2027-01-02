@@ -746,6 +746,9 @@ mod test {
         edited
             .extras
             .insert(Extra::CautionPercent.key().to_string(), 30.0);
+        for helper in Extra::helpers() {
+            edited.extras.insert(helper.key().to_string(), 0.0);
+        }
         edited
             .extras
             .insert(Extra::RenderScale.key().to_string(), 1.5);
@@ -779,6 +782,9 @@ mod test {
                 tab != OptionsTab::Game,
                 "{tab:?}"
             );
+            for helper in Extra::helpers() {
+                assert_eq!(kept(helper), tab != OptionsTab::Game, "{tab:?}");
+            }
             assert_eq!(
                 kept(Extra::RenderScale),
                 tab != OptionsTab::Video,
