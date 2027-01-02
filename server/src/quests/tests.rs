@@ -10,6 +10,7 @@ use super::*;
 use crate::features::testing::row;
 use crate::nest::NEST_FILES;
 use crate::refdata::RefData;
+use crate::trigger::Deed;
 use crate::tsv;
 
 const WEASELS: &str = "QNO_CH_SOLDIER_EA1_1";
@@ -933,7 +934,16 @@ fn a_quest_is_what_its_texts_say() {
 fn the_users_quests_can_be_given() {
     let dir = PathBuf::from(std::env::var("OPENROAD_TEXTDATA_DIR").unwrap());
     let data = RefData::load(&dir).unwrap();
-    let placed = |model: &u32| data.nests.iter().any(|nest| nest.ref_id == *model);
+    // Some monsters are only in worlds of which there are copies.
+    let copied = data.worlds.values().flat_map(|world| &world.nests);
+    let nests: Vec<_> = data.nests.iter().chain(copied).collect();
+    let placed = |model: &u32| nests.iter().any(|nest| nest.ref_id == *model);
+    // Others come up when something happens in such a world.
+    let sent = |model: &u32| {
+        let triggers = data.triggers.values().flatten();
+        let mut deeds = triggers.flat_map(|trigger| &trigger.deeds);
+        deeds.any(|deed| matches!(deed, Deed::Send { ref_id, .. } if ref_id == model))
+    };
 
     let quests = data.quests();
     let champions = dir.join(NEST_FILES[0]).exists();
@@ -1000,10 +1010,9 @@ fn the_users_quests_can_be_given() {
                     continue;
                 }
             };
-            let comes = |monster: &u32| placed(monster) || called(monster);
+            let comes = |monster: &u32| placed(monster) || sent(monster) || called(monster);
             assert!(monsters.iter().any(comes), "{code} has no monsters");
-            let nests = data.nests.iter();
-            let mut nests = nests.filter(|nest| monsters.contains(&nest.ref_id));
+            let mut nests = nests.iter().filter(|nest| monsters.contains(&nest.ref_id));
             let special = nests.any(|nest| nest.champions.is_some_and(|(share, _)| share > 0));
             assert!(special || rarity == 0, "{code} has no champions");
             let row = goal.item().and_then(|item| data.item(item));
