@@ -215,6 +215,10 @@ impl TakenKeys<'_> {
         self.keys.any_pressed(key.keys().iter().copied())
     }
 
+    pub fn went_down(&self, code: KeyCode) -> bool {
+        self.keys.just_pressed(code)
+    }
+
     pub fn released(&self, code: KeyCode) -> bool {
         self.keys.just_released(code)
     }

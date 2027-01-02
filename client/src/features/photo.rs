@@ -12,7 +12,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseMotion, MouseScrollPixelsPerLine, MouseWheel};
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{FocusCause, InputFocus};
+use bevy::math::{Affine3A, FloatOrd};
+use bevy::picking::mesh_picking::ray_cast::ray_aabb_intersection_3d;
+use bevy::post_process::dof::DepthOfField;
 use bevy::prelude::*;
+use bevy::shape::Aabb3d;
 use bevy::ui::UiTargetCamera;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use sro_ui::fade::FadeOut;
@@ -24,11 +28,14 @@ use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::core::hands::HandsAppExt;
 use crate::core::keys::{FixedKey, FixedKeys, TakenKeys};
 use crate::plugins::camera::arrival::Arrived;
+use crate::plugins::camera::obstacle::Obstacles;
 use crate::plugins::camera::told::CameraTold;
 use crate::plugins::camera::{CameraRig, PlayerCamera, CAMERA_ORBIT_SENSITIVITY};
 use crate::plugins::combat::DamagePopup;
+use crate::plugins::config::graphics::RenderMode;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::RiderOf;
+use crate::plugins::cursor::interactions::entity_select::HitProxyVolume;
 use crate::plugins::hud::death::PlayerDeath;
 use crate::plugins::hud::hide_all::{Away, Stays};
 use crate::plugins::hud::layer;
@@ -62,6 +69,21 @@ const HINT_FADES: f32 = 0.5;
 const HINT: &str = "Mouse: turn    W A S D: fly    E / Q: up / down    Shift: faster    \
                     Wheel: field of view    Print Screen: picture    Esc: back";
 
+/// What the hint says besides where the lens can focus.
+const FOCUS_HINT: &str = "    F: focus on the middle";
+
+/// The lens, in units of the world, of which a character is about 20 high. A large sensor with
+/// the aperture open: with the usual field of view a far background is clearly soft behind a
+/// character 40 units away.
+const SENSOR: f32 = 0.5;
+const APERTURE: f32 = 1.0;
+/// The sky is no further away than this for the lens.
+const FARTHEST: f32 = 10_000.0;
+/// How far away something can be to focus on.
+const FOCUS_REACH: f32 = 2_000.0;
+/// The box of the own character, which has no volume to click.
+const OWN_SIZE: Vec3 = Vec3::new(8.0, 20.0, 8.0);
+
 pub struct PhotoPlugin;
 
 impl Plugin for PhotoPlugin {
@@ -73,7 +95,7 @@ impl Plugin for PhotoPlugin {
             .add_systems(
                 Update,
                 (
-                    (fly, keep_the_input)
+                    (fly, focus, keep_the_input)
                         .chain()
                         .before(FocusSystems::Confirm)
                         .before(FocusSystems::Close)
@@ -150,6 +172,8 @@ struct Photo {
     /// From where it set out and where it goes back to.
     home: View,
     seconds: f32,
+    /// What is sharp, from the feet of the character. Everything is without it.
+    sharp: Option<Vec3>,
     /// For how many seconds it has been on the way back.
     leaving: Option<f32>,
 }
@@ -189,7 +213,7 @@ fn begin(
     cameras: Query<(&Transform, &Projection), With<PlayerCamera>>,
     ui_cameras: Query<Entity, With<Camera2d>>,
     death: Res<PlayerDeath>,
-    fonts: Res<FontAssets>,
+    (fonts, config): (Res<FontAssets>, Res<ClientConfig>),
     mut away: ResMut<Away>,
     mut commands: Commands,
 ) {
@@ -208,6 +232,7 @@ fn begin(
         now: home,
         home,
         seconds: 0.0,
+        sharp: None,
         leaving: None,
     });
     away.photo = true;
@@ -233,10 +258,14 @@ fn begin(
     if let Some(camera) = ui_cameras.iter().next() {
         cover.insert(UiTargetCamera(camera));
     }
+    let mut hint = HINT.to_owned();
+    if can_focus(&config) {
+        hint.push_str(FOCUS_HINT);
+    }
     cover.with_child((
         Hint,
         Stays,
-        Text::new(HINT),
+        Text::new(hint),
         TextFont {
             font: fonts.nine.clone().into(),
             font_size: FontSize::Px(14.0),
@@ -383,6 +412,82 @@ fn set_fov(cameras: &mut Query<&mut Projection, With<PlayerCamera>>, fov: f32) {
     }
 }
 
+/// Not in the look of the original.
+fn can_focus(config: &ClientConfig) -> bool {
+    config.graphics.render_mode != RenderMode::Vanilla
+}
+
+/// What the middle of the picture can show.
+#[derive(SystemParam)]
+struct Sights<'w, 's> {
+    map: Obstacles<'w, 's>,
+    figures: Query<'w, 's, &'static GlobalTransform, With<HitProxyVolume>>,
+}
+
+impl Sights<'_, '_> {
+    /// How far away is what `ray` meets first. Of a figure it is the middle, so that all of it
+    /// is sharp.
+    fn distance(&self, ray: Ray3d, feet: Vec3) -> Option<f32> {
+        let middle = feet + Vec3::Y * OWN_SIZE.y / 2.0;
+        let own = Affine3A::from_scale_rotation_translation(OWN_SIZE, Quat::IDENTITY, middle);
+        let others = self.figures.iter().map(|figure| figure.affine());
+        let figures = others
+            .chain([own])
+            .filter_map(|figure| through(ray, figure));
+        let map = self.map.nearest(ray, FOCUS_REACH).map(|hit| (hit, hit));
+        let nearest = figures.chain(map).min_by_key(|(hit, _)| FloatOrd(*hit));
+        nearest.map(|(_, middle)| middle)
+    }
+}
+
+/// Where along `ray` the box of a figure begins, and where its middle is. `figure` makes it from
+/// a box one unit wide.
+fn through(ray: Ray3d, figure: Affine3A) -> Option<(f32, f32)> {
+    let unit = Aabb3d::new(Vec3::ZERO, Vec3::splat(0.5));
+    let hit = ray_aabb_intersection_3d(ray, &unit, &figure)?;
+    let middle = (Vec3::from(figure.translation) - ray.origin).dot(*ray.direction);
+    Some((hit, middle))
+}
+
+/// F makes sharp what is in the middle, and it stays so while the camera flies on. Where there is
+/// nothing, as in the sky, everything is sharp again.
+fn focus(
+    keys: TakenKeys,
+    config: Res<ClientConfig>,
+    feet: Feet,
+    sights: Sights,
+    cameras: Query<(Entity, Has<DepthOfField>), With<PlayerCamera>>,
+    mut photo: ResMut<Photo>,
+    mut commands: Commands,
+) {
+    let (Some((_, feet)), Ok((camera, has_lens))) = (feet.find(), cameras.single()) else {
+        return;
+    };
+    let eye = photo.now.eye;
+    let Ok(ahead) = Dir3::new(-photo.now.rig.outward()) else {
+        return;
+    };
+    if keys.went_down(KeyCode::KeyF) && can_focus(&config) {
+        let distance = sights.distance(Ray3d::new(feet + eye, ahead), feet);
+        photo.sharp = distance.map(|distance| eye + ahead * distance);
+    }
+    match photo.sharp.filter(|_| photo.leaving.is_none()) {
+        Some(sharp) => {
+            commands.entity(camera).insert(DepthOfField {
+                focal_distance: (sharp - eye).dot(*ahead).max(1.0),
+                sensor_height: SENSOR,
+                aperture_f_stops: APERTURE,
+                max_depth: FARTHEST,
+                ..default()
+            });
+        }
+        None if has_lens => {
+            commands.entity(camera).remove::<DepthOfField>();
+        }
+        None => {}
+    }
+}
+
 /// The keyboard and the mouse belong to the mode, and the line with the keys goes after a while
 /// or for a picture.
 fn keep_the_input(
@@ -429,6 +534,7 @@ fn put_back(
     _: On<Over>,
     photo: Option<Res<Photo>>,
     covers: Query<Entity, With<Cover>>,
+    lenses: Query<Entity, (With<PlayerCamera>, With<DepthOfField>)>,
     mut cameras: Query<&mut Projection, With<PlayerCamera>>,
     mut windows: Query<&mut CursorOptions, With<PrimaryWindow>>,
     mut focus: ResMut<InputFocus>,
@@ -439,6 +545,9 @@ fn put_back(
         return;
     };
     set_fov(&mut cameras, photo.home.fov);
+    for camera in &lenses {
+        commands.entity(camera).remove::<DepthOfField>();
+    }
     for mut cursor in &mut windows {
         hold_cursor(&mut cursor, false);
     }
@@ -567,6 +676,36 @@ mod tests {
         assert!(!is_on(&app));
         toggle(&mut app);
         assert!(!is_on(&app));
+    }
+
+    /// How far away the lens is focused after F, with the character in the middle.
+    fn focused(app: &mut App, mode: RenderMode) -> Option<f32> {
+        app.world_mut()
+            .resource_mut::<ClientConfig>()
+            .graphics
+            .render_mode = mode;
+        toggle(app);
+        key(app, KeyCode::KeyF, ButtonState::Pressed);
+        key(app, KeyCode::KeyF, ButtonState::Released);
+        let world = app.world_mut();
+        let mut lenses = world.query::<&DepthOfField>();
+        lenses.single(world).ok().map(|lens| lens.focal_distance)
+    }
+
+    #[test]
+    fn f_focuses_on_the_middle_until_the_mode_ends() {
+        let mut app = app();
+        let distance = focused(&mut app, RenderMode::Hybrid).expect("the lens is focused");
+        assert!((39.0..43.0).contains(&distance), "{distance}");
+        app.world_mut().trigger(Over);
+        app.update();
+        let world = app.world_mut();
+        assert!(world.query::<&DepthOfField>().single(world).is_err());
+    }
+
+    #[test]
+    fn the_look_of_the_original_has_no_lens() {
+        assert_eq!(focused(&mut app(), RenderMode::Vanilla), None);
     }
 
     #[test]
