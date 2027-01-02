@@ -9,7 +9,7 @@
 #   between them as it does there, and a `+` between those that count for the same line. Where a
 #   quest tells ordinary ones, champions and giants apart, they are followed by `=normal`,
 #   `=champion` or `=giant`. After a `>` stands what they drop for the line, where the quest has
-#   no item of its own for it.
+#   no item of its own for it. A `-` before the `>` is for what no monster drops.
 # texts: the numbers of what is said, or the keys, where they are not in the usual order: the offer,
 #   the offer to one who has done the quest, that it is taken, denied and not done yet, that the bag
 #   is full, that the quest is paid, what the player reads when it is done and when it is taken, and
@@ -642,3 +642,8 @@ QNO_FW_RS2_007	-	MOB_GOD_GHOST_COMMANDER_B1+MOB_GOD_GHOST_COMMANDER_B2+MOB_GOD_G
 QNO_FW_RS2_008	-	MOB_GOD_GHOST_COMMANDER_B1+MOB_GOD_GHOST_COMMANDER_B2+MOB_GOD_GHOST_COMMANDER_B3+MOB_GOD_GHOST_COMMANDER_B4	-
 QNO_FW_RS2_009	-	MOB_GOD_GHOST_SPECTER_B1+MOB_GOD_GHOST_SPECTER_B2+MOB_GOD_GHOST_SPECTER_B3+MOB_GOD_GHOST_SPECTER_B4	-
 QNO_FW_RS2_010	-	MOB_GOD_GHOST_WRECK_B1+MOB_GOD_GHOST_WRECK_B2+MOB_GOD_GHOST_WRECK_B3+MOB_GOD_GHOST_WRECK_B4	-
+QNO_CH_LOTTERY_1	->NPC_CH_LOTTERY	-	1>2>3>4>5,1>2>3>4>5,6,7,0,0,0,0,0,0
+QNO_CH_POTION_5	-	MOB_WC_HYEONGCHEON/MOB_OA_ONG/MOB_OA_REDSCORPION_CLON	1>2>3,1>2>3,4,5,6,7,8,11,0,0
+QNO_CH_EUROPE_3	-	MOB_WC_EARTHKING_CLON/MOB_OA_DESERTTRUNKZ/MOB_OA_REDSCORPION	1,1,2,3,4,5,6,9,0,0
+QNO_CH_LOTTERY_2	-	->ITEM_QNO_CH_BIGMAN_1_01	1,1,2,3,4,5,6,0,0,0
+QNO_CH_BIGMAN_1	-	->ITEM_QNO_CH_BIGMAN_1_01	1,1,0,0,0,35,0,0,0,0

@@ -10,6 +10,7 @@
 //! and what is not has its mark.
 
 mod abandon;
+mod bet;
 mod catch;
 mod foe;
 mod gather;
@@ -38,6 +39,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     abandon::register(r);
+    bet::register(r);
     catch::register(r);
     gather::register(r);
     hearts::register(r);

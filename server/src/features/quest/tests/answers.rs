@@ -71,7 +71,8 @@ fn an_answer_closes_the_quest_itself_for_another() {
     assert!(merchant_asks(&mut world, s));
 }
 
-/// The merchant asks who did the hunt three times, or that or the one for the wolves, or both.
+/// The merchant asks who did the hunt three times, or that or the one for the wolves, or both, or
+/// who did not do it yet.
 #[test]
 fn a_quest_waits_until_others_are_done() {
     for (after, times, asks) in [
@@ -80,6 +81,8 @@ fn a_quest_waits_until_others_are_done() {
         ("QNO_EU_CONS_5/QNO_CH_SOLDIER_EA1_1", 0, false),
         ("QNO_EU_CONS_5/QNO_CH_SOLDIER_EA1_1", 1, true),
         ("QNO_EU_CONS_5+QNO_CH_SOLDIER_EA1_1", 1, false),
+        ("<QNO_CH_SOLDIER_EA1_1", 0, true),
+        ("<QNO_CH_SOLDIER_EA1_1", 1, false),
     ] {
         let texts = "1,1,3,6,7,0,8,9,0,0";
         let refdata = given_answers(texts, "", after);

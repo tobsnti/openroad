@@ -132,6 +132,12 @@ fn gift(item: &str, count: u32) -> String {
     format!("5\t{WEASELS}\t0\t{item}\txxx\txxx\t0\t{count}\t0\txxx\t0\txxx\t\n")
 }
 
+/// The same for who brings the molars.
+fn gift_of_tigers(item: &str, count: u32) -> String {
+    let (weasels, tigers) = (format!("5\t{WEASELS}\t"), format!("48\t{TIGERS}\t"));
+    gift(item, count).replace(&weasels, &tigers)
+}
+
 /// The quests that are given where the hero chooses one of two items for the hunt for
 /// weasels.
 pub(crate) fn given_a_choice() -> RefData {
@@ -587,23 +593,55 @@ pub(crate) fn given_answers(texts: &str, answers: &str, after: &str) -> RefData 
 /// counts if `paid` is x.
 pub(crate) fn given_refill(paid: &str) -> RefData {
     let nets = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3";
-    with_refill(&format!("{nets}\t{paid}\t9\t10\t11\t12")).unwrap()
+    with_refill('~', &format!("{nets}\t{paid}\t9\t10\t11\t12")).unwrap()
 }
 
-fn with_refill(refill: &str) -> Result<RefData, String> {
+/// The same where he does both until the hunt for weasels is done, and hands over more to who has
+/// some nets left, too.
+pub(crate) fn given_refill_until() -> RefData {
+    let nets = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3";
+    with_refill('<', &format!("{nets}\t-\t-\t10\t11\t12")).unwrap()
+}
+
+/// He does so as long as the hunt for weasels is as the sign `during` has it.
+fn with_refill(during: char, refill: &str) -> Result<RefData, String> {
     let mut tables = tables();
-    let nets = gift("ITEM_QNO_CH_SOLDIER_EA1_1_01", 3);
-    let weasels = format!("5\t{WEASELS}\t");
-    tables[3] += &nets.replace(&weasels, &format!("48\t{TIGERS}\t"));
+    tables[3] += &gift_of_tigers("ITEM_QNO_CH_SOLDIER_EA1_1_01", 3);
     tables[5] += &talk(TIGERS, 8..=12);
     let texts = format!("{TIGERS}\t-\t-\t2,2,3,4,5,8,6,7,0,0");
     let quests = THREE.replace(&format!("{TIGERS}\t-\t-\t-"), &texts);
-    let takers = format!("{TIGERS}\t3\t-\t-\t~{WEASELS}\n");
+    let takers = format!("{TIGERS}\t3\t-\t-\t{during}{WEASELS}\n");
     let refills = format!("{TIGERS}\t{refill}\n");
     let lists = Lists {
         quests: &quests,
         takers: &takers,
         refills: &refills,
+        ..Lists::default()
+    };
+    listed(lists, tables)
+}
+
+/// The three where the merchant drinks with who hunts weasels. He can take 50, and the first drink
+/// is worth 20 to him and the other 30. Then he trades his ring for a seal or for 1000 gold.
+pub(crate) fn given_game() -> RefData {
+    with_game(GAME).unwrap()
+}
+
+const GAME: &str =
+    "ITEM_QNO_CH_SOLDIER_EA1_1_01=20=4=5/ITEM_QNO_CH_SOLDIER_EA1_1_02=30=6=7\t50 50 10\t\
+     8,9,10,11,12,13,14,15\tITEM_QNO_EU_SPECIAL_1_02 16,17,18/1000 19,20,21,22";
+
+fn with_game(bet: &str) -> Result<RefData, String> {
+    let ring = "ITEM_QNO_EU_SPECIAL_1_01";
+    let drinks = "ITEM_QNO_CH_SOLDIER_EA1_1_01/ITEM_QNO_CH_SOLDIER_EA1_1_02";
+    let mut tables = tables();
+    tables[3] += &gift_of_tigers(ring, 1);
+    tables[5] += &talk(TIGERS, 8..=22);
+    let texts = format!("{TIGERS}\t-\t->{ring}\t2,2,0,0,0,3,0,0,0,0");
+    let lists = Lists {
+        quests: &THREE.replace(&format!("{TIGERS}\t-\t-\t-"), &texts),
+        takers: &format!("{TIGERS}\t3\t-\t-\t~{WEASELS}+{drinks}\n"),
+        bets: &format!("{TIGERS}\t{bet}\n"),
         ..Lists::default()
     };
     listed(lists, tables)
@@ -841,7 +879,10 @@ fn the_three() -> [Quest; 3] {
             after: Vec::new(),
             instead: BTreeSet::new(),
             during: None,
+            until: BTreeSet::new(),
+            holds: vec![],
             refill: None,
+            bet: None,
             limit: None,
             places: None,
             npc: 2033,
@@ -871,7 +912,10 @@ fn the_three() -> [Quest; 3] {
             after: Vec::new(),
             instead: BTreeSet::new(),
             during: None,
+            until: BTreeSet::new(),
+            holds: vec![],
             refill: None,
+            bet: None,
             limit: None,
             places: None,
             npc: 2010,
@@ -901,7 +945,10 @@ fn the_three() -> [Quest; 3] {
             after: Vec::new(),
             instead: BTreeSet::new(),
             during: None,
+            until: BTreeSet::new(),
+            holds: vec![],
             refill: None,
+            bet: None,
             limit: None,
             places: None,
             npc: 7500,
@@ -1242,6 +1289,9 @@ fn the_list_says_what_comes_before_a_quest() {
         "QNO_NOBODY",
         "!QNO_NOBODY",
         "~QNO_NOBODY",
+        "<QNO_NOBODY",
+        "ITEM_NONE",
+        "ITEM_ETC_HP_POTION_01/ITEM_NONE",
         "QNO_CH_SPECIAL_1=often",
     ] {
         assert!(read(wrong).is_err(), "{wrong}");
@@ -1273,7 +1323,74 @@ fn the_lists_say_what_there_is_more_of_for_another_quest() {
         "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t13\t10\t11\t12",
         "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t9\t10\t-\t12",
     ] {
-        assert!(with_refill(wrong).is_err(), "{wrong}");
+        assert!(with_refill('~', wrong).is_err(), "{wrong}");
+    }
+    let data = given_refill_until();
+    let tigers = &data.quests()[1];
+    assert_eq!(tigers.during, None);
+    assert_eq!(tigers.until, BTreeSet::from([5]));
+    assert!(tigers.refill.as_ref().unwrap().left.is_empty());
+}
+
+/// What an NPC is treated to and how much of it it can take, what is said, and what it wants in the
+/// end. The quest is for who has a drink, and no monster drops what it gives.
+#[test]
+fn the_list_says_what_a_game_is() {
+    let key = |number: u8| format!("SN_TALK_{TIGERS}_{number:02}");
+    let drink = |item, worth, offered| Drink {
+        item,
+        worth,
+        offered: key(offered),
+        said: key(offered + 1),
+    };
+    let price = |wants, says, poor: Option<u8>| Price {
+        wants,
+        says: key(says),
+        pays: key(says + 1),
+        refuses: key(says + 2),
+        poor: poor.map(key),
+    };
+    let game = Bet {
+        drinks: vec![drink(3950, 20, 4), drink(3951, 30, 6)],
+        limit: [50, 50, 10],
+        first: key(8),
+        enough: key(9),
+        much: key(10),
+        asks: key(11),
+        early: key(12),
+        won: key(13),
+        told: key(14),
+        lost: key(15),
+        prices: vec![
+            price(Wants::Item(3953), 16, None),
+            price(Wants::Gold(1000), 19, Some(22)),
+        ],
+    };
+    let data = given_game();
+    let tigers = &data.quests()[1];
+    assert_eq!(tigers.bet, Some(game));
+    assert_eq!(tigers.holds, [[3950, 3951]]);
+    let ring = pieces("SN_CON_QNO_CH_SPECIAL_1", &[], 7, 3952);
+    assert_eq!(
+        (&tigers.goals, &tigers.items),
+        (&vec![ring], &vec![(3952, 1)])
+    );
+    for (right, wrong) in [
+        ("SOLDIER_EA1_1_02=", "NOBODY="),
+        ("=20=", "=much="),
+        ("=20=4", "=20"),
+        ("=7", "=23"),
+        ("50 50 10", "60 50 10"),
+        ("50 50 10", "50 60 0"),
+        ("50 50 10", "50 60"),
+        (",15", ""),
+        ("SPECIAL_1_02 ", "NOBODY "),
+        (" 16,17,18", " 16,17"),
+        ("1000 ", "- "),
+    ] {
+        let bet = GAME.replacen(right, wrong, 1);
+        assert_ne!(bet, GAME, "{right}");
+        assert!(with_game(&bet).is_err(), "{bet}");
     }
 }
 

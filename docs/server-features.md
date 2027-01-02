@@ -958,6 +958,15 @@ what the character says, what the NPC says to that, and which quest it closes to
 that is the one offered, the answer is a no. With any other it is a yes, and of two ways that a
 chain can go the character has chosen one. A quest that is closed counts as given up.
 
+Some quests are there only for another: as long as that one runs, or until it is done, or for who has
+a certain item (`~`, `<` and an item in `after`). An NPC can hand over once more what it paid for such
+a quest, once a day of the world (`refill.rs`, `server/data/quest_refills.tsv`).
+
+One quest is a game in the talk with its NPC (`bet.rs`, `server/data/quest_bets.tsv`). The character
+treats it to drinks, and each time it can take another amount. When it has had just that much, it
+trades what it guards, for an item or for gold. With a drink too many or a question too early the game
+is lost, and with it what the NPC drank. A game lasts as long as the talk.
+
 For some quests a character has only so many minutes (`hours.rs`, `server/data/quest_times.tsv`).
 They pass while it is in the world, and its client is told every ten how many are left (0x30D5).
 Then the quest goes like one that the character gave up, and the player reads why. With one quest
