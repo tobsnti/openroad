@@ -71,6 +71,19 @@ fn an_answer_closes_the_quest_itself_for_another() {
     assert!(merchant_asks(&mut world, s));
 }
 
+/// The soldier answers that, and the quest is taken already.
+#[test]
+fn who_took_a_quest_can_ask_something() {
+    let refdata = given_answers("1,1,3>6>7,2,4,0,8,9,0,0", "", "-");
+    let (mut world, s, _) = hero_among(with_givers(refdata), 5);
+    let [thanks, asks] = ["03", "06"].map(|n| format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{n}"));
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    let taken = choose(&mut world, s, 0);
+    assert_eq!(taken.last(), Some(&menu(&thanks, &[&asks])));
+    assert_eq!(choose(&mut world, s, 0), [last_word("07")]);
+}
+
 /// The merchant asks who did the hunt three times, or that or the one for the wolves, or both, or
 /// who did not do it yet.
 #[test]

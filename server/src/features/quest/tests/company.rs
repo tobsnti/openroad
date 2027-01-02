@@ -12,7 +12,7 @@ use super::trial::go;
 use super::*;
 use crate::features::testing::{arrive, found_party, send, teleport};
 use crate::layer::Layer;
-use crate::quests::tests::{given_company, given_foes, given_signs};
+use crate::quests::tests::{given_company, given_foes, given_generals, given_signs};
 
 const WOLF: u32 = 5854;
 const TIGER: u32 = 1947;
@@ -57,8 +57,15 @@ fn inside() -> (World, [(SessionId, u32); 2]) {
 
 /// The soldier sent Hero in, and Kiro said that he comes along. They have just arrived.
 fn sent_in() -> (World, [(SessionId, u32); 2]) {
-    let (mut world, mut cast) = company_for(given_foes());
-    go(&mut world, cast[0].0);
+    sent_among(given_foes())
+}
+
+/// The same with the quest of `quests`.
+fn sent_among(quests: RefData) -> (World, [(SessionId, u32); 2]) {
+    let (mut world, mut cast) = company_for(quests);
+    talk(&mut world, cast[0].0);
+    choose(&mut world, cast[0].0, 0);
+    choose(&mut world, cast[0].0, 0);
     follow(&mut world, &mut cast);
     (world, cast)
 }
@@ -157,13 +164,14 @@ fn the_leader_goes_at_once_and_the_others_are_asked() {
     assert_eq!(layer(&world, his), copy());
 }
 
+/// The letter works where the soldier stands and at another place.
 #[test]
 fn who_cannot_go_in_reads_why() {
     let (mut world, [(hers, _), (his, _)]) = company();
     assert_eq!(uses(&mut world, his), refused(notice("10")));
     teleport(&mut world, hers, 1000.0, 1419.0);
     assert_eq!(uses(&mut world, hers), refused(notice("08")));
-    teleport(&mut world, hers, 350.0, 1419.0);
+    teleport(&mut world, hers, 600.0, 1419.0);
     send(&mut world, his, PartyLeave);
     assert_eq!(uses(&mut world, hers), refused(notice("09")));
 }
@@ -244,6 +252,16 @@ fn the_soldier_sends_the_party_of_its_leader() {
     assert_eq!(choose(&mut world, his, 0), [last_word("09")]);
 }
 
+#[test]
+fn the_leader_can_stay_where_it_is() {
+    let (mut world, [(hers, _), _]) = company_for(given_generals());
+    let [asks, goes] = ["04", "08"].map(|n| format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{n}"));
+    talk(&mut world, hers);
+    let asked = menu(&asks, &[&goes, "SN_TALK_COMMON_DENY"]);
+    assert_eq!(choose(&mut world, hers, 0), [asked]);
+    assert_eq!(choose(&mut world, hers, 1), [last_word("21")]);
+}
+
 /// The tiger comes when the wolf is dead, the weasel a minute after the death of the tiger and in
 /// another world. Who is dead then goes home. The letter is gone only in the end.
 #[test]
@@ -303,6 +321,22 @@ fn the_time_goes_on_with_the_next_foe() {
     assert_eq!(reads(&mut world, his, 4), [says(tiger, "17")]);
     steps(&mut world, 12 * STEPS_PER_SECOND);
     assert_eq!(layer(&world, his), Layer::SHARED);
+}
+
+/// The weasel has what the wolf and the tiger left of the minute.
+#[test]
+fn one_time_can_be_for_all_foes() {
+    let (mut world, cast) = sent_among(given_generals());
+    let his = cast[1].0;
+    for (seconds, foe) in [(39, WOLF), (10, TIGER)] {
+        steps(&mut world, seconds * STEPS_PER_SECOND);
+        kills(&mut world, cast[0].1, foe);
+    }
+    frames(&mut world, his);
+    let read = reads(&mut world, his, 18);
+    let weasel = the(&world, WEASEL);
+    assert_eq!(read, [says(weasel, "12"), notice("13")]);
+    assert_eq!(reads(&mut world, his, 4), [says(weasel, "19")]);
 }
 
 /// A horn calls the wolf. Kiro kills it, both have its sign, and from then on the horn is for the
