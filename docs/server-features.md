@@ -427,6 +427,12 @@ That guild also opens the cave of the fortress at the manager, twice a day (`sie
 copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of the guild or of its
 union goes in pays gold and points of the own guild once for each time that the cave is open.
 
+The manager sells blessings to the same characters (`siege/blessing.rs`): a buff for 30 or 60
+minutes, for gold and points of the own guild. Nobody has two. Such a buff lasts like that of a
+scroll, through a teleport and a logout. Whoever has one to put on a character asks
+`World::may_put_buff` and then `World::put_buff`. The module that has the buffs answers with
+`r.lasting_buffs(has, may, put)` (`server/src/features/buff/scroll.rs`).
+
 It posts guards in the fortress too, outside of a war (`siege/guards.rs`). Each is a monster with a
 `guard`. It stays over a restart, and in the war it goes for whoever may strike it. What a guild
 puts there in the war goes again after a while (`siege/flags.rs`): the monster of a tablet, and a
@@ -462,7 +468,8 @@ fortress.
 
 ## What the operator can do
 
-The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
+The operator of the server writes a line to the admin socket (`BENCH_ADMIN`), or into the console
+if that is `-`, as it has to be on Windows:
 
 ```text
 notice <text>
@@ -958,6 +965,15 @@ what the character says, what the NPC says to that, and which quest it closes to
 that is the one offered, the answer is a no. With any other it is a yes, and of two ways that a
 chain can go the character has chosen one. A quest that is closed counts as given up.
 
+Some quests are there only for another: as long as that one runs, or until it is done, or for who has
+a certain item (`~`, `<` and an item in `after`). An NPC can hand over once more what it paid for such
+a quest, once a day of the world (`refill.rs`, `server/data/quest_refills.tsv`).
+
+One quest is a game in the talk with its NPC (`bet.rs`, `server/data/quest_bets.tsv`). The character
+treats it to drinks, and each time it can take another amount. When it has had just that much, it
+trades what it guards, for an item or for gold. With a drink too many or a question too early the game
+is lost, and with it what the NPC drank. A game lasts as long as the talk.
+
 For some quests a character has only so many minutes (`hours.rs`, `server/data/quest_times.tsv`).
 They pass while it is in the world, and its client is told every ten how many are left (0x30D5).
 Then the quest goes like one that the character gave up, and the player reads why. With one quest
@@ -1147,6 +1163,13 @@ Who may go in is in the world's data too (`entry` and `lock` in `server/src/game
 `lock` waits for so long before it may go into another copy of the worlds of that group. Its
 client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
 restart of the server nobody can go back into its old one.
+
+Some worlds take nobody without a party, as the tombs of the Pharaohs do (`in_party` in `entry`).
+Nobody is called there. Whoever leads the party goes through the gate first, which opens a copy,
+and the others follow on their own. `server/src/features/travel/party_worlds.rs` finds the copy for
+each of them, counts how often a character went in on that day, and sends home whoever is in no
+party any more. A gate that leads to a teleport point in such a world needs nothing else. Each copy
+has its own gate buildings and nests, and the same nests sleep in the world that all share.
 
 Two NPCs are for those in a copy. One shows the way out, back to where the character came in from
 (`server/src/features/travel/exit.rs`). At the other the leader of a party calls its members in,

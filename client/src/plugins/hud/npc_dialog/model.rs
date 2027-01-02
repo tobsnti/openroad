@@ -88,6 +88,8 @@ pub enum DialogPage {
     Staff(u8),
     /// The cave of the fortress, to open it and to go in.
     Cave(CaveState),
+    /// The blessings that the fortress sells.
+    Blessings,
     /// The rules of a round of the Battle Arena, and to register for it.
     Arena(ArenaRound),
 }

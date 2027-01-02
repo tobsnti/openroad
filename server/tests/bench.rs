@@ -1,5 +1,8 @@
 //! The binary as the test bench starts it: environment in, events and admin
 //! answers out, a client walking from the gateway into the game in between.
+//! The answers come from the admin socket, so on Unix alone.
+
+#![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::SocketAddr;
@@ -75,6 +78,8 @@ fn start_with(name: &str, fixture: &Path, textdata: Option<&Path>, env: &[(&str,
         .env("BENCH_AGENT", "127.0.0.1:0")
         .env_remove("DATABASE_URL")
         .envs(env.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("the binary starts");
@@ -274,6 +279,25 @@ fn the_bench_sees_a_character_enter_and_its_rejected_frames() {
     assert_eq!(admin(&server.admin, &kill), json!({"ok": true}));
     while client.recv().0 != 0x3011 {}
     assert_eq!(admin(&server.admin, &kill)["ok"], false);
+    let _ = std::fs::remove_file(fixture);
+}
+
+/// With `-` the commands go over the console. Players still get in when no more can come.
+#[test]
+fn the_console_takes_commands_as_the_socket_does() {
+    let fixture = fixture_file("console", &bench_fixture());
+    let mut server = start_with("console", &fixture, None, &[("BENCH_ADMIN", "-")]);
+    let ready = event(&server.events, "ready");
+    let mut console = server.child.stdin.take().unwrap();
+    writeln!(console, "mobs").unwrap();
+    let mut line = String::new();
+    let mut answers = BufReader::new(server.child.stdout.take().unwrap());
+    answers.read_line(&mut line).unwrap();
+    let answer: Value = serde_json::from_str(&line).expect("one JSON line");
+    assert_eq!(answer["mobs"][0]["ref"], 1933);
+
+    drop(console);
+    token(address(&ready, "gateway"), "test", "test");
     let _ = std::fs::remove_file(fixture);
 }
 

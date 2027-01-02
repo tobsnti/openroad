@@ -70,6 +70,8 @@ pub(crate) struct GameWorld {
 /// Who may come into a world.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Entry {
+    /// Only in a party. Who is in none any more goes home.
+    pub(crate) in_party: bool,
     pub(crate) least_level: u8,
     pub(crate) most_level: Option<u8>,
     /// Not in the suit of a job, on a mount, with a transport out, or in a cape.
@@ -77,6 +79,10 @@ pub(crate) struct Entry {
     pub(crate) no_mount: bool,
     pub(crate) no_transport: bool,
     pub(crate) no_cape: bool,
+    /// Not while the copy of another world that it went into is open.
+    pub(crate) no_other_copy: bool,
+    /// How many times a day.
+    pub(crate) most_a_day: Option<u8>,
 }
 
 /// The two gates of a temple: one stands in the hall in front of the shrines and leads into it, the
@@ -129,7 +135,7 @@ pub(crate) fn read(
             let its = settings.rows().iter().filter(|set| set.group == row.group);
             its.filter(move |set| set.key == key).map(|set| &set.value)
         };
-        let level = |key| set(key).next().and_then(|level| level.parse().ok());
+        let number = |key| set(key).next().and_then(|number| number.parse().ok());
         let on = |key| set(key).any(|value| value == "ON");
         let warnings = set("GAMEWORLD_DISAPPEARANCE_TIME");
         let mut warnings: Vec<u32> = warnings.filter_map(|ms| ms.parse().ok()).collect();
@@ -137,12 +143,15 @@ pub(crate) fn read(
         warnings.reverse();
         let start = starts.rows().iter().find(|start| start.world == row.id);
         let entry = Entry {
-            least_level: level("ENTER_LIMIT_CONDITION_LEVEL_MINIMUM_NUM").unwrap_or(0),
-            most_level: level("ENTER_LIMIT_CONDITION_LEVEL_MAXIMUM_NUM"),
+            in_party: on("ENTER_LIMIT_CONDITION_PARTY"),
+            least_level: number("ENTER_LIMIT_CONDITION_LEVEL_MINIMUM_NUM").unwrap_or(0),
+            most_level: number("ENTER_LIMIT_CONDITION_LEVEL_MAXIMUM_NUM"),
             no_suit: on("ENTER_LIMIT_CONDITION_JOB_CLOTHES_TAKE_OFF"),
             no_mount: on("ENTER_LIMIT_CONDITION_RIDE_COS_NOT_RIDING"),
             no_transport: on("ENTER_LIMIT_CONDITION_TRADE_COS_NOT_RIDING"),
             no_cape: on("ENTER_LIMIT_CONDITION_FRPVP_VOUCHER_TAKE_OFF"),
+            no_other_copy: on("ENTER_LIMIT_CONDITION_GAME_WORLD_ASSIGNED"),
+            most_a_day: number("ENTER_LIMIT_CONDITION_ENTRY_MAXIMUM_NUM"),
         };
         let world = GameWorld {
             copies: row.copies,
@@ -239,6 +248,7 @@ mod tests {
                 no_mount: true,
                 no_transport: true,
                 no_cape: true,
+                ..Entry::default()
             },
             lock: Some(Lock {
                 group: 1,

@@ -1,0 +1,18 @@
+# The quests of quests.tsv that are a game in the talk with their NPC: the character treats it to
+# drinks, one after the other, until it has had just as much as it can take, and only then does it
+# trade what the quest gives. It keeps all the drinks that the character has left by then.
+#
+# drinks: the items, each with its worth, the number of the text with which the character offers it
+#   and of the one that the NPC says to it after another, with a = between these and a / between the
+#   drinks.
+# limit: the least that the NPC can take, the most, and the steps between them.
+# texts: the numbers of what the NPC says to the first drink, when it has had just enough and when
+#   it has had too much, how the character asks for what it came for, what the NPC says to that if it
+#   could take more and when the character has it, and what the player reads then and when the game is
+#   lost.
+# prices: what the NPC wants for it, with a / between them: the first that the character has. An item
+#   or gold, and after a space the numbers of what the NPC says, how the character agrees and refuses,
+#   and what the NPC says to who has not enough.
+#
+# quest	drinks	limit	texts	prices
+QNO_CH_BIGMAN_1	ITEM_QNO_CH_EUROPE_3_04=10=2=36/ITEM_QNO_CH_EUROPE_3_05=20=3=37/ITEM_QNO_CH_EUROPE_3_06=40=4=38/ITEM_QNO_CH_POTION_5_04=30=5=39/ITEM_QNO_CH_POTION_5_05=50=6=40/ITEM_QNO_CH_POTION_5_06=60=7=41	150 200 10	8,17,32,15,16,42,33,34	ITEM_QNO_WC_FERRY4_1_01 25,26,27/50000 28,29,31,30

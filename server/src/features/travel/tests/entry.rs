@@ -88,6 +88,7 @@ fn what_is_in_the_way_is_told_in_the_originals_order() {
         no_mount: true,
         no_transport: true,
         no_cape: true,
+        ..Entry::default()
     };
     let mut refdata = worlds(entry);
     refdata.worlds.get_mut(&64).unwrap().players = 0;

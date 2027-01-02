@@ -319,6 +319,42 @@ fn a_kill_can_turn_a_tool_into_a_piece() {
     assert_eq!(bag(&world, uid), [(TOOL, 1), (SKIN, 2)]);
 }
 
+/// Where the list asks for champions, the stones turn with those alone, whether one came up for a
+/// party or not.
+#[test]
+fn only_a_champion_turns_what_is_for_champions() {
+    let stone = STONE.replace("_CLON\t", "_CLON=champion\t");
+    let (mut world, _, uid) = skinner(&stone, &[(TOOL, 3)]);
+    for rarity in [0, 4, 1, 1 | PARTY] {
+        kill_of(&mut world, uid, WOLF, rarity);
+    }
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (SKIN, 2)]);
+}
+
+/// The wolves drop the charm, and the soldier hands over the two rags that it turns into skins. A
+/// charm is gone each time, a rag only when there is a skin.
+#[test]
+fn what_a_tool_needs_can_come_from_the_npc() {
+    let charm = |chance: u8| {
+        format!(
+            "ITEM_QNO_CH_SOLDIER_EA1_1_01+ITEM_QNO_EU_SPECIAL_1_01=2\tMOB_EU_BARUSWOLF_CLON\t-\t\
+             -\tITEM_QNO_CH_SOLDIER_EA1_1_02\t{chance}\t-\t0\t0,0,9,10,0\t-\t-\t-\t-"
+        )
+    };
+    let (mut world, s, uid) = hero_among(with_givers(given_tool(&charm(0))), 5);
+    take(&mut world, s);
+    assert!(bag(&world, uid).contains(&(RAG, 2)));
+    fill(&mut world, uid, &[(TOOL, 2), (RAG, 2)]);
+    assert!(uses(&mut world, s).contains(&notice("09")));
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (RAG, 2)]);
+
+    let (mut world, s, uid) = skinner(&charm(100), &[(TOOL, 2), (RAG, 2)]);
+    uses(&mut world, s);
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (RAG, 1), (SKIN, 1)]);
+    uses(&mut world, s);
+    assert_eq!(bag(&world, uid), [(SKIN, 2)]);
+}
+
 /// The soldier has no horn himself, and says so until the hero has one.
 #[test]
 fn an_npc_can_say_where_there_is_a_tool() {

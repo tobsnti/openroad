@@ -1,5 +1,6 @@
 //! The scrolls that put a buff on their user (TypeID 3/3/13/1): a quest gives
-//! some, the item mall sells others.
+//! some, the item mall sells others. Other modules put such a buff on a character
+//! by [`Registrar::lasting_buffs`], as the blessing of a fortress.
 //!
 //! Idea: the buff is cast like one the user learned ([`cast`]), and beside it
 //! stands what it still has to run. That time passes only while the character is
@@ -24,6 +25,15 @@ pub(super) fn register(r: &mut Registrar) {
     let steps = &[include_str!("migrations/0001_lasting_buffs.sql")];
     r.persist::<Lasting>("buff", steps);
     r.item_use((3, 3, 13, 1), may_use, used);
+    r.lasting_buffs(
+        |world, uid, skill| cast::on(world, uid).any(|b| b.buff.cast.skill == skill),
+        |world, uid, buff| cast::place(world, uid, buff).map(|_| ()),
+        |world, uid, buff| {
+            if let Some(dura_ms) = buff.dura_ms {
+                put(world, uid, *buff, dura_ms);
+            }
+        },
+    );
     r.on_enter(resume);
     r.on_erase(|world, character| {
         world.state_mut::<Lasting>().0.remove(character.id);
@@ -70,7 +80,12 @@ fn may_use(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
 /// The character `uid` used the scroll `ref_id`.
 fn used(world: &mut World, uid: u32, ref_id: u32) {
     let (buff, dura_ms) = buff(world, ref_id).expect("it was asked whether the scroll has one");
-    let player = world.player(uid).expect("who uses an item is a player");
+    put(world, uid, buff, dura_ms);
+}
+
+/// `buff` runs on the character `uid` for `dura_ms` of its time in the game.
+fn put(world: &mut World, uid: u32, buff: Buff, dura_ms: u32) {
+    let player = world.player(uid).expect("who gets a buff is a player");
     let character = player.character.id;
     let lasting = &mut world.state_mut::<Lasting>().0;
     let mut times = lasting.get(character).cloned().unwrap_or_default();

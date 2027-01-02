@@ -191,7 +191,7 @@ pub(crate) fn layout_app(size: UVec2) -> (App, Entity) {
 }
 
 /// One frame with `key_code` going down or up, as the window reports it.
-pub(super) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
+pub(crate) fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
     app.world_mut().write_message(KeyboardInput {
         key_code,
         logical_key: Key::Unidentified(NativeKey::Unidentified),

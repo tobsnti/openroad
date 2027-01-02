@@ -143,6 +143,10 @@ pub struct GraphicsSettings {
     /// Fireworks over the town around New Year — see [`Fireworks`]. Live.
     #[serde(default)]
     pub fireworks: Fireworks,
+    /// Butterflies, fireflies, drifting dust and falling leaves near the
+    /// player (`environment::critters`). Live.
+    #[serde(default)]
+    pub ambient_life: bool,
     /// Bevy's GPU light clustering. Off (the default) assigns the few point
     /// lights there are on the CPU instead: ~0.5 ms per frame cheaper on an
     /// iGPU with nothing visible lost (`plugins/light_clustering.rs`). Live.
