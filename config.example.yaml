@@ -800,6 +800,9 @@ scenes:
   # A round shadow under the character of the creation, where the round shadows
   # are on. The original has none there. A style key.
   # creation_shadow: true
+  # What the login has to say, as a wrong password, stands under its window. In the
+  # original it is in the lower left corner; false gives that back. A style key.
+  # notice_at_login: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /

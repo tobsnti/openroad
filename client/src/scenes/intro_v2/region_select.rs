@@ -262,7 +262,7 @@ pub fn enter_region_select(
         keys[0].shot = shot;
         fly(&mut commands, &mut stage_camera, keys, 0.0, None);
     }
-    fade_all(&mut commands, lineup.iter(), false, secs);
+    fade_all(&mut commands, lineup.iter(), false, secs, 0.0);
 
     commands.spawn((
         RegionSelectRoot,
@@ -270,7 +270,7 @@ pub fn enter_region_select(
         UiTargetCamera(camera),
         Name::from("Region Select Title"),
         title(asset_server.load(TITLE_REGION_DDJ), TITLE_RECT.2),
-        FadeTo::appear(secs),
+        FadeTo::appear_after(secs / 2.0, secs / 2.0),
     ));
 
     let eu_available = race_available(&char_data, Race::European);
@@ -366,17 +366,24 @@ fn fly(
     commands.insert_resource(BoardFlight { timer, then });
 }
 
-/// Fades roots in or out: a title, itself an image, over the whole flight, the
-/// rows of buttons and plates fast.
+/// Fades roots in or out: a title, itself an image, over half the flight, the
+/// rows of buttons and plates fast. Both titles stand in one place, so the one
+/// that comes waits for `title_wait` seconds until the other is gone.
 fn fade_all(
     commands: &mut Commands,
     roots: impl Iterator<Item = (Entity, bool)>,
     shown: bool,
     flight_secs: f32,
+    title_wait: f32,
 ) {
     for (root, is_title) in roots {
-        let secs = [CONTROL_FADE_SECS, flight_secs][usize::from(is_title)];
-        commands.entity(root).insert(FadeTo { shown, secs });
+        let secs = [CONTROL_FADE_SECS, flight_secs / 2.0][usize::from(is_title)];
+        let mut root = commands.entity(root);
+        if is_title && title_wait > 0.0 {
+            root.insert(FadeTo::appear_after(title_wait, secs));
+        } else {
+            root.insert(FadeTo { shown, secs });
+        }
     }
 }
 
@@ -524,8 +531,10 @@ fn fly_home(
     let secs = keys.last().map_or(0.0, |key| key.secs);
     let then = Some(IntroV2State::CharacterList);
     fly(&mut commands, &mut stage_camera, keys, behind, then);
-    fade_all(&mut commands, board.iter(), false, secs);
-    fade_all(&mut commands, lineup.iter(), true, secs);
+    // turned round in the first half, the title of the lineup is not gone yet and the other unseen
+    let wait = if behind < secs / 2.0 { secs / 2.0 } else { 0.0 };
+    fade_all(&mut commands, board.iter(), false, secs, 0.0);
+    fade_all(&mut commands, lineup.iter(), true, secs, wait);
 }
 
 /// One 440x152 race plate: baked art + label text on its tab + the vanilla
@@ -957,7 +966,7 @@ mod tests {
                 let keys = [(0.0, shot(0.0)), (5.0, shot(9.0))];
                 let keys = keys.map(|(secs, shot)| FlightKey { secs, shot });
                 fly(&mut commands, &mut camera, keys.into(), 0.0, then);
-                fade_all(&mut commands, [(title, true)].into_iter(), false, 5.0);
+                fade_all(&mut commands, [(title, true)].into_iter(), false, 5.0, 0.0);
             })
             .unwrap();
         (app, eye, title)
@@ -1005,6 +1014,36 @@ mod tests {
         };
         assert_eq!(end(true), end(false));
         assert_eq!(end(true), (shot(9.0), Visibility::Hidden));
+    }
+
+    /// The titles stand in one place, so at no time are both to be seen.
+    #[test]
+    fn one_title_goes_before_the_other_comes() {
+        let mut app = App::new();
+        app.add_plugins(sro_ui::fade::FadePlugin)
+            .init_resource::<Time>();
+        let title = || (Node::default(), BackgroundColor(Color::WHITE));
+        let world = app.world_mut();
+        let goes = world.spawn(title()).id();
+        let comes = world.spawn((title(), Visibility::Hidden)).id();
+        world
+            .run_system_once(move |mut commands: Commands| {
+                fade_all(&mut commands, [(goes, true)].into_iter(), false, 2.0, 0.0);
+                fade_all(&mut commands, [(comes, true)].into_iter(), true, 2.0, 1.0);
+            })
+            .unwrap();
+        for step in 0..22 {
+            pass(&mut app, 0.1);
+            let seen = [goes, comes].map(|title| {
+                let world = app.world();
+                let shown = *world.get::<Visibility>(title).unwrap() != Visibility::Hidden;
+                shown && world.get::<BackgroundColor>(title).unwrap().0.alpha() > 0.0
+            });
+            assert_ne!(seen, [true, true], "step {step}");
+        }
+        let world = app.world();
+        assert_eq!(*world.get::<Visibility>(goes).unwrap(), Visibility::Hidden);
+        assert_eq!(world.get::<BackgroundColor>(comes).unwrap().0.alpha(), 1.0);
     }
 
     /// Neither an idol nor a figure that comes to lie under the pointer, up to and

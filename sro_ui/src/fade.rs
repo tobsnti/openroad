@@ -62,11 +62,18 @@ pub struct FadeTo {
 impl FadeTo {
     /// A root just built, unseen at first, fading in over `secs`.
     pub fn appear(secs: f32) -> impl Bundle {
-        (Self { shown: true, secs }, Shown(0.0))
+        Self::appear_after(0.0, secs)
+    }
+
+    /// As [`appear`](Self::appear), once `wait` seconds are over: less than nothing of it is shown
+    /// until then.
+    pub fn appear_after(wait: f32, secs: f32) -> impl Bundle {
+        let shown = -wait / secs.max(f32::EPSILON);
+        (Self { shown: true, secs }, Shown(shown))
     }
 }
 
-/// How much of a [`FadeTo`] root is shown, from 0 to 1.
+/// How much of a [`FadeTo`] root is shown, from 0 to 1; below 0 it waits.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 struct Shown(f32);
 
@@ -129,9 +136,9 @@ fn fade_to(
         let step = if fade.secs > 0.0 {
             time.delta_secs() / fade.secs
         } else {
-            1.0
+            f32::INFINITY
         };
-        shown.0 = (shown.0 + step.copysign(goal - shown.0)).clamp(0.0, 1.0);
+        shown.0 += step.copysign(goal - shown.0);
         if fade.shown && *visibility == Visibility::Hidden {
             *visibility = Visibility::Inherited;
         }
@@ -392,5 +399,25 @@ mod tests {
         assert!(0.0 < alpha(&app) && alpha(&app) < half, "{}", alpha(&app));
         pass(&mut app, 0.5);
         assert!(app.world().get_entity(root).is_err());
+    }
+
+    #[test]
+    fn a_root_that_waits_comes_in_later() {
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(FadePlugin);
+        let parts = (Node::default(), BackgroundColor(Color::WHITE));
+        let appearing = FadeTo::appear_after(1.0, 0.5);
+        let root = app.world_mut().spawn(parts).insert(appearing).id();
+        let mut alpha_after = |secs: f32| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            app.update();
+            app.world().get::<BackgroundColor>(root).unwrap().0.alpha()
+        };
+        assert_eq!(alpha_after(0.5), 0.0);
+        assert_eq!(alpha_after(0.45), 0.0);
+        let half = alpha_after(0.3);
+        assert!(0.0 < half && half < 1.0, "{half}");
+        assert_eq!(alpha_after(0.3), 1.0);
     }
 }

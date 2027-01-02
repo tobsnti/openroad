@@ -194,6 +194,7 @@ pub fn on_gateway_login_response(
             .entity(connect_button)
             .remove::<InteractionDisabled>();
         error!("[Login Error]: {:?}", err);
+        commands.run_system_cached(super::login_window::place_cursor);
         if let Some(blocked_err) = &err.account_blocked_err {
             if let Some(ban_info) = &blocked_err.ban_info {
                 info_text_writer.write(InfoTextV2Update(ban_info.reason.clone()));

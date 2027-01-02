@@ -9,7 +9,9 @@
 
 use bevy::app::AppExit;
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
+use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
+use bevy::text::EditableText;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Activate;
 use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
@@ -71,6 +73,22 @@ pub fn open_login(mut windows: Windows) {
 
 pub fn close_login(mut windows: Windows) {
     windows.close(LoginWindow::ID);
+}
+
+/// The cursor goes to what is still to be typed: the password, or the ID while there is none. So
+/// the player can type as soon as the window is there, and again after a refusal.
+pub fn place_cursor(
+    ids: Query<(Entity, &EditableText), With<IdInput>>,
+    passwords: Query<Entity, With<PwInput>>,
+    focus: Option<ResMut<InputFocus>>,
+) {
+    let (Ok((id, typed)), Ok(password), Some(mut focus)) =
+        (ids.single(), passwords.single(), focus)
+    else {
+        return;
+    };
+    let nobody = typed.value().to_string().trim().is_empty();
+    focus.set(if nobody { id } else { password }, FocusCause::Navigated);
 }
 
 /// The built login: on the intro's camera, with the markers `net.rs` and
@@ -181,11 +199,28 @@ pub fn wire_login(
         }
     }
     commands.run_system_cached(fade::show_screen::<LoginFormRoot>);
+    commands.run_system_cached(place_cursor);
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+
+    #[test]
+    fn the_cursor_waits_where_something_is_still_to_be_typed() {
+        for (typed, in_password) in [("", false), (" ", false), ("neuling", true)] {
+            let mut world = World::new();
+            world.init_resource::<InputFocus>();
+            let id = world.spawn((IdInput, EditableText::new(typed))).id();
+            let password = world.spawn((PwInput, EditableText::new("x"))).id();
+            world.run_system_once(place_cursor).unwrap();
+            let expected = if in_password { password } else { id };
+            let focus = world.resource::<InputFocus>().get();
+            assert_eq!(focus, Some(expected), "{typed:?}");
+        }
+    }
 
     /// The placements of `or_login.txt` all name controls of the player's
     /// `pstitle.txt`, and the login has the controls `wire_login` needs.
