@@ -265,10 +265,14 @@ impl Saving {
         });
         for (uid, whole) in self.touched.drain(..) {
             // A teleport may have given the character another uid.
-            let Some(player) = players.get_mut(&uid) else {
+            let Some(player) = players.get(&uid) else {
                 continue;
             };
-            self.counters.number(player.character.items_mut());
+            if player.character.items().any(|item| item.serial == 0) {
+                let player = players.get_mut(&uid).expect("just seen");
+                self.counters.number(player.character.items_mut());
+            }
+            let player = players.get(&uid).expect("just seen");
             let held = self.held.get_mut(&player.session);
             let held = held.expect("the account of a character in the world is held");
             let now = &player.character;

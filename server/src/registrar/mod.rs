@@ -126,6 +126,7 @@ pub struct Registrar {
     monster_looks: Vec<Look>,
     item_looks: Vec<ItemLook>,
     boosts: Vec<Boost>,
+    lasting_boosts: Vec<LastingBoost>,
     records: Vec<Box<Record>>,
     hunters: Option<Together>,
     sharers: Option<Together>,
@@ -192,6 +193,7 @@ type LetterGroup = fn(&World, u32, Vec<String>) -> Result<Vec<String>, u16>;
 type Look = fn(&World, u32, &mut SpawnedEntity);
 type ItemLook = fn(&World, &Item, &mut InventoryItem);
 type Boost = fn(&World, u32) -> Boosts;
+type LastingBoost = fn(&Character, &RefData) -> Boosts;
 type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync;
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
@@ -634,9 +636,16 @@ impl Registrar {
 
     /// Adds to the values of characters: `boosts` gives what the module adds to
     /// those of the character `uid`, and is asked whenever one is reckoned with.
-    /// The buffs, the passive skills, the states and what is worn do so.
+    /// The buffs and the states do so.
     pub fn boosts(&mut self, boosts: fn(&World, uid: u32) -> Boosts) {
         self.boosts.push(boosts);
+    }
+
+    /// [`Registrar::boosts`] that follow from the character alone, but not from its place, HP
+    /// and MP: they are asked for only after it changed. What is worn and the passive skills
+    /// do so.
+    pub fn lasting_boosts(&mut self, boosts: fn(&Character, &RefData) -> Boosts) {
+        self.lasting_boosts.push(boosts);
     }
 
     /// Puts what the module keeps of a character into the record that its own
@@ -1623,10 +1632,15 @@ impl World {
     }
 
     /// What the modules add to the values of the character `uid`
-    /// ([`Registrar::boosts`]).
+    /// ([`Registrar::boosts`], [`Registrar::lasting_boosts`]).
     pub(crate) fn boosts(&self, uid: u32) -> Boosts {
-        let boosts = &self.registrar().boosts;
-        boosts.iter().map(|of| of(self, uid)).sum()
+        let registrar = self.registrar();
+        let lasting = self.kept_boosts(uid, |character| {
+            let boosts = registrar.lasting_boosts.iter();
+            boosts.map(|of| of(character, self.refdata())).sum()
+        });
+        let now = registrar.boosts.iter().map(|of| of(self, uid));
+        lasting.into_iter().chain(now).sum()
     }
 
     /// Tells the modules of a `death` by a blow ([`Registrar::on_death`]).
