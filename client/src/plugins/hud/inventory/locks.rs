@@ -193,15 +193,16 @@ const BRASS: Color = Color::srgb_u8(255, 217, 83);
 fn corner() -> Node {
     Node {
         position_type: PositionType::Absolute,
-        left: percent(14),
-        bottom: percent(14),
-        width: percent(24),
-        height: percent(30),
+        left: percent(9),
+        bottom: percent(9),
+        width: percent(36),
+        height: percent(48),
         ..default()
     }
 }
 
-/// The bow of the padlock, and its body below.
+/// The bow of the padlock, and its body with the keyhole below. Black around and inside the bow
+/// sets it off from any picture.
 pub fn spawn_mark(cell: &mut ChildSpawnerCommands) {
     let part = |left: i32, top: i32, width: i32, height: i32| Node {
         position_type: PositionType::Absolute,
@@ -211,23 +212,28 @@ pub fn spawn_mark(cell: &mut ChildSpawnerCommands) {
         height: percent(height),
         ..default()
     };
+    let rim = Outline::new(px(1), Val::ZERO, Color::BLACK);
     cell.spawn(LockMark).with_children(|mark| {
         mark.spawn((
             Node {
-                border: UiRect::all(px(1.5)),
+                border: UiRect::all(px(2)),
                 border_radius: BorderRadius::top(percent(50)),
-                ..part(20, 0, 60, 60)
+                ..part(14, 0, 72, 62)
             },
+            BackgroundColor(Color::BLACK),
             BorderColor::all(BRASS),
+            rim,
             Pickable::IGNORE,
         ));
         mark.spawn((
-            Node {
-                border: UiRect::all(px(1)),
-                ..part(0, 42, 100, 58)
-            },
+            part(0, 45, 100, 55),
             BackgroundColor(BRASS),
-            BorderColor::all(Color::BLACK),
+            rim,
+            Pickable::IGNORE,
+        ));
+        mark.spawn((
+            part(42, 60, 16, 24),
+            BackgroundColor(Color::BLACK),
             Pickable::IGNORE,
         ));
     });
