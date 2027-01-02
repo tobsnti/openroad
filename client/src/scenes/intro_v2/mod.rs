@@ -217,6 +217,7 @@ impl Plugin for IntroV2ScenePlugin {
                 (
                     login_window::open_login,
                     fade::show_screen::<login_form::LoginFormRoot>,
+                    login_window::place_cursor,
                     fade::hide_screen::<splash::SplashRoot>,
                     net::reenable_connect_button,
                     // A successful login despawns the gateway connection; coming
@@ -437,6 +438,7 @@ impl Plugin for IntroV2ScenePlugin {
                     char_preview::close_preview,
                     region_select::despawn_loading_cut,
                     despawn_cinematic_camera::<CinematicCamera2>,
+                    chrome::clear_notice,
                 ),
             )
             .add_systems(

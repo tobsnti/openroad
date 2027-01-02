@@ -107,6 +107,8 @@ scenes:
   whole_figure: false
   # no shadow under the character of the creation [F OpenVSRO, e404152d5]
   creation_shadow: false
+  # the notices of the login stand in the lower left corner [F OpenVSRO, e404152d5]
+  notice_at_login: false
 fonts:
   # the original's face, from the player's own Media.pk2; without it the bundled one stays
   pk2_faces: true

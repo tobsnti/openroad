@@ -101,6 +101,7 @@ scenes:
   soft_transitions: true
   whole_figure: true
   creation_shadow: true
+  notice_at_login: true
 fonts:
   # the bundled face
   pk2_faces: false

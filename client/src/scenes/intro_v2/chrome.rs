@@ -30,6 +30,7 @@ use bevy::text::LineHeight;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::settings::options::GameOptions;
 
 use super::assets::IntroV2Assets;
@@ -69,6 +70,11 @@ fn notice_look(tree: BarTree) -> (Vec2, Color) {
         BarTree::Create => (Vec2::new(26.0, 29.0), Color::WHITE),
     }
 }
+
+/// Ours (`scenes.notice_at_login`): how far below the middle of the screen the notice stands on the
+/// title. The login (`or_login.txt`) ends 198 pixels below it, and the list of the servers, which is
+/// higher, 215.
+const BELOW_LOGIN: f32 = 222.0;
 
 /// How long a notice stands [F OpenVSRO, e404152d5].
 const NOTICE_SECONDS: f32 = 15.0;
@@ -170,6 +176,11 @@ pub fn info_text(fonts: &FontAssets) -> impl Bundle {
         },
         LineHeight::Px(NOTICE_ROW),
         TextColor(NOTICE_COLOR),
+        // only under the login, where no bar is behind it
+        TextShadow {
+            offset: Vec2::splat(1.0),
+            color: Color::NONE,
+        },
         Node {
             position_type: PositionType::Absolute,
             top: percent(LOWER_BAR_TOP_PCT),
@@ -191,7 +202,11 @@ pub fn update_chrome_art(
     assets: Option<Res<IntroV2Assets>>,
     mut headers: Query<&mut ImageNode, (With<HeaderV2>, Without<FooterV2>)>,
     mut footers: Query<&mut ImageNode, (With<FooterV2>, Without<HeaderV2>)>,
-    mut notices: Query<(&mut Node, &mut TextColor), With<InfoTextV2>>,
+    mut notices: Query<
+        (&mut Node, &mut TextColor, &mut TextLayout, &mut TextShadow),
+        With<InfoTextV2>,
+    >,
+    config: Option<Res<ClientConfig>>,
 ) {
     let (Some(state), Some(assets)) = (state, assets) else {
         return;
@@ -207,13 +222,40 @@ pub fn update_chrome_art(
             image.image = down.clone();
         }
     }
-    let (corner, color) = notice_look(bar_tree(**state));
-    let margin = UiRect::px(corner.x, 0.0, corner.y, 0.0);
-    for (mut node, mut text_color) in &mut notices {
-        if node.margin != margin {
-            node.margin = margin;
+    let tree = bar_tree(**state);
+    let (corner, color) = notice_look(tree);
+    let at_login =
+        tree == BarTree::Title && config.is_some_and(|config| config.scenes.notice_at_login);
+    let (top, margin, justify, shade) = if at_login {
+        let margin = UiRect::top(px(BELOW_LOGIN));
+        (percent(50), margin, Justify::Center, Color::BLACK)
+    } else {
+        let margin = UiRect::px(corner.x, 0.0, corner.y, 0.0);
+        (
+            percent(LOWER_BAR_TOP_PCT),
+            margin,
+            Justify::Left,
+            Color::NONE,
+        )
+    };
+    for (mut node, mut text_color, mut layout, mut shadow) in &mut notices {
+        if (node.top, node.margin) != (top, margin) {
+            (node.top, node.margin) = (top, margin);
         }
         text_color.set_if_neq(TextColor(color));
+        if layout.justify != justify {
+            layout.justify = justify;
+        }
+        if shadow.color != shade {
+            shadow.color = shade;
+        }
+    }
+}
+
+/// A notice of the creation is about the name that was typed there, so it goes with it.
+pub fn clear_notice(mut notices: Query<&mut Text, With<InfoTextV2>>) {
+    for mut text in &mut notices {
+        text.0.clear();
     }
 }
 
@@ -248,6 +290,7 @@ pub fn update_info_text(
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::ui::UiGlobalTransform;
     use sro_ui::bind::{LayoutRef, WindowSpec};
 
@@ -406,6 +449,47 @@ mod test {
             let shown_in = world.get::<TextColor>(line).unwrap().0;
             assert_eq!(shown_in, color, "{state:?}");
         }
+    }
+
+    /// Ours: under the login, in its middle, and elsewhere where it always is.
+    #[test]
+    fn the_notice_can_stand_under_the_login() {
+        let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../config.example");
+        let mut config = ClientConfig::from_file(example).unwrap();
+        config.scenes.notice_at_login = true;
+        let (mut app, _) = layout_app(UVec2::new(1440, 900));
+        app.init_resource::<IntroV2Assets>()
+            .insert_resource(config)
+            .add_systems(Update, update_chrome_art);
+        let fonts = FontAssets {
+            one: default(),
+            two: default(),
+            three: default(),
+            nine: default(),
+        };
+        let line = app.world_mut().spawn(info_text(&fonts)).id();
+        let list_top = (900.0 * LOWER_BAR_TOP / DESIGN_H).round() + 29.0;
+        for (state, top, justify) in [
+            (IntroV2State::LoginForm, 672.0, Justify::Center),
+            (IntroV2State::CharacterList, list_top, Justify::Left),
+        ] {
+            app.insert_resource(State::new(state));
+            app.update();
+            let world = app.world();
+            let middle = world.get::<UiGlobalTransform>(line).unwrap().translation;
+            let half = world.get::<ComputedNode>(line).unwrap().size() / 2.0;
+            assert_eq!((middle - half).y.round(), top, "{state:?}");
+            let layout = world.get::<TextLayout>(line).unwrap();
+            assert_eq!(layout.justify, justify, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_notice_of_the_creation_goes_with_it() {
+        let mut world = World::new();
+        let line = world.spawn((InfoTextV2, Text::new("Valid ID"))).id();
+        world.run_system_once(clear_notice).unwrap();
+        assert!(world.get::<Text>(line).unwrap().0.is_empty());
     }
 
     /// Three trees, three bar pairs — and the create screen's are RED. A

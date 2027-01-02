@@ -30,6 +30,13 @@ pub(crate) struct SceneSettings {
     /// [F OpenVSRO, e404152d5]; `false` gives that back.
     #[serde(default = "default_true")]
     pub creation_shadow: bool,
+    /// What the login has to say, as a wrong password, stands under its window.
+    ///
+    /// **Stated deviation (ADR 0009):** the original writes it into the lower
+    /// left corner, far from where the player looks [F OpenVSRO, e404152d5];
+    /// `false` gives that back.
+    #[serde(default = "default_true")]
+    pub notice_at_login: bool,
 }
 
 impl Default for SceneSettings {
@@ -44,6 +51,7 @@ impl Default for SceneSettings {
             soft_transitions: true,
             whole_figure: true,
             creation_shadow: true,
+            notice_at_login: true,
         }
     }
 }
