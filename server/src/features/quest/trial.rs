@@ -7,8 +7,9 @@
 //! If the strong one is a ghost, a scene comes first, and only who is in Berserk can win.
 //! Without a strong one the scene is all there is.
 //! Against a party ([`super::party`]) it speaks before the fight and after it, and the party has
-//! lost when the time is up. Somebody can go with the character, too ([`escort`]). A trial can lead
-//! to the next one, whose quest is only there.
+//! lost when the time is up. It can have more than one foe, each after the death of the one before.
+//! Somebody can go with the character, too ([`escort`]). A trial can lead to the next one, whose
+//! quest is only there.
 //!
 //! In the original who dies in the second half passes all the same
 //! [F OpenVSRO, e404152d5]. The NPCs say that the test is over for who dies, and here it
@@ -17,6 +18,7 @@
 mod escort;
 
 use std::collections::BTreeMap;
+use std::iter::once;
 
 use packets::agent::ingame::BODY_STATE_BERSERK;
 use packets::agent::quest::QuestNotice;
@@ -143,16 +145,22 @@ fn give_up_others(world: &mut World, uid: u32, here: Option<u32>) {
     }
 }
 
+/// Whether the user's data has the worlds of `trial` and of those that come after it.
+pub(super) fn has_worlds(world: &World, trial: &Trial) -> bool {
+    let mut trials = once(trial).chain(&trial.next);
+    trials.all(|trial| place(world, trial).is_some())
+}
+
 /// The world of `trial`, if the user's data has it.
-pub(super) fn place(world: &World, trial: &Trial) -> Option<u16> {
+fn place(world: &World, trial: &Trial) -> Option<u16> {
     let mut worlds = world.refdata().worlds.iter();
     let of = worlds.find(|(_, of)| of.name == trial.world && of.start.is_some());
     of.map(|(id, _)| *id)
 }
 
-/// The character `uid` goes into the trial of the quest `id`, each time into another copy.
-/// It cannot go there from another copy, nor to some in a job suit or with a transport
-/// [F OpenVSRO, e404152d5].
+/// The character `uid` goes into the trial of the quest `id`, each time into another copy, maybe
+/// with its party. It cannot go there from another copy, nor to some in a job suit or with a
+/// transport [F OpenVSRO, e404152d5].
 pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
     let trial = match matter_with(world, uid, id) {
         Some((quest, Matter::Running(_))) => quest.trial().map(|(_, trial)| trial.clone()),
@@ -163,12 +171,16 @@ pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
         return;
     };
     let suit = worn_suit(world.refdata(), &player.character).and(trial.suit.clone());
+    let party = party::obstacle(world, uid, &trial).map(str::to_owned);
     let cargo = world.cargo(uid).and(trial.cargo.clone());
-    if let Some(text) = suit.or(cargo) {
+    if let Some(text) = suit.or(party).or(cargo) {
         return world.send(player.session, QuestNotice { text }.into());
     }
     if player.character.position.layer != Layer::SHARED {
         return;
+    }
+    if trial.party.is_some() {
+        return party::set_out(world, uid, id);
     }
     if let Some(layer) = open(world, id, 0) {
         go_in(world, uid, layer);
@@ -272,7 +284,7 @@ fn next_comes(world: &mut World, layer: Layer, (id, now): (u32, u32), trial: &Tr
     }
     note(world, layer, |run| {
         let until = run.until.unwrap_or(begins(trial) + trial.lasts);
-        run.until = Some(until - now);
+        run.until = (next.lasts == 0).then(|| until - now);
         run.clock = Some(0);
         run.foe = None;
         run.others += 1;
@@ -370,7 +382,13 @@ fn go_on(world: &mut World, layer: Layer, now: u32) {
         if now == begins {
             tell(world, &all, &party.begins);
         }
-        late(world, (&all, &there), id, end.saturating_sub(now), &party.late);
+        late(
+            world,
+            (&all, &there),
+            id,
+            end.saturating_sub(now),
+            &party.late,
+        );
     }
     if now == begins {
         note(world, layer, |run| run.still = false);

@@ -5,16 +5,18 @@ use packets::agent::ingame::{InstanceOrder, InvitePetition, PETITION_INSTANCE};
 use packets::agent::party::PartyLeave;
 use packets::agent::prelude::{ChatUpdate, QuestNotice};
 
+use super::escort::with_worlds;
 use super::party::{pair, SHARED};
 use super::tools::{bag, cannot, fill, refused, uses, RAG, SKIN as BLOOD, TOOL as LETTER};
-use super::trial::with_world;
+use super::trial::go;
 use super::*;
 use crate::features::testing::{arrive, found_party, send, teleport};
 use crate::layer::Layer;
-use crate::quests::tests::{given_company, given_signs};
+use crate::quests::tests::{given_company, given_foes, given_signs};
 
 const WOLF: u32 = 5854;
 const TIGER: u32 = 1947;
+const WEASEL: u32 = 1937;
 
 /// The horn that calls them, and their signs.
 const HORN: u32 = 3955;
@@ -30,8 +32,10 @@ fn company() -> (World, [(SessionId, u32); 2]) {
 
 /// The two with the quest of `quests`, for which they have what the soldier hands over.
 fn company_for(quests: RefData) -> (World, [(SessionId, u32); 2]) {
-    let mut refdata = with_world(quests);
-    refdata.worlds.get_mut(&36).unwrap().players = 8;
+    let mut refdata = with_worlds(quests);
+    for world in refdata.worlds.values_mut() {
+        world.players = 8;
+    }
     let (mut world, cast) = pair(refdata);
     for (session, _) in cast {
         take(&mut world, session);
@@ -47,12 +51,37 @@ fn company_for(quests: RefData) -> (World, [(SessionId, u32); 2]) {
 fn inside() -> (World, [(SessionId, u32); 2]) {
     let (mut world, mut cast) = company();
     uses(&mut world, cast[0].0);
-    world.receive(cast[1].0, 0x3080, Bytes::from_static(&[1, 1]));
-    for (session, uid) in &mut cast {
-        *uid = arrive(&mut world, *session);
-        frames(&mut world, *session);
-    }
+    follow(&mut world, &mut cast);
     (world, cast)
+}
+
+/// The soldier sent Hero in, and Kiro said that he comes along. They have just arrived.
+fn sent_in() -> (World, [(SessionId, u32); 2]) {
+    let (mut world, mut cast) = company_for(given_foes());
+    go(&mut world, cast[0].0);
+    follow(&mut world, &mut cast);
+    (world, cast)
+}
+
+/// Kiro says that he comes along, and both arrive.
+fn follow(world: &mut World, cast: &mut [(SessionId, u32); 2]) {
+    world.receive(cast[1].0, 0x3080, Bytes::from_static(&[1, 1]));
+    both_arrive(world, cast);
+}
+
+fn both_arrive(world: &mut World, cast: &mut [(SessionId, u32); 2]) {
+    for (session, uid) in cast {
+        *uid = arrive(world, *session);
+        frames(world, *session);
+    }
+}
+
+/// The character `uid` kills the only monster of this `model`. Which one that was.
+fn kills(world: &mut World, uid: u32, model: u32) -> u32 {
+    let foe = the(world, model);
+    world.monster_mut(foe).unwrap().hurt(uid, 1);
+    world.act(|world| world.killed(uid, foe));
+    foe
 }
 
 /// Where the trial is.
@@ -60,11 +89,16 @@ fn copy() -> Layer {
     Layer::copy(36, 1)
 }
 
+/// Where the last foe of the trial with more of them is.
+fn beyond() -> Layer {
+    Layer::copy(37, 1)
+}
+
 /// Where the character of `session` is, or where its client still loads the place.
 fn layer(world: &World, session: SessionId) -> Layer {
     let its = |uid: &u32| world.player(*uid).unwrap().session == session;
-    let mut both = [copy(), Layer::SHARED].into_iter();
-    both.find(|layer| world.characters_in(*layer).iter().any(its))
+    let mut all = [copy(), beyond(), Layer::SHARED].into_iter();
+    all.find(|layer| world.characters_in(*layer).iter().any(its))
         .unwrap()
 }
 
@@ -151,9 +185,7 @@ fn the_foe_speaks_before_the_fight() {
 fn both_have_passed_when_the_foe_is_dead() {
     let (mut world, cast) = inside();
     steps(&mut world, 16 * STEPS_PER_SECOND);
-    let (wolf, hero) = (wolf(&world), cast[0].1);
-    world.monster_mut(wolf).unwrap().hurt(hero, 1);
-    world.act(|world| world.killed(hero, wolf));
+    let wolf = kills(&mut world, cast[0].1, WOLF);
     for (session, uid) in cast {
         let sent = frames(&mut world, session);
         assert!(sent.contains(&says(wolf, "16")) && sent.contains(&done(5, SOLDIER)));
@@ -190,6 +222,86 @@ fn who_leaves_the_party_has_to_go() {
     assert!(frames(&mut world, his).contains(&wire(QuestNotice { text })));
     assert_eq!(layer(&world, his), copy());
     steps(&mut world, 5 * STEPS_PER_SECOND);
+    assert_eq!(layer(&world, his), Layer::SHARED);
+}
+
+/// He says why not to who is in no party, or does not lead it.
+#[test]
+fn the_soldier_sends_the_party_of_its_leader() {
+    let (mut world, [(hers, _), (his, _)]) = company_for(given_foes());
+    talk(&mut world, his);
+    assert_eq!(choose(&mut world, his, 0), [last_word("10")]);
+    choose(&mut world, his, 0);
+    go(&mut world, hers);
+    let asked = opcodes(&frames(&mut world, his));
+    assert!(asked.contains(&0x3080), "{asked:x?}");
+    assert_eq!(
+        [hers, his].map(|s| layer(&world, s)),
+        [copy(), Layer::SHARED]
+    );
+    send(&mut world, his, PartyLeave);
+    talk(&mut world, his);
+    assert_eq!(choose(&mut world, his, 0), [last_word("09")]);
+}
+
+/// The tiger comes when the wolf is dead, the weasel a minute after the death of the tiger and in
+/// another world. Who is dead then goes home. The letter is gone only in the end.
+#[test]
+fn one_foe_comes_after_the_other() {
+    let (mut world, mut cast) = sent_in();
+    let [(hers, _), (his, _)] = cast;
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    let wolf = kills(&mut world, cast[0].1, WOLF);
+    let sent = frames(&mut world, his);
+    assert!(sent.contains(&says(wolf, "16")) && !sent.contains(&done(5, SOLDIER)));
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    let tiger = kills(&mut world, cast[1].1, TIGER);
+    assert!(frames(&mut world, his).contains(&says(tiger, "18")));
+    steps(&mut world, 58 * STEPS_PER_SECOND);
+    assert_eq!([hers, his].map(|s| layer(&world, s)), [copy(); 2]);
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    assert_eq!([hers, his].map(|s| layer(&world, s)), [beyond(); 2]);
+
+    both_arrive(&mut world, &mut cast);
+    let (hero, kiro) = (cast[0].1, cast[1].1);
+    assert_eq!(bag(&world, hero), [(LETTER, 1)]);
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    kills(&mut world, kiro, WEASEL);
+    for (session, uid) in cast {
+        assert!(frames(&mut world, session).contains(&done(5, SOLDIER)));
+        assert_eq!(bag(&world, uid), [(BLOOD, 1)]);
+    }
+    steps(&mut world, 62 * STEPS_PER_SECOND);
+    assert_eq!(layer(&world, hers), Layer::SHARED);
+}
+
+#[test]
+fn who_is_dead_does_not_see_the_next_world() {
+    let (mut world, cast) = sent_in();
+    for foe in [WOLF, TIGER] {
+        steps(&mut world, 10 * STEPS_PER_SECOND);
+        kills(&mut world, cast[0].1, foe);
+    }
+    assert!(combat::api::kill(&mut world, cast[1].1));
+    steps(&mut world, 62 * STEPS_PER_SECOND);
+    let both = cast.map(|(session, _)| layer(&world, session));
+    assert_eq!(both, [beyond(), Layer::SHARED]);
+}
+
+/// The fight with the wolf began after nine seconds, and that with the tiger has only what is left
+/// of the minute.
+#[test]
+fn the_time_goes_on_with_the_next_foe() {
+    let (mut world, cast) = sent_in();
+    let his = cast[1].0;
+    steps(&mut world, 39 * STEPS_PER_SECOND);
+    kills(&mut world, cast[0].1, WOLF);
+    frames(&mut world, his);
+    let read = reads(&mut world, his, 28);
+    let tiger = the(&world, TIGER);
+    assert_eq!(read, [says(tiger, "12"), notice("13")]);
+    assert_eq!(reads(&mut world, his, 4), [says(tiger, "17")]);
+    steps(&mut world, 12 * STEPS_PER_SECOND);
     assert_eq!(layer(&world, his), Layer::SHARED);
 }
 

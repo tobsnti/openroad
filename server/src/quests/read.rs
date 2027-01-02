@@ -15,8 +15,8 @@ use sro_textdata::{LoadError, Table};
 
 use super::{
     Answer, Bad, Bet, Captive, Drink, Drops, Escort, Foe, Goal, Hours, Key, Limit, Lists, Party,
-    Places, Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial, Visit,
-    Wants, HEARTS,
+    Places, Price, Quest, Refill, Speech, Stack, Suit, Supply, Task, Text, Then, Tool, Trap, Trial,
+    Visit, Wants, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;

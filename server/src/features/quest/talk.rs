@@ -6,7 +6,7 @@
 //! function and nothing has to be kept between them.
 
 use super::journal::{self, Journal, Journals};
-use super::{bet, hours, quest, reward, text, trial, turns, visit};
+use super::{bet, hours, party, quest, reward, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
@@ -61,7 +61,8 @@ pub(super) enum Left {
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
 /// anything. It gives a quest to who has the level for it, is of its country, wears its suit and
 /// has what it wants to see, and can do it again or for the first time, once those that come before
-/// are done. A trial needs its world, too, and must not begin in another, and some quests are only given in a part of the day.
+/// are done. A trial needs its worlds, too, and must not begin in another, and some quests are only
+/// given in a part of the day.
 /// Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
@@ -85,7 +86,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let worn = worn_suit(world.refdata(), character);
         let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
         let begins = |(_, trial)| {
-            trial::place(world, trial).is_some() && trial::begun_by(world, quest.id).is_none()
+            trial::has_worlds(world, trial) && trial::begun_by(world, quest.id).is_none()
         };
         let can = left && next && !lost(&quest.id) && fits && dressed;
         let can = can && quest.trial().is_none_or(begins) && hours::is_given(world, quest);
@@ -144,8 +145,9 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         // It can also just say where there are more of the tool.
         let tools = goal.tools().filter(|tool| !tool.supply.again.is_empty());
         let things = supply.things.iter().map(|(item, _)| *item);
-        let key = goal.trial().and_then(|trial| trial.party.as_ref());
-        let things = things.chain(key.map(|party| party.key));
+        let party = goal.trial().and_then(|trial| trial.party.as_ref());
+        let key = party.and_then(|party| party.key.as_ref());
+        let things = things.chain(key.map(|key| key.item));
         let mut things = things.chain(tools.map(|tool| tool.item));
         let left = things.any(|item| journal::pieces(bag, item) > 0);
         let waits = !supply.tomorrow.is_empty() && today(&number);
@@ -222,7 +224,10 @@ fn open(world: &mut World, uid: u32, about: u32) {
     };
     let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
     let plays = quest.bet.is_some();
-    let enter = quest.trial().and_then(|(_, trial)| trial.enter.clone());
+    let trial = quest.trial().map(|(_, trial)| trial);
+    let enter = trial.and_then(|trial| trial.enter.clone());
+    let obstacle = trial.and_then(|trial| party::obstacle(world, uid, trial));
+    let obstacle = obstacle.map(str::to_owned);
     let speech = speech(quest, matter, room);
     let said = |at: usize| speech.get(at).cloned();
     let (words, answer) = (said(2 * page), said(2 * page + 1));
@@ -251,6 +256,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
         Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
         Matter::Refill(_) => vec![Entry::new("SN_TALK_COMMON_OK", visit::refill, id)],
         Matter::Running(_) => match enter {
+            Some(_) if obstacle.is_some() => return last_word(world, uid, obstacle),
             Some(enter) => vec![Entry::new(enter, trial::enter, id)],
             None => return last_word(world, uid, words),
         },

@@ -503,6 +503,42 @@ pub(crate) fn given_company() -> RefData {
     with_company("").unwrap()
 }
 
+/// The three where he sends a party into his trial, which has three foes: the wolf, a tiger in the
+/// same world, for which there is only the time that is left, and a weasel in another.
+pub(crate) fn given_foes() -> RefData {
+    with_foes(FOES).unwrap()
+}
+
+/// The parties for these foes, as the list has them.
+const FOES: &str = "QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t11\t13\t14,14\t15\t16\t-\t-\t-\n\
+    QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t12\t13\t14,14\t17\t18\t-\t-\t-\n\
+    QNO_CH_SOLDIER_EA1_1\t-\t-\t-,9,10\t12\t13\t14,14\t19\t20\t-\t-\t-\n";
+
+fn with_foes(parties: &str) -> Result<RefData, String> {
+    let mut tables = errand("Pass the test");
+    tables[5] += &talk(WEASELS, 7..=20);
+    let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
+    let foe = |enter: &str, foe: &str, lasts: u8, things: &str, world: &str| {
+        format!(
+            "{WEASELS}\t1\t3\t{enter}\t-\t10\t2\t-\t{foe} 5 6\t-\t0\t{lasts}\t-\t-\t-\t\
+             {things}\t-\t{world}\t-\n"
+        )
+    };
+    let things = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02";
+    let trials = [
+        foe("8", "MOB_EU_BARUSWOLF_CLON", 1, things, "-"),
+        foe("-", "MOB_CH_TIGER", 0, "-\t-", "-"),
+        foe("-", "MOB_CH_GYO", 1, "-\t-", "INS_FRIEND"),
+    ];
+    let lists = Lists {
+        quests: &list,
+        trials: &trials.concat(),
+        parties,
+        ..Lists::default()
+    };
+    listed(lists, tables)
+}
+
 /// The same where he hands over horns that call the wolf where he stands and a tiger elsewhere.
 /// When one is dead everybody near it has its sign, and the blood of a weasel makes the letter of
 /// both signs.
@@ -525,11 +561,11 @@ fn with_company(tools: &str) -> Result<RefData, String> {
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let letter = "ITEM_QNO_CH_SOLDIER_EA1_1_01";
     let trial = format!(
-        "{WEASELS}\t1\t2\t-\t-\t10\t2\t-\tMOB_EU_BARUSWOLF_CLON 5 6\t-\t0\t1\t14\t-\t-\t\
+        "{WEASELS}\t1\t2\t-\t-\t10\t2\t-\tMOB_EU_BARUSWOLF_CLON 5 6\t-\t0\t1\t-\t-\t-\t\
          {letter}\t-\t-\t-\t-\n"
     );
     let party = format!(
-        "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14\t15\t16\t\
+        "{WEASELS}\t{letter}\t25000 350 0 1419 100\t8,9,10\t11+12\t13\t14,14\t15\t16\t\
          17>18>19\t20\t4\n"
     );
     let lists = Lists {
@@ -1822,6 +1858,7 @@ fn the_list_says_what_a_trial_is() {
         party: None,
         escort: None,
         then: Then::Npc,
+        next: Vec::new(),
     };
     assert_eq!(quest.trial(), Some((1, &trial)));
 
@@ -1898,6 +1935,33 @@ fn the_list_says_who_goes_with_the_hero() {
         assert!(FRIEND.contains(said), "{said}");
         let read = with_escort(&FRIEND.replace(said, instead), "paid");
         assert!(read.is_err(), "{instead}");
+    }
+}
+
+/// Each foe of a party has a row in both lists, and without a key the NPC sends it.
+#[test]
+fn a_party_can_have_one_foe_after_the_other() {
+    let data = given_foes();
+    let quest = data.quests().iter().find(|quest| quest.trial().is_some());
+    let (_, trial) = quest.unwrap().trial().unwrap();
+    let others = [1, 2].map(|others| trial.after(others).unwrap());
+    let each = [trial, others[0], others[1]];
+    let of = |trial: &Trial| (trial.foe.as_ref().unwrap().model, trial.lasts);
+    assert_eq!(each.map(of), [(5854, 60), (1947, 0), (1937, 60)]);
+    assert_eq!(others[0].world, trial.world);
+    assert_eq!(others[1].world, "INS_FRIEND");
+    assert_eq!(trial.after(3), None);
+    let dies = each.map(|trial| trial.party.as_ref().unwrap().dies.clone());
+    assert_eq!(dies, [16, 18, 20].map(|n| speech(WEASELS, &[n]).concat()));
+    assert_eq!(trial.party.as_ref().unwrap().key, None);
+
+    let (_, two) = FOES.split_once('\n').unwrap();
+    for parties in [
+        two,
+        &FOES.replace("-,9,10", "9,10"),
+        &FOES.replace("14,14", "14"),
+    ] {
+        assert!(with_foes(parties).is_err(), "{parties}");
     }
 }
 
