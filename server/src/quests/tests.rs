@@ -1184,6 +1184,17 @@ fn the_users_quests_can_be_given() {
                     let mut worlds = data.worlds.values();
                     let there = worlds.any(|world| world.name == trial.world);
                     assert!(there || data.worlds.is_empty(), "{code} has no world");
+                    for trial in (0..).map_while(|others| trial.after(others)) {
+                        let mut foes = trial.foe.iter().chain(&trial.helpers);
+                        let comes_up = |foe: &Foe| data.monster(foe.model).is_some();
+                        assert!(foes.all(comes_up), "{code} has no foe");
+                        let goes_along =
+                            |escort: &Escort| data.companion(escort.companion).is_some();
+                        assert!(
+                            trial.escort.iter().all(goes_along),
+                            "nobody goes along in {code}"
+                        );
+                    }
                     continue;
                 }
                 Task::Tool(tool) if tool.monsters.is_empty() => continue,
