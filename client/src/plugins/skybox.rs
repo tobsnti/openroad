@@ -43,7 +43,7 @@ pub struct CloudSettings {
     /// `materials.get_mut` on both layers every frame forever, and a mutated
     /// material re-prepares its bind group — one of the few unconditional
     /// per-frame asset writes left in the tree. Cloud drift is monotonic, so
-    /// unlike an effect node's `age` (see `perf-future-levers.md` §2) there is
+    /// unlike an effect node's `age` there is
     /// no loop reset or pause a global clock would lose.
     pub scroll_speed: Vec2,
     pub uv_tiles: f32,

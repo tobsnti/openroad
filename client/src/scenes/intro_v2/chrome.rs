@@ -12,8 +12,8 @@
 //! | character create | `pscharactercreate_europe.txt:253/234` | `redbar_up_europe` / `redbar_down_europe` |
 //!
 //! A sweep for `blackbar` alone finds 13 references and none in the create
-//! trees, which reads as "the create screen has no chrome". It has — in red
-//! (`docs/re/ui/intro-chrome.md` §3). The classified sweep over all 247 resinfo
+//! trees, which reads as "the create screen has no chrome". It has — in red.
+//! The classified sweep over all 247 resinfo
 //! files returns 16 `interface\outer\*bar*` references: 13 `blackbar` + 4
 //! `redbar`. All six arts are 1600x172 ARGB1555 and md5-distinct.
 //!

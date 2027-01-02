@@ -1,4 +1,4 @@
-//! The run over the whole `textdata` folder (C-BESCHLUSS E-06): every file
+//! The run over the whole `textdata` folder: every file
 //! decodes, every line splits, and each table with a row type loads whole,
 //! its rows as wide as the type says; the tables a user exports from the
 //! server's database only where they are there. `DungeonRow` is not in it: its
@@ -64,7 +64,7 @@ use sro_textdata::{decode_textdata, Fields, Row, Table};
 const ENCRYPTED: [u8; 2] = [0xE2, 0xB0];
 
 /// Above this the stamp warns. The wall clock varies with the machine's
-/// load, so it is no failure; measured 223-321 ms (M1.10).
+/// load, so it is no failure; measured 223-321 ms.
 const SLOW: Duration = Duration::from_secs(1);
 
 #[test]

@@ -126,8 +126,8 @@ pub fn on_chat_update(
                 // has no sender and belongs on screen rather than only in the
                 // log — so it also feeds `GDR_NOTICE`. The binding is [S]: all
                 // three CIFNotify blocks carry `Text=""` and nothing in the
-                // data names their strings (`docs/re/ui/notify-toast-widgets.md`
-                // §3.4). It stays in the chat history either way.
+                // data names their strings. It stays
+                // in the chat history either way.
                 toasts.write(ShowToast::new(ToastKind::Notice, message.clone()));
                 ChatLine {
                     kind: ChatLineKind::Notice,

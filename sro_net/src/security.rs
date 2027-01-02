@@ -4,9 +4,9 @@
 // PROVENANCE. The algorithm is described by several fan reimplementations
 // (xBot's `SecurityAPI/Security.cs`, `SilkroadSecurityJS`), which are all ports
 // of one upstream project — pushedx/jMerlin's `SilkroadSecurityApi` — and so
-// count as a single source rather than independent confirmations
-// (`docs/re/round2/evidence-lineage.md`). This file is written from the
-// *described behaviour* and from our own capture corpus; no code is copied from
+// count as a single source rather than independent confirmations.
+// This file is written from the *described behaviour* and
+// from our own capture corpus; no code is copied from
 // any of them. What forces the behaviour is wire compatibility with a real vSRO
 // server, which is not negotiable.
 use crate::blowfish::Blowfish;

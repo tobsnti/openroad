@@ -17,7 +17,7 @@ and a server of its own to play on.
 | **Quests** | 602 of them, with log, counters, rewards, small films that tell them, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
 | **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, other looks, a bigger storage, a mall for silk with a basket, sets of armour and jewels, a spirit that makes a demon of you, and a clock on whatever has to wait before you use it again |
 | **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, crests, wars, elections and mercenaries, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
-| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress, takes the taxes of its town, upgrades and repairs it on a plan, has a smith and a trainer for the next war, posts guards, raises flags, calls monsters with tablets, mends its gates during the war and opens a cave to train in |
+| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart hold until they are broken, attackers put up command posts and defenders barricades, on places that they see beforehand, and the guild that hurts the heart most owns the fortress, takes the taxes of its town, upgrades and repairs it on a plan, has a smith and a trainer for the next war, posts guards, raises flags, calls monsters with tablets, mends its gates during the war and opens a cave to train in |
 | **Arenas** | The Battle Arena and the flag war, from the registration with an NPC to the reward |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars, safe trips and special goods for traders, a war for the shrines, errands of the job guilds, and a list of the best |
 | **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
@@ -67,8 +67,8 @@ table: [`docs/RUNNING.md`](docs/RUNNING.md).
 ## Our own server
 
 `server/` is a game server written from scratch, in one process: gateway, agent and one
-simulation thread that owns the world. It shares its packets, tables and walking rules with
-the client. Accounts live in memory or in PostgreSQL
+simulation thread that owns the world. It runs on macOS and Linux. It shares its packets,
+tables and walking rules with the client. Accounts live in memory or in PostgreSQL
 ([`docs/server-database.md`](docs/server-database.md)). Its settings are listed at the top
 of [`server/src/main.rs`](server/src/main.rs); how a feature is built is in
 [`docs/server-features.md`](docs/server-features.md).
@@ -393,18 +393,11 @@ before pushing:
 make ci
 ```
 
-That runs the full gate: `cargo fmt --all --check`, the workspace build with the
-Rust warning policy (`scripts/check_warnings.py` — rejects every compiler warning
-except unread struct-field diagnostics retained for parsed but not yet consumed SRO
-data; it reads the diagnostics of `cargo build`, so it is also the build step), the
-opcode-ledger check, the address ratchet (`scripts/check_re_addresses.py` — the
-original binary's addresses and source-file names still in the tree may only go
-down, per directory), the `scripts/re/` tool tests, the reference-data column check
-(`scripts/re/check_reference_data.py` — asserts our textdata column indices against
-the SQL `SELECT` order in `SR_Db2Media/Settings.cs`; skips with exit 0 unless
-`SRO_REFS_PATH` or `<refs>` holds that checkout), and `cargo test --workspace`. The pieces are also available individually as `make fmt-check`,
-`make warnings`, `make opcodes`, `make addresses`, `make re-tools`,
-`make reference-data`, `make test`, `make build`.
+That is the whole gate: the formatting, a build without warnings, the rules of the
+repository (levels of the crates, edges between features, the list of opcodes, counts that
+may only go down) and every test. [Quality](docs/architecture/07-quality.md#what-make-ci-asks)
+lists the steps and says when each one is red. A step also runs alone, such as
+`make warnings`, `make ratchets` or `make test`.
 
 The gate starts with `make check-target-dir`, which refuses to run when
 `CARGO_TARGET_DIR` points at a dir a *different* git worktree of this repo already

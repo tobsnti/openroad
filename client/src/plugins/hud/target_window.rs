@@ -59,7 +59,7 @@ use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, EntityVitals, MonsterRarity, NetworkEntities, RemoteEntity,
+    CharacterRef, DisplayName, EntityVitals, Gate, MonsterRarity, NetworkEntities, RemoteEntity,
 };
 use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::structure::SiegeStructure;
@@ -300,9 +300,8 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
 /// the rarity-strip frame when they carry a class, otherwise the plain enemy
 /// frame. NPCs stay on the enemy frame: which variant the original uses for an
 /// NPC is unresolved, and it is entangled with the 196-vs-236 frame-width
-/// question (`docs/re/ui/hud-target-window.md` §9-U1/U3). A player in the suit of a
-/// job has the plate of a player here as well, under the page of its own that
-/// covers it ([`TwJobPage`]).
+/// question. A player in the suit of a job has the plate of
+/// a player here as well, under the page of its own that covers it ([`TwJobPage`]).
 /// A COS takes the player plate for the same reason it takes the player's
 /// interaction path: it is a character to whoever is pointing at it, and the
 /// NPC plate reads as "this thing has a dialog".
@@ -325,10 +324,11 @@ pub fn spawn_target_window(mut commands: Commands, asset_server: Res<AssetServer
 }
 
 /// Open while something is selected; its close button and Escape close it and
-/// end the selection ([`wire_close_button`]).
+/// end the selection ([`wire_close_button`]). A gate that one goes through has none
+/// [F OpenVSRO, e404152d5]. The gate of a fortress is a structure with a life and has one.
 pub fn open_target_window(
     selected: Res<SelectedEntity>,
-    targets: Query<(), With<RemoteEntity>>,
+    targets: Query<(), (With<RemoteEntity>, Without<Gate>)>,
     mut windows: Windows,
 ) {
     // on a change only: a window whose file did not load is not asked for again in every frame
@@ -482,7 +482,15 @@ fn build_enemy_page(
     let (fill, _) = windows.spawn(&gauge, root);
     windows.commands.entity(fill).insert(TwBarFill);
     if let (_, Some(percent)) = windows.spawn(&percent_label(gauge), root) {
-        windows.commands.entity(percent).insert(TwGaugePercent);
+        // the gauge is lower than the digits, so they also lie on the art around it
+        let shadow = TextShadow {
+            offset: Vec2::splat(look.scale),
+            color: Color::BLACK,
+        };
+        windows
+            .commands
+            .entity(percent)
+            .insert((TwGaugePercent, shadow));
     }
     let mut name = LayoutNode::from_element(name);
     let window = layouts.get(WINDOW_FILE, &files);
@@ -1033,6 +1041,8 @@ fn update_job_page(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::entity_spawn::Pass;
     use packets::agent::party::PartyMemberCore;
     use packets::agent::pet::CosKind;
 
@@ -1067,7 +1077,7 @@ mod tests {
             plate_for(&RemoteEntity::Monster, false, false),
             PLATE_COMMON
         );
-        // NPCs stay on the enemy plate pending §9-U1/U3...
+        // NPCs stay on the enemy plate for now...
         assert_eq!(plate_for(&RemoteEntity::Npc, false, false), PLATE_COMMON);
         // ...but a COS spawns as an NPC and is a character to the player, so
         // it takes the player plate.
@@ -1372,6 +1382,33 @@ mod tests {
         };
         let first = root_for(&mut app, a);
         assert_eq!(root_for(&mut app, b), first);
+    }
+
+    /// The gate of a town has no window, and the gate of a fortress, which is struck, has one
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn only_a_gate_with_a_life_has_a_window() {
+        let mut app = hud_app();
+        let town_gate = Gate {
+            pass: Pass::EVERYBODY,
+            opened_with: 0,
+        };
+        let town_gate = (NetworkId(1), RemoteEntity::Npc, town_gate);
+        let town_gate = app.world_mut().spawn(town_gate).id();
+        let fortress_gate = SiegeStructure::new(46, 0, StructureKind::Gate);
+        let fortress_gate = (NetworkId(2), RemoteEntity::Monster, fortress_gate);
+        let fortress_gate = app.world_mut().spawn(fortress_gate).id();
+        let has_window = |app: &mut App, target| {
+            let world = app.world_mut();
+            world.resource_mut::<SelectedEntity>().0 = Some(target);
+            // no whole frame: without the file of its layout the window would close in it
+            world.run_system_once(open_target_window).unwrap();
+            let asked = |windows: Windows| windows.is_open(TargetWindow::ID);
+            world.run_system_once(asked).unwrap()
+        };
+        assert!(!has_window(&mut app, town_gate));
+        assert!(has_window(&mut app, fortress_gate));
+        assert!(!has_window(&mut app, town_gate));
     }
 
     /// `update_target_window` now writes `Visibility` through three queries that

@@ -264,7 +264,7 @@ pub struct WaterSettings {
     /// column at all, so it is visible where `depth_prepass` is on — `ultra`
     /// only today. Without one the water keeps the image it had before these
     /// cues existed instead of showing half of one, and moving that switch is
-    /// its own measurement (`GFX-MODERN-RANGLISTE.md` §3.2).
+    /// its own measurement.
     pub shore_fade: f32,
     /// How strongly the high tier's water absorbs the light coming through it,
     /// `0.0..=1.0`, where `0.0` is off and `1.0` means the transmitted light
@@ -331,7 +331,7 @@ pub enum WaterQuality {
 /// always composited at the window's native size.
 ///
 /// The idea: at 3440x1440 the frame is fill-bound — the measured cost tracks
-/// pixels, not draw calls or geometry (`docs/perf-baselines.md`). Pixels are
+/// pixels, not draw calls or geometry. Pixels are
 /// therefore the largest lever left, but lowering the *window* resolution
 /// softens the text and icons, which is where players actually notice. Scaling
 /// only the 3D pass keeps the HUD razor-sharp and spends the blur where an
@@ -459,8 +459,7 @@ impl DynamicResolutionSettings {
 /// scales with screen resolution rather than with `map_size` or `cascades`.
 /// That is what the measurements show — the `enable_shadows` A/B costs 1.51 ms
 /// at 1920x1080 and 2.37 ms at 3440x1440, tracking the 2.39x pixel ratio far
-/// more closely than the fixed 2x2048² of shadow map being rendered
-/// (`docs/perf-baselines.md`).
+/// more closely than the fixed 2x2048² of shadow map being rendered.
 ///
 /// `gaussian` is Bevy's default and what this shipped with: Castaño's 9-sample
 /// filter approximating a 5x5 kernel. `hardware_2x2` is a single hardware
@@ -1436,9 +1435,8 @@ impl Default for PackFoliageSettings {
 
 /// Dynamic sun shadows via Bevy's cascaded shadow maps, in the PBR mode from
 /// everything and in the hybrid mode from the characters, never in vanilla
-/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
-/// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
-/// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
+/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely, ADR 0050;
+/// acceptance is a measured `make perf` budget). Besides its baked terrain
 /// lightmap, the original has a shadow row with three steps: no shadow,
 /// shadows simplified to circles, and detailed ones (`UIIT_STT_NONE`,
 /// `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). `circle` and `enabled` give
@@ -1491,11 +1489,7 @@ impl Default for ShadowSettings {
 
 /// Terrain lighting options (`terrain_splat.wesl`). The lighting *model*
 /// (dynamic PBR vs. baked) follows [`RenderMode`] — see
-/// [`TerrainGraphicsSettings::to_render_params`] — not a field here; the
-/// third A/B option (`flat_baked`, no N·L but keeps the time-of-day tint) is
-/// reachable only as a live override in the render-debug panel
-/// (`docs/rendering-mobile-shader-comparison.md` gaps #5/#6), since it isn't
-/// one of the two shipped modes.
+/// [`TerrainGraphicsSettings::to_render_params`] — not a field here.
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(default)]
 pub struct TerrainGraphicsSettings {
@@ -1571,9 +1565,9 @@ impl TerrainGraphicsSettings {
 }
 
 /// Always-on rim light on character-class models and equipment (the mobile
-/// port applies it to everything, all the time — gap #1 in
-/// `docs/rendering-mobile-shader-comparison.md`; the original 1.188 client
-/// has no rim at all). The hover/click selection highlight is separate
+/// port applies it to everything, all the time;
+/// the original 1.188 client has no rim at all).
+/// The hover/click selection highlight is separate
 /// (`selection.highlight`) and overrides this subtle rim with its stronger
 /// color while active.
 #[derive(Deserialize, Debug, Clone)]
@@ -1621,9 +1615,8 @@ pub enum RimMode {
 
 /// Metallic-sheen rendering options (weapons/metal armor,
 /// `assets/bmt/sheen.rs` + `sro_sheen.wesl`). The defaults adopt the
-/// mobile port's look (see `docs/rendering-mobile-shader-comparison.md`);
-/// each field's faithful-1.188 value is documented so one config line
-/// restores the original behavior.
+/// mobile port's look; each field's faithful-1.188
+/// value is documented so one config line restores the original behavior.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct SheenGraphicsSettings {
@@ -1649,8 +1642,8 @@ pub struct SheenGraphicsSettings {
     ///
     /// 1.0 is the old behaviour. The default is higher so the glow is visible
     /// without bloom; drop it back to 1.0 if you run with bloom on and find it
-    /// blown out. Note `docs/formats/resinfo-itemoption.md` records the
-    /// underlying intensities as calibration-pending, so this knob is tuning a
+    /// blown out. Note the underlying intensities are
+    /// calibration-pending, so this knob is tuning a
     /// number that was never measured in the first place.
     pub intensity: f32,
     /// Metallic sheen on weapons and metal armour at all (the original's

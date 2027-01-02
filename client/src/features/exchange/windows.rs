@@ -1,4 +1,4 @@
-//! The trade window as data (KONZEPT/06 §6.4.5, §6.4.8): what the trade writes
+//! The trade window as data: what the trade writes
 //! onto the controls of `ifexchange.txt` (class `CIFExchange`).
 //!
 //! Idea: the layout says where each control stands, how large it is and what
@@ -36,7 +36,7 @@ const MY_TITLE: &str = "GDR_EXCHANGE_MY_SUBFRAME";
 /// The renderer has no such rule yet, so it stays hidden; shown, it would cover
 /// the partner's grid.
 const PARTNER_TIP: &str = "GDR_EXCHANGE_USER_NAME";
-/// The two grids of 6 x 2; the slots over them are their cells (§6.2.3).
+/// The two grids of 6 x 2; the slots over them are their cells.
 const OTHER_GRID: &str = "GDR_EXCHANGE_LAT_OTHER";
 const MY_GRID: &str = "GDR_EXCHANGE_LAT_MY";
 /// The sums of gold (`exc_box.ddj`). `…_MYGOLD` and `…_OTHERGOLD` beside them

@@ -4,16 +4,15 @@
 //! **Spec-derived, not capture-verified.** No `packet_dump/` sample exists for
 //! any opcode in this family, so every layout here comes from statically reading
 //! the original client's parser/builder (xBot `PacketParser.cs`/`PacketBuilder.cs`)
-//! cross-checked against go-sro's handlers. Byte-level notes, per-field evidence
-//! tags and the resolving capture for each unknown live in
-//! `docs/net-party-0x3065.md`. Three opcodes (0x706A, 0xB069, 0xB06A) have **no**
+//! cross-checked against go-sro's handlers.
+//! Three opcodes (0x706A, 0xB069, 0xB06A) have **no**
 //! original-client code at all and are go-sro-shaped only — flagged per struct.
 //!
 //! # The presence-mask correction
 //!
 //! The one place that is **not** spec-derived is the record framing, and it is
-//! the load-bearing one. `docs/re/net/inbound/party.md` decompiled the original's
-//! own handlers (0x3065, 0x3864, 0x706D) and the shared member reader, and they
+//! the load-bearing one. The original's
+//! own handlers (0x3065, 0x3864, 0x706D) and the shared member reader
 //! agree on a shape neither xBot nor go-sro states outright: **both the roster
 //! header and every member record begin with a presence bitmask, and only the
 //! fields whose bit is set are on the wire.**
@@ -35,8 +34,7 @@
 //! - [`PartyMemberUpdate`]'s `kind` is a **bitmask**, not an enum, so combined
 //!   masks like `0x24` (level *and* hp/mp) are ordinary traffic.
 //!
-//! The invite path (0x7062 / 0xB060 / 0x3080) is deliberately not here; see
-//! `docs/net-invite-0x3080.md`.
+//! The invite path (0x7062 / 0xB060 / 0x3080) is deliberately not here.
 //!
 //! ⚠️ Free-text caveat: the derive decodes `String` with `from_utf8`, which
 //! **fails the whole packet** on an invalid byte, whereas the original reads
@@ -553,14 +551,11 @@ pub struct PartyMatchListResponse {
 // (`network/opcode/party.go:7,20` — `PartyCreateResponse`,
 // `PartyMemberCountResponse`). Only field *layouts* are taken from the wiki.
 //
-// **Attribution correction, stated because it contradicts a merged doc.**
-// `docs/net-invite-0x3080.md:100,146` files `0xB060` as the *party-invite* ack
-// with an UNKNOWN body. It is the **create** ack: the wiki pairs `0x7060` with
+// **`0xB060` is not the *party-invite* ack.**
+// It is the **create** ack: the wiki pairs `0x7060` with
 // `0xB060` (`AGENT_PARTY_CREATE`) and `0x7062` with `0xB062`
-// (`AGENT_PARTY_INVITE`), and go-sro's table agrees. The invite ack that doc
-// wanted is `0xB062`, modelled below. The doc lives under `docs/` and this lane
-// does not rewrite RE units (runbook §5), so the correction is written here and
-// on the issue.
+// (`AGENT_PARTY_INVITE`), and go-sro's table agrees. The invite ack
+// is `0xB062`, modelled below.
 
 /// 0xB060 — ack for `0x7060` create.
 ///
@@ -579,9 +574,8 @@ pub struct PartyCreateResponse {
 }
 
 /// 0xB062 — ack for `0x7062` invite. Success carries nothing: the invitation
-/// itself travels as the separate `0x3080` popup
-/// (`docs/net-invite-0x3080.md`), so this ack only says whether the request was
-/// accepted for delivery.
+/// itself travels as the separate `0x3080` popup,
+/// so this ack only says whether the request was accepted for delivery.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct PartyInviteResponse {
     pub result: u8,
@@ -1087,8 +1081,7 @@ mod tests {
 
     /// 0xB060 is the CREATE ack, not the invite ack: success carries the
     /// leader's JID and failure a u16 code, so a bare success bool would eat
-    /// every real error (and `docs/net-invite-0x3080.md` files it under the
-    /// wrong request — see the module note).
+    /// every real error.
     #[test]
     fn the_create_ack_carries_a_jid_on_success_and_a_code_on_failure() {
         let wire = Bytes::from_static(&[1, 0x2A, 0, 0, 0]);

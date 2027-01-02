@@ -1,5 +1,5 @@
 Interface Text
-// Our places for the player's pscharactercreate*.txt (KONZEPT/06 §6.2.4): a
+// Our places for the player's pscharactercreate*.txt: a
 // section names one of the original's, a block in it one of its controls.
 // A block with only a Rect moves the control, an empty block takes it as the
 // original has it. A section line is where the window stands: how far its upper

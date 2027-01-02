@@ -1,8 +1,8 @@
 //! Fresnel rim material (`sro_rim.wesl`): standard PBR plus an additive
 //! edge glow. Two users share it:
 //!  - the always-on subtle rim on character-class meshes (mobile-port
-//!    parity, gap #1 in `docs/rendering-mobile-shader-comparison.md`) —
-//!    the `.rim` labeled sub-asset built by the `.bmt` loader and picked
+//!    parity) — the `.rim` labeled sub-asset
+//!    built by the `.bmt` loader and picked
 //!    at spawn for `res/char|mob|npc|cos|pet2` resources;
 //!  - the hover/click selection highlight
 //!    (`plugins/cursor/interactions/entity_select.rs`), which overrides

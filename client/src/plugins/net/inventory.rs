@@ -336,9 +336,9 @@ impl Inventory {
 
     /// Remove and return the whole slot — the counterpart of
     /// [`Self::gain_item`] for a server-confirmed move *out* of the bag whose
-    /// ack carries only slot numbers (the pick-pet ops 26/27,
-    /// `docs/re/systems/pet-pick-cos.md` §3): the receiving container has to
-    /// be handed the record, because the packet does not repeat it.
+    /// ack carries only slot numbers (the pick-pet ops 26/27):
+    /// the receiving container has to be handed the
+    /// record, because the packet does not repeat it.
     pub fn take_slot(&mut self, slot: u8) -> Option<InventoryItem> {
         self.slots.get_mut(slot as usize)?.take()
     }

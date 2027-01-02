@@ -6,8 +6,8 @@
 //! generic pipeline doesn't know: the COS subtype (characterdata tid4) and the
 //! owner linkage. Riding is client-side slaving — the server moves the COS
 //! entity and every rider copies its transform each frame — so mount state is
-//! just [`RiderOf`] on the rider (see `docs/re/systems/mount.md`,
-//! xBot `InfoManager.cs:743-771`). The wire family lives in
+//! just [`RiderOf`] on the rider (xBot
+//! `InfoManager.cs:743-771`). The wire family lives in
 //! `packets/src/agent/pet.rs`; this plugin is its consumer: 0x30C8 seeds the
 //! local player's summon list, 0x30C9 retires it, 0xB0CB flips mount state.
 //! Everything works offline too (dev-spawned `local_only` COS skip the wire
@@ -539,7 +539,7 @@ pub(super) fn respawn_grown_cos(
 const MOUNT_ACK_RETRY_FRAMES: u8 = 4;
 
 /// 0xB0CB — the server's mount/dismount verdict, for the local player and
-/// (assumed broadcast, mount.md §9.2) remote riders alike.
+/// (assumed broadcast) remote riders alike.
 ///
 /// Idea: neither uid in this packet is guaranteed to be resolvable *yet*, so
 /// nothing here may treat "not in the index" as "does not exist". The entities

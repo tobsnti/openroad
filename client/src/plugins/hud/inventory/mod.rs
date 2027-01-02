@@ -78,8 +78,7 @@ impl Plugin for InventoryPlugin {
                         (ui::refresh_inventory, wear::mark_slots)
                             .chain()
                             .run_if(ui::inventory_needs_refresh),
-                        tooltip::refresh_tooltip,
-                        tooltip::position_tooltip,
+                        (tooltip::refresh_tooltip, tooltip::position_tooltip).chain(),
                         paperdoll::maintain_paperdoll_clone,
                         paperdoll::tag_meshes::<
                             paperdoll::PaperDollClone,

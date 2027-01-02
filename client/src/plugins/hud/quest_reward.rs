@@ -2,10 +2,9 @@
 //!
 //! Idea: this window is **4th-gen only** — there is no classic counterpart, and
 //! in particular `resinfo/ifquestreward.txt` is NOT this window: it is a paper
-//! scroll with a PML body and an Abandon button, no slots at all
-//! (`docs/re/ui/quest-reward-window.md` §3, which corrects
-//! `docs/re/systems/quest.md:127,205`). So everything here comes from
-//! `res_ui/quest_re.2dt` (48 entries, `4 + 48*976 = 46852` B): the shared
+//! scroll with a PML body and an Abandon button, no slots at all.
+//! So everything here comes from `res_ui/quest_re.2dt`
+//! (48 entries, `4 + 48*976 = 46852` B): the shared
 //! renderer places and paints its parts, and this file gives those it knows by
 //! their ids something to say or to do.
 //!
@@ -85,7 +84,7 @@ const REWARD_BUTTON: i32 = 38;
 
 /// Slot backdrop + selection ring: the 2dt authors no slot art and has no
 /// colour key, so both are openroad conventions (the picker needs the chosen
-/// slot to be distinguishable, and per the doc's WCAG note not by colour
+/// slot to be distinguishable, and by WCAG not by colour
 /// alone — hence a ring, not just a tint).
 const SLOT_BG: Color = Color::srgba(0.0, 0.0, 0.0, 0.55);
 const SELECTED_RING: Color = Color::srgb_u8(255, 226, 123);

@@ -62,8 +62,8 @@ pub enum BuyOutcome {
     Malformed,
 }
 
-/// The `result == 1` / `result != 1` split is the original's own branching
-/// (`docs/net-stall-0x30B7.md` §0xB0B4), not `== 2` like the other three acks.
+/// The `result == 1` / `result != 1` split is the original's own branching,
+/// not `== 2` like the other three acks.
 pub fn buy_outcome(response: &StallBuyResponse) -> BuyOutcome {
     match (response.result, response.stall_slot, response.error_code) {
         (1, Some(slot), _) => BuyOutcome::Bought(slot),
@@ -76,7 +76,7 @@ pub fn buy_outcome(response: &StallBuyResponse) -> BuyOutcome {
 /// Place wire rows into the ten grid slots by their own stall slot.
 ///
 /// Replaced wholesale, never diffed: type-2/3 and action-3 both re-send the
-/// **whole** list (`docs/re/systems/stall.md` §3), so a diff would keep a row
+/// **whole** list, so a diff would keep a row
 /// the server just dropped. A row outside the ten-slot capacity is reported
 /// rather than dropped silently — it would mean the capacity fact is wrong.
 pub fn rows_to_slots(

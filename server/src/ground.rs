@@ -1054,6 +1054,43 @@ mod tests {
         }
     }
 
+    /// The wall of a fortress runs below the bridge to its gate. It stops who walks
+    /// on the land and nobody on the bridge.
+    #[test]
+    fn a_wall_below_a_bridge_stops_nobody_on_it() {
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let bridge = land.with_floor(at(500.0, 900.0), 60.0, 0);
+        let ground = bridge.with_floor(at(520.0, 900.0), 50.0, 3);
+        let on_it = |x| Position {
+            y: 60.0,
+            ..at(x, 900.0)
+        };
+        let end = ground.way(on_it(485.0), in_world(on_it(515.0)));
+        assert_eq!(end, Ok(60.0));
+        let end = ground.way(at(530.0, 950.0), in_world(at(530.0, 900.0)));
+        assert!(end.is_err());
+    }
+
+    /// A barricade may begin a hair before the stairs to it end. When it is shut, nobody gets
+    /// through from there either.
+    #[test]
+    fn a_shut_gate_holds_who_comes_up_the_stairs() {
+        let on_floor = |x| Position {
+            y: 40.0,
+            ..at(x, 900.0)
+        };
+        let (stairs, gate) = (on_floor(460.0), on_floor(499.0));
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let ground = land.with_floor(stairs, 40.0, 0).with_floor(gate, 40.0, 0);
+        let mut ground = ground.with_named_floor("gate", gate);
+        let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
+        let beyond = at(600.0, 900.0);
+        assert!(is_free(&ground, stairs, beyond));
+        ground.shut("gate", true);
+        assert!(!is_free(&ground, stairs, beyond));
+        assert!(is_free(&ground, gate, stairs) && is_free(&ground, gate, beyond));
+    }
+
     /// The world ends where no region is known, but where there never was one,
     /// as without the user's archive, every way is free and flat.
     #[test]
@@ -1255,6 +1292,64 @@ mod tests {
             assert!(piece.is_some(), "{}", place.name);
         }
         assert_eq!(named.len(), 146);
+    }
+
+    /// One comes up to each gate of a fortress from two opposite sides, over the bridges of Hotan
+    /// too.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn every_gate_of_a_fortress_can_be_reached() {
+        let [textdata, folder] = user_data();
+        let refdata = RefData::load(&textdata).unwrap();
+        let mut ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let names = refdata.siege_places.iter().map(|place| &place.name);
+        let mut one_sided = Vec::new();
+        for name in names.filter(|name| name.to_ascii_lowercase().contains("_gate_")) {
+            let gate = ground.named(name).unwrap();
+            ground.shut(name, true);
+            let comes_up = |eighth: &i32| {
+                let Ok(away) = ground.beside(gate, *eighth as f32 * FRAC_PI_4, 150.0) else {
+                    return false;
+                };
+                let end = ground.way(away, in_world(gate));
+                end.is_err_and(|stop| walk::span(stop, in_world(gate)) < 30.0)
+            };
+            let sides: Vec<i32> = (0..8).filter(comes_up).collect();
+            if !sides.iter().any(|side| sides.contains(&(side + 4))) {
+                one_sided.push((name, sides));
+            }
+        }
+        assert!(one_sided.is_empty(), "{one_sided:?}");
+    }
+
+    /// Nobody comes into a place of a fortress that is shut, over the land or over a floor.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, SRO_PK2_PATH, the folder of the user's Data.pk2, and its key"]
+    fn a_shut_place_of_a_fortress_holds_on_every_side() {
+        let [textdata, folder] = user_data();
+        let refdata = RefData::load(&textdata).unwrap();
+        let mut ground = Ground::read(&folder, &refdata.regions).unwrap();
+        let mut open = BTreeSet::new();
+        for name in refdata.siege_places.iter().map(|place| &place.name) {
+            let Some(place) = ground.named(name) else {
+                continue;
+            };
+            ground.shut(name, true);
+            let middle = in_world(place);
+            for eighth in 0..8 {
+                let way = 250.0 * Vec2::from_angle(eighth as f32 * FRAC_PI_4);
+                let away = Point {
+                    x: middle.x + way.x,
+                    z: middle.z + way.y,
+                    ..middle
+                };
+                let end = ground.way(ground.nearest(placed(away, place)), middle);
+                if end.is_ok_and(|height| (height - middle.y).abs() < 20.0) {
+                    open.insert(name);
+                }
+            }
+        }
+        assert!(open.is_empty(), "{open:?}");
     }
 
     /// The dungeons of the user's data.

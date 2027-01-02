@@ -4,7 +4,7 @@
 .PHONY: run watch launcher intro intro_v2 world world_debug animations ui_testing asset-loading asset_loading skills dungeons netcheck
 
 .PHONY: gate small full db
-.PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses ratchets provenance layers features check-target-dir re-tools reference-data deny ci clean
+.PHONY: build windows release test fmt fmt-check clippy warnings opcodes addresses doc-references ratchets provenance layers features check-target-dir re-tools reference-data deny ci clean
 .PHONY: pk2 pk2-list pk2-unpack list unpack bsr2glb
 .PHONY: perf snapshot sample fps get set attribute
 .PHONY: profile chrome tracy summary windows
@@ -68,14 +68,15 @@ help:
 	@echo "  warnings        Build the workspace and reject Rust warnings except unread struct fields"
 	@echo "  opcodes         Check the opcode ledger against the packets! macro"
 	@echo "  addresses       Hold the original's addresses and source-file names per directory at their ceiling"
+	@echo "  doc-references  Check that every docs/ path a file names is in the repository"
 	@echo "  ratchets        Count the patterns in scripts/ratchets.toml; a count above its ceiling fails"
 	@echo "  provenance      Check that ported files name their origin"
 	@echo "  layers          Check the crate layers and the bevy-free crates (xtask/layers.toml)"
 	@echo "  features        Check what the server's features use of each other (xtask/src/features.rs)"
 	@echo "  reference-data  Check textdata column indices against SR_Db2Media (SRO_REFS_PATH)"
 	@echo "  deny            Supply-chain gate: licences/advisories (needs cargo-deny)"
-	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + ratchets + layers + features + provenance + re-tools + reference-data + deny + test"
-	@echo "  gate small      Gate for every commit: cargo check + ratchets + provenance + layers + features"
+	@echo "  ci              Full local gate: check-target-dir + fmt-check + warnings (= the build) + opcodes + addresses + doc-references + ratchets + layers + features + provenance + re-tools + reference-data + deny + test"
+	@echo "  gate small      Gate for every commit: cargo check + doc-references + ratchets + provenance + layers + features"
 	@echo "  gate full       Gate for every PR: make ci + both live smokes, timed into stand.tsv"
 	@echo "  gate db         The Postgres tests against a throwaway local container (scripts/ci_db.py)"
 	@echo "  clean           Cargo clean"
@@ -292,7 +293,7 @@ warnings:
 # No separate `build` step: `warnings` runs `cargo build --workspace` and reads its
 # diagnostics, so it is the build (scripts/check_warnings.py explains why it is not
 # `cargo check`).
-ci: check-target-dir fmt-check warnings opcodes addresses ratchets provenance layers features re-tools reference-data deny test
+ci: check-target-dir fmt-check warnings opcodes addresses doc-references ratchets provenance layers features re-tools reference-data deny test
 
 # `make gate <name>`: the named gates. `small` is the gate for every commit, `full`
 # the one for every PR (`make ci` plus the live smokes), both timed into stand.tsv
@@ -332,6 +333,10 @@ opcodes:
 addresses:
 	python3 scripts/check_re_addresses.py
 
+# A docs/ path that a file names is a document of this repository (CONTRIBUTING.md).
+doc-references:
+	python3 scripts/check_doc_references.py
+
 # Counted patterns whose ceiling may only go down (scripts/ratchets.toml).
 ratchets:
 	python3 scripts/ratchets.py
@@ -362,6 +367,7 @@ re-tools:
 	python3 scripts/re/test_check_reference_data.py
 	python3 scripts/test_check_opcode_ledger.py
 	python3 scripts/test_check_re_addresses.py
+	python3 scripts/test_check_doc_references.py
 	python3 scripts/test_ratchets.py
 	python3 scripts/test_gate.py
 	python3 scripts/test_stamp.py

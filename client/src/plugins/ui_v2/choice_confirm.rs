@@ -1,8 +1,7 @@
 //! `GDR_CHECK_CONFIRM_WND:CIFCheckConfirmWnd` — the original's **generic**
 //! two-option confirm (`ginterface.txt:1814`, id 101, `0,0,226,190`, art
 //! `interface\messagebox\msgbox2_window_`; body `resinfo/ifcheckconfirmwnd.txt`,
-//! 9 blocks). One of the two live registry entries no unit doc had ever
-//! mentioned (#579, `docs/re/ui/registry-orphan-widgets.md` §4).
+//! 9 blocks; #579).
 //!
 //! Idea: the window is a *question with mutually exclusive answers*, not a
 //! specific dialog. Both its labels are `Text=""`, so every prompt is
@@ -17,7 +16,7 @@
 //! mutually exclusive under one OK button, i.e. the class says checkbox and
 //! the behaviour is a radio group. We take the behaviour as the spec and draw
 //! `com_radiobutton_on.ddj` for the selected row (16x16, the same size as the
-//! authored `_off`, `frpvp-window.md` §92): a checkbox that behaves like a
+//! authored `_off`): a checkbox that behaves like a
 //! radio is a defect of the original's authoring, not a look worth cloning.
 //!
 //! **Deviation 2 — N options.** The file has two rows at `62,66` and `62,96`;
@@ -55,7 +54,7 @@ const ART: &str = "media://interface/";
 
 /// `GDR_GUILD_POSITION_GRANT_BG` `16,40,194,136` — `com_bg_tile_b.ddj` over
 /// the plate interior (the block names are the guild dialog this file was
-/// copied from; §4-1 — block-name prefixes are not evidence of a feature).
+/// copied from; block-name prefixes are not evidence of a feature).
 const BG_RECT: (f32, f32, f32, f32) = (16.0, 40.0, 194.0, 136.0);
 /// `_BLACKSQUARE` `23,48,180,75` — the `com_blacksquare_` well.
 const BLACK_RECT: (f32, f32, f32, f32) = (23.0, 48.0, 180.0, 75.0);
@@ -71,7 +70,7 @@ const LABEL: (f32, f32) = (110.0, 15.0);
 const ROW_PITCH: f32 = 30.0;
 /// `_BTN_OK` `31,150,0,0` / `_BTN_CANCEL` `119,150,0,0`. The rects are
 /// degenerate, so the size is the art's: `com_button.ddj` measures **76x24**
-/// (`options-screen.md`; #597 corrects our old 76x22 for the same file).
+/// (#597 corrects our old 76x22 for the same file).
 const OK_XY: (f32, f32) = (31.0, 150.0);
 const CANCEL_XY: (f32, f32) = (119.0, 150.0);
 const BUTTON: (f32, f32) = (76.0, 24.0);
@@ -358,8 +357,7 @@ mod tests {
     use super::*;
 
     /// Every rect is the file's, verbatim, for the authored two-row case
-    /// (`ifcheckconfirmwnd.txt`, transcribed in
-    /// `docs/re/ui/registry-orphan-widgets.md` §4).
+    /// (`ifcheckconfirmwnd.txt`).
     #[test]
     fn the_two_row_layout_is_the_authored_one() {
         assert_eq!(PLATE, (226.0, 190.0));

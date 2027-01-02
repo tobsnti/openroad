@@ -133,7 +133,7 @@ enum DropConfirmButton {
 /// top and 16 at the bottom, so a 300x150 plate leaves a 268x94 interior — room
 /// for the warning line, the item name and a button row.
 const PLATE: (f32, f32) = (300.0, 150.0);
-/// `com_button.ddj` measures 76x24 (`options-screen.md`).
+/// `com_button.ddj` measures 76x24.
 const BUTTON: (f32, f32) = (76.0, 24.0);
 
 /// Raise the confirmation when a carried item is released on nothing.
@@ -259,11 +259,10 @@ pub fn sync_drop_confirm(
                     // `msgbox2_window_` *ring* and nothing else — the family has
                     // no centre piece, and its doc says it "leaves the interior
                     // to the caller". Without this the middle of the dialog is
-                    // the scrim showing through. `com_bg_tile_b.ddj` is what
-                    // `docs/re/ui/message-box.md` records for this family
-                    // (`GDR_MSGBOX_BG:CIFNormalTile`), and both sibling callers
-                    // — `party::mode_modal` and `party_matching::dialogs` —
-                    // spawn it here too.
+                    // the scrim showing through. `com_bg_tile_b.ddj` is the tile
+                    // of this family (`GDR_MSGBOX_BG:CIFNormalTile`),
+                    // and both sibling callers — `party::mode_modal`
+                    // and `party_matching::dialogs` — spawn it here too.
                     plate.spawn(box_ground(
                         &asset_server,
                         modal_interior(PLATE.0, PLATE.1),

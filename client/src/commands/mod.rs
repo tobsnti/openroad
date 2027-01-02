@@ -210,8 +210,8 @@ pub struct AnimationLibraryEntry {
 ///
 /// [`ANIM_EVENT_HIT`] (23,214 in 7,714 `.bsr`) and [`ANIM_EVENT_STEP`] (741) are
 /// read. The other types are carried here unread, because their meaning is
-/// UNKNOWN (`docs/re/formats/primanimevent.md` §3/§9): type 4 x48 (skill
-/// entries, stepping `p1` — staged sub-triggers, unverified) and type 0 x2
+/// UNKNOWN: type 4 x48 (skill entries, stepping `p1`
+/// — staged sub-triggers, unverified) and type 0 x2
 /// (both in the corrupt `tt.bsr`).
 // `p1` is read by no non-test code yet.
 #[allow(dead_code)]
@@ -1549,8 +1549,8 @@ mod tests {
     /// #276: the parse always saw all four event types, but only `typ == 1`
     /// ever left the loader — the 741 type-2 and 48 type-4 events of this
     /// build's corpus were dropped at the library boundary. Rows are shaped
-    /// after the corpus samples in `docs/re/formats/primanimevent.md` §3:
-    /// `char_cpa.bsr` RUN carries typ-2 at 291 (0,1) and 623 (1,0),
+    /// after samples from the corpus: `char_cpa.bsr`
+    /// RUN carries typ-2 at 291 (0,1) and 623 (1,0),
     /// `chinaman_spidey.bsr` typ-26 carries typ-4 with stepping p1.
     #[test]
     fn every_animation_event_type_reaches_the_library_not_just_the_hit_frame() {

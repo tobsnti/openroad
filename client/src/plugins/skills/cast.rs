@@ -995,8 +995,7 @@ fn replay_remaining_ms(raw: u32, reuse_delay_ms: u32) -> u32 {
 /// Replay the join-time cooldowns the server sends in 0x3077.
 ///
 /// Without this the packet is decoded and dropped, so every cooldown is lost
-/// across a relog (docs/re/ui/hud-cooldown.md §6). The items in it belong to
-/// `hud::item_waits`.
+/// across a relog. The items in it belong to `hud::item_waits`.
 pub fn apply_cooldown_replay(
     time: Res<Time>,
     tables: Res<Tables>,

@@ -12,8 +12,8 @@ pub struct ChatSettings {
     /// Fade the chat chrome out after a few idle seconds.
     ///
     /// Non-original: the v1.188 client has no idle fade — it ships a manual
-    /// transparency slider instead (docs/re/ui/hud-chat.md §6-13). Off by
-    /// default so the stock client matches the original; the locked rule keeps
+    /// transparency slider instead. Off by default so the stock
+    /// client matches the original; the locked rule keeps
     /// non-original behaviour behind a flag.
     #[serde(default)]
     pub idle_fade: bool,

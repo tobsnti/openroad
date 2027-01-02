@@ -50,7 +50,7 @@ that are in no archive lie next to the others.
 name is written, large or small. `SroAssetPlugin` in `client/src/plugins/assets/sro.rs` gives each
 archive to Bevy under its name. So `data://` and a path is an asset like any other, and nothing is
 unpacked. A picture or a sound that the archive does not have becomes a placeholder, and the log
-says which (`client/src/plugins/assets/fallback_reader.rs`).
+says which ([ADR 0026](../adrs/adr-0026-the-client-reads-the-archives-directly.md)).
 
 ## From a number to what one sees
 
@@ -96,7 +96,7 @@ its row there, and `#[derive(Row)]` reads the columns in the order of the fields
 its name in one place. A short example is `sro_textdata/src/quotation.rs`.
 
 - **No row is skipped in silence.** A line that does not read is an error that names the file, the
-  line and the column (`sro_textdata/src/table.rs`).
+  line and the column ([ADR 0027](../adrs/adr-0027-one-reader-for-every-table.md)).
 - **No second way.** `make ratchets` counts where the client takes a line apart, decodes a text or
   puts a `media://` path together by itself, and lets no new place in.
 - **The client** reads all its tables once, when the loading scene begins, into the resource
@@ -110,7 +110,8 @@ its name in one place. A short example is `sro_textdata/src/quotation.rs`.
 
 ### The folder of the server
 
-`OPENROAD_TEXTDATA_DIR` names it. It is made from the player's files:
+`OPENROAD_TEXTDATA_DIR` names it. It is made from the player's files
+([ADR 0022](../adrs/adr-0022-the-server-reads-the-players-files.md)):
 
 ```sh
 cargo run -p tools --bin pk2_unpack -- --pk2 <folder>/Media.pk2 --out <new folder> \
@@ -120,7 +121,8 @@ cargo run -p tools --bin data_manifest -- <textdata folder>
 ```
 
 `shard_export` adds what only the database of a server has: where monsters come from and what they
-drop. What the server does without these tables is in [`shard-export.md`](../shard-export.md).
+drop ([ADR 0028](../adrs/adr-0028-tables-from-the-owners-backup.md)). What the server does without
+these tables is in [`shard-export.md`](../shard-export.md).
 
 `data_manifest` writes `manifest.json` next to the folder, with the size and the SHA-256 of every
 file. The server compares them at each start. A listed file that is missing or changed ends the
@@ -138,9 +140,12 @@ empty.
 | Accounts, characters, items, guilds | PostgreSQL | the server ([`server-database.md`](../server-database.md)) | no |
 | Each packet that came or went | `packet_dump/`, and the folder in `OPENROAD_WIRE_LOG` | the client, and the server | no |
 
-A table in `server/data/` says in its head what its columns are and where its values come from.
+A table in `server/data/` says in its head what its columns are and where its values come from. The
+lists of the quests have only what the texts of the client leave out
+([ADR 0030](../adrs/adr-0030-quests-come-from-the-clients-texts.md)).
 `server/data/original_fehler.toml` has the places where the server differs on purpose, and
-`OPENROAD_ORIGINAL` sets single ones back to the way of the original (`server/src/original.rs`).
+`OPENROAD_ORIGINAL` sets single ones back to the way of the original
+([ADR 0031](../adrs/adr-0031-a-known-deviation-has-a-switch.md)).
 
 ## Which data was it?
 

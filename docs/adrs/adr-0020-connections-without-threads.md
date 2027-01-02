@@ -1,7 +1,7 @@
 # ADR 0020: Connections are tasks on a few threads; tokio at the sockets only
 
 Date: 2026-12-30
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -67,3 +67,9 @@ The aim is now 10,000 sessions and more. And tokio has come into the tree with
   `logins_that_wait_hold_no_other_gateway_client_up` in `server/tests/runtime.rs`;
   `cargo run --release -p server --example idle_connections` prints what a connection
   costs.
+
+## Amendment (2027-01-01): what was built
+
+All of it is there as decided. [`runtime.rs`](../../server/src/runtime.rs) has more limits than
+decision 5 names, among them how many connections one address may have on a listener
+(`PER_ADDRESS`), and after how long a silent connection ends (`GATEWAY_IDLE`, `AGENT_IDLE`).

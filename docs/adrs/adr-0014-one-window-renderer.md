@@ -1,7 +1,7 @@
 # ADR 0014: One window renderer for all windows
 
 Date: 2026-12-22
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -66,3 +66,24 @@ texts), the reason is one source of truth and one code path for all windows
 - Target: after the first slice at least five windows run through the renderer;
   the rest follow per feature group.
 - Reverting: a single window may keep its own code with the reason stated.
+
+## Amendment (2027-01-01): what was built
+
+The layout tree, the renderer and the binding are there as decided. The windows move over one by
+one, and the ratchets of the group `ui` in [`ratchets.toml`](../../scripts/ratchets.toml) count what
+is left. These parts came out differently:
+
+- **`WindowSpec` is a trait** ([`bind.rs`](../../sro_ui/src/bind.rs)). Its constants name the layout,
+  the place and the block of `ginterface.txt`, and `bind` fills the controls from the feature's
+  state.
+- **`UiCommand` says which control it was and what happened to it**
+  ([`command.rs`](../../sro_ui/src/command.rs)). There are more kinds than the four above, such as a
+  drop outside every window.
+- **There is no file with texts of our own.** A key of the player's data stands with a short English
+  text in the code ([ADR 0044](adr-0044-texts-and-sounds-from-the-players-data.md)).
+- **`bsn!` is still used,** in the scenes before the game and in older parts of the HUD. A ratchet
+  counts these places, and its goal is zero.
+- **`hud/layout.rs` is gone,** so there is no re-export.
+
+What a window shows and where it stands is decided further in
+[ADR 0045](adr-0045-windows-say-what-they-show.md) and [ADR 0048](adr-0048-windows-stand-at-edges.md).

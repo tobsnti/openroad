@@ -1,4 +1,4 @@
-# The crate layers (KONZEPT/02): data for `cargo xtask layers`.
+# The crate layers: data for `cargo xtask layers`.
 #
 # `ebene`: 0 wire and macros, 1 formats and data readers, 2 Bevy-side
 # libraries, 3 programs. A crate may depend on a crate of the same or a lower

@@ -1,4 +1,4 @@
-//! The client's features, one folder each (KONZEPT/06 §6.4.1).
+//! The client's features, one folder each.
 //!
 //! Idea: a feature hangs itself into the app in one place only, its own
 //! plugin, and the app reaches every feature through this one group, a line

@@ -555,8 +555,9 @@ pub fn sync_world_map_window(
 
     // `GDR_WM_BTN_TO_WMAP` (back to the world map from a city map): vanilla
     // puts it at `590,10`, inside the title strip beside the close button, so
-    // it is a child of the window root rather than of the content area.
-    if dungeon.is_none() && state.current_map != 0 {
+    // it is a child of the window root rather than of the content area. From the
+    // map of a fortress no way leads there [F OpenVSRO, e404152d5].
+    if map.is_some_and(|map| map.id != 0 && !map.is_fortress()) {
         let world_style = ImageButtonStyle {
             normal: asset_server.load(format!("{WORLD_BTN_DDJ}.ddj")),
             hover: asset_server.load(format!("{WORLD_BTN_DDJ}_focus.ddj")),

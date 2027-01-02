@@ -5,7 +5,8 @@ shows what answers them, what each answer needs, and what no check can see.
 
 No service checks a push. The checks run on the machine of whoever makes the change. `make ci` is
 all that needs nothing but the repository, and it has to be green before a pull request
-([`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-gate)). When each check has its turn is in
+([`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-gate)). Why it is so says
+[ADR 0032](../adrs/adr-0032-the-gate-runs-locally.md), and when each check has its turn is in
 [the way of a change](09-process.md).
 
 ## The picture
@@ -42,6 +43,7 @@ It runs these steps in this order and stops at the first that is red.
 | `warnings` | the compiler warns, except about code that nothing uses yet; this step is also the build |
 | `opcodes` | the table `packets!` in `packets/src/lib.rs` and the list in [`opcodes.md`](../protocol/opcodes.md) say different things |
 | `addresses` | more addresses of the original program stand in the tree than before |
+| `doc-references` | a file names a document under `docs/` that is not in the repository |
 | `ratchets` | an old way has a new place ([below](#a-count-that-only-goes-down)) |
 | `provenance` | a file that is ported from another project does not say from where |
 | `layers` | a crate uses one of a higher level, or a library that does without Bevy pulls it in ([building blocks](02-building-blocks.md)) |
@@ -53,8 +55,8 @@ It runs these steps in this order and stops at the first that is red.
 
 After a repair, run the red step alone, for example `make ratchets`. Then there are two more gates:
 
-- **`make gate small`**, for each commit: a type check of everything and four of the rules
-  (`ratchets`, `provenance`, `layers`, `features`).
+- **`make gate small`**, for each commit: a type check of everything and five of the rules
+  (`doc-references`, `ratchets`, `provenance`, `layers`, `features`).
 - **`make gate full`**, for a pull request: `make ci` and two runs of a client against a server. It
   needs a test bench that is not in this repository. Without it, run `make ci` and `make netcheck`.
 
@@ -63,7 +65,8 @@ After a repair, run the red step alone, for example `make ratchets`. Then there 
 ## A count that only goes down
 
 An old way can have hundreds of places, and nobody can change them all at once. But no new one has
-to come. So a **ratchet** counts them and holds the count:
+to come. So a **ratchet** counts them and holds the count
+([ADR 0033](../adrs/adr-0033-old-ways-shrink-by-a-ratchet.md)):
 
 ```mermaid
 flowchart LR
@@ -160,7 +163,8 @@ original does is right. Where we do something else on purpose, the code or a
 | What does a frame of the client cost? | `make perf`, with `diagnostics: true` in `config.yaml` ([`perf-remote.md`](../perf-remote.md)) |
 
 A measured number has its date, its commit and its way with it. Without them nobody can measure it
-again.
+again. Why a test counts what a step does and not how long it takes says
+[ADR 0034](../adrs/adr-0034-cost-is-counted-load-comes-from-bots.md).
 
 ## Where does it go?
 

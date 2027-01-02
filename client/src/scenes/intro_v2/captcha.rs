@@ -32,7 +32,7 @@ use super::scrim::cover_with_scrim;
 
 /// Upper bound on the inflated bitmap we are willing to expand, so a hostile or
 /// broken server cannot make us allocate arbitrarily. 64x the stock IBUV image,
-/// which is 200x64 at 1bpp = 1600 bytes (`docs/net-login-gateway.md`).
+/// which is 200x64 at 1bpp = 1600 bytes.
 const MAX_DECOMPRESSED_IMAGE_SIZE: usize = (200 * 64 / 8) * 64;
 
 /// Expand 0x2322's payload into RGBA pixels.
@@ -45,7 +45,7 @@ const MAX_DECOMPRESSED_IMAGE_SIZE: usize = (200 * 64 / 8) * 64;
 /// It is deliberately *not* taken from the packet's `unk_0x32c8` field: that
 /// field is a constant `0x32C8` (13000) in all five `packet_dump/0x2322.log`
 /// samples while the payloads inflate to exactly 1600 bytes at 200x64, so it does
-/// not carry the size despite its old name (`docs/net-login-gateway.md`).
+/// not carry the size despite its old name.
 ///
 /// Returns `None` for any payload whose dimensions or inflated length do not
 /// agree — the window then does not open.
@@ -565,8 +565,7 @@ mod test {
 
     /// A 0x2322 payload in the stock shape the gateway sends: a zlib stream of
     /// `width * height / 8` bytes at 1bpp. `unk_0x32c8` carries the constant the
-    /// real captures carry, so a decoder that still trusted it would fail here
-    /// (`docs/net-login-gateway.md`).
+    /// real captures carry, so a decoder that still trusted it would fail here.
     fn challenge(width: u16, height: u16, bitmap: &[u8]) -> LoginCaptchaChallenge {
         let mut encoder = Encoder::new(Vec::new()).expect("zlib encoder");
         encoder.write_all(bitmap).expect("deflate");

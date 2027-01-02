@@ -22,10 +22,10 @@ steps = [
     { academy = { found = 2013 } },
     { academy = { notice = "Be kind to each other" } },
     { academy = { invite = 1 } },
-    { academy = { post = "Room for a guardian and two apprentices" } },
+    { academy = { post = { title = "Room for a guardian and two apprentices", seeks = 3 } } },
     { academy = { holds = 5 } },
     { academy = "take_down" },
-    { academy = { post = "Room for three apprentices" } },
+    { academy = { post = { title = "Room for three apprentices", seeks = 1 } } },
     { academy = { holds = 8 } },
     { say_academy = "Welcome to the academy" },
     { refused = { code = 0x6820, step = { academy = { expel = 3 } } } },
@@ -115,6 +115,8 @@ each = 0.1
 steps = [
     { academy = { apply = -7 } },
     { exp = 33000000 },
+    # The academy hears of the new level with the next step of the server.
+    { pause = 1.0 },
     { academy = { graduate = 4 } },
     { pause = 86400.0 },
 ]

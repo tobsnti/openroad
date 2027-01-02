@@ -412,8 +412,10 @@ fn places(window: Vec2, cursor: Vec2, size: Vec2, worn: Option<Vec2>) -> (Vec2, 
     (Vec2::new(x, y), Vec2::new(worn_x, y))
 }
 
-/// Follow the cursor while visible, clamped into the window.
+/// Follow the cursor while visible, clamped into the window. Its size is known one frame after it
+/// shows, so for that frame it stands above the window.
 pub fn position_tooltip(
+    mut was_shown: Local<bool>,
     screen: sro_ui::screen::UiScreen,
     mut roots: Query<(&mut Node, &ComputedNode, &Visibility), With<InventoryTooltipRoot>>,
     mut worn_roots: Query<
@@ -429,12 +431,19 @@ pub fn position_tooltip(
     else {
         return;
     };
-    if *visibility == Visibility::Hidden {
+    let is_shown = *visibility != Visibility::Hidden;
+    let is_new = !std::mem::replace(&mut *was_shown, is_shown);
+    if !is_shown {
         return;
     }
     let size = |computed: &ComputedNode| computed.size * computed.inverse_scale_factor;
     let worn = (*worn_visibility != Visibility::Hidden).then(|| size(worn_computed));
-    let (at, worn_at) = places(window, cursor, size(computed), worn);
+    let (at, worn_at) = if is_new {
+        let above = Vec2::new(0.0, -2.0 * window.y);
+        (above, above)
+    } else {
+        places(window, cursor, size(computed), worn)
+    };
     for (node, at) in [(&mut node, at), (&mut worn_node, worn_at)] {
         node.left = Val::Px(at.x);
         node.top = Val::Px(at.y);
@@ -1262,6 +1271,34 @@ mod test {
         assert_eq!(at(100.0, 590.0), right);
         let alone = places(window, Vec2::new(300.0, 100.0), size, None).0;
         assert_eq!(alone, Vec2::new(82.0, 118.0));
+    }
+
+    #[test]
+    fn a_new_tooltip_is_not_seen_until_its_size_is_known() {
+        let mut app = App::new();
+        app.init_resource::<bevy::ui::UiScale>()
+            .add_systems(Update, position_tooltip);
+        let mut window = Window {
+            resolution: (1000, 600).into(),
+            ..default()
+        };
+        window.set_cursor_position(Some(Vec2::new(300.0, 100.0)));
+        let world = app.world_mut();
+        world.spawn((window, bevy::window::PrimaryWindow));
+        world.spawn((WornTooltipRoot, Node::default(), Visibility::Hidden));
+        let size = ComputedNode {
+            size: Vec2::new(200.0, 300.0),
+            inverse_scale_factor: 1.0,
+            ..default()
+        };
+        let shown = (Node::default(), size, Visibility::Inherited);
+        let root = world.spawn((InventoryTooltipRoot, shown)).id();
+        let mut top = || {
+            app.update();
+            app.world().get::<Node>(root).unwrap().top
+        };
+        assert_eq!(top(), Val::Px(-1200.0));
+        assert_eq!(top(), Val::Px(118.0));
     }
 
     fn line(text: &str, color: Color) -> (String, Color) {

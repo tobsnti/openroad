@@ -464,9 +464,9 @@ mod corpus_tests {
 
     /// Diagnostic: where does the `0x400` second-UV vertex flag actually
     /// occur across Data.pk2, and do any *item* meshes (weapons) carry it?
-    /// Gates the UV2-basis alchemy-streak mode (gap #10 in
-    /// docs/rendering-mobile-shader-comparison.md): the mobile port pans its
-    /// enhancement glow along the weapon's second UV set, but our format doc
+    /// Gates the UV2-basis alchemy-streak mode:
+    /// the mobile port pans its enhancement glow along
+    /// the weapon's second UV set, but our format doc
     /// (docs/formats/bms-jmxvbms.md) names the flag `LightMapUV` with a
     /// trailing lightmap path — i.e. static world geometry, not items. For
     /// every flagged mesh this samples the UV2 value range (a per-mesh 0..1

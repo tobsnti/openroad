@@ -47,6 +47,7 @@ use crate::plugins::hud::modal_dialog::{
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
+use crate::plugins::net::entities::Gate;
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -141,8 +142,7 @@ const RESTART: &str = "GDR_SYSTEM_BTN_RESTART";
 const QUIT: &str = "GDR_SYSTEM_BTN_QUIT";
 /// "Help Request" is deliberately not shown: the customer-service flow behind
 /// it is unreachable for us today — whether it is protocol-blocked or merely
-/// unbuilt is unresolved (docs/re/ui/system-window.md §9-U5) — so its slot
-/// stays empty rather than stubbed.
+/// unbuilt is unresolved — so its slot stays empty rather than stubbed.
 const HELP_REQUEST: &str = "GDR_SYSTEM_BTN_CAS_HELP";
 
 /// The system menu: its layout, art and labels are the player's own, so the
@@ -208,6 +208,7 @@ pub(crate) fn toggle_system_window(
     out: NetOut,
     mut windows: Windows,
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
+    gates: Query<(), With<Gate>>,
 ) {
     if !keys.esc() {
         return;
@@ -236,9 +237,9 @@ pub(crate) fn toggle_system_window(
     }
     if windows.is_open(SystemMenu::ID) {
         windows.close(SystemMenu::ID);
-    } else if selected.0.is_some() {
+    } else if selected.0.is_some_and(|target| !gates.contains(target)) {
         // Esc drops the current target (closing the target window) first;
-        // the next Esc opens the menu.
+        // the next Esc opens the menu. That a gate is the target shows nowhere.
         selected.0 = None;
     } else {
         windows.open(SystemMenu::ID);

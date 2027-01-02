@@ -136,7 +136,7 @@ impl SlotUse<'_> {
 /// connection* when the same request was repeated. The block is gone by
 /// request: it made experimenting with a refusing item impossible, and the one
 /// refusal it was built for turned out to be server state that never clears
-/// (see `docs/net-item-use-0x704c.md`, the 0x18A5 timeline). The exposure it
+/// (the 0x18A5 timeline). The exposure it
 /// covered is real but is the server's to fix; the client should not silently
 /// swallow the player's clicks for half a minute.
 #[derive(Resource, Default)]
@@ -147,7 +147,7 @@ pub struct ItemUseGate {
 
 /// Pack an item's four TypeInfo ids into the 0x704C `type_id` word.
 ///
-/// Layout per `docs/net-item-use-0x704c.md` (SPEC-correct, Hyperbot/SilkroadDoc):
+/// Layout (SPEC-correct, Hyperbot/SilkroadDoc):
 /// `| TID4(5b@11) | TID3(4b@7) | TID2(2b@5) | TID1(3b@2) | 00 |`, the low 2 bits
 /// (item BindItem/CashItem) zero.
 pub(crate) fn pack_type_id(tid1: u32, tid2: u32, tid3: u32, tid4: u32) -> u16 {

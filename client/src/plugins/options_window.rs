@@ -86,12 +86,11 @@ const BUTTON_FONT: &str = crate::assets::BUNDLED_FALLBACK_FACE;
 /// Tab-strip art. The data models a tab as a **texture swap** with three
 /// states, not as a recoloured label on a generic push-button, and that
 /// mechanism is generation-independent — so it is what we build even though
-/// *which* generation v1.188 renders is still UNKNOWN
-/// (`docs/re/ui/options-screen.md` §9-1).
+/// *which* generation v1.188 renders is still UNKNOWN.
 ///
 /// The art is the 4th-gen `opt_long_tab_*` triple, and it is named as such:
-/// the classic tree has no tab strip at all (the original draws it in code,
-/// §9-U3), so there is no classic art to prefer and no classic rect to
+/// the classic tree has no tab strip at all (the original draws it in code),
+/// so there is no classic art to prefer and no classic rect to
 /// transcribe. At its native 120x24 a five-tab strip would need 5x125 = 625px
 /// against a 386px hull, so it is drawn at the strip's existing width — the
 /// geometry stays the `[U]`-fill it already was, only the *signal* changes.

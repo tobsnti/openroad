@@ -136,9 +136,9 @@ pub enum StallUpdateRequest {
 /// 0xB0B1 — create ack. On success the server also pushes a separate 0x30B8.
 ///
 /// `result` is a raw byte with a conditional error tail, not a bool: the failure
-/// case carries a `u16` error code (`StallErrorCode`). The RE doc has no row for
-/// that branch — go-sro cannot reveal it because its handler only ever writes
-/// `1` — but SilkroadDoc-wiki documents it on all three simple acks. Modelling
+/// case carries a `u16` error code (`StallErrorCode`).
+/// go-sro cannot reveal that branch, because its handler only ever writes
+/// `1`, but SilkroadDoc-wiki documents it on all three simple acks. Modelling
 /// this as a bare success byte would truncate every real error. Same shape as
 /// `StorageDataResponse`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -159,7 +159,7 @@ pub struct StallDestroyResponse {
 
 /// 0xB0B5 — leave ack. See [`StallCreateResponse`] for the `result` shape.
 ///
-/// That leading byte is [S] in the RE doc — the original's parser reads nothing at
+/// That leading byte is [S] — the original's parser reads nothing at
 /// all and just fires its callback, while go-sro emits it. Wired because a byte the
 /// server sends must be consumed; `packet_dump/0xB0B5.log` settles it.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
@@ -171,8 +171,7 @@ pub struct StallLeaveResponse {
 
 /// 0xB0B4 — buy ack.
 ///
-/// The RE doc calls this a fully commented-out stub and defers it as [U]. It is
-/// documented after all: SilkroadDoc-wiki and the silkroad-docs corpus agree
+/// SilkroadDoc-wiki and the silkroad-docs corpus agree
 /// independently on `result`, then the bought slot on success or a `u16` error code
 /// otherwise (e.g. `15406` stall is not open). Note the failure test is `!= 1`
 /// here, not `== 2` — that is how the source branches it, and the two differ for
@@ -304,9 +303,9 @@ pub fn write_rows(rows: &[StallItemRow], resolver: &impl ItemClassResolver) -> O
 /// Hand-written: the buy arm ends in a sentinel-terminated item list, which no
 /// derive list mode can express.
 ///
-/// The RE doc marks the enter/exit bodies [U] because the original comments the
-/// trailing id out. SilkroadDoc-wiki documents both as carrying `u32 UniqueID`, so
-/// they are wired rather than left blind.
+/// The original comments out the trailing id of the
+/// enter/exit bodies. SilkroadDoc-wiki documents both as
+/// carrying `u32 UniqueID`, so they are wired rather than left blind.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum StallEntityAction {
     /// A viewer left the stall.
@@ -423,12 +422,11 @@ fn read_error_code(
 
 /// 0xB0B3 — the snapshot a viewer receives on entering a remote stall (#759).
 ///
-/// **Sourcing.** The body is the one `docs/net-stall-0x30B7.md` §7 records as
-/// existing but never inlines: *"result, uid u32, message, isOpen,
+/// **Sourcing.** The body is *"result, uid u32, message, isOpen,
 /// fleaMarketMode, the 0xFF-terminated rows, then `peopleCount u8` + uid
 /// array"* (wiki `AGENT_STALL_TALK.md`). Field **order** is that record; the
 /// two flag widths are `[S]` — a one-byte flag is what `fleaMarketMode`
-/// already is on 0x70BA/0xB0BA (§2), and no source states otherwise. The
+/// already is on 0x70BA/0xB0BA, and no source states otherwise. The
 /// failure arm follows the family's own shape (`u16` error code, as on
 /// 0xB0B1/0xB0B2/0xB0B5).
 ///
@@ -445,14 +443,13 @@ pub enum StallTalkResponse {
         message: String,
         /// Whether the stall is open for business (`[S]` u8).
         is_open: bool,
-        /// The `FleaMarketMode` byte of §2 (`[S]` u8 here).
+        /// The `FleaMarketMode` byte (`[S]` u8 here).
         flea_market_mode: u8,
         /// The 0xFF-terminated rows **plus** the trailing viewer list,
         /// undecoded — read with [`Self::snapshot`].
         raw_tail: Bytes,
     },
-    /// `StallErrorCode` (see `docs/net-stall-0x30B7.md` §7's error list) on
-    /// result 2; no code on any other result.
+    /// `StallErrorCode` on result 2; no code on any other result.
     Failure { result: u8, error_code: Option<u16> },
 }
 
@@ -867,8 +864,7 @@ mod tests {
 
     // --- S→C simple acks ---------------------------------------------------
 
-    /// The three simple acks share a shape the RE doc has no row for: a failure
-    /// carries a u16 error code.
+    /// The three simple acks share a shape: a failure carries a u16 error code.
     #[test]
     fn simple_acks_read_the_error_code_only_on_failure() {
         let ok = StallCreateResponse::try_from(Bytes::from_static(&[1])).unwrap();
@@ -959,7 +955,7 @@ mod tests {
 
     // --- 0x30B7 ------------------------------------------------------------
 
-    /// Enter/exit carry a viewer id, which the RE doc marks [U].
+    /// Enter/exit carry a viewer id, marked [U].
     #[test]
     fn entity_action_enter_and_exit_carry_the_viewer_id() {
         let mut enter = vec![STALL_ACTION_ENTER];

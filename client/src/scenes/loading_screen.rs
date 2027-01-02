@@ -438,7 +438,7 @@ pub fn spawn_loading_surface(
 ///
 /// The caption is deliberately [`CAPTION_DDJ`] art and never a string — there
 /// is no "Now Loading" key anywhere in `textuisystem.txt`, so a text
-/// substitution can only be an invention (`docs/re/ui/scene-loading.md` §8.4).
+/// substitution can only be an invention.
 pub fn spawn_loading_chrome(
     parent: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,

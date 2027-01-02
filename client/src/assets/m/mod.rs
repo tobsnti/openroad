@@ -80,7 +80,7 @@ pub struct MapTile {
     /// The tile's raw `u16` flag word. Previously the two bytes were read as
     /// discarded `u8`s and `min`/`max` were synthesised in their place, so the
     /// "blocked manually" bit was unrecoverable. Bit meanings beyond that are
-    /// UNKNOWN (docs/re/formats/terrain-block-family.md).
+    /// UNKNOWN.
     pub flag: u16,
 }
 

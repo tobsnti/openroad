@@ -21,8 +21,7 @@
 
 ## Definition of Done
 
-- [ ] `make ci` green (fmt, workspace build + warning policy, opcode ledger, address
-      ratchet, script tests, supply chain, `cargo test --workspace`)
+- [ ] `make ci` green (its steps: `docs/architecture/07-quality.md`)
 - [ ] Visual/gameplay change verified in a scene (`make run <scene>`) — or n/a
 - [ ] Docs updated where behavior/formats/protocol changed (`docs/`, `docs/formats/`, `docs/net-*.md`)
 - [ ] No game files, pictures or films added; no credentials in dumps/docs

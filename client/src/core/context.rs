@@ -1,4 +1,4 @@
-//! Context menu entries as an extension point (KONZEPT/06 §6.4.6): a feature
+//! Context menu entries as an extension point: a feature
 //! adds its entries with [`ContextAppExt::add_context_entry`], the one menu
 //! shows the entries of every feature for its target, and a choice reaches
 //! the owner alone as [`ContextChosen`] with the entry's id.

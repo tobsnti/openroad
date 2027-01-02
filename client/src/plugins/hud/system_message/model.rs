@@ -7,7 +7,7 @@
 //! `UIIT_MSG_STATE_*` templates in `textuisystem.txt` (lines 1588-4156, all
 //! `enable=1`), **16 of them carrying printf specifiers**, and fills them from
 //! gameplay deltas. Zero of the 69 is referenced by any resinfo file — they are
-//! runtime-only by construction. See `docs/re/ui/hud-system-message.md` §3/§4.4.
+//! runtime-only by construction.
 //!
 //! So the load-bearing piece is the composition rule, and it is what this module
 //! owns: the class taxonomy, a formatter for the original's specifier set and
@@ -26,8 +26,8 @@ pub const SYSTEM_MESSAGE_HISTORY_CAP: usize = 100;
 /// `ifsystemmessage.txt:6`), with their `textuisystem.txt` labels.
 ///
 /// These are classes, not channels: chat's five tabs are a different axis, so
-/// relabelling chat tabs into these loses information (`docs/re/ui/hud-system-message.md`
-/// §3). Which class a template belongs to is not in the data: whoever pushes a
+/// relabelling chat tabs into these loses information.
+/// Which class a template belongs to is not in the data: whoever pushes a
 /// line names the class the original's code gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemMessageClass {
@@ -139,8 +139,8 @@ impl SystemMessageLog {
 /// Fill one `UIIT_MSG_STATE_*` template with its arguments.
 ///
 /// The original's templates are C `printf` strings and use `%s`, `%d`, `%u` and
-/// MSVC's 64-bit `%I64d` (`docs/re/ui/hud-system-message.md` §4.4b: `%I64d` in
-/// the row of the experience, `%d` in the one of the gold, `%s` in that of
+/// MSVC's 64-bit `%I64d` (`%I64d` in the row of the
+/// experience, `%d` in the one of the gold, `%s` in that of
 /// dropped gold). Substitution is positional, and the caller supplies already
 /// formatted arguments — the numeric grouping/locale rules are not in the data.
 ///
@@ -194,8 +194,7 @@ pub fn format_template(template: &str, args: &[&str]) -> String {
 mod tests {
     use super::*;
 
-    /// A template for each specifier that `docs/re/ui/hud-system-message.md`
-    /// §4.4b found, and the textuisystem line it stands for.
+    /// A template for each specifier, and the textuisystem line it stands for.
     const GAIN_EXP: &str = "[%I64d]Experience Points gained."; // :1986
     const GAIN_GOLD: &str = "[%d]gold gained."; // :1989
     const GAIN_GOLD_DROP: &str = "You dropped [%s] gold."; // :1996

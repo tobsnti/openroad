@@ -253,13 +253,11 @@ pub struct Fallen;
 
 /// "Is this entity dead, as far as this client knows?"
 ///
-/// The one place that question is answered, because the codebase had been
-/// answering it two incompatible ways: `dying.contains(e)` (six systems, e.g.
-/// [`close_attack_gap`]) misses the frames between the killing blow and
-/// `Dying` landing, and `vitals.get(e).is_ok_and(|v| v.hp > 0)`
-/// (`skills::cast`) is fail-*closed* — it calls anything without
-/// [`EntityVitals`] dead, which is every ground item, NPC and remote player,
-/// since only monsters carry vitals today.
+/// The one place that question is answered. [`Dying`] alone misses the frames
+/// between the killing blow and its landing, and a fallen gate, which stays.
+/// `vitals.get(e).is_ok_and(|v| v.hp > 0)` (`skills::cast`) is fail-*closed*:
+/// it calls anything without [`EntityVitals`] dead, which is every ground
+/// item, NPC and remote player.
 ///
 /// The shape here is the authoritative one `game_scene::despawn_or_die`
 /// already uses to decide whether a despawn plays a death or just vanishes.
@@ -1069,7 +1067,7 @@ fn handle_entity_death(
 fn close_attack_gap(
     active: Res<ActiveAttack>,
     weapon: Res<EquippedWeapon>,
-    dying: Query<(), With<Dying>>,
+    liveness: TargetLiveness,
     players: Query<&Transform, With<Player>>,
     targets: Query<&Transform, Without<Player>>,
     mut player_commands: ResMut<PlayerCommands>,
@@ -1077,7 +1075,7 @@ fn close_attack_gap(
     let Some(target) = active.target else {
         return;
     };
-    if dying.contains(target) {
+    if liveness.is_known_dead(target) {
         return;
     }
     let (Ok(player), Ok(target_tf)) = (players.single(), targets.get(target)) else {
@@ -1109,8 +1107,8 @@ fn close_attack_gap(
 /// The **local player** is special-cased (#141): its death sets the
 /// [`PlayerDeath`] flag (driving the death window + input lock) but still plays
 /// the die clip via [`EntityDied`] — `handle_entity_death` skips the corpse
-/// `Dying`/despawn for it. A later life→Alive (the SPEC-derived revive signal,
-/// see docs/re/notes/death-resurrect.md) clears the flag. It raises any player.
+/// `Dying`/despawn for it. A later life→Alive (the SPEC-derived revive signal)
+/// clears the flag. It raises any player.
 ///
 /// An update whose entity has not spawned yet is **retried**, not dropped:
 /// see [`STATE_UPDATE_RETRY_FRAMES`] for the race that makes that necessary.
@@ -1606,6 +1604,20 @@ mod tests {
 
         assert!(runs_after_refusal(1));
         assert!(!runs_after_refusal(0));
+    }
+
+    /// A click into the hole of a fallen gate meets the gate. Nobody attacks it, so nobody runs
+    /// to it.
+    #[test]
+    fn nobody_runs_to_a_fallen_gate() {
+        for (hp, runs) in [(1, true), (0, false)] {
+            let mut app = gap_app(EquippedWeapon::default(), None, 0.0);
+            let gate = app.world().resource::<ActiveAttack>().target.unwrap();
+            let vitals = EntityVitals { hp, max_hp: 1 };
+            app.world_mut().entity_mut(gate).insert(vitals);
+            app.update();
+            assert_eq!(standoff(&app).is_some(), runs);
+        }
     }
 
     /// The reported defect: with a bow the gap-close walked the *rendered*

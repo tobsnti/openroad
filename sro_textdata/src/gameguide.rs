@@ -8,8 +8,8 @@
 //! column is the one that is unambiguous, so the tree is built **from the
 //! leaves upward** and the category number is kept as a *stated* count that
 //! callers can check against reality — it is exact for only 38 of the 44
-//! categories in v1.188 (`docs/re/ui/game-guide-window.md` §4), and rounding
-//! that into a rule would silently drop the six exceptions.
+//! categories in v1.188, and rounding that into a
+//! rule would silently drop the six exceptions.
 //!
 //! Column 0 is an enable flag and **700 of the 1023 rows are disabled**: the
 //! shipped guide is under a third of the authored one. Disabled rows are

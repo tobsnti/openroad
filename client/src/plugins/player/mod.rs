@@ -82,7 +82,7 @@ const DATA_RUN_SPEED: f32 = 50.0;
 /// What the live server multiplies a player's authored speed by before sending
 /// it. Measured from `packet_dump/0x30d0.log`: characterdata 50 arrives as a
 /// base 100 (110/120 when buffed), while a COS arrives at its authored value
-/// unscaled — see `docs/re/systems/mount.md`.
+/// unscaled.
 const SERVER_PLAYER_SPEED_FACTOR: f32 = 2.0;
 
 /// Move speed for the offline sandbox (`SceneState::WorldSandbox` and the other
@@ -1239,16 +1239,15 @@ fn drive_character_animation(
             .map(|(typ, anim)| (typ, anim.file_index as usize, animation_events(anim)))
             .collect();
         // The flinch clips, in DAMAGE1, DAMAGE2 order; sparse (only ~480/267
-        // of the corpus's groups carry them, docs/re/formats/
-        // anim-state-coverage.md §2), so an empty list is normal.
+        // of the corpus's groups carry them), so an empty list is normal.
         let damage_entries: Vec<(u32, usize)> = ANIM_TYPE_DAMAGE
             .iter()
             .filter_map(|&typ| Some((typ, resource.find_animation(group, typ)?)))
             .collect();
         let die_idx = resource.find_animation(group, ANIM_TYPE_DIE);
         let pickup_idx = resource.find_animation(group, ANIM_TYPE_PICKUP);
-        // Optional like WALK — 181 of the corpus's groups carry a stun loop
-        // (`docs/re/formats/anim-state-coverage.md` §2); the rest keep standing.
+        // Optional like WALK — 181 of the corpus's groups carry a stun loop;
+        // the rest keep standing.
         let stun_idx = resource.find_animation(group, ANIM_TYPE_STUN);
         let sit_entries: Vec<(u32, usize)> = sit::CLIPS
             .iter()
@@ -2482,8 +2481,8 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// - an **avoided hit** (`blocked`), which landed nothing: there is no blow to
 ///   recoil from. The original answers a block with its own DEFENCE clip (anim
 ///   type 22, shipped by 78 of the corpus's groups), which we deliberately do
-///   not play — see `docs/re/formats/anim-state-coverage.md`. Reusing the
-///   DAMAGE flinch instead would be wrong twice over: wrong clip, and a body
+///   not play. Reusing the DAMAGE flinch instead would
+///   be wrong twice over: wrong clip, and a body
 ///   twitching through its own combo on every blocked hit, which is exactly
 ///   the interruption this pass is here to remove.
 /// - a hit that **took nothing**, but may have brought a state [F OpenVSRO, e404152d5].

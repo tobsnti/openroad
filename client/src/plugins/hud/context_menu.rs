@@ -6,7 +6,7 @@
 //! `CNIFNormaltile` of `com_bg_tile_u.ddj` at inset 20, and rows of
 //! `ub_new_menu_button.ddj`. The original client builds both in the under-bar's
 //! code: the target menu is an instance of that popup, not a class of its own
-//! (`docs/re/ui/hud-target-menu.md` §3.3, `[S]`).
+//! (`[S]`).
 //!
 //! The geometry law that makes one widget serve both: **every one of the eight
 //! `ub_new_wnd_` pieces is exactly 20x20 and there is no centre piece**, so the
@@ -20,8 +20,7 @@
 //! 19.5, not expressible as an integer step) and its rows overhang the fill by
 //! 12px on each side. This widget uses a uniform 20px pitch and keeps the rows
 //! inside the client area. The overhang appears in *both* authored instances, so
-//! it is the family's idiom rather than a defect — revisit it on a screenshot
-//! (`docs/re/ui/hud-target-menu.md` §9-U2).
+//! it is the family's idiom rather than a defect — revisit it on a screenshot.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -96,7 +95,6 @@ pub enum ContextMenuOwner {
     None,
     Target,
     QuickParty,
-    PartyRoster,
 }
 
 /// The row's index in the list the menu was built from — the caller maps it

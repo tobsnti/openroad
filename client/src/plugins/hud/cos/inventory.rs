@@ -26,7 +26,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::layout::{control_rect, spawn_controls, LayoutEntities};
 use crate::plugins::hud::scale::hud_scale;
-use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount};
 use crate::plugins::net::inventory::stack_count;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::textdata::{ClientItemData, Tables};
@@ -333,6 +333,7 @@ fn spawn_cells(
                 cell.spawn((CosSlotIcon, picture(Handle::default())));
                 cell.spawn(SlotEdge::default());
                 cell.spawn(StackCount::default());
+                cell.spawn(SlotPlus::default());
                 cell.spawn((CosSlotBlocked, picture(asset_server.load(BLOCKED))));
             });
         }
@@ -359,7 +360,11 @@ pub fn refresh_cos_inventory(
     drawn: Query<(), Added<BagDrawn>>,
     mut cells: Query<(&CosGridCell, &Children, &mut Pickable)>,
     mut icons: Query<(&mut ImageNode, &mut Visibility), With<CosSlotIcon>>,
-    (mut edges, mut counts): (Query<&mut SlotEdge>, Query<&mut StackCount>),
+    (mut edges, mut counts, mut pluses): (
+        Query<&mut SlotEdge>,
+        Query<&mut StackCount>,
+        Query<&mut SlotPlus>,
+    ),
     mut blocked: Query<&mut Visibility, (With<CosSlotBlocked>, Without<CosSlotIcon>)>,
     mut texts: Query<(&BagText, &mut Text)>,
     mut for_goods: Query<
@@ -425,6 +430,9 @@ pub fn refresh_cos_inventory(
             }
             if let Ok(mut shown) = counts.get_mut(child) {
                 shown.set_if_neq(StackCount::of(item, item_data));
+            }
+            if let Ok(mut shown) = pluses.get_mut(child) {
+                shown.set_if_neq(SlotPlus::of(item));
             }
             if let Ok(mut visibility) = blocked.get_mut(child) {
                 *visibility = if is_blocked {

@@ -1,4 +1,4 @@
-//! Chat commands as an extension point (KONZEPT/06 §6.4.6): a feature adds its
+//! Chat commands as an extension point: a feature adds its
 //! words with [`ChatAppExt::add_chat_command`], the chat input looks a typed
 //! `/word` up in [`ChatCommands`], and only the owner reads its use from
 //! [`ChatCommandUsed`].

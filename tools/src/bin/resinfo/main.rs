@@ -12,7 +12,7 @@ mod lib;
 
 /// Input/output come from the command line rather than constants: this tool
 /// used to hardcode absolute paths from one contributor's machine, which made
-/// it unrunnable for anyone else (STATUS.md §17).
+/// it unrunnable for anyone else.
 fn usage() -> ! {
     eprintln!(
         "usage: resinfo <pstitle.txt> [pstitle.yaml]\n\n\

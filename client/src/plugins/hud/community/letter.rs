@@ -7,9 +7,9 @@
 //! [`super::letter_guild`]). What the page shares with the Friend page is in
 //! [`super::page`], and the letters it shows are in [`super::mailbox`].
 //!
-//! Two absences are load-bearing and deliberate
-//! (`docs/re/ui/mail-letter-window.md` §3): v1.188 mail has **no attachment
-//! slot and no gold field**, and **no subject/title field**, in either UI
+//! Two absences are load-bearing and deliberate:
+//! v1.188 mail has **no attachment slot and no gold
+//! field**, and **no subject/title field**, in either UI
 //! generation. Mail is sender + body. Nothing here adds either.
 
 use bevy::picking::hover::Hovered;

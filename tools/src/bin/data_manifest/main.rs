@@ -1,7 +1,7 @@
 //! `data_manifest` — the manifest of a data folder and the stamp of the PK2 archives.
 //!
-//! The data stamp in a PR text names the data a data-dependent test ran on
-//! (KONZEPT/07 §7.4). Two sources feed it:
+//! The data stamp in a PR text names the data a data-dependent test ran on.
+//! Two sources feed it:
 //! - `data_manifest <folder>` writes `manifest.json` **next to** the folder
 //!   (`<parent>/manifest.json`, never inside it): the SHA-256 and size of every
 //!   file, sorted by path (`sro_textdata::manifest`, which the server checks at

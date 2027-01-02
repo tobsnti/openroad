@@ -146,7 +146,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     // boost" (albedo tint, extra gain, replace mode) was tried 2026-08-09/10
     // and reverted by decision: with no metallicity channel in 1.188 data
     // it bled onto every EnvMap resource — most visibly the garment paper
-    // talismans (see rendering-mobile-shader-comparison.md gap #3).
+    // talismans.
     let env = textureSample(env_texture, env_sampler, sphere).rgb;
     pbr_input.material.base_color = vec4<f32>(
         min(pbr_input.material.base_color.rgb + env * mask * sheen_settings.env_strength, vec3<f32>(1.0)),

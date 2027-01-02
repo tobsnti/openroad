@@ -17,8 +17,7 @@
 //! CONTENTS + Send/Cancel.
 //!
 //! **No subject and no attachment slot** exist in either tree — v1.188 mail is
-//! sender + body (`docs/re/ui/mail-letter-window.md` §3, §9). Nothing here adds
-//! either.
+//! sender + body. Nothing here adds either.
 //!
 //! **Stated deviations (ADR 0009).** A letter that the client itself does not send
 //! stays in its window. The original closes it when the receiver is an alias, and

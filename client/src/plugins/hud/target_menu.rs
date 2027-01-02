@@ -6,8 +6,7 @@
 //! `ub_new_wnd_`, a `com_bg_tile_u` fill at inset 20, rows of
 //! `ub_new_menu_button.ddj` — at a different size, and the original client
 //! builds it in the under-bar's code. So the widget lives in
-//! [`crate::plugins::hud::context_menu`] and this module is only the *item list*
-//! (`docs/re/ui/hud-target-menu.md` §3.3).
+//! [`crate::plugins::hud::context_menu`] and this module is only the *item list*.
 //!
 //! Two traps from the descriptor, both avoided by construction here:
 //!
@@ -22,7 +21,7 @@
 //!
 //! Anchor: the authored root `638,321` sits 95px into the target window's
 //! `543,289,196,36` band and 4px above its bottom edge, so the menu is read as
-//! anchored to the target window rather than to the cursor (`[S]`, §9-U1) — the
+//! anchored to the target window rather than to the cursor (`[S]`) — the
 //! offsets below are that reading, expressed against our own panel.
 //!
 //! The five verbs are emitted as [`TargetMenuAction`] messages and each has its
@@ -379,9 +378,8 @@ pub(crate) fn trade_by_chat(
 ///
 /// Same shape as the party funnel: the row names a screen entity, the wire
 /// wants its spawn id, and the trade window is *not* opened here — 0x7081 only
-/// asks the server to raise the petition on the target
-/// (`docs/net-invite-0x3080.md` §4). The window follows on 0x3085 if they
-/// accept.
+/// asks the server to raise the petition on the target.
+/// The window follows on 0x3085 if they accept.
 pub fn send_target_menu_exchange_invite(
     mut actions: MessageReader<TargetMenuAction>,
     targets: Query<(&NetworkId, Option<&DisplayName>)>,

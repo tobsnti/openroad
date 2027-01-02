@@ -1,6 +1,6 @@
 //! Alchemy 4th-generation enchant window — `res_ui/nifenchantwnd.2dt`, root
 //! `CNIFEnchantWnd` id 168 `(413,33,372,371)`.
-//! Doc: `docs/re/ui/hud-enchant-window.md`. Issue #476; the classic half is #333
+//! Issue #476; the classic half is #333
 //! and stays where it is (`hud/alchemy/ui.rs`).
 //!
 //! Idea: the window's central fact is in its bytes, not in its art — **four tabs
@@ -58,7 +58,7 @@ use crate::scenes::SceneState;
 
 const DESCRIPTOR: &str = "media://res_ui/nifenchantwnd.2dt";
 /// The whole window frame is this one 376x376 DXT1 bitmap; the other seven
-/// `mframe_alc_` pieces are 4x4 stubs (doc §3).
+/// `mframe_alc_` pieces are 4x4 stubs.
 const PLATE_ART: &str = "media://interface/frame/mframe_alc_right_up.ddj";
 /// Tab captions. **Ours, and it has to be**: the 2DT record carries no font
 /// field at all (`docs/formats/newinterface-2dt.md`, "No font field"), so a
@@ -266,7 +266,7 @@ pub struct EnchantSlotCell {
 
 /// Anything laid out left to right is read **in coordinate order**, never in
 /// record order — the descriptor corpus reorders records freely
-/// (`docs/re/ui/frpvp-window.md` §3a, `targetmenu.2dt`).
+/// (`targetmenu.2dt`).
 fn order_by_x<T>(mut items: Vec<(f32, T)>) -> Vec<T> {
     items.sort_by(|a, b| a.0.total_cmp(&b.0));
     items.into_iter().map(|(_, item)| item).collect()

@@ -1,8 +1,7 @@
 //! Offline preview of the generic two-option confirm
 //! (`GDR_CHECK_CONFIRM_WND`, #579): raises one question in `SCENE=ui_testing`
 //! and logs the answer, so the dialog has a live call site without inventing
-//! a gameplay flow for it — the original's own call sites are UNKNOWN
-//! (`docs/re/ui/registry-orphan-widgets.md` §7 U2).
+//! a gameplay flow for it — the original's own call sites are UNKNOWN.
 
 use bevy::prelude::*;
 

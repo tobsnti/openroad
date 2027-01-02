@@ -1,7 +1,7 @@
 # ADR 0016: Feature modules, cross-feature rules and extension points
 
 Date: 2026-12-22
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -95,3 +95,19 @@ What everyone uses should not need a feature that few use. `cargo xtask features
 the number of such uses only go down. There were three; progress -> party went the same
 day, since `party` now registers who gains by a kill (`Registrar::gainers`). Left are
 combat -> buff and travel -> berserk.
+
+## Amendment (2027-01-01): what was built
+
+The folders, the `api` modules, the extension points and the filter are there as decided, and
+`cargo xtask features` is a part of the gate. These parts came out differently:
+
+- **A game event is a hook of the registrar** (decision 3), such as `on_kill` or `on_trade`
+  ([`registrar/mod.rs`](../../server/src/registrar/mod.rs)). So there is no list of event kinds
+  (decision 4). A hook comes with its first listener and does not wait for a second one: it is there
+  so that the feature that acts does not name the one that listens.
+- **In the client only the newer features have a folder** (decision 1). The older ones lie in
+  `client/src/plugins/`, what they receive in `net/` and their windows in `hud/`.
+- **There is no flag for a job of the database** (decision 5), because the world does not wait for
+  the store ([ADR 0018](adr-0018-persistence.md)).
+- **The filter has two dimensions more** (decision 5): casting a skill, and taking or placing the
+  flag of an arena. The quest lock has its line in `msgfilter.tsv`, but no module gives it yet.
