@@ -2435,7 +2435,7 @@ fn a_kill_can_count_for_everyone_near() {
 /// none of them goes with the quest. Those that it only hunts for him do.
 #[test]
 fn what_it_has_before_stays_its_own() {
-    let (hunted, brought) = (given(), given_after("ITEM_QNO_CH_SPECIAL_1"));
+    let (hunted, brought) = (given(), given_after("ITEM_QNO_CH_SPECIAL_1_01"));
     let tigers = &hunted.quests()[1];
     let molar = tigers.goals[0].item().unwrap();
     assert!(tigers.owns(molar) && tigers.trades().is_empty());

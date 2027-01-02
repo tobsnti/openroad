@@ -28,7 +28,9 @@ use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
 use packets::agent::ingame::ServerTime;
-use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience, TalkRequest};
+use packets::agent::prelude::{
+    CharacterPointsUpdate, CloseTalkRequest, ReceiveExperience, TalkRequest,
+};
 use packets::agent::quest::{
     QuestJournalUpdate, QuestNotice, QuestRewardOffer, QuestRewardRequest, TalkMenu,
     TalkMenuAnswer, QUEST_UPDATE_ADD, QUEST_UPDATE_CHANGE, QUEST_UPDATE_END, TALK_FIRST_ENTRY,
@@ -117,6 +119,12 @@ fn talk_to(world: &mut World, session: SessionId, model: u32) -> Vec<(u16, Vec<u
         talk_flag: 2,
     };
     ask(world, session, request.into())
+}
+
+/// The character leaves the NPC `model` in the middle of the talk.
+fn leave(world: &mut World, session: SessionId, model: u32) {
+    let unique_id = npc(world, model);
+    ask(world, session, CloseTalkRequest { unique_id }.into());
 }
 
 /// The character chooses the entry `entry`, from 0, of the last menu.
