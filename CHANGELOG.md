@@ -3,6 +3,23 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2027-01-02 · [#655](https://github.com/tobsnti/openroad/pull/655) The Forgotten World can be played to its end, and a fight costs the server less
+
+- **Forgotten World:** its doors stand shut until the monsters before them are dead. Then they open, the next ones come, and
+  everybody in there reads so. Outside, killing ordinary monsters from level 35 on may bring up a pillar; its ghosts drop the
+  Dimension Holes that lead in. The server needs a new run of `tools/shard_export` for both; without it the doors stand open.
+  Known: seven of the 33 doors cannot be seen yet. They hold and open like the others.
+- **Quests:** nineteen more between Constantinople and Samarkand, 621 in all. Catch monsters alive with traps, call the Ladon with
+  an apple and Ivy's guards with a horn, and go after Cerberus, Goria and Ivy with your party, each in a world of their own.
+- **Server:** a fight costs it less: what a character wears and has learned is counted only after it changed. Whoever sends more
+  packets than any player is cut off. A login holds for 30 seconds and does not get past a ban. If the world hangs, the server
+  says where and ends after a minute; after a pause it makes up for one second at most.
+- **Windows:** pictures that are drawn larger keep their edges, and `hud.sharp_pictures` switches it. Signs that the fonts lack,
+  such as ☆, are drawn instead of an empty box. Words stay on their buttons, and the title of a stall keeps off the names.
+- **Fortresses:** nobody turns back to the remains of a gate, and the map of every fortress has its name.
+- **Bots:** two guilds of them fight for a fortress with the packets of a player. So far they broke the outer gate and the first
+  tower of Hotan; they have not taken a fortress yet.
+
 ## 2027-01-02 · [#652](https://github.com/tobsnti/openroad/pull/652) The gates of Hotan can be reached, and every row of the party has its button
 
 - **Fortresses:** you can walk over the bridges of Hotan up to its gates, break them and go through. Before, everybody stopped
