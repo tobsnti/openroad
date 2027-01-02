@@ -27,6 +27,8 @@ graphics:
     snow_cover: false
   # only the firework items a player fires
   fireworks: "off"
+  # only monsters move between the towns
+  ambient_life: false
 combat:
   # the key for the next enemy finds enemy players only [F OpenVSRO, e404152d5]
   target_key_finds_monsters: false

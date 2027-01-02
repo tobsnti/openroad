@@ -53,6 +53,7 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::GameState;
 
 pub mod celestial;
+mod critters;
 pub mod daylight;
 mod fireworks;
 pub mod lens_flare;
@@ -600,6 +601,7 @@ impl Plugin for EnvironmentPlugin {
             .add_message::<WeatherUpdate>()
             .add_plugins((
                 CelestialPlugin,
+                critters::plugin,
                 daylight::DaylightPlugin,
                 fireworks::FireworksPlugin,
                 lens_flare::LensFlarePlugin,

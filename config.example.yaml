@@ -436,6 +436,11 @@ graphics:
   # never: v1.188 only has the firework items a player fires. Applies live. A
   # style key.
   # fireworks: new_year
+  # Small life around you: butterflies over grass by day, fireflies at night,
+  # dust over sand, and leaves under trees in autumn and in gusts of wind. None
+  # of it in rain, in snow or in a dungeon, and none in v1.188. Off in the low
+  # and minimal presets. Applies live. A style key.
+  # ambient_life: true
   # Water shader tier: high | low.
   #
   # high (default) is the current look — a transmissive material with real
