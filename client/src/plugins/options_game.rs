@@ -70,7 +70,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::options_beginner_mark::{on_click, MarkRow};
-use crate::plugins::settings::extras::Extra;
+use crate::plugins::settings::extras::{Extra, HELPERS};
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::attach_tooltip;
@@ -451,6 +451,25 @@ const COMMUNITY_ROWS: [ToggleRow; 2] = [
     },
 ];
 
+/// The helpers of ours ([`HELPERS`]), each with a row of its own at the end of the lower list,
+/// under a header in the list: `ifoption_game.txt` has no room for a third box.
+fn helper_rows() -> impl Iterator<Item = ToggleRow> {
+    HELPERS
+        .iter()
+        .zip(Extra::helpers())
+        .map(|(helper, extra)| ToggleRow {
+            id: None,
+            key: extra.key(),
+            english: helper.name,
+            backing: Backing::Extra(extra),
+        })
+}
+
+/// How many rows high the lower list is, the header of the helpers among them.
+fn lower_row_count() -> usize {
+    GAME_SET_ROWS.len() + COMMUNITY_ROWS.len() + 1 + HELPERS.len()
+}
+
 /// The pane-local rect of a control of ours beside a section header. openroad-only, so
 /// there is no `ifoption_game.txt` line to cite: it fills the empty band to the right of the
 /// header and above the viewport, which no other control claims.
@@ -508,12 +527,14 @@ pub(crate) fn spawn_game_pane(
     // The second viewport is a `CIFScrollManager` the original fills at
     // runtime and our stack already overflows it, so appending two rows is
     // inside what the data describes; making them unreachable is not.
-    for (section, (header, pos, viewport, rows)) in [
+    let helpers: Vec<ToggleRow> = helper_rows().collect();
+    for (section, (header, pos, viewport, rows, row_count)) in [
         (
             "UIIT_STT_NAMEVIEW",
             NAME_VIEW_HEADER,
             NAME_VIEW_VIEWPORT,
             NAME_VIEW_ROWS.iter().collect::<Vec<&ToggleRow>>(),
+            NAME_VIEW_ROWS.len(),
         ),
         (
             "UIIT_STT_GAMESET",
@@ -523,6 +544,7 @@ pub(crate) fn spawn_game_pane(
                 .iter()
                 .chain(COMMUNITY_ROWS.iter())
                 .collect::<Vec<&ToggleRow>>(),
+            lower_row_count(),
         ),
     ]
     .into_iter()
@@ -570,7 +592,7 @@ pub(crate) fn spawn_game_pane(
             },
             RowList {
                 section,
-                rows: rows.len(),
+                rows: row_count,
                 viewport_h: viewport.3,
             },
             ScrollPosition(Vec2::ZERO),
@@ -579,6 +601,12 @@ pub(crate) fn spawn_game_pane(
         .with_children(|list| {
             for row in rows.iter() {
                 spawn_toggle_row(list, font, ui_strings, row, options, &art);
+            }
+            if section == 1 {
+                spawn_helpers_header(list, font);
+                for row in &helpers {
+                    spawn_toggle_row(list, font, ui_strings, row, options, &art);
+                }
             }
         })
         .observe(
@@ -595,7 +623,7 @@ pub(crate) fn spawn_game_pane(
             },
         );
 
-        spawn_scrollbar(pane, asset_server, section, viewport, rows.len());
+        spawn_scrollbar(pane, asset_server, section, viewport, row_count);
     }
 
     spawn_import_button(pane, font);
@@ -851,6 +879,32 @@ fn spawn_scrollbar(
     });
 }
 
+/// A row in the flow of a list: see the scroll comment in [`spawn_game_pane`] for why it is not
+/// placed absolutely.
+fn row_node() -> Node {
+    Node {
+        width: Val::Percent(100.0),
+        height: Val::Px(ROW_H),
+        min_height: Val::Px(ROW_H),
+        flex_shrink: 0.0,
+        ..default()
+    }
+}
+
+fn spawn_helpers_header(list: &mut RelatedSpawnerCommands<ChildOf>, font: &Handle<Font>) {
+    list.spawn((row_node(), Pickable::IGNORE)).with_child((
+        Text::new("Helpers"),
+        TextFont {
+            font: font.clone().into(),
+            font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
+            ..default()
+        },
+        TextColor(HEADER_COLOR),
+        abs(ROW_LABEL_DRAWN),
+        Pickable::IGNORE,
+    ));
+}
+
 fn spawn_toggle_row(
     list: &mut RelatedSpawnerCommands<ChildOf>,
     font: &Handle<Font>,
@@ -881,17 +935,7 @@ fn spawn_toggle_row(
     // observer can read the id off the entity it fired on; the box keeps a copy
     // because `refresh_game_toggles` repaints by `(&GameToggle, &mut ImageNode)`,
     // which only ever matches the box.
-    // In flow, not absolute: see the scroll comment in `spawn_game_pane` —
-    // bevy sizes scrollable content from the in-flow children only. The 24 px
-    // pitch is unchanged, `flex_shrink: 0.0` keeps it from being squeezed when
-    // the stack outgrows the viewport (which it always does).
-    let mut entity = list.spawn(Node {
-        width: Val::Percent(100.0),
-        height: Val::Px(ROW_H),
-        min_height: Val::Px(ROW_H),
-        flex_shrink: 0.0,
-        ..default()
-    });
+    let mut entity = list.spawn(row_node());
     if let Some(id) = live_id {
         entity.insert((
             GameToggle { id, live: true },
@@ -922,6 +966,9 @@ fn spawn_toggle_row(
     // `UIIT_STT_GAMESET_TTDESC_*` (see `ROW_TOOLTIPS`).
     if let Some(help) = row_tooltip(ui_strings, row.key) {
         attach_tooltip(&mut entity, help);
+    }
+    if let Some(Extra::Helper(n)) = extra {
+        attach_tooltip(&mut entity, HELPERS[n].help);
     }
 
     entity.with_children(|slot| {
@@ -1170,6 +1217,9 @@ pub(crate) fn reset_extras(options: &mut GameOptions) {
             options.extras.remove(extra.key());
         }
     }
+    for extra in Extra::helpers() {
+        options.extras.remove(extra.key());
+    }
 }
 
 /// Repaints the rows of [`Extra`]s from the value in effect. Every frame and
@@ -1205,6 +1255,7 @@ pub(crate) fn refresh_game_extras(
 #[cfg(test)]
 mod test {
     use super::*;
+    use sro_ui::tooltip::TooltipSource;
 
     /// The five `UIIT_STT_GAMESET_TTDESC_*` strings (:985-989) belong to
     /// five *specific* rows, and the block is not in row order. Every wired key
@@ -1644,5 +1695,35 @@ mod test {
         let tone = Extra::CautionSound;
         assert_eq!(extra_text(&strings, tone, 1.0), state_text(&strings, true));
         assert_eq!(extra_text(&strings, tone, 0.0), state_text(&strings, false));
+    }
+
+    /// The lower list scrolls by a count of its rows: a row more than counted could not be
+    /// reached. Each helper has one, with its help.
+    #[test]
+    fn each_helper_has_a_row_that_the_list_scrolls_to() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Font>()
+            .add_systems(
+                Startup,
+                |mut commands: Commands, assets: Res<AssetServer>| {
+                    commands.spawn(Node::default()).with_children(|pane| {
+                        let (strings, options) =
+                            (ClientUiStrings::default(), GameOptions::default());
+                        spawn_game_pane(pane, &assets, &Handle::default(), &strings, &options);
+                    });
+                },
+            );
+        app.update();
+        let world = app.world_mut();
+        let mut lists = world.query::<(&RowList, &Children)>();
+        for (list, rows) in lists.iter(world) {
+            assert_eq!(rows.len(), list.rows, "section {}", list.section);
+        }
+        let mut rows = world.query_filtered::<(&GameExtra, &TooltipSource), With<Button>>();
+        let helped = |extra: Extra| rows.iter(world).filter(|(row, _)| row.0 == extra).count();
+        let helped: Vec<usize> = Extra::helpers().map(helped).collect();
+        assert_eq!(helped, vec![1; HELPERS.len()]);
     }
 }

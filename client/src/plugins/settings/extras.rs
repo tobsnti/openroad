@@ -24,6 +24,104 @@ use crate::plugins::config::ClientConfig;
 
 use super::options::GameOptions;
 
+/// A helper of ours that the player switches on its own: a yes or no of `config.yaml` that the
+/// style decides where nobody has chosen.
+pub struct Helper {
+    key: &'static str,
+    pub name: &'static str,
+    pub help: &'static str,
+    read: fn(&ClientConfig) -> bool,
+    field: fn(&mut ClientConfig) -> &mut bool,
+}
+
+/// The key is made of the field's own path, so the two cannot differ.
+macro_rules! helper {
+    ($group:ident.$field:ident, $name:literal, $help:literal) => {
+        Helper {
+            key: concat!(stringify!($group), ".", stringify!($field)),
+            name: $name,
+            help: $help,
+            read: |config| config.$group.$field,
+            field: |config| &mut config.$group.$field,
+        }
+    };
+}
+
+/// A new helper needs its line here and nothing else to have a row on the Setting tab. The
+/// original has none of them, so the words are ours.
+pub static HELPERS: [Helper; 14] = [
+    helper!(
+        hud.low_life_edge,
+        "Red edge at low life",
+        "The edge of the picture turns red while you have little life left."
+    ),
+    helper!(
+        hud.slot_shows_lack,
+        "Mark skills you cannot use",
+        "A skill turns blue when you lack the MP for it, and dark when you hold the wrong weapon."
+    ),
+    helper!(
+        hud.last_hit_told,
+        "Tell what killed you",
+        "The window after a death names the last hit and its damage. Counts from the next death."
+    ),
+    helper!(
+        hud.bag_news,
+        "Mark new items",
+        "Marks what is new in your bag, and shows in its title how full it is."
+    ),
+    helper!(
+        hud.bag_sort,
+        "Sort button",
+        "Shows the button in the bag that puts your items in order."
+    ),
+    helper!(
+        chat.idle_fade,
+        "Fade the quiet chat",
+        "The chat fades while nobody writes. Point at it or press Enter to bring it back."
+    ),
+    helper!(
+        hud.target_percent,
+        "Life of the target in percent",
+        "Shows how much life your target has left."
+    ),
+    helper!(
+        hud.buff_time,
+        "Time left on effects",
+        "Shows under each effect how long it still lasts."
+    ),
+    helper!(
+        hud.item_plus,
+        "Plus on items",
+        "Shows the enhancement level on the picture of an item."
+    ),
+    helper!(
+        hud.gauge_glide,
+        "Gliding bars",
+        "The life of your target and your party glides to its new value instead of jumping."
+    ),
+    helper!(
+        hud.window_fades,
+        "Fading windows",
+        "Windows fade in and out instead of popping up."
+    ),
+    helper!(
+        hud.window_snap,
+        "Snapping windows",
+        "A window you drag snaps to the edges of the others. Hold Shift to place it freely."
+    ),
+    helper!(
+        hud.raise_on_click,
+        "Click brings a window forward",
+        "A click anywhere in a window puts it in front. Without the tick only its title bar does."
+    ),
+    helper!(
+        graphics.ambient_life,
+        "Birds and butterflies",
+        "Small animals live around you. They cost a little speed."
+    ),
+];
+
 /// One `config.yaml` value the options window may step.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Extra {
@@ -75,10 +173,12 @@ pub enum Extra {
     /// `audio.call_sounds`: the sound of a whisper, and calls heard in the
     /// background. A switch.
     CallSounds,
+    /// The switch of this place in [`HELPERS`].
+    Helper(usize),
 }
 
 impl Extra {
-    pub const ALL: [Extra; 18] = [
+    const SINGLE: [Extra; 18] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
@@ -98,6 +198,14 @@ impl Extra {
         Extra::SoundInBackground,
         Extra::CallSounds,
     ];
+
+    pub fn all() -> impl Iterator<Item = Extra> {
+        Self::SINGLE.into_iter().chain(Self::helpers())
+    }
+
+    pub fn helpers() -> impl Iterator<Item = Extra> {
+        (0..HELPERS.len()).map(Extra::Helper)
+    }
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
     pub fn key(self) -> &'static str {
@@ -120,6 +228,7 @@ impl Extra {
             Extra::CameraShake => "input.camera_shake",
             Extra::SoundInBackground => "audio.in_background",
             Extra::CallSounds => "audio.call_sounds",
+            Extra::Helper(n) => HELPERS[n].key,
         }
     }
 
@@ -153,7 +262,7 @@ impl Extra {
             // from the original's end to ours (`config::input`)
             Extra::CameraFarthest => &[150.0, 200.0, 300.0, 400.0],
             Extra::CameraShake | Extra::SoundInBackground => &[0.0, 1.0, 2.0],
-            Extra::CallSounds => &[0.0, 1.0],
+            Extra::CallSounds | Extra::Helper(_) => &[0.0, 1.0],
         }
     }
 
@@ -178,7 +287,8 @@ impl Extra {
             | Extra::CameraFarthest
             | Extra::CameraShake
             | Extra::SoundInBackground
-            | Extra::CallSounds => "",
+            | Extra::CallSounds
+            | Extra::Helper(_) => "",
         }
     }
 
@@ -191,6 +301,7 @@ impl Extra {
                 | Extra::DynamicResolution
                 | Extra::CameraInvertY
                 | Extra::CallSounds
+                | Extra::Helper(_)
         )
     }
 
@@ -238,6 +349,7 @@ impl Extra {
                 InBackground::Mute => 2.0,
             },
             Extra::CallSounds => f32::from(u8::from(config.audio.call_sounds)),
+            Extra::Helper(n) => f32::from(u8::from((HELPERS[n].read)(config))),
         }
     }
 
@@ -286,6 +398,7 @@ impl Extra {
                 }
             }
             Extra::CallSounds => config.audio.call_sounds = value > 0.0,
+            Extra::Helper(n) => *(HELPERS[n].field)(config) = value > 0.0,
         }
     }
 
@@ -319,7 +432,7 @@ pub fn apply_extras(
     mut config: ResMut<ClientConfig>,
     mut file: Local<BTreeMap<&'static str, f32>>,
 ) {
-    for extra in Extra::ALL {
+    for extra in Extra::all() {
         let wanted = match extra.choice(&options) {
             Some(choice) => {
                 file.entry(extra.key())
@@ -342,6 +455,9 @@ pub fn apply_extras(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::config::preset::{test_discrete_gpu, HostSummary};
+    use crate::plugins::config::style::Style;
+    use crate::plugins::config::SavedLayers;
 
     /// `config.example.yaml` through the loader `main()` uses: `ClientConfig` has
     /// no `Default`, and the example is the only config whose values are reviewed.
@@ -385,7 +501,7 @@ mod test {
     /// would show another value than the one it chose.
     #[test]
     fn every_step_of_every_extra_reads_back_as_written() {
-        for extra in Extra::ALL {
+        for extra in Extra::all() {
             let steps = extra.steps();
             assert!(
                 steps.windows(2).all(|pair| pair[0] < pair[1]),
@@ -475,5 +591,73 @@ mod test {
         app.world_mut().resource_mut::<GameOptions>().extras.clear();
         app.update();
         assert!(tone(&app), "taking the choice back gives the file's value");
+    }
+
+    /// The example config with `style`, as a start of the client reads it.
+    fn styled(style: Style) -> ClientConfig {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config.example");
+        let saved = SavedLayers {
+            style: Some(style),
+            ..default()
+        };
+        let path = path.to_str().expect("the example path is utf-8");
+        ClientConfig::from_file_with_preset(
+            path,
+            test_discrete_gpu,
+            HostSummary::UNCONSTRAINED,
+            saved,
+        )
+        .expect("config.example.yaml matches ClientConfig")
+    }
+
+    /// Each helper alone: a click turns it over, the saved file brings the choice back, and no
+    /// other helper moves. Without a choice it is what the style says, also after a change of
+    /// the style.
+    #[test]
+    fn each_helper_is_saved_alone_and_the_others_follow_the_style() {
+        for extra in Extra::helpers() {
+            for (chosen_in, started_in) in [
+                (Style::Modern, Style::Modern),
+                (Style::Original, Style::Modern),
+                (Style::Modern, Style::Original),
+            ] {
+                let before = styled(chosen_in);
+                let mut options = GameOptions::default();
+                extra.step(&mut options, &before);
+                let yaml = serde_yaml::to_string(&options).expect("the options serialize");
+                let back: GameOptions = serde_yaml::from_str(&yaml).expect("and read back");
+
+                let mut app = App::new();
+                app.insert_resource(back)
+                    .insert_resource(styled(started_in))
+                    .add_systems(Update, apply_extras);
+                app.update();
+                let after = app.world().resource::<ClientConfig>();
+                let untouched = styled(started_in);
+                for other in Extra::helpers() {
+                    let wanted = match other == extra {
+                        true => 1.0 - extra.get(&before),
+                        false => other.get(&untouched),
+                    };
+                    assert_eq!(
+                        other.get(after),
+                        wanted,
+                        "{} at {}",
+                        other.key(),
+                        extra.key()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_original_has_no_helper_and_no_key_is_there_twice() {
+        let original = styled(Style::Original);
+        for extra in Extra::helpers() {
+            assert_eq!(extra.get(&original), 0.0, "{}", extra.key());
+        }
+        let keys: std::collections::BTreeSet<_> = Extra::all().map(Extra::key).collect();
+        assert_eq!(keys.len(), Extra::all().count());
     }
 }

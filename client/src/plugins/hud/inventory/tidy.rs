@@ -20,6 +20,7 @@ use crate::assets::FontAssets;
 use crate::core::hands::{hands_are_free, Hands};
 use crate::net::out::NetOut;
 use crate::plugins::combat::{DamagePopup, LocalAttackLanded};
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::game_window::text_line;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::out_of_reach::OutOfReach;
@@ -210,6 +211,25 @@ fn on_button(_: On<Activate>, hands: Option<Res<Hands>>, mut tidying: ResMut<Tid
     };
 }
 
+#[derive(Component)]
+pub struct SortButton;
+
+/// The button is there as `hud.bag_sort` says, which the options may switch at any time.
+pub fn show_button(
+    config: Option<Res<ClientConfig>>,
+    mut buttons: Query<&mut Node, With<SortButton>>,
+) {
+    let display = match config.is_none_or(|config| config.hud.bag_sort) {
+        true => Display::Flex,
+        false => Display::None,
+    };
+    for mut node in &mut buttons {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
 /// The button at the left end of the title bar of a window with this `root`.
 pub(super) fn spawn_button(
     root: &mut ChildSpawnerCommands,
@@ -231,6 +251,7 @@ pub(super) fn spawn_button(
     let (width, height) = (44.0, 16.0);
     root.spawn((
         Name::from("Tidy Bag Button"),
+        SortButton,
         Button,
         Hovered::default(),
         Node {
@@ -260,6 +281,7 @@ mod tests {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
+    use crate::plugins::config::tests::example_config;
     use crate::plugins::hud::consignment::model::Consignment;
     use crate::plugins::hud::exchange::model::ExchangeState;
     use crate::plugins::hud::stall::model::StallState;
@@ -430,6 +452,19 @@ mod tests {
             disturb(app.world_mut());
             app.update();
             assert_eq!(*app.world().resource::<Tidying>(), Tidying::Off);
+        }
+    }
+
+    #[test]
+    fn the_button_comes_and_goes_with_its_switch() {
+        let mut app = App::new();
+        app.insert_resource(example_config())
+            .add_systems(Update, show_button);
+        let button = app.world_mut().spawn((SortButton, Node::default())).id();
+        for (bag_sort, display) in [(false, Display::None), (true, Display::Flex)] {
+            app.world_mut().resource_mut::<ClientConfig>().hud.bag_sort = bag_sort;
+            app.update();
+            assert_eq!(app.world().get::<Node>(button).unwrap().display, display);
         }
     }
 }

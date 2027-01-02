@@ -40,7 +40,6 @@ use crate::assets::FontAssets;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::features::devil_spirit::skills::spawn_strip;
 use crate::net::out::NetOut;
-use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::chat::links::show_item;
 use crate::plugins::hud::chat::model::ChatState;
@@ -337,7 +336,6 @@ pub fn spawn_inventory_window(
     mut images: ResMut<Assets<Image>>,
     cam_query: Query<Entity, With<Camera2d>>,
     mut state: ResMut<InventoryState>,
-    config: Option<Res<ClientConfig>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok(camera) = cam_query.single() else {
@@ -389,11 +387,9 @@ pub fn spawn_inventory_window(
             state.open = false;
         },
     );
-    if config.is_none_or(|config| config.hud.bag_sort) {
-        commands
-            .entity(window.root)
-            .with_children(|root| tidy::spawn_button(root, &asset_server, &fonts, s));
-    }
+    commands
+        .entity(window.root)
+        .with_children(|root| tidy::spawn_button(root, &asset_server, &fonts, s));
     // the left column stacks the tab band over the inventory panel; both
     // panels end on one line
     commands.entity(window.content).with_children(|content| {

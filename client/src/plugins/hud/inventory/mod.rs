@@ -115,6 +115,7 @@ impl Plugin for InventoryPlugin {
                         wear::wear_from_quickslot,
                         (news::watch_the_bag, news::show_news).chain(),
                         tidy::tidy_the_bag.after(model::on_inventory_operation_response),
+                        tidy::show_button,
                         split::sync_split_modal,
                         split::watch_split_modal,
                     ),
