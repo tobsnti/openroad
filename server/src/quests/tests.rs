@@ -316,8 +316,9 @@ pub(crate) fn given_round() -> RefData {
 }
 
 /// The same where the letter is lost, and whichever of the two the hero asks last has it.
+/// Both say something else from then on.
 pub(crate) fn given_search() -> RefData {
-    let way = |npc, says| format!("{npc}\t-\tITEM_{WEASELS}_01\t{says}\t9\t10\t-");
+    let way = |npc, says| format!("{npc}\t-\tITEM_{WEASELS}_01\t{says}\t9|13\t10\t-");
     let ways = [way("NPC_EU_SPECIAL", "7|8"), way("NPC_CH_SPECIAL", "11|12")];
     with_ways(errand("Search"), "1,1,2,3,4,0,5,6,0,0", &ways)
 }

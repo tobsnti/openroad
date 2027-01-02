@@ -43,8 +43,8 @@ pub(super) enum Matter {
     /// The quest sends the character to it, for the goal of this number. It is the last
     /// one if the character was with all the others.
     Visit { goal: u8, last: bool },
-    /// The character was there for that goal.
-    Visited(u8),
+    /// The character was there for that goal, and maybe with all the others, too.
+    Visited { goal: u8, all: bool },
 }
 
 /// What is left of a quest that is not done.
