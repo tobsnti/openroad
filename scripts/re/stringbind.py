@@ -149,8 +149,8 @@ def extract_keys(lines) -> list[str]:
 def bound_strings(table: StringTable, grep: str | None = None) -> list[tuple[str, list[str]]]:
     """Assertion strings that carry a literal number — sourced constants.
 
-    This is `LOOP_PROTOCOL.md` §7b made executable: before filing a capacity or
-    a cap as `[U]`, ask the binary whether it asserts the bound itself.
+    Before filing a capacity or a cap as `[U]`, ask the binary whether it
+    asserts the bound itself.
     """
     out = []
     for value, funcs in sorted(table.refs.items()):

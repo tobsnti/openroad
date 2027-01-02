@@ -50,8 +50,7 @@ pub struct LoginError {
 /// an internal id that is the wire `error_code` **+ 1** `[U]`, anchored by the
 /// three arms we already modelled: arm 2 is the password error (wire `1`), arm
 /// 3 the blocked/ban arm (wire `2`), arm 4 `UIO_MSG_ERROR_OVERLAP` — "already
-/// connected" — (wire `3`). See `docs/net-login-gateway.md` for the full table
-/// with the UI string per code.
+/// connected" — (wire `3`).
 ///
 /// This is a *view* over [`LoginError`], not the wire type: the wire stays a
 /// raw code plus two optional sub-structs, so an unnamed code decodes fine and
@@ -146,8 +145,8 @@ impl AccountBlockedError {
 
 /// Human-readable name for a `0xA102` `error_code`, mirroring
 /// `describe_agent_auth_error`. The original renders a `textuisystem.txt`
-/// string per code (the keys are tabulated in `docs/net-login-gateway.md`);
-/// this is the fallback prose for logs and for a client without that table.
+/// string per code; this is the fallback prose
+/// for logs and for a client without that table.
 pub fn describe_login_error(code: u8) -> &'static str {
     match code {
         1 => "wrong password",
@@ -293,7 +292,7 @@ pub struct LoginCaptchaChallenge {
     /// something false: the field is a **constant `0x32C8` (13000)** in all five
     /// `packet_dump/0x2322.log` samples, while every payload inflates to exactly
     /// 1600 bytes = `image_width * image_height / 8`. Its real meaning is
-    /// unknown; nothing reads it (`docs/net-login-gateway.md`).
+    /// unknown; nothing reads it.
     pub unk_0x32c8: u16,
     pub image_width: u16,
     pub image_height: u16,
@@ -454,8 +453,8 @@ mod tests {
         }
     }
 
-    /// The key table is the pump's switch (the login-gateway notes
-    /// §5.3), transcribed — not derived from a name rule. Pinned per code so a
+    /// The key table is the pump's switch, transcribed —
+    /// not derived from a name rule. Pinned per code so a
     /// later "tidy-up" cannot silently re-map one, and pinned as *absence* for
     /// the two payload codes, whose line the caller formats itself.
     #[test]

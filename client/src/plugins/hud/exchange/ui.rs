@@ -15,9 +15,8 @@
 //! `com_lattice_` grid of 32x32 slots on a 36px pitch over a gold row, and one
 //! button pair sits at the bottom. The side split is taken from the element
 //! symbols themselves (`..._OTHER_SLOT_1xx`, `ifexchange.txt:341` /
-//! `..._MY_SLOT_2xx`, `:89`). `docs/re/ui/exchange-window.md:37` used to have
-//! the two ranges swapped — following it would have rendered our own goods in
-//! the partner's pane — but that doc agrees with this code since 2281556.
+//! `..._MY_SLOT_2xx`, `:89`). Swapping the
+//! two ranges would render our own goods in the partner's pane.
 //!
 //! Rects are consumed in **window** space and hung off the shell root rather
 //! than the chrome's content container, so the outer window measures the
@@ -42,7 +41,7 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use packets::agent::character_data::InventoryItem;
 use packets::agent::exchange::{
     ExchangeApproveRequest, ExchangeConfirmRequest, ExchangeExitRequest,
 };
@@ -55,7 +54,7 @@ use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node, art_piece, text_line, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
@@ -490,10 +489,6 @@ fn spawn_pane(
             .find(|item| usize::from(item.slot) == index)
             .copied();
         let row = item.and_then(|item| tables.item_data.get(&(item.ref_id as i32)));
-        let opt_level = match item.map(|item| &item.data) {
-            Some(ItemTypeData::Equipment(equipment)) => equipment.opt_level,
-            _ => 0,
-        };
         cell.with_children(|slot| {
             slot.spawn((
                 over_slot(),
@@ -506,20 +501,7 @@ fn spawn_pane(
             ));
             slot.spawn(SlotEdge::of(row, item));
             slot.spawn(StackCount(shown.count.and_then(|n| u16::try_from(n).ok())));
-            if opt_level > 0 {
-                slot.spawn((
-                    Text::new(format!("+{opt_level}")),
-                    text_font(font_index_px(1)),
-                    TextColor(BUTTON_TEXT),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        right: Val::Px(2.0 * s),
-                        top: Val::Px(1.0 * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-            }
+            slot.spawn(SlotPlus::of(item));
         });
     }
 
@@ -830,9 +812,7 @@ mod test {
     /// Slot geometry is the load-bearing part of this window: the partner's
     /// twelve slots must land on ids 100-111 in the TOP pane and ours on
     /// 200-211 BELOW — getting it backwards would show our own goods as the
-    /// partner's offer. `docs/re/ui/exchange-window.md:37` stated the opposite
-    /// until 2281556; it agrees with this test now, so this is a regression
-    /// guard, no longer a documented disagreement.
+    /// partner's offer, so this is a regression guard.
     #[test]
     fn the_partner_pane_is_the_hundreds_range_and_sits_above_ours() {
         assert_eq!(ExchangeSide::Partner.slot_id(0), 100);

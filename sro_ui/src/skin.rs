@@ -1,4 +1,4 @@
-//! A button's image per state (KONZEPT/06 §6.2.3 "Knopfzustaende").
+//! A button's image per state.
 //!
 //! Idea: the data names only a button's base image; its other states lie
 //! next to it by name ending (`com_button.ddj`, `com_button_focus.ddj`,
@@ -347,8 +347,7 @@ mod tests {
         );
     }
 
-    /// KONZEPT/06 §6.2.3 "Knopfzustaende", Daten-Lauf: how many of each
-    /// `CIFButton`'s 4 images (base + [`BUTTON_STATES`]) are in Media.
+    /// How many of each `CIFButton`'s 4 images (base + [`BUTTON_STATES`]) are in Media.
     /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p sro_ui skin -- --ignored --nocapture`.
     #[test]
     #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]

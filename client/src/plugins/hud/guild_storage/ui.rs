@@ -10,9 +10,8 @@
 //! and `ifitemmallstorageroom.txt` exist). One `CIFStorageRoom` class with one
 //! interior layout file serves both windows, so every interior rect below is
 //! its `ifstorageroom.txt` rect — cited per constant — and not a fresh
-//! derivation. `docs/re/systems/guild-storage.md` §4 draws the same
-//! conclusion: "the guild window is not a new window to port: it is
-//! `hud/storage/ui.rs` with a different title and data source."
+//! derivation: the guild window is not a new window to port, it is
+//! `hud/storage/ui.rs` with a different title and data source.
 //!
 //! Items and gold move as at the personal warehouse, by the ops 29..=33 of
 //! `0x7034` (`packets/src/agent/inventory.rs`). Before an item goes in the
@@ -25,18 +24,15 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 use sro_ui::screen::UiScreen;
 
-use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{
     GuildStorageMoveRequest, GuildStoragePutRequest, GuildStorageTakeRequest,
     InventoryOperationRequest, StorageMoveRequest, StoragePutRequest, StorageTakeRequest,
 };
 
-use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
@@ -46,8 +42,8 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::slot::{over_slot, SlotEdge, SlotPlus, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
@@ -100,10 +96,9 @@ const MONEY_BTN_RECT: (f32, f32, f32, f32) = content_rect((78.0, 286.0, 20.0, 20
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
 
-/// The two text colours the personal warehouse uses, kept identical because
-/// this is the same `CIFStorageRoom` window with another title.
+/// The text colour the personal warehouse uses, kept identical because this is
+/// the same `CIFStorageRoom` window with another title.
 const NAME_COLOR: Color = Color::srgb_u8(255, 226, 123);
-const PRICE_COLOR: Color = Color::srgb_u8(255, 217, 83);
 
 #[derive(Component)]
 pub struct GuildStorageWindowRoot;
@@ -180,29 +175,6 @@ pub fn sync_guild_storage_window(
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
-
-    // Every field in this window is a single line inside a rect the data
-    // authored, so the line box has to be the glyph box: without an explicit
-    // `LineHeight`, bevy's default leading adds a few pixels and the text
-    // drifts out of a 13..16-unit strip (PR #180).
-    //
-    // `LineHeight` is its OWN component in bevy 0.20, not a `TextFont` field,
-    // so this returns the pair and every call site spawns both
-    // (`hud/chat_bubble.rs`, `hud/minimap.rs` are the landed examples).
-    let text_font = |size: f32| {
-        // `text_px` rather than `size * s`: at hud_scale 1.5 an odd ladder entry
-        // becomes a half pixel and the glyphs land off the pixel grid (PR #178,
-        // whose tree guard catches exactly this call shape).
-        let px = text_px(size, s);
-        (
-            TextFont {
-                font: fonts.two.clone().into(),
-                font_size: FontSize::Px(px),
-                ..default()
-            },
-            LineHeight::Px(px),
-        )
-    };
 
     commands.entity(window.content).with_children(|content| {
         content.spawn((
@@ -281,10 +253,6 @@ pub fn sync_guild_storage_window(
                     let Some(icon) = row.and_then(|row| row.icon_path()) else {
                         continue;
                     };
-                    let opt_level = match &item.data {
-                        ItemTypeData::Equipment(eq) => eq.opt_level,
-                        _ => 0,
-                    };
                     cell_cmd.with_children(|slot| {
                         slot.spawn((
                             over_slot(),
@@ -297,20 +265,7 @@ pub fn sync_guild_storage_window(
                         ));
                         slot.spawn(SlotEdge::of(row, Some(item)));
                         slot.spawn(StackCount::of(Some(item), item_data));
-                        if opt_level > 0 {
-                            slot.spawn((
-                                Text::new(format!("+{opt_level}")),
-                                text_font(font_index_px(1)),
-                                TextColor(PRICE_COLOR),
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    right: Val::Px(2.0 * s),
-                                    top: Val::Px(1.0 * s),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        slot.spawn(SlotPlus::of(Some(item)));
                     });
                 }
             });

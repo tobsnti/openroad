@@ -4,8 +4,7 @@
 //! Idea: this widget only exists in the **4th-gen** descriptor generation —
 //! there is no `resinfo/` counterpart — so unlike the rest of `underbar/` its
 //! numbers come from `res_ui/nifundermenubar.2dt` (111 entries,
-//! `4 + 111*976 = 108340` B). Three things about that file drive the code
-//! below (`docs/re/ui/menu-toggle-bar.md`):
+//! `4 + 111*976 = 108340` B). Three things about that file drive the code below:
 //!
 //! 1. **Labels are CHILDREN of their buttons, bound by `ParentId`**, not
 //!    siblings ordered by y. The id ladder is deliberately not monotonic in y
@@ -79,8 +78,7 @@ const PIECE: f32 = 20.0;
 
 const FRAME_DIR: &str = "media://interface/frame/ub_new_wnd_";
 /// `com_bg_tile_u.ddj` lives in `ifcommon/bg_tile/`, NOT in `interface/
-/// underbar/` — the doc's asset list had all three arts under `underbar/` and
-/// two of them are elsewhere (issue #346 comment).
+/// underbar/` — two of the three arts are elsewhere (issue #346 comment).
 const BG_TILE: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_u.ddj";
 const SEPARATOR_DDJ: &str = "media://interface/underbar/ub_new_line.ddj";
 const ROW_STEM: &str = "ub_new_menu_button";
@@ -607,7 +605,7 @@ pub(crate) mod test {
     /// Row 117 (Stall) is wired through the request `/Stall` sends, not through
     /// `StallState.open`: opening your own stall is a protocol act (`0x70B1`
     /// create), and a row that only flipped the flag would show an un-created
-    /// shell (`docs/re/ui/hud-stall-window.md` §4).
+    /// shell.
     #[test]
     fn only_the_wired_rows_have_targets() {
         let wired = [

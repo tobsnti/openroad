@@ -22,7 +22,7 @@ textdataname 0). The resolver tries both tables.
 | refscrapofpackageitem.txt | 2 package, 3 **item codename**, 4 opt level (rest: variance/durability/params) | `PACKAGE_ITEM_CH_BLADE_01_A ITEM_CH_BLADE_01_A 0` |
 | refpricepolicyofitem.txt | 2 package, 3 **currency flag**, 5 **price** *(client PK2 — see the index trap below)* | `PACKAGE_ITEM_CH_BLADE_01_A 1 0 890` |
 
-> **Column-index trap (round 2, gamedata.md G19).** Those indices are correct for the **client**
+> **Column-index trap.** Those indices are correct for the **client**
 > PK2 copy and wrong for the **server's own** `SR_GameRefData/refpricepolicyofitem.txt`, which is
 > one column narrower — price is at **index 4** there, and index 5 is a constant `0`:
 > ```
@@ -74,7 +74,7 @@ takes every currency `[F OpenVSRO, e404152d5]`. 237 packages have more than one
 row: gold and one other currency, or gold and two kinds of token.
 `ITEM_CH_BLADE_08_A_RARE_HONOR` costs 2,700,000 gold and 1,000 honour points.
 Histogram over the 1,245 enabled rows — **this vocabulary is
-build-specific, not universal** (round 2, gamedata.md G19): the live vSRO server's own export uses
+build-specific, not universal**: the live vSRO server's own export uses
 **`1/2/4/8/16`** (`1` gold, `2` silk, `8` guild points at `STORE_*_GUILD_TAB*`, `4` and `16` always
 price 0 and `[U]`), where this client PK2 uses `1/2/8/32/1024`. Two builds, two flag tables — read
 the vocabulary per build rather than porting this one:
@@ -142,4 +142,4 @@ itemdata ref ids). Redundant with the ref chain, so the client ignores them.
   (min 0 = ungated). `teleportbuilding.txt` (gate buildings,
   `service, ref id, codename, kr, xxx, SN_NPC_* name key, …`) rows have no
   characterdata — the spawn resolver classifies those refs as structures and
-  spawns invisible click anchors (see `docs/net-npc-talk-0x7046.md`).
+  spawns invisible click anchors.

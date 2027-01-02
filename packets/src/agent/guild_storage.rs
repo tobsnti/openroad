@@ -13,10 +13,10 @@
 //! the other two requests: 0xB250 carries none on success
 //! `[F OpenVSRO, 3fd41c714]`.
 //!
-//! Layouts: `docs/net-guild-storage-0x7250.md`. The three push opcodes are
-//! transcribed from xBot-WinForms (`PacketParser.cs:1504-1528`) and
-//! independently confirmed against the original's handlers; the two the doc
-//! calls xBot-blind (0x7250 body, 0xB250 body) are read out of the original
+//! The three push opcodes are transcribed from
+//! xBot-WinForms (`PacketParser.cs:1504-1528`) and
+//! independently confirmed against the original's handlers; the two
+//! xBot-blind bodies (0x7250, 0xB250) are read out of the original
 //! client's builder and handler (#266). No `packet_dump/*.log`
 //! exists for any of the nine opcodes, so nothing here is capture-verified —
 //! which is why every decoder degrades instead of erroring where it can.

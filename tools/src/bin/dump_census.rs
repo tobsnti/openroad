@@ -143,12 +143,11 @@ fn judge(opcode: u16, body: &[u8]) -> Option<Verdict> {
 ///
 /// Read off the session, not guessed from a name: a dump directory whose first
 /// component starts with `proxy`, and every root under `capture-orig/`, is a
-/// recording of the **original** client through our proxy. The chain is written
-/// down in `capture-orig/STATE.md:2-4`:
+/// recording of the **original** client through our proxy. The chain is
 /// `sro_client (Win) -> relay -> sro_proxy -> skrillax`, with
 /// `--dump-dir packet_dump/proxy-local`.
 ///
-/// That note also forces the three-way split below. In such a session the
+/// It also forces the three-way split below. In such a session the
 /// client is the original one, but the **server** is `skrillax` — so only the
 /// `c2s` half is original-client evidence, and the `s2c` half proves what *that
 /// server* sends, which is not vanilla vSRO. An earlier version of this file
@@ -681,7 +680,7 @@ mod test {
             writer: Writer::Client,
         };
         // `proxy/` is a proxy session: the client is the original one, the
-        // server is `skrillax` (`capture-orig/STATE.md:2-4`). So its `s2c` half
+        // server is `skrillax`. So its `s2c` half
         // is `SessionServer` — **not** `Ours`. Reading it as ours is the bug
         // that mislabelled 45,685 frames; this line is where it would come
         // back.
@@ -695,7 +694,7 @@ mod test {
             assert_eq!(classify(Path::new(path), client), want, "{path}");
         }
         // `proxy-local` is the same chain as `proxy` — matching the component
-        // exactly is what mislabelled 45,685 frames (`capture-orig/STATE.md`).
+        // exactly is what mislabelled 45,685 frames.
         for dir in ["proxy", "proxy-local", "proxy-real3", "proxy-origcrash-d"] {
             assert_eq!(
                 classify(&Path::new(dir).join("c2s/0x7021.log"), client),

@@ -1,12 +1,11 @@
-//! The one `CIFGauge` recipe (KONZEPT/06 §6.2.2 group 7, PLAN M3.2d "Anzeige"):
-//! `spawn_node` builds every gauge of the data with it, and a window only sets
-//! [`Gauge`].
+//! The one `CIFGauge` recipe: `spawn_node` builds every
+//! gauge of the data with it, and a window only sets [`Gauge`].
 //!
 //! **Idea.** A vanilla `CIFGauge` with `Style=0` draws its art at 1:1
 //! texel-to-pixel scale and expresses "fill" by *cropping* along X — it never
-//! resizes the bitmap. `docs/re/ui/hp-mp-gauge-widget.md` §3b/§3c proves this
-//! from PK2 pixels alone: `delete_time_gauge.ddj` (280x8) carries 7 bands of
-//! exactly 40 texels and its overlay's 6 engraved ticks sit pixel-exactly on
+//! resizes the bitmap. The PK2 pixels alone prove this:
+//! `delete_time_gauge.ddj` (280x8) carries 7 bands
+//! of exactly 40 texels and its overlay's 6 engraved ticks sit pixel-exactly on
 //! those band boundaries, an alignment only a 1:1 draw survives. Corpus-wide,
 //! 33 of 59 de-duplicated `CIFGauge` arts equal their rect's exact pixel size
 //! and 17 more declare `w=h=0` (sized from the texture).
@@ -30,7 +29,7 @@ use bevy::prelude::*;
 /// Edge the fill grows from. `[S]` — settled, but behind one name so a future
 /// screenshot flips every site in a single edit: the gold->red ramp runs left
 /// to right and `HAlign=2` appears on **no** `CIFGauge` in the corpus, so the
-/// crop is left-anchored (`docs/re/ui/hp-mp-gauge-widget.md` §3c).
+/// crop is left-anchored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GaugeAnchor {
     Left,
@@ -43,8 +42,8 @@ pub const GAUGE_ANCHOR: GaugeAnchor = GaugeAnchor::Left;
 /// Fill width in *whole pixels* for `fraction` of a `track_w`-px-wide gauge.
 ///
 /// Rounding is a **choice, not a finding**: static data cannot say whether the
-/// original floors, rounds or ceils `f * rect.w` (`hp-mp-gauge-widget.md` §7
-/// leaves it `[U]`). We round, so a gauge reads full at 99.6 % and empty only
+/// original floors, rounds or ceils `f * rect.w` (`[U]`).
+/// We round, so a gauge reads full at 99.6 % and empty only
 /// at true zero, and we do it in one place so all sites agree.
 pub fn gauge_fill_width(fraction: f32, track_w: f32) -> Val {
     Val::Px((fraction.clamp(0.0, 1.0) * track_w).round())
@@ -90,8 +89,8 @@ pub fn gauge_art_node(width: f32, height: f32) -> Node {
     }
 }
 
-/// How full a gauge is, from 0 to 1. The window sets it (the binding will,
-/// M3.3); a gauge nobody fills stays full, as the image was drawn before.
+/// How full a gauge is, from 0 to 1. The window's binding sets it;
+/// a gauge nobody fills stays full, as the image was drawn before.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Gauge(pub f32);
 
@@ -195,7 +194,7 @@ pub(crate) fn fill_gauges(
 mod tests {
     use super::*;
 
-    /// PLAN M3.2d "Wert": a layout's gauge, built by `spawn_node`, shows the
+    /// A layout's gauge, built by `spawn_node`, shows the
     /// share the window sets by the width of its crop, the art staying as
     /// wide as the track. The art is 124x12; one gauge has that rect, the
     /// other takes its size from the art.

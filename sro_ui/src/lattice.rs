@@ -1,4 +1,4 @@
-//! The slot grid (`CIFLattice`, KONZEPT/06 §6.2.3 "Lattice-Zelle").
+//! The slot grid (`CIFLattice`).
 //!
 //! Idea: a lattice's `DDJ` is a prefix like a frame's, but its pieces are
 //! cells, not a ring: `<prefix>left_up.ddj` is one slot with its separator
@@ -6,7 +6,7 @@
 //! line to the right), `left_down` of the last row (no line below),
 //! `right_down` the last slot (no line) [V picture of the four images,
 //! 27-12]. The cell's edge is the edge of `left_up`; columns and rows are the
-//! rect divided by it. All 14 lattices of the data divide evenly (V5).
+//! rect divided by it. All 14 lattices of the data divide evenly.
 
 use bevy::prelude::*;
 
@@ -20,7 +20,7 @@ use crate::skin::drawable;
 pub const CELL_PIECES: [&str; 4] = ["left_up", "right_up", "left_down", "right_down"];
 
 /// The cell edge when `<prefix>left_up.ddj` is missing: the size of
-/// `com_lattice_left_up.ddj`, the only lattice image of the data [V V5].
+/// `com_lattice_left_up.ddj`, the only lattice image of the data [V].
 pub const CELL_FALLBACK: u32 = 36;
 
 /// The side of a slot: 254 of the 259 `CIFSlotWithHelp` controls in the
@@ -374,8 +374,8 @@ mod test {
         assert!(world.get::<LayoutLattice>(lattice).is_none());
     }
 
-    /// PLAN M3.2c: every `CIFLattice` of the data is a whole number of
-    /// 36 px cells; their slot counts are 8/18/28/12/32/30 (V5). Where a
+    /// Every `CIFLattice` of the data is a whole number of
+    /// 36 px cells; their slot counts are 8/18/28/12/32/30. Where a
     /// section has slot controls of its own over the grid (8 of the 14, as
     /// `ifexchange.txt`), they cover every cell once; the other 6 (as
     /// `ifinventory.txt`) get their cells from the grid.

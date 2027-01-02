@@ -62,8 +62,8 @@ codegen-units = 128
 # Release exists to do the one thing the dev profile above cannot: dev already builds
 # every dependency at opt-level 3, so the only optimization left to buy is cross-crate
 # inlining — which cargo's default `lto = false` switches off. Thin LTO turns it back on.
-# See docs/perf-future-levers.md §0 for the measurement and for the levers from Bevy's
-# setup guide deliberately NOT taken (dynamic_linking would break the release zip).
+# Deliberately NOT taken from Bevy's setup guide:
+# dynamic_linking, which would break the release zip.
 #
 # `codegen-units = 1` is the other half of Bevy's recommendation and is deliberately NOT
 # taken here, on measurement rather than taste: at cgu=1 a `--release` build of `client`

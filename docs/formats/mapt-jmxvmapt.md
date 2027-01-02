@@ -44,7 +44,7 @@ extension). Regions load their lightmap alongside the `.m` heightmap (`map://{z}
 - **Pixel format (corpus-verified 2026-08-09):** all 4669 `.t` files in Map.pk2 embed a **DXT1**
   DDS with `lightMapTextureType = 3` (`probe_t_lightmap_format_census` in `client/src/assets/t.rs`).
   DXT1 has no alpha channel, so the lightmap **cannot be RGBM-encoded** — the mobile port's
-  `rgb * a * hdrScale` decode (see `docs/rendering-mobile-shader-comparison.md`) has no
+  `rgb * a * hdrScale` decode has no
   counterpart in 1.188 data, and the shader's `.rgb`-only sampling loses nothing. Even DXT1's
   1-bit punch-through alpha is unused: a block-level scan of every mip-0 block in the corpus
   (84.8M blocks) found zero `c0 <= c1` blocks with an index-3 texel — alpha is constant 1.0.

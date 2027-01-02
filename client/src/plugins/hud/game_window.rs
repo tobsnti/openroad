@@ -87,7 +87,7 @@ const BLACKSQUARE_DIR: &str = "media://interface/ifcommon/com_blacksquare_";
 /// behaviour change.
 ///
 /// **The letter is deliberately not a lookup table.** Only equipment's `_d`
-/// is independently confirmed (unit doc §9-U5); every other window's letter
+/// is independently confirmed; every other window's letter
 /// is UNKNOWN. A caller that moves off `_d` must cite the `DDJ=` line of its
 /// own resinfo tree in a comment — inventing a letter here would be exactly
 /// the kind of unbacked constant this shell exists to avoid.
@@ -926,7 +926,7 @@ mod test {
 
     /// The style seam must not change what any existing caller draws: the
     /// default is still `com_bg_tile_d` plus an (X). Only equipment's `_d` is
-    /// independently confirmed (unit doc §9-U5), so callers without a located
+    /// independently confirmed, so callers without a located
     /// resinfo tree keep it rather than guessing a letter.
     #[test]
     fn default_style_is_the_shell_every_current_caller_draws() {

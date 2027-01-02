@@ -1,4 +1,4 @@
-//! The one layout tree (KONZEPT/06 §6.1.2): every layout file, whatever its
+//! The one layout tree: every layout file, whatever its
 //! format, becomes a [`LayoutDoc`] of windows and their controls.
 //!
 //! Idea: the readers differ, the tree does not. A resinfo section is a window
@@ -340,7 +340,7 @@ pub fn read_2dt(file: &str, bytes: &[u8]) -> Result<LayoutDoc, LayoutError> {
 }
 
 impl LayoutDoc {
-    /// The tree of a parsed `.2dt` file (KONZEPT/06 §6.1.5). The record with
+    /// The tree of a parsed `.2dt` file. The record with
     /// `is_root` is the window and its own first node; a record with
     /// `(grandparent G, parent P)` is a child of the earlier record with
     /// `id = P` whose own parent is `G`, `parent = 0` a child of the root.
@@ -408,7 +408,7 @@ impl TwoDtTree<'_> {
             record.parent_id(),
             record.id()
         );
-        // C-BESCHLUSS Nachtrag 9 #2: the same path again is told apart by its
+        // The same path again is told apart by its
         // occurrence (one pair in worldmapguide.2dt)
         let n = *self
             .seen
@@ -439,7 +439,7 @@ fn screen_xywh(record: &Jmxv2dtEntry) -> [i32; 4] {
 
 impl LayoutNode {
     /// A 2DT record. The fields resinfo has and 2DT lacks stay at their
-    /// defaults (KONZEPT/06 §6.1.5): `FontIndex`, `ClientRect`, `Style`,
+    /// defaults: `FontIndex`, `ClientRect`, `Style`,
     /// `CommandID`. The alignment comes from the bits of `TextStyle`, which
     /// `extra` keeps as they are, with `ContentId` (when set), `Description`
     /// (the editor's comment) and `Background` when a record has both a

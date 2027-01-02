@@ -7,8 +7,8 @@ opcodes, the union of its character and player tables).
 
 Cross-checked both ways:
 
-- The client's 320 match `docs/re/net/original-client-message-map.md` entry for entry — two
-  independent routes to the same table, so neither is a transcription accident.
+- The client's 320 match a second list entry for entry — two independent routes to the same
+  table, so neither is a transcription accident.
 - Two opcodes an earlier string-scan reported as server-only, `0x30B1` and `0xB063`, are
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.

@@ -362,7 +362,7 @@ fn the_log_names_the_world_seed() {
 
 /// Without a manifest next to its textdata the server starts and says the data
 /// are unchecked; with one that a listed file no longer matches it refuses to
-/// start, naming the file (C-BESCHLUSS E-06), while an unlisted file only warns.
+/// start, naming the file, while an unlisted file only warns.
 #[test]
 fn a_textdata_file_the_manifest_does_not_match_ends_the_server() {
     let fixture = fixture_file("no-manifest", &bench_fixture());

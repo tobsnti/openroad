@@ -191,6 +191,7 @@ mod tests {
             assert!(config.input.walk_around, "{name}");
             assert!(config.hud.target_percent, "{name}");
             assert!(config.hud.buff_time, "{name}");
+            assert!(config.hud.item_plus, "{name}");
             assert!(config.hud.spread_stall_titles, "{name}");
             assert!(config.hud.window_snap, "{name}");
             assert!(config.hud.raise_on_click, "{name}");
@@ -270,6 +271,7 @@ mod tests {
         assert!(!config.input.walk_around);
         assert!(!config.hud.target_percent);
         assert!(!config.hud.buff_time);
+        assert!(!config.hud.item_plus);
         assert!(!config.hud.spread_stall_titles);
         assert!(!config.hud.window_snap);
         assert!(!config.hud.raise_on_click);

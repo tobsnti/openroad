@@ -14,7 +14,7 @@
 //! exactly, on both axes — and puts the inner frame at content `(0,0)`.
 //! `the_shell_reproduces_the_vanilla_window` pins both numbers.
 //!
-//! Two transcription traps the RE doc flags, both honoured here:
+//! Two transcription traps, both honoured here:
 //!
 //! - **the header row is an abutment chain over OPAQUE widths, not file
 //!   widths.** `gil_subj_button03.ddj` is 44 wide with 3 transparent columns,
@@ -36,8 +36,9 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
-use bevy::ui::InteractionDisabled;
+use bevy::ui::{InteractionDisabled, VisualBox};
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::fit::FitText;
 
 use packets::agent::party::{
     PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchJoinResponse, PartyMatchListRequest,
@@ -186,6 +187,8 @@ const HEADERS: [(f32, f32, f32, &str, &str, &str, MatchSort); 8] = [
         MatchSort::Level,
     ),
 ];
+/// **Ours**: our face runs wider than the original's, and "Purpose" touched "Member".
+const HEADER_MARGIN: f32 = 3.0;
 /// `_SLOTLIST_DUMY` — `gil_shape.ddj` capping the chain over the scrollbar.
 const HEADER_DUMMY: (f32, f32, f32, f32) = (732.0, HEADER_Y, 16.0, HEADER_H);
 
@@ -197,13 +200,13 @@ const ROW_W: f32 = 715.0;
 const ROW_H: f32 = 24.0;
 
 /// `_SLOT_SELECT` is a `CIFBarWnd` at `0,0,715,24` over `com_bar01_`
-/// (`hud-party-matching.md` §3.5) — the row's background *and* its selection
+/// — the row's background *and* its selection
 /// highlight, which is why the row draws a bar at all rather than nothing.
 const ROW_BAR_STEM: &str = "com_bar01_";
 /// The selected variant. **[S]**: `com_bar01select_{left,mid,right}.ddj` sits
 /// on disk next to the plain trio and no resinfo file references it, so the
-/// pairing is a naming convention rather than an authored binding
-/// (`hud-party-matching.md` §7). Both trios are RGB565 with **no alpha mask**,
+/// pairing is a naming convention rather than an authored binding.
+/// Both trios are RGB565 with **no alpha mask**,
 /// so neither may be keyed — bit 15 is not alpha.
 const ROW_BAR_SELECTED_STEM: &str = "com_bar01select_";
 
@@ -348,7 +351,7 @@ pub fn spawn_match_window(
         // The scrollbar track: vanilla's own `_SCROLL` is 232 tall against a
         // 276-tall row band, and with twelve fixed rows plus server paging it
         // has nothing to scroll. It is drawn as the plate the data declares and
-        // deliberately not wired (§9-F leaves its role UNKNOWN).
+        // deliberately not wired (its role is UNKNOWN).
         content.spawn(img(
             SCROLL_RECT,
             format!("{ART_COMMON}bg_tile/com_bg_tile_e.ddj"),
@@ -402,7 +405,11 @@ pub fn spawn_match_window(
                 MatchHeader(sort),
                 Button,
                 Hovered::default(),
-                abs_node(rect, s),
+                // `FitText` keeps the words this far from the next header's
+                Node {
+                    padding: UiRect::horizontal(px(HEADER_MARGIN * s)),
+                    ..abs_node(rect, s)
+                },
             ));
             entity.observe(on_header_click);
             if let Some(art) = art {
@@ -416,6 +423,7 @@ pub fn spawn_match_window(
                     ImageNode {
                         image: asset_server.load(art),
                         image_mode: NodeImageMode::Stretch,
+                        visual_box: VisualBox::BorderBox,
                         ..default()
                     },
                 ));
@@ -436,6 +444,7 @@ pub fn spawn_match_window(
                     Text::new(ui_strings.get_or(key, fallback)),
                     TextColor(TEXT_COLOR),
                     text_line(&fonts, 0, Justify::Center, (0.0, 0.0, opaque_w, HEADER_H)),
+                    FitText::default(),
                 ));
             });
         }

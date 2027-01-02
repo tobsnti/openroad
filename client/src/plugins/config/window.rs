@@ -127,8 +127,7 @@ pub struct WindowSettings {
     /// next frame's GPU work until the last one has been presented, so acquire
     /// and GPU execution serialise instead of overlapping.
     ///
-    /// `None` (the default) leaves wgpu's own default of 2, i.e. exactly the
-    /// behaviour every reading in `docs/perf-baselines.md` was taken on.
+    /// `None` (the default) leaves wgpu's own default of 2.
     ///
     /// **Restart-only.** Bevy reads this when it creates the surface and never
     /// again, so changing it in a running client does nothing at all — that is
@@ -310,8 +309,8 @@ fn parse_resolution(value: &str) -> Option<(f32, f32)> {
 /// Idea: every frame-time number is read against the refresh rate, and this
 /// machine has already produced two wrong answers for its own display —
 /// `Win32_VideoController` reported a stale 1920x1200 resolution, and
-/// `Screen.Bounds` reported the DPI-scaled 2752x1152 as if it were physical
-/// (see `docs/perf-baselines.md`). Bevy has the value winit actually got from
+/// `Screen.Bounds` reported the DPI-scaled 2752x1152 as if it were physical.
+/// Bevy has the value winit actually got from
 /// the compositor, so print that rather than asking the OS a third time.
 ///
 /// `refresh_rate_millihertz` is `None` on some platforms/drivers; say so

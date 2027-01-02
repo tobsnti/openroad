@@ -71,7 +71,7 @@ impl AssetLoader for InterfaceTextLoader {
         }
         let define_path =
             AssetPath::from(DEFINE_FILE).with_source(load_context.path().source().clone_owned());
-        // a layout of our own has no `#ifdef` (KONZEPT/06 §6.1.6)
+        // a layout of our own has no `#ifdef`
         let own = load_context.path().path().starts_with(OWN_LAYOUT_DIR);
         let defines = match own {
             true => Defines::default(),

@@ -15,7 +15,7 @@
 //! 3 withdraw, 11/12 gold) and are **never** applied optimistically: the
 //! 0xB034 ack carries the authoritative slots and applies them. The server
 //! takes the fee of a deposit; the player's gold total arrives via the
-//! already-consumed 0x304E. Layouts: `docs/net-storage-0x3047-0x3049.md`.
+//! already-consumed 0x304E.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;

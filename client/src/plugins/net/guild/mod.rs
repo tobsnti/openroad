@@ -878,9 +878,8 @@ mod tests {
     }
 
     /// The record only exists concatenated: a two-packet split must decode to
-    /// the same roster a single packet would. This is the defect
-    /// `net-storage-0x3047-0x3049.md:162-165` records for the personal family
-    /// — an unordered/unbuffered consumer decodes "0 bytes" instead.
+    /// the same roster a single packet would. The personal family showed the
+    /// defect — an unordered/unbuffered consumer decodes "0 bytes" instead.
     #[test]
     fn a_guild_record_split_across_two_chunks_decodes_as_one() {
         let wire: Bytes = record(

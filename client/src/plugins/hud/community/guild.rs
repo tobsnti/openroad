@@ -12,14 +12,13 @@
 //! `ifcommunity.txt`'s `13,61,451,320`, and `community/ui.rs` already spawns
 //! that container — exactly the frame `letter.rs` draws into.
 //!
-//! One thing the original leaves us to decide, stated rather than silently done
-//! (`docs/re/ui/hud-guild-window.md` §3.10 / §9-U4):
+//! One thing the original leaves us to decide, stated rather than silently done:
 //!
 //! * **The two art overflows.** `gil_windo01.ddj` is 588x108 at x=6 (right
 //!   edge 594) and `gil_bar01.ddj` is 376x28 at x=120 (right edge 496), both
 //!   past the 451-wide page. Both were re-authored for the 588-px 4th-gen
 //!   pane and the shipped classic tree still points at them. Whether the
-//!   original clips or overdraws is `[U]` (§9-U4 — it needs a decompile or a
+//!   original clips or overdraws is `[U]` (it needs a decompile or a
 //!   screenshot), so we **clip at the page's right edge**: the art is drawn at
 //!   its native size inside a clipping node, which keeps the bitmap 1:1 (no
 //!   squash) and keeps the page from painting over the Community frame.
@@ -586,9 +585,8 @@ pub fn forget_guild(mut roster: ResMut<GuildRoster>, mut pane: ResMut<GuildPane>
 }
 
 /// Width of an art-sized static after clipping at the page's right edge.
-/// The `[U]` in `hud-guild-window.md` §9-U4 is *how* the original handles the
-/// two overflows; clipping is our stated decision, and this is the one place
-/// it happens.
+/// *How* the original handles the two overflows is `[U]`;
+/// clipping is our stated decision, and this is the one place it happens.
 fn clipped_width(x: f32, art_w: f32) -> f32 {
     (PAGE_SIZE.0 - x).min(art_w).max(0.0)
 }
@@ -793,7 +791,7 @@ pub(crate) mod test {
     }
 
     /// Exactly two art-sized statics run past the 451x320 page, and both are
-    /// the ones §3.10 measured — everything else must fit as authored.
+    /// measured — everything else must fit as authored.
     #[test]
     fn only_the_two_documented_guild_statics_overflow_the_page() {
         let (pw, ph) = PAGE_SIZE;

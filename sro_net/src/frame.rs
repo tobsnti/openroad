@@ -293,7 +293,7 @@ impl SilkroadFrame {
 /// cleartext, and encrypting everything would drift just as far the other way.
 ///
 /// Entry provenance (`[S]` = sourced from the decompile call site, `[U]` =
-/// unsourced), per `docs/re/net/login-gateway.md` §11 (#462):
+/// unsourced; #462):
 ///
 /// | opcode | call site | flag |
 /// |---|---|---|
@@ -328,7 +328,7 @@ pub const ENCRYPTED_SEND_OPCODES: [u16; 7] =
 /// combat included, is plaintext. This is a *separate* mechanism from
 /// `Security.cs`'s login list, and it went unnoticed here until a live vSRO
 /// session refused a plaintext `0x704C` with `0xB04C 02 89 18` and then reset
-/// the connection on the retry (`docs/net-item-use-0x704c.md`).
+/// the connection on the retry.
 ///
 /// Only `0x704C` is listed: our plaintext `0x7007` demonstrably works against
 /// the reference server today, so flipping it would risk the login flow to fix

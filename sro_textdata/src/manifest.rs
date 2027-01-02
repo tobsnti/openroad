@@ -1,4 +1,4 @@
-//! The data manifest (C-BESCHLUSS E-06): the SHA-256 and size of every file of
+//! The data manifest: the SHA-256 and size of every file of
 //! a data folder, written by `tools/data_manifest` to `manifest.json` **next
 //! to** the folder (never inside it, so that the manifest does not list
 //! itself). The server checks its textdata against it before it starts and
@@ -138,7 +138,7 @@ pub struct Check {
     /// The `manifest=` field of the data stamp, as `scripts/stamp.py` writes it:
     /// the first eight characters of the SHA-256 of `manifest.json`, and
     /// `+ungelistet:<n>` with `n` files in [`Check::extra`]. A run with that is
-    /// no evidence, like one without a manifest (C-BESCHLUSS E-11).
+    /// no evidence, like one without a manifest.
     pub stamp: String,
     pub files: usize,
     /// One line per listed file that is missing or changed; empty when the

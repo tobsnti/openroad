@@ -6,7 +6,7 @@
 //! (`resinfo/ifcos.txt`: `GDR_COS_INFO` id 121, `GGDR_COS_INVENTORY` id 122,
 //! `GDR_COS_SETUP` id 123, each `Rect="12,66,331,314"`). The resinfo grammar
 //! has no `Visible` key, so "one page at a time" is the inferred reading of
-//! that shared rect (`docs/re/ui/cos-pet-window.md` §3, marked `[S]`) and the
+//! that shared rect (marked `[S]`) and the
 //! selection lives here in code, exactly as it does in the original.
 //! The Info cell of the command bar opens it, and so does its key
 //! (`hud::cos_command`): the vanilla `KeyCOSInfo` shortcut (OptionSet.csv id

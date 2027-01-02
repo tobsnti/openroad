@@ -1,5 +1,5 @@
-//! The window register `resinfo\ginterface.txt` (KONZEPT/06 §6.1.7) and our
-//! table window class -> layout file `assets/ui/class_layouts.tsv` (§6.1.8).
+//! The window register `resinfo\ginterface.txt` and our
+//! table window class -> layout file `assets/ui/class_layouts.tsv`.
 //!
 //! Idea: `ginterface.txt` is an ordinary resinfo file whose controls are whole
 //! windows (class, screen rect, frame, title); it reads through

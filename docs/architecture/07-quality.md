@@ -43,6 +43,7 @@ It runs these steps in this order and stops at the first that is red.
 | `warnings` | the compiler warns, except about code that nothing uses yet; this step is also the build |
 | `opcodes` | the table `packets!` in `packets/src/lib.rs` and the list in [`opcodes.md`](../protocol/opcodes.md) say different things |
 | `addresses` | more addresses of the original program stand in the tree than before |
+| `doc-references` | a file names a document under `docs/` that is not in the repository |
 | `ratchets` | an old way has a new place ([below](#a-count-that-only-goes-down)) |
 | `provenance` | a file that is ported from another project does not say from where |
 | `layers` | a crate uses one of a higher level, or a library that does without Bevy pulls it in ([building blocks](02-building-blocks.md)) |
@@ -54,8 +55,8 @@ It runs these steps in this order and stops at the first that is red.
 
 After a repair, run the red step alone, for example `make ratchets`. Then there are two more gates:
 
-- **`make gate small`**, for each commit: a type check of everything and four of the rules
-  (`ratchets`, `provenance`, `layers`, `features`).
+- **`make gate small`**, for each commit: a type check of everything and five of the rules
+  (`doc-references`, `ratchets`, `provenance`, `layers`, `features`).
 - **`make gate full`**, for a pull request: `make ci` and two runs of a client against a server. It
   needs a test bench that is not in this repository. Without it, run `make ci` and `make netcheck`.
 

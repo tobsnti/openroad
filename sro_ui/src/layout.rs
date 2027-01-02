@@ -116,7 +116,7 @@ impl Plugin for HudLayoutPlugin {
     }
 }
 
-/// The name of a layout file of our own begins so (KONZEPT/06 §6.1.6).
+/// The name of a layout file of our own begins so.
 pub const OWN_LAYOUT_PREFIX: &str = "or_";
 /// Where our layout files lie, under the repository's `assets/`.
 pub const OWN_LAYOUT_DIR: &str = "ui/layout";
@@ -133,7 +133,7 @@ pub struct HudLayouts {
 
 impl HudLayouts {
     /// Start loading `file` (idempotent): from `Media.pk2\resinfo\`, or a
-    /// layout of our own (`or_…`, KONZEPT/06 §6.1.6) from `assets/ui/layout/`.
+    /// layout of our own (`or_…`) from `assets/ui/layout/`.
     pub fn request(&mut self, asset_server: &AssetServer, file: &str) {
         let path = match file.starts_with(OWN_LAYOUT_PREFIX) {
             true => format!("{OWN_LAYOUT_DIR}/{file}"),
@@ -549,7 +549,13 @@ pub fn spawn_node(
             ..font.clone()
         };
         let (line, layout) = if has_lines(node) {
-            (LineHeight::default(), TextLayout::default())
+            // `justify_content` below places the block; within it the lines go the same way
+            let justify = match node.halign {
+                1 => Justify::Center,
+                2 => Justify::Right,
+                _ => Justify::Left,
+            };
+            (LineHeight::default(), TextLayout::justify(justify))
         } else {
             (LineHeight::Px(size), TextLayout::no_wrap())
         };

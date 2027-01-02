@@ -782,7 +782,7 @@ fn send_movement_request(
     for order in orders.read() {
         // Mounted on a server-side COS: the order addresses the MOUNT via the
         // pet-action envelope; the server answers with a MovementResponse for
-        // the COS uid and the rider is transform-slaved (mount.md §3). A
+        // the COS uid and the rider is transform-slaved. A
         // local-only dev mount is driven by cos::riding instead — send nothing.
         let local = |mount| cos_list.get(mount).is_none_or(|status| status.local_only);
         if rider.0.is_some_and(local) {

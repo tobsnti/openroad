@@ -455,8 +455,7 @@ mod tests {
     /// The 0x3255 chunks are meaningless alone. Drive the real systems in
     /// their registered order with a section split across two packets: an
     /// unordered (or unbuffered) consumer decodes "0 bytes" here — the exact
-    /// defect `docs/net-storage-0x3047-0x3049.md:162-165` records for the
-    /// personal family.
+    /// defect the personal family showed.
     #[test]
     fn the_guild_item_stream_is_buffered_across_chunks_before_it_parses() {
         use bytes::Bytes;

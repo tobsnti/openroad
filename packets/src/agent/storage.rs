@@ -6,7 +6,7 @@
 //! `StorageData` / `StorageDataEnd`, `xBot/Network/Agent.cs` opcode table) —
 //! 2026-08-08, capture-verified against the reference server the same day;
 //! the 0xB03C ack and its once-per-session refusal were dump-verified
-//! 2026-08-10. See `docs/net-storage-0x3047-0x3049.md`.
+//! 2026-08-10.
 //!
 //! The push mirrors CHARACTER_DATA's begin/body/end shape with one twist: the
 //! **data can arrive as several 0x3049 packets that must be concatenated**

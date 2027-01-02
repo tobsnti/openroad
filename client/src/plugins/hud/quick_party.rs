@@ -716,7 +716,7 @@ pub fn refresh_quick_party(
     // every frame, and the difference is not cosmetic: a `Node` mutation marks
     // the UI tree dirty, and bevy_ui then re-runs the whole Taffy layout.
     // Unconditional writes here held `ui_layout_system` at a measured
-    // 1.88 ms/frame across three capture windows (docs/perf-baselines.md), on a
+    // 1.88 ms/frame across three capture windows, on a
     // board whose eight slots change a few times a minute.
     for (slot, mut visibility) in slots.iter_mut() {
         visibility.set_if_neq(visible(view(slot.0).is_some()));
@@ -1027,8 +1027,7 @@ fn open_member_menu(
     // `pick_quick_party_menu_row` only runs while *this* board owns it — so
     // without this line the menu spawned but no pick ever fired, and the two
     // wire verbs behind it (`0x7063` banish, `0x7061` leave) were unreachable
-    // from the board. The roster window's own menu sets its owner the same way
-    // (`party/ui.rs`).
+    // from the board.
     *owner = ContextMenuOwner::QuickParty;
     state.context_member = row.member_id;
 

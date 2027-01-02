@@ -118,7 +118,7 @@ const MODE_MID_2: &str = "GDR_CHAT_MODE_BG_MID_2";
 const MODE_DOWN: &str = "GDR_CHAT_MODE_BG_DOWN";
 /// Gap between the dropdown's lower cap and the button that opens it.
 /// **openroad choice**: the section's rects are body-local and the data does
-/// not say where the body is anchored (§9) — we hang it directly above its
+/// not say where the body is anchored — we hang it directly above its
 /// button, which is where a dropdown that opens upward has to go in a window
 /// sitting on the screen bottom.
 const MODE_POPUP_GAP: f32 = 2.0;
@@ -1269,7 +1269,7 @@ pub fn apply_chat_window_mode(
 ///
 /// **Not original behaviour** — the v1.188 client fades nothing on idle and
 /// offers a manual transparency slider instead, so this runs only when
-/// `chat.idle_fade` is set (docs/re/ui/hud-chat.md §6-13, §9-U9).
+/// `chat.idle_fade` is set.
 #[allow(clippy::too_many_arguments)]
 pub fn fade_chat_window(
     config: Res<ClientConfig>,

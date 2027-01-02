@@ -1,4 +1,4 @@
-//! The one tooltip (KONZEPT/06 §6.2.6): a control carries [`TooltipSource`],
+//! The one tooltip: a control carries [`TooltipSource`],
 //! and while the pointer is over it one bubble shows its lines, framed by
 //! the data's `frame_tooltip_` pieces, beside the control.
 //!

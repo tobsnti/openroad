@@ -3,7 +3,7 @@
 //! place; every table the client reads lives here. The Bevy asset derive is
 //! behind the `bevy` feature, which only the client turns on. [`Table`] and
 //! `#[derive(Row)]` are the one reader of those tables, [`decode_textdata`]
-//! their one decoder (C-BESCHLUSS E-06), [`media_path`] the one way from a path
+//! their one decoder, [`media_path`] the one way from a path
 //! in them to an asset.
 
 // The derive names this crate by path, here as in its users.
@@ -68,8 +68,7 @@ pub use decode::decode_textdata;
 pub use sro_macro_derive::Row;
 pub use table::{Fields, FromField, LoadError, Row, RowError, Source, Table};
 
-/// A file path as the data spells it, as an asset path of the `media://`
-/// source (KONZEPT/06 §6.6.1).
+/// A file path as the data spells it, as an asset path of the `media://` source.
 ///
 /// The data spells such paths relative to the Media root, with backslashes (in
 /// resinfo sometimes doubled) and in mixed case. The archive looks every path

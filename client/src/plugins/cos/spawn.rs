@@ -22,9 +22,8 @@ use super::{CosEntity, CosOwner};
 /// user's `textuisystem.txt`.
 ///
 /// It is the runtime placeholder, not merely a window default: the info page
-/// defaults its name plate to it (`docs/re/systems/pet-growth-cos.md` §4), and
-/// the string is referenced from the `0x30C9` handler
-/// (`docs/re/net/inbound/pet-cos.md` §0x30C9), which also processes renames.
+/// defaults its name plate to it, and the string
+/// is referenced from the `0x30C9` handler, which also processes renames.
 pub const COS_NO_NAME_KEY: &str = "UIIT_STT_COSNEWUI_TITLE";
 
 /// What to call a pet: the name its owner gave it, else the localized

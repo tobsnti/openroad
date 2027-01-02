@@ -23,7 +23,7 @@ const HEIGHT_PROBE_RANGE: f32 = 500.0;
 /// [`Walk::objects_block`]).
 pub const OBJECT_BLOCK_Y_BAND: f32 = 100.0;
 /// How far above the mover's feet a walkable surface may sit and still be
-/// stepped onto (see [`pick_step_height`]). Lets a mover climb
+/// stepped onto (see [`prefer_height`]). Lets a mover climb
 /// stairs/step objects (whose next tread is a little above), while a full
 /// storey up (an overhead bridge deck, ~[`OBJECT_BLOCK_Y_BAND`]) stays out of
 /// reach so the mover keeps to the ground running underneath it.
@@ -191,17 +191,18 @@ impl<M: NavMeshes> Walk<'_, M> {
     }
 
     /// A step taken while standing on `object`: only that object's own edges
-    /// and triangles apply.
+    /// and triangles apply, as in the original [F OpenVSRO, e404152d5]. That is
+    /// what makes bridges work: the edge of Hotan's wall runs below the bridges
+    /// to its gates. A [bare area](is_bare_area) is no floor: there the land and
+    /// the other objects hold as well.
     fn step_on_object(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> Step<M::Object> {
         let Some(crossing) = self.object_crossing(object, from, to_xz) else {
             // The object's meshes aren't loaded (yet). Not a wall.
             return Step::Unknown;
         };
 
-        // Other objects' walls still apply — only the *terrain* is ignored while
-        // standing on an object, which is what makes bridges work. A building
-        // next to the bridge is still a building.
-        if self.objects_block(from, to_xz, Some(object)) {
+        let mut meshes = self.0.object(object).into_iter().flat_map(|(_, it)| it);
+        if meshes.any(is_bare_area) && self.land_blocks(from, to_xz, Some(object)) {
             return Step::Blocked;
         }
 
@@ -217,8 +218,25 @@ impl<M: NavMeshes> Walk<'_, M> {
                 // instead of blocking, or movers strand on imperfect meshes.
                 None => self.step_after_transfer(from, to_xz, None),
             },
-            ObjectCrossing::Exits { edge } => {
-                self.step_after_transfer(from, to_xz, Some((object, edge)))
+            ObjectCrossing::Exits { edge: (v0, v1) } => {
+                let step = self.step_after_transfer(from, to_xz, Some((object, (v0, v1))));
+                let Step::Moved { position, location } = step else {
+                    return step;
+                };
+                let is_held = match location {
+                    // What is shut may begin before the edge, as the barricades at the stairs of
+                    // Jangan's fortress do [V PK2].
+                    Location::OnObject { object } => self.is_shut_at(object, position),
+                    // From the edge on the mover is on the land.
+                    _ => {
+                        let left = v0.lerp(v1, edge_param(from.xz(), to_xz, v0.xz(), v1.xz()));
+                        self.objects_block(left, to_xz, Some(object))
+                    }
+                };
+                if is_held {
+                    return Step::Blocked;
+                }
+                step
             }
         }
     }
@@ -232,7 +250,7 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// its outline — correctly a wall from within — blocked every direction out
     /// again. Objects have to keep you out, or their insides become traps.
     fn step_on_terrain(&self, from: Vec3, to_xz: Vec2) -> Step<M::Object> {
-        if self.terrain_blocked(from.xz(), to_xz) || self.objects_block(from, to_xz, None) {
+        if self.land_blocks(from, to_xz, None) {
             return Step::Blocked;
         }
 
@@ -274,12 +292,16 @@ impl<M: NavMeshes> Walk<'_, M> {
         true
     }
 
-    /// Whether the step crosses a blocked edge of any nearby map object, other
-    /// than `standing_on` — that one is the mover's own surface and is handled
-    /// by [`object_crossing`](Self::object_crossing), which also has to
-    /// recognise the passable outline edges it leaves through.
+    /// Whether something stops a mover on the land: an edge of the land or an
+    /// object other than `skipped`.
+    fn land_blocks(&self, from: Vec3, to_xz: Vec2, skipped: Option<M::Object>) -> bool {
+        self.terrain_blocked(from.xz(), to_xz) || self.objects_block(from, to_xz, skipped)
+    }
+
+    /// Whether the step of a mover on the land crosses a blocked edge of any
+    /// nearby map object, other than `skipped`.
     ///
-    /// A mover on the terrain is held by a blocked outline at any height, as in
+    /// A blocked outline holds at any height, as in
     /// the original [F OpenVSRO, e404152d5]. The mesh of a town wall is the
     /// walkway on top of it, at Jangan up to 219 units above the land: with the
     /// storey asked for, one walked in underneath. Of 684 halts of the vSRO
@@ -287,27 +309,21 @@ impl<M: NavMeshes> Walk<'_, M> {
     /// instead of 342; the 63 are all at Jangan's south gate [V capture, peer
     /// vSRO]. What can be walked under has an `Underpass` outline, which does not
     /// block.
-    fn objects_block(&self, from: Vec3, to_xz: Vec2, standing_on: Option<M::Object>) -> bool {
+    fn objects_block(&self, from: Vec3, to_xz: Vec2, skipped: Option<M::Object>) -> bool {
         // The whole swept step, not just its endpoints: a long step (high move
         // speed, or a long frame) crosses cells that contain neither end, and a
         // wall living only in those would be missed.
         let from_xz = from.xz();
         self.0
             .objects(from_xz.min(to_xz), from_xz.max(to_xz))
-            .filter(|object| standing_on != Some(*object))
-            .any(|object| self.blocked_edge_crossed(object, from, to_xz, standing_on.is_none()))
+            .filter(|object| skipped != Some(*object))
+            .any(|object| self.blocked_edge_crossed(object, from, to_xz))
     }
 
     /// Does the step cross one of this object's *blocked* edges, or come into a zone
     /// of it that is [shut](NavMeshes::shut)? Object-local throughout: the instance
     /// transform's X mirror would invert side tests done in world space.
-    fn blocked_edge_crossed(
-        &self,
-        object: M::Object,
-        from: Vec3,
-        to_xz: Vec2,
-        on_terrain: bool,
-    ) -> bool {
+    fn blocked_edge_crossed(&self, object: M::Object, from: Vec3, to_xz: Vec2) -> bool {
         let Some((transform, meshes)) = self.0.object(object) else {
             return false;
         };
@@ -345,12 +361,8 @@ impl<M: NavMeshes> Walk<'_, M> {
                     Some(_) => enters_shut(nav, edge, &probe, a, shut),
                     None => false,
                 };
-                // A wall inside an object holds only on the mover's own storey,
-                // and so does the outline for a mover on another object: a
-                // bridge deck doesn't block the one beneath it.
-                if is_stopped
-                    && (on_terrain && is_outline
-                        || on_movers_storey(&transform, v0, v1, a, b, from.y))
+                // A wall inside an object holds only on the mover's own storey.
+                if is_stopped && (is_outline || on_movers_storey(&transform, v0, v1, a, b, from.y))
                 {
                     return true;
                 }
@@ -664,6 +676,13 @@ impl<M: NavMeshes> Walk<'_, M> {
         false
     }
 
+    /// Whether the object is [shut](NavMeshes::shut) at the place.
+    fn is_shut_at(&self, object: M::Object, at: Vec3) -> bool {
+        let surface = self.object_surface(object, at.xz(), at.y);
+        let zone = surface.and_then(|(_, zone)| zone);
+        zone.is_some_and(|zone| (self.0.shut(object) >> zone) & 1 != 0)
+    }
+
     /// Height of one specific object's walkable surface under `world_xz`.
     fn object_surface_height(
         &self,
@@ -671,6 +690,17 @@ impl<M: NavMeshes> Walk<'_, M> {
         world_xz: Vec2,
         reference_y: f32,
     ) -> Option<f32> {
+        let (height, _) = self.object_surface(object, world_xz, reference_y)?;
+        Some(height)
+    }
+
+    /// The same with the zone of the mesh that is there.
+    fn object_surface(
+        &self,
+        object: M::Object,
+        world_xz: Vec2,
+        reference_y: f32,
+    ) -> Option<(f32, Option<u8>)> {
         let (transform, meshes) = self.0.object(object)?;
 
         let probe_origin = Vec3::new(world_xz.x, reference_y + HEIGHT_PROBE_RANGE, world_xz.y);
@@ -678,7 +708,7 @@ impl<M: NavMeshes> Walk<'_, M> {
         let local_origin = inverse.transform_point3(probe_origin);
         let local_dir = inverse.transform_vector3(Vec3::NEG_Y);
 
-        let mut best: Option<f32> = None;
+        let mut best: Option<(f32, Option<u8>)> = None;
         for nav in meshes {
             let pad = Vec3::splat(5.0);
             if !ray_hits_aabb(
@@ -696,7 +726,9 @@ impl<M: NavMeshes> Walk<'_, M> {
                     continue;
                 };
                 let height = transform.transform_point3(local_origin + local_dir * t).y;
-                best = Some(pick_step_height(best, height, reference_y));
+                if best.is_none_or(|(best, _)| prefer_height(best, height, reference_y)) {
+                    best = Some((height, nav.zone_of(cell)));
+                }
             }
         }
         best
@@ -887,6 +919,13 @@ enum ObjectCrossing {
 /// length of any real outline edge, so unrelated edges never match.
 pub const SEAM_EPSILON: f32 = 5.0;
 
+/// Whether an object only marks a place of the ground, such as where an event is
+/// held: two triangles with the name "event" and no other.
+fn is_bare_area(mesh: &BmsNavMesh) -> bool {
+    mesh.cells.len() == 2
+        && matches!(&mesh.events[..], [name] if name.eq_ignore_ascii_case("event"))
+}
+
 /// Whether the step `a`→`b` (object-local XZ) crosses the object edge
 /// `v0`→`v1` on the mover's own storey: the edge's world height *where the
 /// step crosses it* is within [`OBJECT_BLOCK_Y_BAND`] of the mover's feet.
@@ -987,14 +1026,6 @@ fn prefer_height(current: f32, candidate: f32, reference_y: f32) -> bool {
         (true, false) => true,
         (false, true) => false,
         (false, false) => (candidate - reference_y).abs() < (current - reference_y).abs(),
-    }
-}
-
-/// [`prefer_height`] folded over an running best.
-fn pick_step_height(current: Option<f32>, candidate: f32, reference_y: f32) -> f32 {
-    match current {
-        Some(current) if !prefer_height(current, candidate, reference_y) => current,
-        _ => candidate,
     }
 }
 

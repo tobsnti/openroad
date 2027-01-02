@@ -219,7 +219,7 @@ dispatcher.
 ## Misc server pushes (captured)
 
 Small S→C pushes decoded from a live vSRO 1.188 world-join capture
-(`docs/net-captured-opcodes.md`, PR #179). Typed so the fan-out exists;
+(PR #179). Typed so the fan-out exists;
 client-side handling lands per-epic — `0x3153` has it since the silk balance
 landed (`client/src/plugins/net/silk.rs`). `0x3153`/`0x3809` bodies are
 capture-verified; `0x3077` was captured empty, so its list-entry shapes are

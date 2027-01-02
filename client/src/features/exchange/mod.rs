@@ -1,5 +1,4 @@
-//! The trade between two players (P11, KONZEPT/06 §6.4.8). Its window is still
-//! `plugins::hud::exchange`'s.
+//! The trade between two players. Its window is still `plugins::hud::exchange`'s.
 
 pub mod model;
 pub mod net;

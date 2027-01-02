@@ -51,8 +51,7 @@ pub const SLOT_H: f32 = 56.0;
 /// authored at y=56 — flush under the frame rather than inside it.
 const PET_SLOT_H: f32 = HGP_RECT.1 + HGP_RECT.3;
 /// Slot-space rects, verbatim from `resinfo/ifcosstatus.txt`. Both gauges are
-/// `w=h=0` there ("size to the art"), and both arts measure 36×4
-/// (`docs/re/ui/hp-mp-gauge-widget.md:199-200`).
+/// `w=h=0` there ("size to the art"), and both arts measure 36×4.
 const ICON_RECT: (f32, f32, f32, f32) = (6.0, 7.0, 32.0, 32.0);
 const HP_RECT: (f32, f32, f32, f32) = (4.0, 47.0, 36.0, 4.0);
 const HGP_RECT: (f32, f32, f32, f32) = (4.0, 56.0, 36.0, 4.0);

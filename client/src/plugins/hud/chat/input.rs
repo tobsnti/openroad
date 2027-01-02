@@ -19,6 +19,7 @@ use crate::core::chat::{ChatCommandUsed, ChatCommands};
 use crate::net::out::NetOut;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::character_info::ShownName;
 use crate::plugins::textdata::Tables;
 
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState, ChatTab};
@@ -175,18 +176,20 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
     SlashRoute::Command
 }
 
-/// The optimistic own-line parked until the server ack.
-fn own_line(outgoing: &Outgoing, own_name: &str) -> ChatLine {
+/// The optimistic own-line parked until the server ack. In the suit of a job (`alias`) strangers
+/// read the alias behind a `*`; the guild and the union know the name [F OpenVSRO, e404152d5].
+fn own_line(outgoing: &Outgoing, own_name: &str, alias: Option<&str>) -> ChatLine {
+    let shown_name = alias.map_or(own_name.to_string(), |alias| format!("*{alias}"));
     let (kind, sender) = match outgoing.chat_type {
         chat_type::PM => (
             ChatLineKind::WhisperTo,
             outgoing.receiver.clone().unwrap_or_default(),
         ),
-        chat_type::PARTY => (ChatLineKind::Party, own_name.to_string()),
+        chat_type::PARTY => (ChatLineKind::Party, shown_name),
         chat_type::GUILD => (ChatLineKind::Guild, own_name.to_string()),
         chat_type::UNION => (ChatLineKind::Union, own_name.to_string()),
         chat_type::ACADEMY => (ChatLineKind::Academy, own_name.to_string()),
-        _ => (ChatLineKind::All, own_name.to_string()),
+        _ => (ChatLineKind::All, shown_name),
     };
     ChatLine {
         kind,
@@ -204,7 +207,7 @@ pub fn handle_chat_enter(
     mut focus: ResMut<InputFocus>,
     mut state: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
-    vitals: Res<PlayerVitals>,
+    (vitals, shown_name): (Res<PlayerVitals>, ShownName),
     out: NetOut,
     tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
@@ -336,9 +339,9 @@ pub fn handle_chat_enter(
     };
     if out.send(request) {
         state.next_chat_index = chat_index.wrapping_add(1);
-        state
-            .pending
-            .insert(chat_index, own_line(&outgoing, &vitals.name));
+        let alias = shown_name.get().filter(|name| *name != vitals.name);
+        let line = own_line(&outgoing, &vitals.name, alias);
+        state.pending.insert(chat_index, line);
     }
     editable.clear();
     close(&mut state, &mut focus);
@@ -461,6 +464,26 @@ mod tests {
     use crate::plugins::net::academy::AcademyRoster;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::net::guild::GuildRoster;
+
+    /// In the suit of a job the guild and the union still read the name.
+    #[test]
+    fn strangers_read_the_alias() {
+        let sender = |chat_type, alias| {
+            let outgoing = Outgoing {
+                chat_type,
+                receiver: None,
+                message: "hi".into(),
+            };
+            own_line(&outgoing, "Ann", alias).sender.unwrap()
+        };
+        for chat_type in [chat_type::ALL, chat_type::PARTY] {
+            assert_eq!(sender(chat_type, Some("Fox")), "*Fox");
+            assert_eq!(sender(chat_type, None), "Ann");
+        }
+        for chat_type in [chat_type::GUILD, chat_type::UNION] {
+            assert_eq!(sender(chat_type, Some("Fox")), "Ann");
+        }
+    }
 
     /// #293: an unprefixed line follows the chat-mode dropdown, not the tab
     /// being read — that is the whole point of `GDR_CHAT_MODE_*`.
