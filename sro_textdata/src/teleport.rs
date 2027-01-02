@@ -81,6 +81,8 @@ pub struct TeleportInfo {
     /// Col 11: the original server gives the owner service 9 for it
     /// [V original server]; in v1.188 only `GATE_TD` has it.
     pub can_goto_resurrect_pos: bool,
+    /// The world that it is in, by its number in `gameworlddata.txt`; 1 is the one that all share.
+    pub world: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +146,7 @@ pub struct TeleportDataRow {
     can_be_resurrect_pos: bool,
     #[row(with = flag)]
     can_goto_resurrect_pos: bool,
+    world: u16,
 }
 
 /// One row of `teleportlink.txt`: `service|source|dest|fee|0|0|0`, and then
@@ -205,6 +208,7 @@ impl TeleportTable {
                     radius: row.radius,
                     can_be_resurrect_pos: row.can_be_resurrect_pos,
                     can_goto_resurrect_pos: row.can_goto_resurrect_pos,
+                    world: row.world,
                 },
             );
         }
