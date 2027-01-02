@@ -222,12 +222,15 @@ pub(super) fn sprung(world: &mut World, uid: u32, skill: u32, monster: u32) -> b
 /// The character `killer` killed `monster`, and with that one of the tools that go with such kills
 /// is a piece: that of who is next in turn and has one.
 fn turns_into_a_piece(world: &mut World, killer: u32, monster: u32) {
-    let Some(monster) = world.monster(monster).map(|monster| monster.ref_id) else {
+    let Some(monster) = world.monster(monster) else {
         return;
     };
+    let (monster, rarity) = (monster.ref_id, monster.data.rarity & 0x0F);
     let turned = |goal: &Goal| {
         let mut tools = goal.tools();
-        let tool = tools.find(|tool| tool.slain.contains(&monster));
+        let tool = tools.find(|tool| {
+            tool.slain.contains(&monster) && tool.rarity.is_none_or(|asked| asked == rarity)
+        });
         tool.map(|tool| tool.item)
     };
     for (id, hunters) in turns::in_turn(world, killer, |goal| turned(goal).is_some()) {

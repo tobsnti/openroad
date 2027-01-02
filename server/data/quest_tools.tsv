@@ -6,12 +6,15 @@
 # line: the line of the journal that asks for the pieces.
 # item: the tool, and after a = how many the NPC hands over with the quest, if it is not one, or 0 if
 #   the character gets it somewhere else.
-#   With a + before each, what else the character needs for it, one of each, which is gone then, too.
-# monsters: who drops the tool, with a + between them, or - if the NPC hands it over.
+#   With a + before each, what else the character needs for it, one of each, which is gone when there is
+#   a piece, and after a = how many of it the NPC hands over with the quest.
+# monsters: who drops the tool, with a + between them and, as in quests.tsv, after a = of which kind they
+#   have to be, or - if the NPC hands it over.
 # places: where it works, with a / between them: the region, the place there and how far from it the
 #   character may be, or - for anywhere. Where it works on monsters instead, one of which the character
 #   has to select: these, with a + between them, and how far from them it may be. Where one of it turns
-#   into a piece when the character kills a monster, and it does nothing else: only these.
+#   into a piece when the character kills a monster, and it does nothing else: only these, and after a =
+#   of which kind they have to be.
 # calls: the monsters that come up beside the character and drop the pieces, with a + between them and
 #   after a = how many of each, if it is not one. With - the character gets the piece at once.
 # piece: what the line asks for. Where the character needs another tool for that, which this one gets
@@ -65,3 +68,6 @@ QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_01=5	-	27237 1057 218 634 1000	MOB_QT_01_PUNISH
 QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_01=0	-	25954 1661 180 210 700	MOB_QT_03_PUNISHER_CLON	ITEM_QNO_EU_IVY_3_03=1	all	-	0	25,0,0,0,0,0,0,26	-	-	-	-
 QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_01=0	-	25187 646 182 204 600	MOB_QT_01_SOLDIER_CLON	ITEM_QNO_EU_IVY_3_02=1	all	-	0	25,0,0,0,0,0,0,26	-	-	-	-
 QNO_EU_IVY_3	1	ITEM_QNO_EU_IVY_3_05+ITEM_QNO_EU_IVY_3_02+ITEM_QNO_EU_IVY_3_03+ITEM_QNO_EU_IVY_3_04	MOB_AM_PUNISHER	-	-	ITEM_QNO_EU_IVY_3_06=1	100	-	0	0,0,0,0,0	-	-	-	-
+QNO_EU_WITCH_1	1	ITEM_QNO_EU_WITCH_1_02+ITEM_QNO_EU_GENERAL_5_01=60	MOB_AM_WOLF	-	-	ITEM_QNO_EU_WITCH_1_01	50	-	0	0,0,9,10,0	-	-	-	-
+QNO_RM_FLYSHIP2_2	1	ITEM_QNO_RM_FLYSHIP2_1_01=100	-	MOB_RM_WINGTRIBE=champion	-	ITEM_QNO_RM_FLYSHIP2_2_01	100	-	0	0,0,0,0,0	-	-	-	-
+QNO_TQ_ORNAMENT_3	1	ITEM_QNO_TQ_ORNAMENT_3_01=30	-	32773 -16604 1150 9113 300/32773 8497 1171 16664 300/32773 16754 1163 -8286 300/32773 -8440 1204 -17074 300	-	ITEM_QNO_TQ_ORNAMENT_3_02	50	-	10	12,0,13,14,0	-	5>6>7	8	9

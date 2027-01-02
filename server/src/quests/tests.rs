@@ -1905,6 +1905,7 @@ fn the_list_says_what_a_tool_does() {
         (CHARM, " 300", " x"),
         (CHARM, "BARUSWOLF", "NOBODY"),
         (CHARM, "0,10\t", "0,15\t"),
+        (STONE, "_CLON\t", "_CLON=boss\t"),
         (CAGE, "50-3", "50-x"),
         (CAGE, "20 7,", "7,"),
         (CAGE, "7,12,13,14 ", "7,12,13 "),
