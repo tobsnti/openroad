@@ -27,6 +27,7 @@ graphics:
   weather:
     snow_cover: true
   fireworks: new_year
+  ambient_life: true
 combat:
   # the key for the next enemy finds monsters too, those in the picture
   target_key_finds_monsters: true
